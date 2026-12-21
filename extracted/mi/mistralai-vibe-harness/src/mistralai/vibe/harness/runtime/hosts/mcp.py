@@ -13,7 +13,9 @@ from datetime import timedelta
 from enum import Enum
 from importlib.metadata import version
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Final, Literal, get_args
+from typing import TYPE_CHECKING, Any, Final, Literal, cast, get_args
+
+from pydantic import AnyUrl
 
 from ..capabilities.models import (
     McpRemoteToolDefinition,
@@ -404,6 +406,16 @@ def build_mcp_tool_call_result(result: mcp_types.CallToolResult) -> McpToolCallR
     return McpToolCallSucceeded.model_validate(fields)
 
 
+def build_mcp_read_resource_request(uri: str) -> Any:
+    """Build an MCP `resources/read` request compatible with both MCP 1 and MCP 2."""
+
+    if MCP_2:
+        params = mcp_types.ReadResourceRequestParams(uri=cast(Any, uri))
+        return mcp_types.ReadResourceRequest(params=params)
+    params = mcp_types.ReadResourceRequestParams(uri=AnyUrl(uri))
+    return mcp_types.ClientRequest(mcp_types.ReadResourceRequest(params=params))
+
+
 __all__ = [
     "ANSWER_REFUSED_METRIC",
     "AnswerRefusedPhase",
@@ -412,6 +424,7 @@ __all__ = [
     "McpAnswerRefusal",
     "McpClientInfo",
     "answer_refusal",
+    "build_mcp_read_resource_request",
     "build_mcp_remote_tool_definition",
     "build_mcp_tool_call_result",
     "capped_mcp_stream_options",

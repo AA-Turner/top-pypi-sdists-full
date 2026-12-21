@@ -30,7 +30,6 @@
 mod error;
 mod html;
 mod parser;
-mod replaced;
 mod resolver;
 mod tags;
 
@@ -39,7 +38,6 @@ pub use html::{ParseTemplateSyntaxError, TemplateSyntax};
 use html5ever::tendril::StrTendril;
 #[cfg(feature = "stylesheet-cache")]
 use lru::LruCache;
-pub use replaced::Replacement;
 use selectors::context::SelectorCaches;
 use smallvec::SmallVec;
 #[cfg(feature = "stylesheet-cache")]
@@ -50,16 +48,13 @@ use std::{
     io::Write,
     iter::Peekable,
     ops::Range,
-    sync::{
-        atomic::{AtomicU8, Ordering},
-        Arc, OnceLock,
-    },
+    sync::{Arc, OnceLock},
 };
 pub use tags::{KeepUninlinedCss, ParseKeepUninlinedCssError, ParseTagHandlingError, TagHandling};
 
 use html::{
-    contains_var, AttributeConversions, CssVariables, Document, HeadStyle, InliningMode, NodeData,
-    NodeId, Precedence, TemplateDelimiters,
+    contains_var, AttributeConversions, CssVariables, Document, InliningMode, NodeData, NodeId,
+    Precedence, TemplateDelimiters,
 };
 use parser::{LayerId, Layers, ParsedStylesheet, Rule, Span};
 #[cfg(feature = "async")]
@@ -106,25 +101,10 @@ impl std::fmt::Debug for StylesheetCache {
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
 pub struct InlineOptions<'a> {
-    /// Whether to inline CSS from "style" tags.
-    ///
-    /// Sometimes HTML may include a lot of boilerplate styles, that are not applicable in every
-    /// scenario and it is useful to ignore them and use `extra_css` instead.
-    inline_style_tags: Option<bool>,
-    /// Keep "style" tags after inlining.
-    keep_style_tags: Option<bool>,
-    /// Keep "link" tags after inlining.
-    keep_link_tags: Option<bool>,
-    /// Keep "at-rules" after inlining.
-    keep_at_rules: Option<bool>,
     /// Remove trailing semicolons and spaces between properties and values.
     minify_css: bool,
     /// Used for loading external stylesheets via relative URLs.
     base_url: Option<Url>,
-    /// Whether to load stylesheets from `link` tags, over the network or from local files.
-    /// A `link` tag can point to any URL the process can reach or any file it can read,
-    /// so disable this for untrusted HTML.
-    load_remote_stylesheets: Option<bool>,
     /// External stylesheet cache.
     #[cfg(feature = "stylesheet-cache")]
     cache: Option<StylesheetCache>,
@@ -138,23 +118,10 @@ pub struct InlineOptions<'a> {
     preallocate_node_capacity: usize,
     /// A way to resolve stylesheets from various sources.
     resolver: Arc<dyn StylesheetResolver>,
-    /// Remove selectors that were successfully inlined from inline `<style>` blocks.
-    remove_inlined_selectors: Option<bool>,
-    /// Remove rules that match no element from the conditional at-rules (`@media`, `@supports`,
-    /// ...) kept in the output.
-    remove_unused_at_rules: Option<bool>,
+    /// Whether `resolver` was set, as the default one is always present.
+    custom_resolver: bool,
     /// Add HTML attributes that repeat inlined CSS for email clients that ignore it.
     css_to_attributes: bool,
-    /// Apply `width` HTML attributes from CSS `width` properties on supported elements.
-    ///
-    /// This is useful for email compatibility with clients like Outlook that ignore CSS width.
-    /// Supported elements: `table`, `td`, `th`, `img`.
-    apply_width_attributes: bool,
-    /// Apply `height` HTML attributes from CSS `height` properties on supported elements.
-    ///
-    /// This is useful for email compatibility with clients like Outlook that ignore CSS height.
-    /// Supported elements: `table`, `td`, `th`, `img`.
-    apply_height_attributes: bool,
     /// Substitute `var()` references with the values of the custom properties they refer to
     /// and drop the `--*` declarations from the inlined styles.
     ///
@@ -163,7 +130,6 @@ pub struct InlineOptions<'a> {
     /// Inline rules from `@media` blocks that apply to this media type, e.g. `print`.
     ///
     /// Queries with media features, such as `(min-width: 600px)`, never apply.
-    /// Ignored when `keep_at_rules` is enabled and `inline_style_tags` is disabled.
     /// `style` and `link` tags follow the same rule for their `media` attribute, matched against
     /// `screen` when this option is unset.
     media_type: Option<String>,
@@ -193,12 +159,7 @@ pub struct InlineOptions<'a> {
 impl std::fmt::Debug for InlineOptions<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         let mut debug = f.debug_struct("InlineOptions");
-        debug
-            .field("inline_style_tags", &self.inline_style_tags)
-            .field("keep_style_tags", &self.keep_style_tags)
-            .field("keep_link_tags", &self.keep_link_tags)
-            .field("base_url", &self.base_url)
-            .field("load_remote_stylesheets", &self.load_remote_stylesheets);
+        debug.field("base_url", &self.base_url);
         #[cfg(feature = "stylesheet-cache")]
         {
             debug.field("cache", &self.cache);
@@ -206,11 +167,7 @@ impl std::fmt::Debug for InlineOptions<'_> {
         debug
             .field("extra_css", &self.extra_css)
             .field("preallocate_node_capacity", &self.preallocate_node_capacity)
-            .field("remove_inlined_selectors", &self.remove_inlined_selectors)
-            .field("remove_unused_at_rules", &self.remove_unused_at_rules)
             .field("css_to_attributes", &self.css_to_attributes)
-            .field("apply_width_attributes", &self.apply_width_attributes)
-            .field("apply_height_attributes", &self.apply_height_attributes)
             .field("resolve_css_variables", &self.resolve_css_variables)
             .field("media_type", &self.media_type)
             .field("keep_classes", &self.keep_classes)
@@ -295,21 +252,19 @@ struct KeptCss<'a, 'i> {
     layers: &'a Layers<'i>,
     /// Layers whose rules stay in the output, with their ancestors.
     kept: Vec<bool>,
-    /// `@`-rules rewritten by `remove_unused_at_rules`, by their start offset.
-    rewritten: FxHashMap<usize, String>,
+    /// Text of the kept `@`-rules, by their start offset.
+    rewritten: FxHashMap<usize, Cow<'i, str>>,
 }
 
 impl<'a, 'i> KeptCss<'a, 'i> {
-    /// Rules stay in the output as kept `@`-rules, as selector cleanup leftovers, or verbatim
-    /// when the `<style>` tags are kept as they are.
+    /// Rules stay in the output as kept `@`-rules or as selector cleanup leftovers.
     fn new(
         source: &'i str,
         layers: &'a Layers<'i>,
         spans: &[Span<'i>],
         rules: &[Rule<'i>],
-        cleanup: Option<&SelectorCleanupState<'i>>,
-        verbatim_end: usize,
-        rewritten: FxHashMap<usize, String>,
+        cleanup: &SelectorCleanupState<'i>,
+        rewritten: FxHashMap<usize, Cow<'i, str>>,
     ) -> Self {
         let mut kept = vec![false; layers.len()];
         let mut mark = |mut id: LayerId| {
@@ -328,17 +283,8 @@ impl<'a, 'i> KeptCss<'a, 'i> {
                 }
             }
         }
-        if let Some(state) = cleanup {
-            for usage in state.usages.iter().filter(|usage| !usage.matched) {
-                mark(rules[usage.rule_id].layer);
-            }
-        }
-        // Rules starting before `verbatim_end` stay in `<style>` tags kept as they are.
-        let source_start = source.as_ptr() as usize;
-        for rule in rules {
-            if (rule.selectors.as_ptr() as usize).wrapping_sub(source_start) < verbatim_end {
-                mark(rule.layer);
-            }
+        for usage in cleanup.usages.iter().filter(|usage| !usage.matched) {
+            mark(rules[usage.rule_id].layer);
         }
         KeptCss {
             source,
@@ -360,28 +306,24 @@ impl<'a, 'i> KeptCss<'a, 'i> {
     }
 
     /// Render the spans within `range` of the source together with `items` (offset, text),
-    /// `sep`-separated within `@layer` blocks. `@`-rules starting before `at_rules_from` are
-    /// skipped, while the layer structure around them stays.
+    /// one per line within `@layer` blocks.
     fn render(
         &self,
         spans: &[Span<'i>],
         range: &Range<usize>,
-        at_rules_from: usize,
-        mut items: Vec<(usize, String)>,
-        sep: &str,
-    ) -> Vec<String> {
+        mut items: Vec<(usize, Cow<'i, str>)>,
+    ) -> Vec<Cow<'i, str>> {
         let mut blocks = Vec::new();
         for span in spans.iter().filter(|span| range.contains(&span.start())) {
             match span {
-                Span::AtRule { range: at_rule, .. } if at_rule.start < at_rules_from => {}
                 // An unterminated `@`-rule runs into the following blocks; it ends with its own.
                 Span::AtRule { range: at_rule, .. } => items.push((
                     at_rule.start,
                     match self.rewritten.get(&at_rule.start) {
                         Some(text) if at_rule.end <= range.end => text.clone(),
-                        _ => self.source[at_rule.start..at_rule.end.min(range.end)]
-                            .trim()
-                            .to_string(),
+                        _ => Cow::Borrowed(
+                            self.source[at_rule.start..at_rule.end.min(range.end)].trim(),
+                        ),
                     },
                 )),
                 Span::LayerStatement {
@@ -390,7 +332,7 @@ impl<'a, 'i> KeptCss<'a, 'i> {
                     layers,
                 } => {
                     if layers.iter().any(|&layer| self.is_kept(layer)) {
-                        items.push((*start, format!("@layer {};", prelude.trim())));
+                        items.push((*start, Cow::Owned(format!("@layer {};", prelude.trim()))));
                     }
                 }
                 Span::LayerBlock {
@@ -409,18 +351,17 @@ impl<'a, 'i> KeptCss<'a, 'i> {
         items.retain(|(_, text)| !text.is_empty());
         items.sort_by_key(|(offset, _)| *offset);
         blocks.sort_by_key(|block| block.range.start);
-        self.render_tree(&mut items.into_iter().peekable(), &blocks, range.end, sep)
+        self.render_tree(&mut items.into_iter().peekable(), &blocks, range.end)
     }
 
     /// Blocks are sorted by start and nest, so the blocks starting inside one are its children.
     #[allow(clippy::arithmetic_side_effects)]
     fn render_tree(
         &self,
-        items: &mut Peekable<std::vec::IntoIter<(usize, String)>>,
+        items: &mut Peekable<std::vec::IntoIter<(usize, Cow<'i, str>)>>,
         blocks: &[LayerBlock<'i>],
         end: usize,
-        sep: &str,
-    ) -> Vec<String> {
+    ) -> Vec<Cow<'i, str>> {
         let mut out = Vec::new();
         let mut i = 0;
         while let Some(block) = blocks.get(i) {
@@ -434,29 +375,28 @@ impl<'a, 'i> KeptCss<'a, 'i> {
             {
                 j += 1;
             }
-            let inner = self.render_tree(items, &blocks[i + 1..j], block.range.end, sep);
+            let inner = self.render_tree(items, &blocks[i + 1..j], block.range.end);
             let prelude = block.prelude.trim();
             if inner.is_empty() {
                 // The block declared the layer; a statement keeps its position.
                 if block.created && !prelude.is_empty() && self.is_kept(block.layer) {
-                    out.push(format!("@layer {prelude};"));
+                    out.push(Cow::Owned(format!("@layer {prelude};")));
                 }
             } else {
                 let is_open = inner
                     .last()
                     .is_some_and(|rule| parser::runs_into_what_follows(rule));
-                let inner = inner.join(sep);
+                let inner = inner.join("\n");
                 let mut text = if prelude.is_empty() {
-                    format!("@layer {{{sep}{inner}")
+                    format!("@layer {{\n{inner}")
                 } else {
-                    format!("@layer {prelude} {{{sep}{inner}")
+                    format!("@layer {prelude} {{\n{inner}")
                 };
                 // A rule left open by the end of the stylesheet would take in the closing brace
                 if !is_open {
-                    text.push_str(sep);
-                    text.push('}');
+                    text.push_str("\n}");
                 }
-                out.push(text);
+                out.push(Cow::Owned(text));
             }
             i = j;
         }
@@ -564,7 +504,7 @@ fn rule_leftovers<'i>(
     state: &SelectorCleanupState<'i>,
     source: &'i str,
     declarations: &[parser::Declaration<'i>],
-) -> Vec<Vec<(usize, String)>> {
+) -> Vec<Vec<(usize, Cow<'i, str>)>> {
     let source_start = source.as_ptr() as usize;
     let mut chunk_remainders: Vec<Vec<RuleRemainder<'i>>> =
         (0..state.chunks.len()).map(|_| Vec::new()).collect();
@@ -600,7 +540,7 @@ fn rule_leftovers<'i>(
                 .map(|remainder| {
                     let mut text = String::new();
                     append_rule(&mut text, remainder, declarations);
-                    (remainder.offset, text)
+                    (remainder.offset, Cow::Owned(text))
                 })
                 .collect()
         })
@@ -611,7 +551,7 @@ fn rule_leftovers<'i>(
 /// `@import` rules and the `@layer` statements before them first.
 fn head_leftovers<'i>(
     state: &SelectorCleanupState<'i>,
-    leftovers: &mut [Vec<(usize, String)>],
+    leftovers: &mut [Vec<(usize, Cow<'i, str>)>],
     kept: &KeptCss<'_, 'i>,
     spans: &[Span<'i>],
 ) -> Option<String> {
@@ -621,7 +561,7 @@ fn head_leftovers<'i>(
         if chunk.style_node.is_some() || !chunk.keeps_rules {
             continue;
         }
-        let rules = kept.render(spans, &chunk.range, 0, std::mem::take(items), "\n");
+        let rules = kept.render(spans, &chunk.range, std::mem::take(items));
         let last_import = rules.iter().rposition(|rule| parser::is_import(rule));
         for (index, rule) in rules.into_iter().enumerate() {
             if parser::is_import(&rule)
@@ -687,10 +627,8 @@ fn keep_style_tags_with_template_code(
 /// Rewrite the `<style>` blocks to what remains after inlining.
 fn apply_selector_cleanup<'i>(
     state: &SelectorCleanupState<'i>,
-    leftovers: Vec<Vec<(usize, String)>>,
+    leftovers: Vec<Vec<(usize, Cow<'i, str>)>>,
     document: &mut Document<'_>,
-    requested_keep_style_tags: bool,
-    keeps_uninlined_css: bool,
     kept: &KeptCss<'_, 'i>,
     spans: &[Span<'i>],
 ) {
@@ -701,27 +639,13 @@ fn apply_selector_cleanup<'i>(
         if document.is_marked_keep(node_id) || document.is_kept_stylesheet(node_id) {
             continue;
         }
-        let rules = kept.render(spans, &chunk.range, 0, items, "\n");
-        if rules.is_empty() && !(keeps_uninlined_css && document.has_uncollected_css(node_id)) {
-            handle_empty_remainder(document, chunk, requested_keep_style_tags);
+        let rules = kept.render(spans, &chunk.range, items);
+        if rules.is_empty() && !document.has_uncollected_css(node_id) {
+            document.detach_node(node_id);
             continue;
         }
         overwrite_style_node(document, node_id, &rules);
         document.keep_stylesheet(node_id);
-    }
-}
-
-fn handle_empty_remainder(
-    document: &mut Document<'_>,
-    chunk: &CssChunk,
-    requested_keep_style_tags: bool,
-) {
-    if let Some(node_id) = chunk.style_node {
-        if requested_keep_style_tags {
-            overwrite_style_node(document, node_id, &[]);
-        } else {
-            document.detach_node(node_id);
-        }
     }
 }
 
@@ -780,7 +704,7 @@ fn append_rule<'i>(
 }
 
 /// Replace the text of a `<style>` node with `rules` joined by newlines.
-fn overwrite_style_node(document: &mut Document<'_>, node_id: NodeId, rules: &[String]) {
+fn overwrite_style_node(document: &mut Document<'_>, node_id: NodeId, rules: &[Cow<'_, str>]) {
     // A style with template code inside `<svg>` stays as written
     let mut child = document[node_id].first_child;
     while let Some(id) = child {
@@ -791,7 +715,11 @@ fn overwrite_style_node(document: &mut Document<'_>, node_id: NodeId, rules: &[S
     }
     if let Some(text_node_id) = document[node_id].first_child {
         if let NodeData::Text { text } = &mut document[text_node_id].data {
-            let mut joined = StrTendril::new();
+            let size = rules
+                .iter()
+                .map(|rule| rule.len().saturating_add(1))
+                .fold(0, usize::saturating_add);
+            let mut joined = StrTendril::with_capacity(u32::try_from(size).unwrap_or(u32::MAX));
             for (idx, rule) in rules.iter().enumerate() {
                 // Every rendered rule is non-empty and trimmed, so the joined text needs no trim.
                 debug_assert!(!rule.is_empty() && rule.trim().len() == rule.len());
@@ -862,52 +790,6 @@ impl<'a> OptionalString<'a> for Option<Cow<'a, str>> {
 }
 
 impl<'a> InlineOptions<'a> {
-    /// Whether to inline CSS from `style` tags.
-    #[must_use]
-    #[deprecated(
-        since = "0.29.0",
-        note = "Use `style_tags`: `TagHandling::Inline` for `true`, `TagHandling::Remove` or `TagHandling::Keep` for `false`; set both `link_tags` and `keep_uninlined_css`, their defaults change in 1.0"
-    )]
-    pub fn inline_style_tags(mut self, inline_style_tags: bool) -> Self {
-        self.inline_style_tags = Some(inline_style_tags);
-        self
-    }
-
-    /// Keep `style` tags after inlining.
-    #[must_use]
-    #[deprecated(
-        since = "0.29.0",
-        note = "Use `style_tags(TagHandling::Keep)` without inlining, or `keep_uninlined_css(KeepUninlinedCss::All)` with it (`KeepUninlinedCss::Used` with `remove_unused_at_rules`); set both `link_tags` and `keep_uninlined_css`, their defaults change in 1.0"
-    )]
-    pub fn keep_style_tags(mut self, keep_style_tags: bool) -> Self {
-        self.keep_style_tags = Some(keep_style_tags);
-        self
-    }
-
-    /// Keep `link` tags after inlining.
-    #[must_use]
-    #[deprecated(
-        since = "0.29.0",
-        note = "Use `link_tags`: `TagHandling::Keep` keeps the tag without loading the stylesheet, `TagHandling::Inline` loads it and removes the tag; set both `link_tags` and `keep_uninlined_css`, their defaults change in 1.0"
-    )]
-    pub fn keep_link_tags(mut self, keep_link_tags: bool) -> Self {
-        self.keep_link_tags = Some(keep_link_tags);
-        self
-    }
-
-    /// Keep at-rules such as `@media` in a `style` tag after inlining.
-    /// Fragment inlining returns [`InlineError::UnsupportedFragmentOption`] when this is `true`
-    /// and none of `style_tags`, `link_tags` and `keep_uninlined_css` is set.
-    #[must_use]
-    #[deprecated(
-        since = "0.29.0",
-        note = "Use `keep_uninlined_css(KeepUninlinedCss::AtRules)` (`KeepUninlinedCss::UsedAtRules` with `remove_unused_at_rules`); set both `link_tags` and `keep_uninlined_css`, their defaults change in 1.0"
-    )]
-    pub fn keep_at_rules(mut self, keep_at_rules: bool) -> Self {
-        self.keep_at_rules = Some(keep_at_rules);
-        self
-    }
-
     /// Remove trailing semicolons and spaces between properties and values.
     #[must_use]
     pub fn minify_css(mut self, minify_css: bool) -> Self {
@@ -915,26 +797,17 @@ impl<'a> InlineOptions<'a> {
         self
     }
 
-    /// Base URL for relative stylesheet `link` hrefs.
+    /// Base URL for relative stylesheet `link` hrefs. Used only with
+    /// [`TagHandling::Inline`] link tags; otherwise inlining returns
+    /// [`InlineError::UnusedLoadingOptions`].
     #[must_use]
     pub fn base_url(mut self, base_url: impl Into<Option<Url>>) -> Self {
         self.base_url = base_url.into();
         self
     }
 
-    /// Load stylesheets from `link` tags, over the network or from local files. Disable for
-    /// untrusted HTML.
-    #[must_use]
-    #[deprecated(
-        since = "0.29.0",
-        note = "Use `link_tags`: `TagHandling::Inline` for `true`, `TagHandling::Remove` or `TagHandling::Keep` for `false`; set both `link_tags` and `keep_uninlined_css`, their defaults change in 1.0"
-    )]
-    pub fn load_remote_stylesheets(mut self, load_remote_stylesheets: bool) -> Self {
-        self.load_remote_stylesheets = Some(load_remote_stylesheets);
-        self
-    }
-
-    /// Cache for external stylesheets.
+    /// Cache for external stylesheets. Used only with [`TagHandling::Inline`] link tags; otherwise
+    /// inlining returns [`InlineError::UnusedLoadingOptions`].
     #[must_use]
     #[cfg(feature = "stylesheet-cache")]
     pub fn cache(mut self, cache: impl Into<Option<StylesheetCache>>) -> Self {
@@ -957,37 +830,12 @@ impl<'a> InlineOptions<'a> {
         self
     }
 
-    /// Resolver that loads external stylesheets.
+    /// Resolver that loads external stylesheets. Used only with [`TagHandling::Inline`] link tags;
+    /// otherwise inlining returns [`InlineError::UnusedLoadingOptions`].
     #[must_use]
     pub fn resolver(mut self, resolver: Arc<dyn StylesheetResolver>) -> Self {
         self.resolver = resolver;
-        self
-    }
-
-    /// Remove inlined selectors from `<style>` blocks and keep the blocks for rules that could not
-    /// be inlined, even when `keep_style_tags` is `false`. Fragment inlining drops rules from the
-    /// `css` argument and `extra_css` that could not be inlined.
-    #[must_use]
-    #[deprecated(
-        since = "0.29.0",
-        note = "Use `keep_uninlined_css(KeepUninlinedCss::All)` (`KeepUninlinedCss::Used` with `remove_unused_at_rules`); set both `link_tags` and `keep_uninlined_css`, their defaults change in 1.0"
-    )]
-    pub fn remove_inlined_selectors(mut self, enabled: bool) -> Self {
-        self.remove_inlined_selectors = Some(enabled);
-        self
-    }
-
-    /// Remove rules that match no element from the conditional at-rules (`@media`, `@supports`,
-    /// ...) kept in the output. Needs `keep_at_rules` or the deprecated `remove_inlined_selectors`;
-    /// with [`InlineOptions::keep_uninlined_css`] use [`KeepUninlinedCss::UsedAtRules`] or
-    /// [`KeepUninlinedCss::Used`] instead.
-    #[must_use]
-    #[deprecated(
-        since = "0.29.0",
-        note = "Use `keep_uninlined_css(KeepUninlinedCss::UsedAtRules)` or `keep_uninlined_css(KeepUninlinedCss::Used)`; set both `link_tags` and `keep_uninlined_css`, their defaults change in 1.0"
-    )]
-    pub fn remove_unused_at_rules(mut self, enabled: bool) -> Self {
-        self.remove_unused_at_rules = Some(enabled);
+        self.custom_resolver = true;
         self
     }
 
@@ -1009,24 +857,6 @@ impl<'a> InlineOptions<'a> {
         self
     }
 
-    /// Add `width` HTML attributes from CSS `width` properties on `table`, `td`, `th` and `img`,
-    /// for email clients that ignore CSS `width`.
-    #[must_use]
-    #[deprecated(since = "0.29.0", note = "Use `css_to_attributes`")]
-    pub fn apply_width_attributes(mut self, apply: bool) -> Self {
-        self.apply_width_attributes = apply;
-        self
-    }
-
-    /// Add `height` HTML attributes from CSS `height` properties on `table`, `td`, `th` and `img`,
-    /// for email clients that ignore CSS `height`.
-    #[must_use]
-    #[deprecated(since = "0.29.0", note = "Use `css_to_attributes`")]
-    pub fn apply_height_attributes(mut self, apply: bool) -> Self {
-        self.apply_height_attributes = apply;
-        self
-    }
-
     /// Replace `var()` references with the values of the custom properties they refer to and drop
     /// the `--*` declarations from the inlined styles. Email clients do not support custom
     /// properties.
@@ -1039,7 +869,6 @@ impl<'a> InlineOptions<'a> {
     /// Inline rules from `@media` blocks that apply to the given media type, e.g. `print`.
     ///
     /// Queries with media features, such as `(min-width: 600px)`, never apply.
-    /// Ignored when `keep_at_rules` is enabled and `inline_style_tags` is disabled.
     /// `style` and `link` tags follow the same rule for their `media` attribute, matched against
     /// `screen` when this option is unset.
     #[must_use]
@@ -1105,10 +934,6 @@ impl<'a> InlineOptions<'a> {
     }
 
     /// What happens to `<style>` tags and their CSS. Default: [`TagHandling::Inline`].
-    ///
-    /// The options it replaces, `inline_style_tags`, `keep_style_tags` and
-    /// `remove_inlined_selectors`, must agree with it, or inlining returns
-    /// [`InlineError::ConflictingOptions`].
     #[must_use]
     pub fn style_tags(mut self, handling: TagHandling) -> Self {
         self.style_tags = Some(handling);
@@ -1116,14 +941,11 @@ impl<'a> InlineOptions<'a> {
     }
 
     /// What happens to `<link rel="stylesheet">` tags and their CSS. Default:
-    /// [`TagHandling::Inline`].
+    /// [`TagHandling::Keep`].
     ///
     /// Inlining loads the stylesheets over the network or from local files; a `link` tag can
     /// point to any URL the process can reach or any file it can read, so use
     /// [`TagHandling::Keep`] or [`TagHandling::Remove`] for untrusted HTML.
-    ///
-    /// The options it replaces, `load_remote_stylesheets` and `keep_link_tags`, must agree with it,
-    /// or inlining returns [`InlineError::ConflictingOptions`].
     #[must_use]
     pub fn link_tags(mut self, handling: TagHandling) -> Self {
         self.link_tags = Some(handling);
@@ -1133,23 +955,11 @@ impl<'a> InlineOptions<'a> {
     /// Which CSS that was not inlined stays in the output. Inlined `<style>` tags keep theirs in
     /// place and are removed when nothing is left. Inlined `<link>` tags and `extra_css` keep
     /// theirs in a new `<style>` at the end of `<head>`, which fragments do not get. Tags kept as
-    /// written are not changed.
-    ///
-    /// The options it replaces, such as `keep_at_rules`, must agree with it, or inlining returns
-    /// [`InlineError::ConflictingOptions`].
+    /// written are not changed. Default: [`KeepUninlinedCss::AtRules`].
     #[must_use]
     pub fn keep_uninlined_css(mut self, kept: KeepUninlinedCss) -> Self {
         self.keep_uninlined_css = Some(kept);
         self
-    }
-
-    /// The `style_tags`, `link_tags` and `keep_uninlined_css` values to set in place of the
-    /// deprecated options set here.
-    // Public for the bindings.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn replacement(&self) -> Replacement {
-        replaced::replacement(self)
     }
 
     /// Build a [`CssInliner`] with these options.
@@ -1163,23 +973,15 @@ impl Default for InlineOptions<'_> {
     #[inline]
     fn default() -> Self {
         InlineOptions {
-            inline_style_tags: None,
-            keep_style_tags: None,
-            keep_link_tags: None,
-            keep_at_rules: None,
             minify_css: false,
             base_url: None,
-            load_remote_stylesheets: None,
             #[cfg(feature = "stylesheet-cache")]
             cache: None,
             extra_css: None,
             preallocate_node_capacity: 32,
             resolver: Arc::new(DefaultStylesheetResolver::new()),
-            remove_inlined_selectors: None,
-            remove_unused_at_rules: None,
+            custom_resolver: false,
             css_to_attributes: false,
-            apply_width_attributes: false,
-            apply_height_attributes: false,
             resolve_css_variables: false,
             media_type: None,
             keep_classes: true,
@@ -1197,62 +999,30 @@ impl Default for InlineOptions<'_> {
 /// `Result` with [`InlineError`] as the error type.
 pub type Result<T> = std::result::Result<T, InlineError>;
 
-/// Option values inlining runs with, after replaced options are resolved.
+/// Option values inlining runs with, unset options resolved to their defaults.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy)]
 struct Settings {
     inline_style_tags: bool,
     keep_style_tags: bool,
     keep_link_tags: bool,
-    keep_at_rules: bool,
     load_remote_stylesheets: bool,
-    remove_unused_at_rules: bool,
-    /// Set when any of `style_tags`, `link_tags` or `keep_uninlined_css` is.
-    keep_uninlined_css: Option<KeepUninlinedCss>,
+    keep_uninlined_css: KeepUninlinedCss,
 }
-
-/// Unset options whose default in css-inline 1.0 changes the output of calls made with a
-/// [`CssInliner`], each with the value that keeps the output. See
-/// [`CssInliner::default_changes`].
-// Public for the bindings.
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct DefaultChanges {
-    /// Set when CSS that [`KeepUninlinedCss::AtRules`] keeps was removed: an at-rule, or a
-    /// `<style>` or `<link>` tag for another medium.
-    pub keep_uninlined_css: Option<KeepUninlinedCss>,
-    /// Set when a `<link rel="stylesheet">` was loaded or removed.
-    pub link_tags: Option<TagHandling>,
-}
-
-const UNINLINED_CSS_REMOVED: u8 = 1;
-const LINK_TAGS_INLINED: u8 = 2;
 
 /// CSS inliner. Build it once with [`CssInliner::options`] and reuse it across calls and threads.
 ///
 /// `'a` is the lifetime of borrowed string options such as `extra_css`. Pass owned strings for a
 /// `CssInliner<'static>`.
-#[allow(clippy::struct_excessive_bools)]
 pub struct CssInliner<'a> {
     options: InlineOptions<'a>,
     settings: Settings,
-    /// Replaced options that conflict with the options replacing them.
-    conflict: Option<String>,
     kept_rules: KeptRules,
-    /// Keep `style` tags whose `media` attribute does not apply.
-    keep_other_media_styles: bool,
-    /// Keep `link` tags whose `media` attribute does not apply.
-    keep_other_media_links: bool,
     /// `extra_css`, parsed on first use.
     extra_css: OnceLock<ParsedStylesheet>,
     template_delimiters: Option<TemplateDelimiters>,
-    /// `keep_uninlined_css` and the options it replaces are unset or resolve to `none`.
-    watches_uninlined_css: bool,
-    /// `link_tags` and the options it replaces are unset.
-    watches_link_tags: bool,
-    /// What calls so far found for [`CssInliner::default_changes`].
-    default_changes: AtomicU8,
+    /// Options that load stylesheets, set while `link_tags` does not load them.
+    unused_loading_options: Vec<&'static str>,
 }
 
 impl std::fmt::Debug for CssInliner<'_> {
@@ -1262,10 +1032,6 @@ impl std::fmt::Debug for CssInliner<'_> {
             .finish()
     }
 }
-
-/// Alias for [`CssInliner`].
-#[deprecated(since = "0.28.0", note = "Renamed to `CssInliner`")]
-pub type CSSInliner<'a> = CssInliner<'a>;
 
 const GROWTH_COEFFICIENT: f64 = 1.5;
 // A rough coefficient to calculate the number of individual declarations based on the total CSS size.
@@ -1297,89 +1063,42 @@ impl<'a> CssInliner<'a> {
     #[must_use]
     #[inline]
     pub fn new(options: InlineOptions<'a>) -> Self {
-        let watches_uninlined_css = options.keep_uninlined_css.is_none()
-            && options.keep_at_rules.is_none()
-            && replaced::replacement(&options).keep_uninlined_css == KeepUninlinedCss::None;
-        let watches_link_tags = options.link_tags.is_none()
-            && options.load_remote_stylesheets.is_none()
-            && options.keep_link_tags.is_none();
-        let (resolved, conflict) = match replaced::resolve(&options) {
-            Ok(resolved) => (resolved, None),
-            Err(message) => (None, Some(message)),
-        };
-        let (settings, kept_rules, keep_other_media_styles, keep_other_media_links) =
-            if let Some(resolved) = resolved {
-                let keeps = resolved.keep_uninlined_css != KeepUninlinedCss::None;
-                let kept_rules = KeptRules {
-                    styles: keeps && resolved.style_tags == TagHandling::Inline,
-                    links: keeps && resolved.link_tags == TagHandling::Inline,
-                    extra_css: keeps,
-                };
-                (
-                    Settings {
-                        inline_style_tags: resolved.style_tags == TagHandling::Inline,
-                        keep_style_tags: resolved.style_tags == TagHandling::Keep,
-                        keep_link_tags: resolved.link_tags == TagHandling::Keep,
-                        keep_at_rules: false,
-                        load_remote_stylesheets: resolved.link_tags == TagHandling::Inline,
-                        remove_unused_at_rules: false,
-                        keep_uninlined_css: Some(resolved.keep_uninlined_css),
-                    },
-                    kept_rules,
-                    kept_rules.styles,
-                    kept_rules.links,
-                )
-            } else {
-                let inline_style_tags = options.inline_style_tags.unwrap_or(true);
-                let keep_at_rules = options.keep_at_rules.unwrap_or(false);
-                let rewrite =
-                    options.remove_inlined_selectors.unwrap_or(false) && inline_style_tags;
-                (
-                    Settings {
-                        inline_style_tags,
-                        keep_style_tags: options.keep_style_tags.unwrap_or(false),
-                        keep_link_tags: options.keep_link_tags.unwrap_or(false),
-                        keep_at_rules,
-                        load_remote_stylesheets: options.load_remote_stylesheets.unwrap_or(true),
-                        remove_unused_at_rules: options.remove_unused_at_rules.unwrap_or(false),
-                        keep_uninlined_css: None,
-                    },
-                    KeptRules {
-                        styles: rewrite,
-                        links: rewrite,
-                        extra_css: rewrite,
-                    },
-                    keep_at_rules || rewrite,
-                    keep_at_rules,
-                )
-            };
+        let style_tags = options.style_tags.unwrap_or(TagHandling::Inline);
+        let link_tags = options.link_tags.unwrap_or(TagHandling::Keep);
+        let keep_uninlined_css = options
+            .keep_uninlined_css
+            .unwrap_or(KeepUninlinedCss::AtRules);
+        let keeps = keep_uninlined_css != KeepUninlinedCss::None;
+        let mut unused_loading_options = Vec::new();
+        if link_tags != TagHandling::Inline {
+            if options.base_url.is_some() {
+                unused_loading_options.push("base_url");
+            }
+            if options.custom_resolver {
+                unused_loading_options.push("resolver");
+            }
+            #[cfg(feature = "stylesheet-cache")]
+            if options.cache.is_some() {
+                unused_loading_options.push("cache");
+            }
+        }
         CssInliner {
             template_delimiters: TemplateDelimiters::new(&options.template_syntax),
             options,
-            settings,
-            conflict,
-            kept_rules,
-            keep_other_media_styles,
-            keep_other_media_links,
+            settings: Settings {
+                inline_style_tags: style_tags == TagHandling::Inline,
+                keep_style_tags: style_tags == TagHandling::Keep,
+                keep_link_tags: link_tags == TagHandling::Keep,
+                load_remote_stylesheets: link_tags == TagHandling::Inline,
+                keep_uninlined_css,
+            },
+            kept_rules: KeptRules {
+                styles: keeps && style_tags == TagHandling::Inline,
+                links: keeps && link_tags == TagHandling::Inline,
+                extra_css: keeps,
+            },
             extra_css: OnceLock::new(),
-            watches_uninlined_css,
-            watches_link_tags,
-            default_changes: AtomicU8::new(0),
-        }
-    }
-
-    /// Unset options whose default in css-inline 1.0 changed the output of a call made with
-    /// this inliner so far, each with the value that keeps the output.
-    // Public for the bindings.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn default_changes(&self) -> DefaultChanges {
-        let found = self.default_changes.load(Ordering::Relaxed);
-        DefaultChanges {
-            keep_uninlined_css: (found & UNINLINED_CSS_REMOVED != 0)
-                .then_some(KeepUninlinedCss::None),
-            // Without `link_tags` and the options it replaces, `<link>` tags are inlined.
-            link_tags: (found & LINK_TAGS_INLINED != 0).then_some(TagHandling::Inline),
+            unused_loading_options,
         }
     }
 
@@ -1387,13 +1106,14 @@ impl<'a> CssInliner<'a> {
     ///
     /// # Examples
     ///
-    /// Set the base URL:
+    /// Load linked stylesheets with relative hrefs:
     ///
     /// ```rust
-    /// use css_inline::{CssInliner, Url};
+    /// use css_inline::{CssInliner, TagHandling, Url};
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let url = Url::parse("https://api.example.com")?;
     /// let inliner = CssInliner::options()
+    ///     .link_tags(TagHandling::Inline)
     ///     .base_url(url)
     ///     .build();
     /// # Ok(())
@@ -1411,7 +1131,8 @@ impl<'a> CssInliner<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a stylesheet fails to load or options conflict.
+    /// Returns an error if an option that loads stylesheets is set without
+    /// [`TagHandling::Inline`] link tags, or a stylesheet fails to load.
     #[inline]
     pub fn inline(&self, html: &str) -> Result<String> {
         let mut out = allocate_output_buffer(html);
@@ -1423,8 +1144,8 @@ impl<'a> CssInliner<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a stylesheet fails to load, options conflict, or writing to `target`
-    /// fails.
+    /// Returns an error if an option that loads stylesheets is set without
+    /// [`TagHandling::Inline`] link tags, a stylesheet fails to load or writing to `target` fails.
     #[inline]
     pub fn inline_to<W: Write>(&self, html: &str, target: &mut W) -> Result<()> {
         self.check_options()?;
@@ -1441,8 +1162,8 @@ impl<'a> CssInliner<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a stylesheet fails to load, options conflict, or `keep_at_rules` is
-    /// enabled without the options that replace it.
+    /// Returns an error if an option that loads stylesheets is set without
+    /// [`TagHandling::Inline`] link tags, or a stylesheet fails to load.
     pub fn inline_fragment(&self, html: &str, css: &str) -> Result<String> {
         let mut out = allocate_output_buffer(html);
         self.inline_fragment_to(html, css, &mut out)?;
@@ -1454,35 +1175,25 @@ impl<'a> CssInliner<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a stylesheet fails to load, options conflict, `keep_at_rules` is enabled
-    /// without the options that replace it, or writing to `target` fails.
+    /// Returns an error if an option that loads stylesheets is set without
+    /// [`TagHandling::Inline`] link tags, a stylesheet fails to load or writing to `target` fails.
     pub fn inline_fragment_to<W: Write>(
         &self,
         html: &str,
         css: &str,
         target: &mut W,
     ) -> Result<()> {
-        self.check_fragment_options()?;
+        self.check_options()?;
         self.inline_to_impl(html, Some(css), target, InliningMode::Fragment, &|url| {
             self.options.resolver.retrieve(url)
         })
     }
 
     fn check_options(&self) -> Result<()> {
-        match &self.conflict {
-            Some(message) => Err(InlineError::ConflictingOptions {
-                message: message.clone(),
-            }),
-            None => Ok(()),
-        }
-    }
-
-    /// Kept `@`-rules go to `<head>`, which fragments do not have.
-    #[allow(deprecated)]
-    fn check_fragment_options(&self) -> Result<()> {
-        self.check_options()?;
-        if self.settings.keep_at_rules {
-            return Err(InlineError::UnsupportedFragmentOption);
+        if !self.unused_loading_options.is_empty() {
+            return Err(InlineError::UnusedLoadingOptions {
+                options: self.unused_loading_options.clone(),
+            });
         }
         Ok(())
     }
@@ -1539,7 +1250,7 @@ impl<'a> CssInliner<'a> {
         css: &str,
         target: &mut W,
     ) -> Result<()> {
-        self.check_fragment_options()?;
+        self.check_options()?;
         let stylesheets = self.fetch_stylesheets(html, InliningMode::Fragment).await?;
         self.inline_to_impl(html, Some(css), target, InliningMode::Fragment, &|url| {
             // `fetch_stylesheets` collects the same URLs from the same HTML
@@ -1614,41 +1325,17 @@ impl<'a> CssInliner<'a> {
         let track_selector_cleanup = self.kept_rules.any();
         let rewrite_styles = self.kept_rules.styles;
         // Tags for other media are kept wherever their rules would be kept as at-rules.
-        let skipped = self.skip_other_media(
-            &mut document,
-            self.keep_other_media_styles,
-            self.keep_other_media_links,
-        );
-        let mut found = 0;
-        let mut loaded_link = false;
-        if self.watches_uninlined_css
-            && ((skipped.styles
-                && self.settings.inline_style_tags
-                && !self.settings.keep_style_tags)
-                || (skipped.links
-                    && self.settings.load_remote_stylesheets
-                    && !self.settings.keep_link_tags))
-        {
-            found |= UNINLINED_CSS_REMOVED;
-        }
-        // The styles are collected only for their `@`-rules, which stay as they are.
-        let at_rules_only = self.settings.keep_at_rules && !self.settings.inline_style_tags;
-        let media_type = self
-            .options
-            .media_type
-            .as_deref()
-            .filter(|_| !at_rules_only);
+        self.skip_other_media(&mut document, self.kept_rules.styles, self.kept_rules.links);
+        let media_type = self.options.media_type.as_deref();
         // `extra_css` is parsed once. It goes last, so only when no fragment CSS follows it.
         let parsed_extra_css = match &self.options.extra_css {
-            Some(extra_css) if css.is_none() && !track_selector_cleanup => {
-                Some(self.extra_css.get_or_init(|| {
-                    ParsedStylesheet::parse(extra_css, media_type, self.settings.keep_at_rules)
-                }))
-            }
+            Some(extra_css) if css.is_none() && !track_selector_cleanup => Some(
+                self.extra_css
+                    .get_or_init(|| ParsedStylesheet::parse(extra_css, media_type)),
+            ),
             _ => None,
         };
-        // Kept `@`-rules are rendered from the combined CSS, so `extra_css` is still copied there.
-        let copy_extra_css = parsed_extra_css.is_none() || self.settings.keep_at_rules;
+        let copy_extra_css = parsed_extra_css.is_none();
         // CSS rules may overlap, and the final set of rules applied to an element depend on
         // selectors' specificity - selectors with higher specificity have more priority.
         // Inlining happens in two major steps:
@@ -1658,14 +1345,12 @@ impl<'a> CssInliner<'a> {
         //   2. Resulting styles are merged into existing "style" tags.
         // Without `@`-rule or selector bookkeeping, which need offsets into one combined
         // stylesheet, `<style>` contents are parsed where they are instead of copied.
-        let in_place_styles: Vec<(NodeId, html::Text)> = if self.settings.inline_style_tags
-            && !self.settings.keep_at_rules
-            && !track_selector_cleanup
-        {
-            document.style_texts().collect()
-        } else {
-            Vec::new()
-        };
+        let in_place_styles: Vec<(NodeId, html::Text)> =
+            if self.settings.inline_style_tags && !track_selector_cleanup {
+                document.style_texts().collect()
+            } else {
+                Vec::new()
+            };
         // Text ranges point into the masked input when template code was masked
         let masked_input = document.masked_input.clone();
         let text_input: &str = masked_input.as_deref().unwrap_or(html);
@@ -1693,18 +1378,14 @@ impl<'a> CssInliner<'a> {
         }
         let mut css_buffer = CssBuffer::new(track_selector_cleanup);
         css_buffer.raw.reserve(size_estimate);
-        if (self.settings.inline_style_tags || self.settings.keep_at_rules)
-            && in_place_styles.is_empty()
-        {
+        if self.settings.inline_style_tags && in_place_styles.is_empty() {
             for (node_id, style) in document.styles() {
                 let style_node = track_selector_cleanup.then_some(node_id);
                 css_buffer.push(style_node, rewrite_styles, &style, true);
             }
         }
-        let styles_end = css_buffer.raw.len();
         // Leftovers without a tag of their own go to `<head>`, which fragments do not have.
-        let keeps_detached =
-            self.settings.keep_uninlined_css.is_none() || matches!(mode, InliningMode::Document);
+        let keeps_detached = matches!(mode, InliningMode::Document);
         let keeps_links = self.kept_rules.links && keeps_detached;
         let keeps_extra_css = self.kept_rules.extra_css && keeps_detached;
         if self.settings.load_remote_stylesheets {
@@ -1718,14 +1399,12 @@ impl<'a> CssInliner<'a> {
                     let mut cache = cache.lock();
                     if let Some(cached) = cache.get(url.as_ref()) {
                         css_buffer.push(None, keeps_links, cached, true);
-                        loaded_link = true;
                         continue;
                     }
                 }
 
                 let css = retrieve(url.as_ref())?;
                 css_buffer.push(None, keeps_links, &css, true);
-                loaded_link = true;
 
                 #[cfg(feature = "stylesheet-cache")]
                 if let Some(cache) = self.options.cache.as_ref() {
@@ -1763,9 +1442,8 @@ impl<'a> CssInliner<'a> {
                 .max(16),
         );
         let mut rule_list = Vec::with_capacity(declarations.capacity() / 3);
-        // `@`-rules are not inlined. `keep_at_rules` moves them to a new `<style>` and selector
-        // cleanup keeps them in the rewritten ones, so both need their spans.
-        let mut spans = (self.settings.keep_at_rules || track_selector_cleanup).then(Vec::new);
+        // `@`-rules are not inlined; kept ones are written from their spans.
+        let mut spans = track_selector_cleanup.then(Vec::new);
         let mut rule_parser = parser::RuleParser::new(
             &raw_styles,
             &mut declarations,
@@ -1776,21 +1454,11 @@ impl<'a> CssInliner<'a> {
         for (_, text) in &in_place_styles {
             rule_parser.add_source(text.as_str(text_input));
         }
-        for (node_id, text) in &in_place_styles {
-            // `data-css-inline="keep"` tags stay as written, at-rules included.
-            rule_parser
-                .find_at_rules(self.watches_uninlined_css && !document.is_marked_keep(*node_id));
+        for (_, text) in &in_place_styles {
             let mut parser = cssparser::Parser::new(text.as_str(text_input));
             let mut items = cssparser::StyleSheetParser::new(&mut parser, &mut rule_parser);
             parser::collect_rules(&mut items);
         }
-        // Only linked stylesheets follow. Fragments keep only the at-rules of their `<style>` tags;
-        // `<link>` tags that are loaded and kept have no tag handling to keep them under.
-        rule_parser.find_at_rules(
-            self.watches_uninlined_css
-                && matches!(mode, InliningMode::Document)
-                && !self.settings.keep_link_tags,
-        );
         // The parsed `extra_css` takes the place of its copy.
         let unparsed = if parsed_extra_css.is_some() {
             &raw_styles[..extra_css_start]
@@ -1808,12 +1476,6 @@ impl<'a> CssInliner<'a> {
             parser::collect_rules(&mut items);
             stylesheet_start = end;
         }
-        if rule_parser.found_at_rule
-            || (self.watches_uninlined_css
-                && parsed_extra_css.is_some_and(|parsed| parsed.has_at_rules))
-        {
-            found |= UNINLINED_CSS_REMOVED;
-        }
         let mut layers = rule_parser.into_layers();
         // Both lists live until serialization, and their capacity is estimated from the CSS size
         declarations.shrink_to_fit();
@@ -1825,29 +1487,24 @@ impl<'a> CssInliner<'a> {
             } else {
                 extra_css.as_ref()
             };
-            parsed.extend_into(
-                source,
-                &mut declarations,
-                &mut rule_list,
-                &mut layers,
-                spans.as_mut().map(|spans| (spans, extra_css_start)),
-            );
+            parsed.extend_into(source, &mut declarations, &mut rule_list, &mut layers);
         }
         let spans = spans.unwrap_or_default();
-        if at_rules_only {
-            // The `<style>` tags were collected only for their `@`-rules.
-            let rest = raw_styles[styles_end..].as_ptr();
-            rule_list.retain(|rule| rule.selectors.as_ptr() >= rest);
-        }
         let ranks = layers.ranks();
         // Important declarations cascade in reverse layer order.
         let last_rank = u32::try_from(layers.len().saturating_sub(1)).unwrap_or(u32::MAX);
         let reversed = |precedence: Precedence| {
             Precedence(last_rank.saturating_sub(precedence.0), precedence.1)
         };
+        // Only selectors that match nothing can stay as leftovers, and only in these modes
+        let keeps_rule_leftovers = matches!(
+            self.settings.keep_uninlined_css,
+            KeepUninlinedCss::All | KeepUninlinedCss::Used
+        );
         // Compute chunk indices for all rules once, before processing
         let rule_chunk_indices = selector_cleanup_state
             .as_ref()
+            .filter(|_| keeps_rule_leftovers)
             .map(|state| compute_rule_chunk_indices(&rule_list, &raw_styles, &state.chunks))
             .unwrap_or_default();
         // Vec indexed by NodeId for O(1) access instead of hash lookups
@@ -1866,7 +1523,10 @@ impl<'a> CssInliner<'a> {
                 // Skip selectors naming a class, ID, or tag absent from the document
                 // without compiling them
                 if !document.may_match(selector) {
-                    if let Some(state) = selector_cleanup_state.as_mut() {
+                    if let Some(state) = selector_cleanup_state
+                        .as_mut()
+                        .filter(|_| keeps_rule_leftovers)
+                    {
                         if let Some(chunk_index) =
                             rule_chunk_indices.get(rule_id).copied().flatten()
                         {
@@ -1940,7 +1600,10 @@ impl<'a> CssInliner<'a> {
                         }
                     }
                 }
-                if let Some(state) = selector_cleanup_state.as_mut() {
+                if let Some(state) = selector_cleanup_state
+                    .as_mut()
+                    .filter(|_| keeps_rule_leftovers && !matched_any)
+                {
                     if let Some(chunk_index) = rule_chunk_indices.get(rule_id).copied().flatten() {
                         state.record_usage(SelectorUsage {
                             selector,
@@ -1955,10 +1618,9 @@ impl<'a> CssInliner<'a> {
                 // Which means that they will fall into this category and will be ignored
             }
         }
-        if let (Some(state), Some(leftover)) = (
-            selector_cleanup_state.as_mut(),
-            self.settings.keep_uninlined_css,
-        ) {
+        let mut head_style = None;
+        if let Some(state) = selector_cleanup_state.as_mut() {
+            let leftover = self.settings.keep_uninlined_css;
             let SelectorCleanupState { chunks, usages } = state;
             // Only usages that are kept as leftovers mark their layers as kept.
             usages.retain(|usage| {
@@ -1978,50 +1640,36 @@ impl<'a> CssInliner<'a> {
                     }
             });
         }
-        let mut head_style = None;
-        if self.settings.keep_at_rules || selector_cleanup_state.is_some() {
-            let mut rewritten = FxHashMap::default();
-            // `keep_uninlined_css` writes the `@`-rules it keeps as their source text.
-            let leftover_chunks = selector_cleanup_state
-                .as_ref()
-                .filter(|_| self.settings.keep_uninlined_css.is_some())
-                .map_or(&[][..], |state| state.chunks.as_slice());
+        if let Some(state) = selector_cleanup_state.as_ref() {
+            let mut rewritten: FxHashMap<usize, Cow<'_, str>> =
+                FxHashMap::with_capacity_and_hasher(spans.len(), rustc_hash::FxBuildHasher);
             let chunk_of = |start: usize| {
-                find_chunk_index(leftover_chunks, start).map(|index| &leftover_chunks[index])
+                find_chunk_index(&state.chunks, start).map(|index| &state.chunks[index])
             };
+            // Kept `@`-rules are written as their source text.
             for span in &spans {
                 if let Span::AtRule { range, .. } = span {
                     if chunk_of(range.start).is_some_and(|chunk| chunk.keeps_rules) {
                         let text = parser::at_rule_text(&raw_styles[range.clone()]);
-                        rewritten.insert(range.start, text.trim().to_string());
+                        rewritten.insert(range.start, Cow::Borrowed(text.trim()));
                     }
                 }
             }
-            let removes_unused_css = matches!(
+            if matches!(
                 self.settings.keep_uninlined_css,
-                Some(KeepUninlinedCss::UsedAtRules | KeepUninlinedCss::Used)
-            );
-            if self.settings.remove_unused_at_rules || removes_unused_css {
+                KeepUninlinedCss::UsedAtRules | KeepUninlinedCss::Used
+            ) {
                 let mut unused = |selector: &str| matches_nothing(&document, selector, &mut caches);
-                // `<style>` tags kept as written keep their `@`-rules as written too.
-                let from = if self.settings.keep_style_tags && !rewrite_styles {
-                    styles_end
-                } else {
-                    0
-                };
                 for span in &spans {
                     if let Span::AtRule { range, .. } = span {
-                        let pruned = (self.settings.remove_unused_at_rules && range.start >= from)
-                            || (removes_unused_css
-                                && chunk_of(range.start).is_some_and(|chunk| chunk.keeps_rules));
-                        if !pruned {
+                        if !chunk_of(range.start).is_some_and(|chunk| chunk.keeps_rules) {
                             continue;
                         }
                         let source = rewritten
                             .get(&range.start)
-                            .map_or(&raw_styles[range.clone()], String::as_str);
+                            .map_or(&raw_styles[range.clone()], |text| &**text);
                         if let Some(text) = parser::remove_unused_rules(source, &mut unused) {
-                            rewritten.insert(range.start, text);
+                            rewritten.insert(range.start, Cow::Owned(text));
                         }
                     }
                 }
@@ -2032,121 +1680,49 @@ impl<'a> CssInliner<'a> {
                         Some(chunk) if chunk.keeps_rules => {
                             if let Some(text) = rewritten.get_mut(&range.start) {
                                 if parser::is_dropped_at_rule(text) {
-                                    text.clear();
+                                    *text = Cow::Borrowed("");
                                 }
                             }
                         }
                         // Dropped with the other leftovers of its stylesheet.
                         Some(chunk) if chunk.style_node.is_none() => {
-                            rewritten.insert(range.start, String::new());
+                            rewritten.insert(range.start, Cow::Borrowed(""));
                         }
                         _ => {}
                     }
                 }
             }
-            let kept = KeptCss::new(
-                &raw_styles,
-                &layers,
-                &spans,
-                &rule_list,
-                selector_cleanup_state.as_ref(),
-                if !self.settings.keep_style_tags || rewrite_styles {
-                    0
-                } else if self.settings.keep_uninlined_css.is_some() {
-                    styles_end
-                } else {
-                    usize::MAX
-                },
-                rewritten,
-            );
-            let mut leftovers = selector_cleanup_state
-                .as_ref()
-                .map(|state| rule_leftovers(state, &raw_styles, &declarations))
-                .unwrap_or_default();
-            if let Some(state) = selector_cleanup_state
-                .as_ref()
-                .filter(|_| self.settings.keep_uninlined_css.is_some())
-            {
-                head_style =
-                    head_leftovers(state, &mut leftovers, &kept, &spans).map(HeadStyle::Last);
-            }
-            // Stylesheets without a `<style>` tag of their own keep their leftovers in the new one.
-            let detached: Vec<(usize, String)> = selector_cleanup_state
-                .as_ref()
-                .map(|state| {
-                    state
-                        .chunks
-                        .iter()
-                        .zip(&mut leftovers)
-                        .filter(|(chunk, _)| chunk.style_node.is_none() && chunk.keeps_rules)
-                        .flat_map(|(_, items)| std::mem::take(items))
-                        .collect()
-                })
-                .unwrap_or_default();
-            if self.settings.keep_uninlined_css.is_none()
-                && (self.settings.keep_at_rules || track_selector_cleanup)
-            {
-                // `<style>` `@`-rules stay in their blocks when the blocks are kept or rewritten;
-                // only the rest (remote stylesheets, `extra_css`) goes to the new `<style>`, with
-                // the layer order declared before it.
-                // Stylesheets come in order: `<style>` tags, `<link>` tags, then `extra_css`.
-                let at_rules_end = raw_styles.len();
-                let at_rules_from = if self.settings.keep_style_tags || rewrite_styles {
-                    styles_end
-                } else {
-                    0
-                };
-                let has_at_rules = at_rules_from == 0
-                    || !detached.is_empty()
-                    || spans.iter().any(|span| {
-                        !matches!(span, Span::LayerBlock { .. })
-                            && (at_rules_from..at_rules_end).contains(&span.start())
-                    });
-                if has_at_rules {
-                    let rules =
-                        kept.render(&spans, &(0..at_rules_end), at_rules_from, detached, " ");
-                    head_style = (!rules.is_empty())
-                        .then(|| HeadStyle::First(format!("{} ", rules.join(" "))));
+            let kept = KeptCss::new(&raw_styles, &layers, &spans, &rule_list, state, rewritten);
+            let mut leftovers = rule_leftovers(state, &raw_styles, &declarations);
+            head_style = head_leftovers(state, &mut leftovers, &kept, &spans);
+            if self.kept_rules.styles {
+                for node_id in document.uncollected_styles() {
+                    document.keep_stylesheet(node_id);
+                }
+                if let Some(delimiters) = &self.template_delimiters {
+                    keep_style_tags_with_template_code(
+                        state,
+                        &mut document,
+                        delimiters,
+                        &raw_styles,
+                        &declarations,
+                        &spans,
+                    );
                 }
             }
-            if let Some(state) = selector_cleanup_state.as_ref() {
-                if self.settings.keep_uninlined_css.is_some() && rewrite_styles {
-                    for node_id in document.uncollected_styles() {
-                        document.keep_stylesheet(node_id);
-                    }
-                    if let Some(delimiters) = &self.template_delimiters {
-                        keep_style_tags_with_template_code(
-                            state,
-                            &mut document,
-                            delimiters,
-                            &raw_styles,
-                            &declarations,
-                            &spans,
-                        );
-                    }
-                }
-                apply_selector_cleanup(
-                    state,
-                    leftovers,
-                    &mut document,
-                    self.settings.keep_style_tags,
-                    self.settings.keep_uninlined_css.is_some(),
-                    &kept,
-                    &spans,
-                );
-            }
+            apply_selector_cleanup(state, leftovers, &mut document, &kept, &spans);
         }
-        let removed_link = document.serialize(
+        document.serialize(
             target,
             styles,
             self.settings.keep_style_tags,
             self.settings.keep_link_tags,
             self.options.minify_css,
-            head_style.as_ref(),
+            head_style.as_deref(),
             mode,
             AttributeConversions {
-                width: self.options.css_to_attributes || self.options.apply_width_attributes,
-                height: self.options.css_to_attributes || self.options.apply_height_attributes,
+                width: self.options.css_to_attributes,
+                height: self.options.css_to_attributes,
                 other: self.options.css_to_attributes,
             },
             self.options.keep_classes,
@@ -2183,27 +1759,17 @@ impl<'a> CssInliner<'a> {
             } else {
                 CssVariables::Drop
             },
-        )?;
-        if self.watches_link_tags && (loaded_link || removed_link) {
-            found |= LINK_TAGS_INLINED;
-        }
-        self.default_changes.fetch_or(found, Ordering::Relaxed);
-        Ok(())
+        )
     }
 
     /// Inlined styles render on screen unless `media_type` names another medium.
-    fn skip_other_media(
-        &self,
-        document: &mut Document<'_>,
-        keep_styles: bool,
-        keep_links: bool,
-    ) -> html::SkippedTags {
+    fn skip_other_media(&self, document: &mut Document<'_>, keep_styles: bool, keep_links: bool) {
         let media_type = self.options.media_type.as_deref().unwrap_or("screen");
         document.skip_other_media(
             |media| parser::media_attribute_applies(media, media_type),
             keep_styles,
             keep_links,
-        )
+        );
     }
 
     fn get_full_url<'u>(&self, href: &'u str) -> Cow<'u, str> {

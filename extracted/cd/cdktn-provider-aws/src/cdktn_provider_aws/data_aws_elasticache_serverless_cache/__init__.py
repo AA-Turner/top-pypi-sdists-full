@@ -1,7 +1,7 @@
 r'''
 # `data_aws_elasticache_serverless_cache`
 
-Refer to the Terraform Registry for docs: [`data_aws_elasticache_serverless_cache`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache).
+Refer to the Terraform Registry for docs: [`data_aws_elasticache_serverless_cache`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsElasticacheServerlessCache(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsElasticacheServerlessCache.DataAwsElasticacheServerlessCache",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache aws_elasticache_serverless_cache}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache aws_elasticache_serverless_cache}.'''
 
     def __init__(
         self,
@@ -65,12 +65,12 @@ class DataAwsElasticacheServerlessCache(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache aws_elasticache_serverless_cache} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache aws_elasticache_serverless_cache} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache#name DataAwsElasticacheServerlessCache#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache#region DataAwsElasticacheServerlessCache#region}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache#name DataAwsElasticacheServerlessCache#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache#region DataAwsElasticacheServerlessCache#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -110,7 +110,7 @@ class DataAwsElasticacheServerlessCache(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsElasticacheServerlessCache to import.
-        :param import_from_id: The id of the existing DataAwsElasticacheServerlessCache that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsElasticacheServerlessCache that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsElasticacheServerlessCache to import is found.
         '''
         if __debug__:
@@ -200,8 +200,8 @@ class DataAwsElasticacheServerlessCache(
     @jsii.member(jsii_name="readerEndpoint")
     def reader_endpoint(
         self,
-    ) -> "DataAwsElasticacheServerlessCacheReaderEndpointOutputReference":
-        return typing.cast("DataAwsElasticacheServerlessCacheReaderEndpointOutputReference", jsii.get(self, "readerEndpoint"))
+    ) -> "DataAwsElasticacheServerlessCacheEndpointOutputReference":
+        return typing.cast("DataAwsElasticacheServerlessCacheEndpointOutputReference", jsii.get(self, "readerEndpoint"))
 
     @builtins.property
     @jsii.member(jsii_name="securityGroupIds")
@@ -516,8 +516,8 @@ class DataAwsElasticacheServerlessCacheConfig(_cdktn_78ede62e.TerraformMetaArgum
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache#name DataAwsElasticacheServerlessCache#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache#region DataAwsElasticacheServerlessCache#region}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache#name DataAwsElasticacheServerlessCache#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache#region DataAwsElasticacheServerlessCache#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -620,7 +620,7 @@ class DataAwsElasticacheServerlessCacheConfig(_cdktn_78ede62e.TerraformMetaArgum
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache#name DataAwsElasticacheServerlessCache#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache#name DataAwsElasticacheServerlessCache#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -629,7 +629,7 @@ class DataAwsElasticacheServerlessCacheConfig(_cdktn_78ede62e.TerraformMetaArgum
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/elasticache_serverless_cache#region DataAwsElasticacheServerlessCache#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/elasticache_serverless_cache#region DataAwsElasticacheServerlessCache#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -736,54 +736,6 @@ class DataAwsElasticacheServerlessCacheReaderEndpoint:
         )
 
 
-class DataAwsElasticacheServerlessCacheReaderEndpointOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsElasticacheServerlessCache.DataAwsElasticacheServerlessCacheReaderEndpointOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__746945472cbef280daad0a7cc64b24fcc5fed6a4dfddfb58d1598eda80d15451)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="address")
-    def address(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "address"))
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsElasticacheServerlessCacheReaderEndpoint"]:
-        return typing.cast(typing.Optional["DataAwsElasticacheServerlessCacheReaderEndpoint"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsElasticacheServerlessCacheReaderEndpoint"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5958040d91d644abf555c9babd16bfc6aeb1ea80273a1e0c135b35ad8143b7ab)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "DataAwsElasticacheServerlessCache",
     "DataAwsElasticacheServerlessCacheCacheUsageLimits",
@@ -796,7 +748,6 @@ __all__ = [
     "DataAwsElasticacheServerlessCacheEndpoint",
     "DataAwsElasticacheServerlessCacheEndpointOutputReference",
     "DataAwsElasticacheServerlessCacheReaderEndpoint",
-    "DataAwsElasticacheServerlessCacheReaderEndpointOutputReference",
 ]
 
 publication.publish()
@@ -902,19 +853,6 @@ def _typecheckingstub__3c14733306fba6751b549e852123c7e18046622c2efa8a51fb7cdea41
 
 def _typecheckingstub__da50191711aac3fa4a0978026b3ff2f04d45307043ad9b841c88ee2d29eee5b3(
     value: typing.Optional[DataAwsElasticacheServerlessCacheEndpoint],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__746945472cbef280daad0a7cc64b24fcc5fed6a4dfddfb58d1598eda80d15451(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5958040d91d644abf555c9babd16bfc6aeb1ea80273a1e0c135b35ad8143b7ab(
-    value: typing.Optional[DataAwsElasticacheServerlessCacheReaderEndpoint],
 ) -> None:
     """Type checking stubs"""
     pass

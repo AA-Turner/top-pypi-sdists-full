@@ -1,5 +1,7 @@
 """Resolve one authored child layer against a pinned parent configuration."""
 
+from collections.abc import Iterator
+
 from pydantic import JsonValue
 
 from ...app_server.session.models.configuration import (
@@ -10,6 +12,7 @@ from ...app_server.session.models.configuration import (
     SubagentConfig,
     calculate_skill_catalog_fingerprint,
 )
+from ..capabilities.manager import check_direct_tool_names
 from ..completion.config import parse_completion_config
 from ..configuration import (
     build_capability_configuration_from_agent_config,
@@ -26,24 +29,82 @@ from .control_plane import SessionControlPlaneError
 
 def validate_subagent_catalog(parent: AgentConfig) -> None:
     """Validate authored layers without traversing inherited catalogs or binding resources."""
+    for _entry, _resolved in _validated_subagent_layers(parent):
+        pass
+
+
+def validate_agent_tree(root: AgentConfig) -> None:
+    """Refuse an agent configuration that a Session would refuse at its start or at a spawn,
+    before any Session.
+
+    It runs the check of the direct tool names that a Session runs on each agent, on the tools
+    the configuration declares, since no MCP server or connector has listed its tools yet. It
+    checks each authored layer at any depth, as a Session start does, and each subagent that
+    the tree can start down to the root's maximum depth: also the siblings that a child starts
+    from the catalog it inherits, resolved against that child as a spawn resolves them.
+    """
+    check_direct_tool_names(build_capability_configuration_from_agent_config(root).provided_tools)
+    # Each authored layer, at any depth, as a Session start checks it.
+    for entry, resolved in _validated_subagent_layers(root):
+        _check_direct_tool_names_of(entry, resolved)
+    policy = root.effective_subagent_policy()
+    if policy is None:
+        return
+    # The least depth at which each configuration was expanded: a configuration met again at
+    # a lesser depth can start children deeper, so it is expanded again.
+    expanded: dict[str, int] = {}
+    pending = [(root, "", 0)]
+    while pending:
+        current, path, depth = pending.pop()
+        if depth >= policy.max_depth or not current.builtins.subagents:
+            continue
+        state = current.model_dump_json()
+        if expanded.get(state, policy.max_depth) <= depth:
+            continue
+        expanded[state] = depth
+        for name, layer in current.subagents.items():
+            entry = f"{path}/{name}" if path else name
+            resolved = _validated_layer(current, layer, entry)
+            _check_direct_tool_names_of(entry, resolved)
+            pending.append((resolved, entry, depth + 1))
+
+
+def _check_direct_tool_names_of(entry: str, resolved: AgentConfig) -> None:
+    try:
+        check_direct_tool_names(
+            build_capability_configuration_from_agent_config(resolved).provided_tools
+        )
+    except ValueError as error:
+        raise ValueError(f"Subagent {entry!r} cannot be resolved: {error}") from error
+
+
+def _validated_subagent_layers(parent: AgentConfig) -> Iterator[tuple[str, AgentConfig]]:
+    """Each authored layer, by its path, resolved against the agent that declares it."""
     pending = [(parent, layer, name) for name, layer in parent.subagents.items()]
     while pending:
         current, layer, entry = pending.pop()
-        try:
-            resolved = resolve_subagent_config(current, layer)
-            parse_completion_config(resolved.completion)
-            build_harness_config_from_agent_config(resolved)
-            build_capability_configuration_from_agent_config(resolved)
-            tools = [(tool.namespace, tool.name) for tool in resolved.tools]
-            if len(tools) != len(set(tools)):
-                raise AgentConfigurationError("duplicate tool names")
-            hooks = [hook.name for hook in resolved.hooks]
-            if len(hooks) != len(set(hooks)):
-                raise AgentConfigurationError("duplicate Hook names")
-        except ValueError as error:
-            raise ValueError(f"Subagent {entry!r} cannot be resolved: {error}") from error
+        resolved = _validated_layer(current, layer, entry)
+        yield entry, resolved
         nested = layer.subagents if layer.subagents is not None else {}
         pending.extend((resolved, child, f"{entry}/{name}") for name, child in nested.items())
+
+
+def _validated_layer(parent: AgentConfig, layer: SubagentConfig, entry: str) -> AgentConfig:
+    """``layer`` resolved against ``parent``, with the checks a Session start runs on it."""
+    try:
+        resolved = resolve_subagent_config(parent, layer)
+        parse_completion_config(resolved.completion)
+        build_harness_config_from_agent_config(resolved)
+        build_capability_configuration_from_agent_config(resolved)
+        tools = [(tool.namespace, tool.name) for tool in resolved.tools]
+        if len(tools) != len(set(tools)):
+            raise AgentConfigurationError("duplicate tool names")
+        hooks = [hook.name for hook in resolved.hooks]
+        if len(hooks) != len(set(hooks)):
+            raise AgentConfigurationError("duplicate Hook names")
+    except ValueError as error:
+        raise ValueError(f"Subagent {entry!r} cannot be resolved: {error}") from error
+    return resolved
 
 
 def without_response_format(completion: dict[str, JsonValue]) -> dict[str, JsonValue]:

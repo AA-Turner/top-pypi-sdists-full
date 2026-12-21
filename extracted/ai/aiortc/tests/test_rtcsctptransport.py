@@ -20,6 +20,7 @@ from aiortc.rtcsctptransport import (
     SCTP_DATA_UNORDERED,
     SCTP_MAX_PACKET_LENGTH,
     SCTP_PRSCTP_SUPPORTED,
+    SCTP_STATE_COOKIE,
     SCTP_STR_RESET_OUT_REQUEST,
     SCTP_STR_RESET_RESPONSE,
     USERDATA_MAX_LENGTH,
@@ -27,7 +28,9 @@ from aiortc.rtcsctptransport import (
     WEBRTC_DCEP,
     WEBRTC_STRING,
     AbortChunk,
+    AssociationState,
     Chunk,
+    CookieAckChunk,
     CookieEchoChunk,
     DataChunk,
     ErrorChunk,
@@ -60,6 +63,7 @@ from .utils import (
     dummy_dtls_transport_pair,
     load,
     set_loss_pattern,
+    track_exceptions,
 )
 
 T = TypeVar("T")
@@ -81,9 +85,9 @@ async def client_and_server() -> AsyncGenerator[
         finally:
             await client.stop()
             await server.stop()
-            assert client._association_state == RTCSctpTransport.State.CLOSED
+            assert client._association_state == AssociationState.CLOSED
             assert client.state == "closed"
-            assert server._association_state == RTCSctpTransport.State.CLOSED
+            assert server._association_state == AssociationState.CLOSED
             assert server.state == "closed"
 
 
@@ -125,8 +129,18 @@ def track_channels(transport: RTCSctpTransport) -> list[RTCDataChannel]:
     return channels
 
 
+def track_states(transport: RTCSctpTransport) -> list[str]:
+    states = []
+
+    @transport.on("statechange")
+    def on_statechange() -> None:
+        states.append(transport.state)
+
+    return states
+
+
 async def wait_for_outcome(client: RTCSctpTransport, server: RTCSctpTransport) -> None:
-    final = [RTCSctpTransport.State.ESTABLISHED, RTCSctpTransport.State.CLOSED]
+    final = [AssociationState.ESTABLISHED, AssociationState.CLOSED]
     for i in range(100):
         if client._association_state in final and server._association_state in final:
             break
@@ -820,9 +834,9 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(client._association_state, RTCSctpTransport.State.CLOSED)
+            self.assertEqual(client._association_state, AssociationState.CLOSED)
             self.assertEqual(client.state, "closed")
-            self.assertEqual(server._association_state, RTCSctpTransport.State.CLOSED)
+            self.assertEqual(server._association_state, AssociationState.CLOSED)
             self.assertEqual(server.state, "closed")
 
     @asynctest
@@ -839,10 +853,10 @@ class RTCSctpTransportTest(TestCase):
 
                 await wait_for_outcome(client, server)
                 self.assertEqual(
-                    client._association_state, RTCSctpTransport.State.ESTABLISHED
+                    client._association_state, AssociationState.ESTABLISHED
                 )
                 self.assertEqual(
-                    server._association_state, RTCSctpTransport.State.ESTABLISHED
+                    server._association_state, AssociationState.ESTABLISHED
                 )
 
     @asynctest
@@ -860,12 +874,8 @@ class RTCSctpTransportTest(TestCase):
             await client.start(server.getCapabilities(), server.port)
 
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertIsNone(server._t1_handle)
 
     @asynctest
@@ -888,13 +898,9 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client.state, "connected")
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server.state, "connected")
 
             # transmit data
@@ -926,16 +932,12 @@ class RTCSctpTransportTest(TestCase):
             # check outcome
             await wait_for_outcome(client, server)
             self.assertEqual(client.maxChannels, 256)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 2048)
             self.assertEqual(client._outbound_streams_count, 256)
             self.assertEqual(client._remote_extensions, [192, 130])
             self.assertEqual(server.maxChannels, 256)
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 256)
             self.assertEqual(server._outbound_streams_count, 2048)
             self.assertEqual(server._remote_extensions, [192, 130])
@@ -965,21 +967,62 @@ class RTCSctpTransportTest(TestCase):
             # check outcome
             await wait_for_outcome(client, server)
             self.assertEqual(client.maxChannels, 256)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 256)
             self.assertEqual(client._outbound_streams_count, 2048)
             self.assertEqual(client._remote_extensions, [192, 130])
             self.assertEqual(server.maxChannels, 256)
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 2048)
             self.assertEqual(server._outbound_streams_count, 256)
             self.assertEqual(server._remote_extensions, [192, 130])
 
             await asyncio.sleep(0.1)
+
+    @asynctest
+    async def test_connect_then_server_stops(self) -> None:
+        async with client_and_server() as (client, server):
+            client_states = track_states(client)
+            server_states = track_states(server)
+            self.assertEqual(client.state, "connecting")
+            self.assertEqual(server.state, "connecting")
+
+            await server.start(client.getCapabilities(), client.port)
+            await client.start(server.getCapabilities(), server.port)
+            await wait_for_outcome(client, server)
+            self.assertEqual(client.state, "connected")
+
+            # The server aborts the association, which closes the client.
+            await server.stop()
+            await asyncio.sleep(0.1)
+            self.assertEqual(client.state, "closed")
+            self.assertEqual(client_states, ["connected", "closed"])
+            self.assertEqual(server.state, "closed")
+            self.assertEqual(server_states, ["connected", "closed"])
+
+    @asynctest
+    async def test_connect_then_server_stops_with_data_channel(self) -> None:
+        async with client_and_server() as (client, server):
+            events = []
+            channel = RTCDataChannel(client, RTCDataChannelParameters(label="chat"))
+
+            @channel.on("close")
+            def on_close() -> None:
+                events.append("close")
+
+            await server.start(client.getCapabilities(), client.port)
+            await client.start(server.getCapabilities(), server.port)
+            await wait_for_outcome(client, server)
+            self.assertEqual(channel.readyState, "open")
+
+            @client.on("statechange")
+            def on_statechange() -> None:
+                events.append(client.state)
+
+            # The transport closes before its data channels.
+            await server.stop()
+            await asyncio.sleep(0.1)
+            self.assertEqual(events, ["closed", "close"])
 
     @asynctest
     async def test_connect_then_client_creates_data_channel(self) -> None:
@@ -999,16 +1042,12 @@ class RTCSctpTransportTest(TestCase):
             # check outcome
             await wait_for_outcome(client, server)
             self.assertEqual(client.maxChannels, 65535)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 65535)
             self.assertEqual(client._outbound_streams_count, 65535)
             self.assertEqual(client._remote_extensions, [192, 130])
             self.assertEqual(server.maxChannels, 65535)
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 65535)
             self.assertEqual(server._outbound_streams_count, 65535)
             self.assertEqual(server._remote_extensions, [192, 130])
@@ -1025,6 +1064,28 @@ class RTCSctpTransportTest(TestCase):
             self.assertEqual(len(server_channels), 1)
             self.assertEqual(server_channels[0].id, 0)
             self.assertEqual(server_channels[0].label, "chat")
+
+    @asynctest
+    async def test_connect_then_client_creates_data_channel_with_non_ascii_label(
+        self,
+    ) -> None:
+        async with client_and_server() as (client, server):
+            server_channels = track_channels(server)
+
+            # Connect the client and the server.
+            await server.start(client.getCapabilities(), client.port)
+            await client.start(server.getCapabilities(), server.port)
+            await wait_for_outcome(client, server)
+
+            # Open a data channel whose label and protocol are not ASCII.
+            channel = RTCDataChannel(
+                client, RTCDataChannelParameters(label="café", protocol="😀")
+            )
+            await asyncio.sleep(0.1)
+            self.assertEqual(channel.readyState, "open")
+            self.assertEqual(len(server_channels), 1)
+            self.assertEqual(server_channels[0].label, "café")
+            self.assertEqual(server_channels[0].protocol, "😀")
 
     @asynctest
     async def test_connect_then_receive_message_and_close(self) -> None:
@@ -1074,6 +1135,38 @@ class RTCSctpTransportTest(TestCase):
             self.assertEqual(server_channels[1].readyState, "open")
 
     @asynctest
+    async def test_connect_then_receive_message_with_handler_error(self) -> None:
+        async with client_and_server() as (client, server):
+            server_channels = track_channels(server)
+            error = Exception("some error")
+            exceptions = track_exceptions()
+
+            # Connect.
+            await server.start(client.getCapabilities(), client.port)
+            await client.start(server.getCapabilities(), server.port)
+            await wait_for_outcome(client, server)
+
+            # Open a data channel.
+            channel = RTCDataChannel(client, RTCDataChannelParameters(label="chat"))
+            await asyncio.sleep(0.1)
+            self.assertEqual(len(server_channels), 1)
+
+            @server_channels[0].on("message")
+            def on_message(message: str) -> None:
+                raise error
+
+            # The error is reported for each message, the connection stays up.
+            channel.send("one")
+            channel.send("two")
+            await asyncio.sleep(0.1)
+            self.assertEqual(
+                exceptions,
+                [('Exception in RTCDataChannel "message" event handler', error)] * 2,
+            )
+            self.assertEqual(server.state, "connected")
+            self.assertEqual(server.transport.state, "connected")
+
+    @asynctest
     async def test_connect_then_send_message_and_close(self) -> None:
         async with client_and_server() as (client, server):
             server_channels = track_channels(server)
@@ -1118,9 +1211,7 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
 
             # create data channel
             channel = RTCDataChannel(client, RTCDataChannelParameters(label="chat"))
@@ -1150,9 +1241,7 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
 
             # create data channel
             channel = RTCDataChannel(client, RTCDataChannelParameters(label="chat"))
@@ -1171,9 +1260,7 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(
                 client._remote_max_message_size, REMOTE_DEFAULT_MAX_MESSAGE_SIZE
             )
@@ -1192,15 +1279,11 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 65535)
             self.assertEqual(client._outbound_streams_count, 65535)
             self.assertEqual(client._remote_extensions, [192, 130])
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 65535)
             self.assertEqual(server._outbound_streams_count, 65535)
             self.assertEqual(server._remote_extensions, [192, 130])
@@ -1245,15 +1328,11 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 65535)
             self.assertEqual(client._outbound_streams_count, 65535)
             self.assertEqual(client._remote_extensions, [192, 130])
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 65535)
             self.assertEqual(server._outbound_streams_count, 65535)
             self.assertEqual(server._remote_extensions, [192, 130])
@@ -1296,15 +1375,11 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 65535)
             self.assertEqual(client._outbound_streams_count, 65535)
             self.assertEqual(client._remote_extensions, [192, 130])
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 65535)
             self.assertEqual(server._outbound_streams_count, 65535)
             self.assertEqual(server._remote_extensions, [192, 130])
@@ -1343,15 +1418,11 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 65535)
             self.assertEqual(client._outbound_streams_count, 65535)
             self.assertEqual(client._remote_extensions, [192, 130])
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 65535)
             self.assertEqual(server._outbound_streams_count, 65535)
             self.assertEqual(server._remote_extensions, [192, 130])
@@ -1380,15 +1451,11 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 65535)
             self.assertEqual(client._outbound_streams_count, 65535)
             self.assertEqual(client._remote_extensions, [192, 130])
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 65535)
             self.assertEqual(server._outbound_streams_count, 65535)
             self.assertEqual(server._remote_extensions, [192, 130])
@@ -1431,15 +1498,11 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 65535)
             self.assertEqual(client._outbound_streams_count, 65535)
             self.assertEqual(client._remote_extensions, [192, 130])
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 65535)
             self.assertEqual(server._outbound_streams_count, 65535)
             self.assertEqual(server._remote_extensions, [192, 130])
@@ -1475,8 +1538,8 @@ class RTCSctpTransportTest(TestCase):
             client_channels = track_channels(client)
             server_channels = track_channels(server)
 
-            self.assertEqual(client._association_state, RTCSctpTransport.State.CLOSED)
-            self.assertEqual(server._association_state, RTCSctpTransport.State.CLOSED)
+            self.assertEqual(client._association_state, AssociationState.CLOSED)
+            self.assertEqual(server._association_state, AssociationState.CLOSED)
 
             # create data channel for client
             channel_client = RTCDataChannel(
@@ -1500,15 +1563,11 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._inbound_streams_count, 65535)
             self.assertEqual(client._outbound_streams_count, 65535)
             self.assertEqual(client._remote_extensions, [192, 130])
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._inbound_streams_count, 65535)
             self.assertEqual(server._outbound_streams_count, 65535)
             self.assertEqual(server._remote_extensions, [192, 130])
@@ -1525,6 +1584,38 @@ class RTCSctpTransportTest(TestCase):
             #   which is not the case in out-of-band
             self.assertEqual(len(client_channels), 0)
             self.assertEqual(len(server_channels), 0)
+
+    @asynctest
+    async def test_connect_then_client_closes_negotiated_data_channel_in_open_handler(
+        self,
+    ) -> None:
+        async with client_and_server() as (client, server):
+            events = []
+
+            # Create two data channels, opening the first one closes the second one.
+            channel1 = RTCDataChannel(
+                client, RTCDataChannelParameters(label="one", negotiated=True, id=100)
+            )
+            channel2 = RTCDataChannel(
+                client, RTCDataChannelParameters(label="two", negotiated=True, id=102)
+            )
+            RTCDataChannel(
+                server, RTCDataChannelParameters(label="two", negotiated=True, id=102)
+            )
+            channel1.on("open", channel2.close)
+            channel2.on("close", lambda: events.append("close"))
+            channel2.on("open", lambda: events.append("open"))
+
+            # Connect.
+            await server.start(client.getCapabilities(), client.port)
+            await client.start(server.getCapabilities(), server.port)
+            await wait_for_outcome(client, server)
+
+            # The second data channel is closed without having been opened.
+            await asyncio.sleep(0.1)
+            self.assertEqual(channel1.readyState, "open")
+            self.assertEqual(channel2.readyState, "closed")
+            self.assertEqual(events, ["close"])
 
     @asynctest
     async def test_connect_then_client_creates_data_channel_and_closes_it(
@@ -1601,6 +1692,134 @@ class RTCSctpTransportTest(TestCase):
             self.assertEqual(server_channels[0].readyState, "closed")
 
     @asynctest
+    async def test_connect_then_client_stops_after_ice(self) -> None:
+        async with client_and_server() as (client, server):
+            await server.start(client.getCapabilities(), client.port)
+            await client.start(server.getCapabilities(), server.port)
+            await wait_for_outcome(client, server)
+
+            # The DTLS transport has not noticed that ICE is closed yet, so
+            # sending the ABORT fails.
+            await client.transport.transport.stop()
+            self.assertEqual(client.transport.state, "connected")
+            self.assertEqual(client.state, "connected")
+            await client.stop()
+            self.assertEqual(client.state, "closed")
+
+    @asynctest
+    async def test_connect_then_server_closes_dtls(self) -> None:
+        async with client_and_server() as (client, server):
+            # Create a data channel on both sides.
+            parameters = RTCDataChannelParameters(label="chat", negotiated=True, id=100)
+            channel_client = RTCDataChannel(client, parameters)
+            channel_server = RTCDataChannel(server, parameters)
+            events = []
+            channel_client.on("close", lambda: events.append("client close"))
+            channel_server.on("close", lambda: events.append("server close"))
+
+            # Connect.
+            await server.start(client.getCapabilities(), client.port)
+            await client.start(server.getCapabilities(), server.port)
+            await wait_for_outcome(client, server)
+            self.assertEqual(channel_client.readyState, "open")
+            self.assertEqual(channel_server.readyState, "open")
+
+            # Only the DTLS transport is stopped, so no ABORT is sent.
+            await server.transport.stop()
+            await asyncio.sleep(0.1)
+            self.assertEqual(client.state, "closed")
+            self.assertEqual(server.state, "closed")
+            self.assertEqual(channel_client.readyState, "closed")
+            self.assertEqual(channel_server.readyState, "closed")
+            self.assertEqual(sorted(events), ["client close", "server close"])
+
+            # Sending is refused.
+            with self.assertRaises(InvalidStateError):
+                channel_client.send("hello")
+
+    @asynctest
+    async def test_connect_interrupted_closes_data_channels(self) -> None:
+        async with client_and_server() as (client, server):
+            # Create data channels with and without a stream identifier.
+            channels = [
+                RTCDataChannel(client, RTCDataChannelParameters(label="one", id=100)),
+                RTCDataChannel(client, RTCDataChannelParameters(label="two")),
+                RTCDataChannel(client, RTCDataChannelParameters(label="three")),
+            ]
+            events = []
+            for channel in channels:
+                channel.on("close", lambda label=channel.label: events.append(label))
+
+            # The server does not start, so the association is not established.
+            await client.start(server.getCapabilities(), server.port)
+            await asyncio.sleep(0.1)
+            self.assertEqual(client.state, "connecting")
+            for channel in channels:
+                self.assertEqual(channel.readyState, "connecting")
+
+            await client.stop()
+            self.assertEqual(client.state, "closed")
+            for channel in channels:
+                self.assertEqual(channel.readyState, "closed")
+            self.assertEqual(events, ["one", "two", "three"])
+
+    @asynctest
+    async def test_connect_then_close_handler_closes_data_channel(self) -> None:
+        async with client_and_server() as (client, server):
+            channel1 = RTCDataChannel(
+                client, RTCDataChannelParameters(label="one", negotiated=True, id=100)
+            )
+            channel2 = RTCDataChannel(
+                client, RTCDataChannelParameters(label="two", negotiated=True, id=102)
+            )
+            events = []
+            channel1.on("close", channel2.close)
+            channel1.on("close", lambda: events.append("one"))
+            channel2.on("close", lambda: events.append("two"))
+
+            await server.start(client.getCapabilities(), client.port)
+            await client.start(server.getCapabilities(), server.port)
+            await wait_for_outcome(client, server)
+
+            await client.stop()
+            self.assertEqual(channel1.readyState, "closed")
+            self.assertEqual(channel2.readyState, "closed")
+            self.assertEqual(sorted(events), ["one", "two"])
+
+    @asynctest
+    async def test_connect_then_close_handler_creates_data_channel(self) -> None:
+        for parameters in [
+            RTCDataChannelParameters(label="chat"),
+            RTCDataChannelParameters(label="chat", negotiated=True, id=100),
+        ]:
+            with self.subTest(parameters=parameters):
+                async with client_and_server() as (client, server):
+                    channels: list[RTCDataChannel] = []
+
+                    def create_channel() -> None:
+                        # Guard against closing the new data channels endlessly.
+                        self.assertLess(len(channels), 10)
+                        channel = RTCDataChannel(client, parameters)
+                        channel.on("close", create_channel)
+                        channels.append(channel)
+
+                    create_channel()
+                    await server.start(client.getCapabilities(), client.port)
+                    await client.start(server.getCapabilities(), server.port)
+                    await wait_for_outcome(client, server)
+
+                    # The server aborts the association, a new data channel is created.
+                    await server.stop()
+                    await asyncio.sleep(0.1)
+                    self.assertEqual(client.state, "closed")
+                    self.assertEqual(len(channels), 2)
+                    self.assertEqual(channels[0].readyState, "closed")
+
+                    # The new data channel is closed when the transport is stopped.
+                    await client.stop()
+                    self.assertEqual(channels[1].readyState, "closed")
+
+    @asynctest
     async def test_connect_then_server_creates_data_channel(self) -> None:
         async with client_and_server() as (client, server):
             client_channels = track_channels(client)
@@ -1612,13 +1831,9 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._remote_extensions, [192, 130])
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._remote_extensions, [192, 130])
 
             # create data channel
@@ -1644,12 +1859,8 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
 
     @asynctest
     async def test_connect_with_partial_reliability(self) -> None:
@@ -1663,14 +1874,10 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(client._remote_extensions, [130])
             self.assertEqual(client._remote_partial_reliability, False)
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
             self.assertEqual(server._remote_extensions, [192, 130])
             self.assertEqual(server._remote_partial_reliability, True)
 
@@ -1686,12 +1893,8 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await wait_for_outcome(client, server)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.ESTABLISHED
-            )
+            self.assertEqual(client._association_state, AssociationState.ESTABLISHED)
+            self.assertEqual(server._association_state, AssociationState.ESTABLISHED)
 
             # break connection
             await client.transport.stop()
@@ -1706,9 +1909,7 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await asyncio.sleep(0.1)
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.COOKIE_WAIT
-            )
+            self.assertEqual(server._association_state, AssociationState.COOKIE_WAIT)
 
     @asynctest
     async def test_bad_init_bundled(self) -> None:
@@ -1745,9 +1946,7 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await asyncio.sleep(0.1)
-            self.assertEqual(
-                server._association_state, RTCSctpTransport.State.COOKIE_WAIT
-            )
+            self.assertEqual(server._association_state, AssociationState.COOKIE_WAIT)
 
     @asynctest
     async def test_bad_cookie(self) -> None:
@@ -1768,10 +1967,57 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await asyncio.sleep(0.1)
-            self.assertEqual(
-                client._association_state, RTCSctpTransport.State.COOKIE_ECHOED
-            )
-            self.assertEqual(server._association_state, RTCSctpTransport.State.CLOSED)
+            self.assertEqual(client._association_state, AssociationState.COOKIE_ECHOED)
+            self.assertEqual(server._association_state, AssociationState.CLOSED)
+
+    @asynctest
+    async def test_closed_not_restarted(self) -> None:
+        sent: list[Chunk] = []
+
+        async def capture_send_chunk(chunk: Chunk) -> None:
+            sent.append(chunk)
+
+        async with client_standalone() as client:
+            client._last_received_tsn = 0
+            client._send_chunk = capture_send_chunk  # type: ignore
+            client.transport._register_data_receiver(client)
+            client._set_association_state(AssociationState.ESTABLISHED)
+            echo = CookieEchoChunk()
+            echo.body = dict(client._build_init_ack(1).params)[SCTP_STATE_COOKIE]
+
+            # A COOKIE ECHO bundled after an ABORT is discarded.
+            header = pack("!HHL", 5000, 5000, client._local_verification_tag)
+            data = bytes(AbortChunk()) + bytes(echo)
+            checksum = crc32c(header + b"\x00\x00\x00\x00" + data)
+            await client._handle_data(header + pack("<L", checksum) + data)
+            self.assertEqual(client._association_state, AssociationState.CLOSED)
+            self.assertEqual(sent, [])
+
+            # Later packets are no longer delivered.
+            self.assertIsNone(client.transport._data_receiver)
+
+    @asynctest
+    async def test_closed_no_sack(self) -> None:
+        sent: list[Chunk] = []
+
+        async def capture_send_chunk(chunk: Chunk) -> None:
+            sent.append(chunk)
+
+        async with client_standalone() as client:
+            client._last_received_tsn = 0
+            client._send_chunk = capture_send_chunk  # type: ignore
+            client._set_association_state(AssociationState.ESTABLISHED)
+
+            # The FORWARD TSN needs a SACK, but the ABORT closes the association.
+            forward_tsn = ForwardTsnChunk()
+            forward_tsn.cumulative_tsn = 1
+            header = pack("!HHL", 5000, 5000, client._local_verification_tag)
+            data = bytes(forward_tsn) + bytes(AbortChunk())
+            checksum = crc32c(header + b"\x00\x00\x00\x00" + data)
+            await client._handle_data(header + pack("<L", checksum) + data)
+            self.assertEqual(client._last_received_tsn, 1)
+            self.assertEqual(client._association_state, AssociationState.CLOSED)
+            self.assertEqual(sent, [])
 
     @asynctest
     async def test_get_timestamp(self) -> None:
@@ -1834,7 +2080,7 @@ class RTCSctpTransportTest(TestCase):
     @asynctest
     async def test_maybe_abandon_max_packet_lifetime_zero(self) -> None:
         async with client_standalone() as client:
-            client._association_state = RTCSctpTransport.State.ESTABLISHED
+            client._association_state = AssociationState.ESTABLISHED
             client._send_chunk = noop_send_chunk  # type: ignore
 
             channel = RTCDataChannel(
@@ -1920,15 +2166,15 @@ class RTCSctpTransportTest(TestCase):
 
             # check outcome
             await asyncio.sleep(0.1)
-            self.assertEqual(client._association_state, RTCSctpTransport.State.CLOSED)
-            self.assertEqual(server._association_state, RTCSctpTransport.State.CLOSED)
+            self.assertEqual(client._association_state, AssociationState.CLOSED)
+            self.assertEqual(server._association_state, AssociationState.CLOSED)
 
     @asynctest
     async def test_receive_data(self) -> None:
         async with client_standalone() as client:
             client._last_received_tsn = 0
             client._send_chunk = noop_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
 
             # receive chunk
             chunk = DataChunk(flags=(SCTP_DATA_FIRST_FRAG | SCTP_DATA_LAST_FRAG))
@@ -1959,7 +2205,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._last_received_tsn = 0
             client._send_chunk = capture_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
 
             # The TSN is beyond the 16-bit gap offsets of a SACK.
             chunk = DataChunk(flags=(SCTP_DATA_FIRST_FRAG | SCTP_DATA_LAST_FRAG))
@@ -1979,7 +2225,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._last_received_tsn = 0
             client._send_chunk = noop_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
 
             # build chunks
             chunks = []
@@ -2049,7 +2295,7 @@ class RTCSctpTransportTest(TestCase):
                 sent.clear()
                 async with client_standalone() as client:
                     client._send_chunk = capture_send_chunk  # type: ignore
-                    client._set_state(RTCSctpTransport.State.COOKIE_WAIT)
+                    client._set_association_state(AssociationState.COOKIE_WAIT)
 
                     # The peer knows the verification tag from the INIT, but no
                     # TSN has been received yet.
@@ -2079,7 +2325,7 @@ class RTCSctpTransportTest(TestCase):
 
         async with client_standalone() as client:
             client._send_chunk = capture_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channels = track_channels(client)
 
             for data in [
@@ -2116,7 +2362,7 @@ class RTCSctpTransportTest(TestCase):
 
         async with client_standalone() as client:
             client._send_chunk = capture_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -2156,7 +2402,7 @@ class RTCSctpTransportTest(TestCase):
             client._last_received_tsn = 101
             client._receive = mock_receive  # type: ignore
             client._send_chunk = noop_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
 
             factory = ChunkFactory(tsn=102)
             chunks = (
@@ -2214,6 +2460,24 @@ class RTCSctpTransportTest(TestCase):
             client._sack_needed = False
 
     @asynctest
+    async def test_receive_forward_tsn_too_far(self) -> None:
+        async with client_standalone() as client:
+            client._last_received_tsn = 0
+            client._send_chunk = noop_send_chunk  # type: ignore
+            client._set_association_state(AssociationState.ESTABLISHED)
+
+            # A TSN more than 65535 ahead is discarded.
+            chunk = ForwardTsnChunk()
+            chunk.cumulative_tsn = 0x10000
+            await client._receive_chunk(chunk)
+            self.assertEqual(client._last_received_tsn, 0)
+
+            # The last one within the limit is accepted.
+            chunk.cumulative_tsn = 0xFFFF
+            await client._receive_chunk(chunk)
+            self.assertEqual(client._last_received_tsn, 0xFFFF)
+
+    @asynctest
     async def test_receive_forward_tsn_message_in_progress(self) -> None:
         received = []
 
@@ -2224,7 +2488,7 @@ class RTCSctpTransportTest(TestCase):
             client._last_received_tsn = 101
             client._receive = mock_receive  # type: ignore
             client._send_chunk = noop_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
 
             factory = ChunkFactory(tsn=102)
             chunks = factory.create([b"foo"]) + factory.create([b"bar", b"baz", b"qux"])
@@ -2259,7 +2523,7 @@ class RTCSctpTransportTest(TestCase):
             client._last_received_tsn = 101
             client._receive = mock_receive  # type: ignore
             client._send_chunk = noop_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
 
             factory = ChunkFactory(tsn=102)
             chunks = factory.create([b"foo"]) + factory.create([b"bar"])
@@ -2322,7 +2586,7 @@ class RTCSctpTransportTest(TestCase):
             client._remote_port = 5000
             client._remote_verification_tag = 1234
             client._ssthresh = 131072
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             client.transport._send_data = capture_send_data  # type: ignore
 
             def association() -> tuple[object, ...]:
@@ -2359,6 +2623,28 @@ class RTCSctpTransportTest(TestCase):
             self.assertNotEqual(chunks[0].initiate_tag, client._local_verification_tag)
 
     @asynctest
+    async def test_receive_cookie_echo_shutdown_ack_sent(self) -> None:
+        sent: list[Chunk] = []
+
+        async def capture_send_chunk(chunk: Chunk) -> None:
+            sent.append(chunk)
+
+        async with client_standalone() as client:
+            client._last_received_tsn = 0
+            client._send_chunk = capture_send_chunk  # type: ignore
+            client._set_association_state(AssociationState.ESTABLISHED)
+            echo = CookieEchoChunk()
+            echo.body = dict(client._build_init_ack(1).params)[SCTP_STATE_COOKIE]
+            await client._receive_chunk(ShutdownChunk())
+
+            # A duplicate COOKIE ECHO is acknowledged but the shutdown goes on.
+            await client._receive_chunk(echo)
+            self.assertIsInstance(sent[-1], CookieAckChunk)
+            self.assertEqual(
+                client._association_state, AssociationState.SHUTDOWN_ACK_SENT
+            )
+
+    @asynctest
     async def test_receive_init_shutdown_ack_sent(self) -> None:
         sent: list[Chunk] = []
 
@@ -2368,7 +2654,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._last_received_tsn = 0
             client._send_chunk = capture_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.SHUTDOWN_ACK_SENT)
+            client._set_association_state(AssociationState.SHUTDOWN_ACK_SENT)
 
             # The INIT is discarded and the SHUTDOWN ACK is sent again.
             init = InitChunk()
@@ -2377,7 +2663,7 @@ class RTCSctpTransportTest(TestCase):
             await client._receive_chunk(init)
             self.assertEqual(client._last_received_tsn, 0)
             self.assertEqual(
-                client._association_state, RTCSctpTransport.State.SHUTDOWN_ACK_SENT
+                client._association_state, AssociationState.SHUTDOWN_ACK_SENT
             )
             self.assertEqual(len(sent), 1)
             self.assertIsInstance(sent[0], ShutdownAckChunk)
@@ -2401,7 +2687,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._last_received_tsn = 0
             client._send_chunk = capture_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -2449,7 +2735,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._last_received_tsn = 0
             client._send_chunk = noop_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -2469,6 +2755,30 @@ class RTCSctpTransportTest(TestCase):
             self.assertEqual(channel.readyState, "closing")
 
     @asynctest
+    async def test_receive_reconfig_reset_partial_message(self) -> None:
+        async with client_standalone() as client:
+            client._last_received_tsn = 0
+            client._send_chunk = noop_send_chunk  # type: ignore
+            client._set_association_state(AssociationState.ESTABLISHED)
+            advertised_rwnd = client._advertised_rwnd
+
+            # The first fragment of a message is held for reassembly.
+            chunk = DataChunk(flags=SCTP_DATA_FIRST_FRAG)
+            chunk.stream_id = 1
+            chunk.tsn = 1
+            chunk.user_data = b"foo"
+            await client._receive_chunk(chunk)
+            self.assertEqual(client._advertised_rwnd, advertised_rwnd - 3)
+
+            # The reset discards the fragment and releases the receive window.
+            request = StreamResetOutgoingParam(
+                request_sequence=1, response_sequence=0, last_tsn=1, streams=[1]
+            )
+            await client._receive_reconfig_param(request)
+            self.assertEqual(client._inbound_streams, {})
+            self.assertEqual(client._advertised_rwnd, advertised_rwnd)
+
+    @asynctest
     async def test_receive_reconfig_reset_performed(self) -> None:
         sent: list[Chunk] = []
 
@@ -2478,7 +2788,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._last_received_tsn = 1
             client._send_chunk = capture_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -2515,7 +2825,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._last_received_tsn = 1
             client._send_chunk = noop_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -2547,7 +2857,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._outbound_stream_seq = {1: 1}
             client._send_chunk = noop_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -2578,7 +2888,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._outbound_stream_seq = {1: 1}
             client._send_chunk = capture_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -2629,7 +2939,7 @@ class RTCSctpTransportTest(TestCase):
         async with client_standalone() as client:
             client._last_received_tsn = 1
             client._send_chunk = capture_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -2905,6 +3215,36 @@ class RTCSctpTransportTest(TestCase):
             self.assertEqual(client._flight_size, USERDATA_MAX_LENGTH)
 
     @asynctest
+    async def test_receive_sack_half_range(self) -> None:
+        sent: list[Chunk] = []
+
+        async def capture_send_chunk(chunk: Chunk) -> None:
+            sent.append(chunk)
+
+        # A TSN 2^31 after the last one sent was not sent either, whether or not
+        # Gap Ack Blocks reach past it.
+        for cumulative_tsn, gaps in [
+            (2**31, []),
+            (2**31, [(1, 1)]),
+            (2**31 - 1, [(2, 2)]),
+        ]:
+            with self.subTest(cumulative_tsn=cumulative_tsn, gaps=gaps):
+                sent.clear()
+                async with client_standalone() as client:
+                    client._last_sacked_tsn = 0
+                    client._local_tsn = 1
+                    client._send_chunk = capture_send_chunk  # type: ignore
+                    client._set_association_state(AssociationState.ESTABLISHED)
+
+                    sack = SackChunk()
+                    sack.cumulative_tsn = cumulative_tsn
+                    sack.gaps = gaps
+                    await client._receive_chunk(sack)
+                    self.assertEqual(len(sent), 1)
+                    self.assertIsInstance(sent[0], AbortChunk)
+                    self.assertEqual(client._association_state, AssociationState.CLOSED)
+
+    @asynctest
     async def test_receive_sack_invalid_gap(self) -> None:
         async with client_standalone() as client:
             client._advanced_peer_ack_tsn = 0
@@ -2973,7 +3313,7 @@ class RTCSctpTransportTest(TestCase):
                     client._last_sacked_tsn = 0
                     client._local_tsn = 1
                     client._send_chunk = capture_send_chunk  # type: ignore
-                    client._set_state(RTCSctpTransport.State.ESTABLISHED)
+                    client._set_association_state(AssociationState.ESTABLISHED)
 
                     # Send 2 chunks, then receive a SACK for TSN 3 which was not sent.
                     await client._send(123, 456, b"M" * USERDATA_MAX_LENGTH * 2)
@@ -2982,29 +3322,79 @@ class RTCSctpTransportTest(TestCase):
                     sack.gaps = gaps
                     await client._receive_chunk(sack)
                     self.assertIsInstance(sent[-1], AbortChunk)
-                    self.assertEqual(
-                        client._association_state, RTCSctpTransport.State.CLOSED
-                    )
+                    self.assertEqual(client._association_state, AssociationState.CLOSED)
 
     @asynctest
     async def test_receive_shutdown(self) -> None:
         async with client_standalone() as client:
             client._last_received_tsn = 0
             client._send_chunk = noop_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
+            client_states = track_states(client)
 
             # receive shutdown
             chunk = ShutdownChunk()
             chunk.cumulative_tsn = tsn_minus_one(client._last_sacked_tsn)
             await client._receive_chunk(chunk)
             self.assertEqual(
-                client._association_state, RTCSctpTransport.State.SHUTDOWN_ACK_SENT
+                client._association_state, AssociationState.SHUTDOWN_ACK_SENT
             )
+            self.assertEqual(client.state, "closed")
+            self.assertEqual(client_states, ["closed"])
 
             # receive shutdown complete
             chunk2 = ShutdownCompleteChunk()
             await client._receive_chunk(chunk2)
-            self.assertEqual(client._association_state, RTCSctpTransport.State.CLOSED)
+            self.assertEqual(client._association_state, AssociationState.CLOSED)
+            self.assertEqual(client_states, ["closed"])
+
+    @asynctest
+    async def test_receive_shutdown_retransmitted_with_sack(self) -> None:
+        sent: list[Chunk] = []
+
+        async def capture_send_chunk(chunk: Chunk) -> None:
+            sent.append(chunk)
+
+        async with client_standalone() as client:
+            client._last_received_tsn = 0
+            client._send_chunk = capture_send_chunk  # type: ignore
+            client._set_association_state(AssociationState.ESTABLISHED)
+
+            shutdown = ShutdownChunk()
+            shutdown.cumulative_tsn = tsn_minus_one(client._last_sacked_tsn)
+            sack = SackChunk()
+            sack.cumulative_tsn = tsn_minus_one(client._last_sacked_tsn)
+
+            for data in [bytes(shutdown), bytes(sack) + bytes(shutdown)]:
+                header = pack("!HHL", 5000, 5000, client._local_verification_tag)
+                checksum = crc32c(header + b"\x00\x00\x00\x00" + data)
+                await client._handle_data(header + pack("<L", checksum) + data)
+            self.assertEqual(client.state, "closed")
+            self.assertEqual(
+                [type(chunk) for chunk in sent], [ShutdownAckChunk, ShutdownAckChunk]
+            )
+
+    @asynctest
+    async def test_receive_shutdown_before_established(self) -> None:
+        sent: list[Chunk] = []
+
+        async def capture_send_chunk(chunk: Chunk) -> None:
+            sent.append(chunk)
+
+        for state in [
+            AssociationState.COOKIE_WAIT,
+            AssociationState.COOKIE_ECHOED,
+        ]:
+            with self.subTest(state=state):
+                sent.clear()
+                async with client_standalone() as client:
+                    client._send_chunk = capture_send_chunk  # type: ignore
+                    client._set_association_state(state)
+
+                    # The SHUTDOWN is discarded.
+                    await client._receive_chunk(ShutdownChunk())
+                    self.assertEqual(client._association_state, state)
+                    self.assertEqual(sent, [])
 
     @asynctest
     async def test_mark_received(self) -> None:
@@ -3317,7 +3707,7 @@ class RTCSctpTransportTest(TestCase):
             client._local_tsn = 0
             client._send_chunk = capture_send_chunk  # type: ignore
             client._ssthresh = 4 * USERDATA_MAX_LENGTH
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -3739,7 +4129,7 @@ class RTCSctpTransportTest(TestCase):
 
         async with client_standalone() as client:
             client._send_chunk = capture_send_chunk  # type: ignore
-            client._set_state(RTCSctpTransport.State.ESTABLISHED)
+            client._set_association_state(AssociationState.ESTABLISHED)
             channel = RTCDataChannel(
                 client, RTCDataChannelParameters(label="chat", negotiated=True, id=1)
             )
@@ -3768,7 +4158,7 @@ class RTCSctpTransportTest(TestCase):
             client._reconfig_timer_expired()
             self.assertEqual(client._reconfig_failures, 11)
             self.assertIsNone(client._reconfig_handle)
-            self.assertEqual(client._association_state, RTCSctpTransport.State.CLOSED)
+            self.assertEqual(client._association_state, AssociationState.CLOSED)
             self.assertEqual(channel.readyState, "closed")
 
             # Let the resent requests go out.
@@ -3782,13 +4172,13 @@ class RTCSctpTransportTest(TestCase):
             chunk = ShutdownAckChunk()
 
             # fails once
-            client._set_state(RTCSctpTransport.State.SHUTDOWN_ACK_SENT)
+            client._set_association_state(AssociationState.SHUTDOWN_ACK_SENT)
             client._t2_start(chunk)
             client._t2_expired()
             self.assertEqual(client._t2_failures, 1)
             self.assertIsNotNone(client._t2_handle)
             self.assertEqual(
-                client._association_state, RTCSctpTransport.State.SHUTDOWN_ACK_SENT
+                client._association_state, AssociationState.SHUTDOWN_ACK_SENT
             )
 
             # fails 10 times
@@ -3797,14 +4187,14 @@ class RTCSctpTransportTest(TestCase):
             self.assertEqual(client._t2_failures, 10)
             self.assertIsNotNone(client._t2_handle)
             self.assertEqual(
-                client._association_state, RTCSctpTransport.State.SHUTDOWN_ACK_SENT
+                client._association_state, AssociationState.SHUTDOWN_ACK_SENT
             )
 
             # fails 11 times
             client._t2_expired()
             self.assertEqual(client._t2_failures, 11)
             self.assertIsNone(client._t2_handle)
-            self.assertEqual(client._association_state, RTCSctpTransport.State.CLOSED)
+            self.assertEqual(client._association_state, AssociationState.CLOSED)
 
             # let async code complete
             await asyncio.sleep(0)

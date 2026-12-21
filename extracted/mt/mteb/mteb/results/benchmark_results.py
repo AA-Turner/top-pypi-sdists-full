@@ -193,7 +193,7 @@ class BenchmarkResults(BaseModel):  # noqa: PLR0904
         Returns:
             A new BenchmarkResults object with the filtered models.
         """
-        _reject_str(names=names)
+        _reject_str(names=names, revisions=revisions)
         models_res = []
         _revisions = revisions if revisions is not None else [None] * len(names)
 
@@ -288,7 +288,7 @@ class BenchmarkResults(BaseModel):  # noqa: PLR0904
                         mteb_version=task_result.mteb_version,
                         task_result=task_result,
                         model_meta=model_result.model_meta,
-                        has_scores=bool(task_result.scores),
+                        has_scores=any(task_result.scores.values()),
                     )
                 )
         if not records:

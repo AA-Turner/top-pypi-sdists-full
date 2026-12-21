@@ -5,9 +5,10 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .doc_ai_classify_category import DocAiClassifyCategory
+from .doc_ai_classify_config_unknown_policy import DocAiClassifyConfigUnknownPolicy
 from .doc_ai_classify_config_unmatched_behavior import DocAiClassifyConfigUnmatchedBehavior
+from .doc_ai_classify_review_policy import DocAiClassifyReviewPolicy
 from .doc_ai_page_ranges import DocAiPageRanges
-from .doc_ai_review_policy import DocAiReviewPolicy
 
 
 class DocAiClassifyConfig(UniversalBaseModel):
@@ -32,7 +33,11 @@ class DocAiClassifyConfig(UniversalBaseModel):
     `single` only.
     """
 
-    review_policy: typing.Optional[DocAiReviewPolicy] = None
+    review_policy: typing.Optional[DocAiClassifyReviewPolicy] = None
+    unknown_policy: typing.Optional[DocAiClassifyConfigUnknownPolicy] = pydantic.Field(default=None)
+    """
+    What happens when no category fits. `return` returns `unknown`. `review` also adds the review reason `UNKNOWN_POLICY_REVIEW` and sends the document to review.
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

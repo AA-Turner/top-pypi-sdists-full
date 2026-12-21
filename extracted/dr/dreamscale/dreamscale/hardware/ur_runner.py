@@ -20,6 +20,7 @@ from dreamscale.attended.runner import (
 from dreamscale.embodiments import UR
 from dreamscale.policy.remote import aconnect
 from dreamscale.policy.runtime.action_smoothing import resolve_action_smoothing
+from dreamscale.policy.runtime.savgol import resolve_savgol
 
 from .ur_arm import arm_spec, speed_scale
 from .ur_config import DEFAULT_CONFIG_PATH, GRIPPER_LABELS, load_config
@@ -97,6 +98,7 @@ def run_ur(
     smoothing_correction_steps=None,
     smoothing_reference_speed=None,
     smoothing_time_scale=None,
+    savgol=False,
     trace_dir=None,
     trace_images=False,
     hud=False,
@@ -123,8 +125,10 @@ def run_ur(
         smoothing_correction_steps=smoothing_correction_steps,
         smoothing_reference_speed=smoothing_reference_speed,
         smoothing_time_scale=smoothing_time_scale,
+        savgol=savgol,
     )
     resolve_action_smoothing(strategy, contract)
+    resolve_savgol(strategy.savgol, contract, allow_preview=True)
     config = load_config(config_path).validate(complete=True)
     roles = UR.roles_for(model, config.roles)
     hud_session = None

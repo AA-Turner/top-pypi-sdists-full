@@ -1,7 +1,7 @@
 r'''
 # `aws_costoptimizationhub_enrollment_status`
 
-Refer to the Terraform Registry for docs: [`aws_costoptimizationhub_enrollment_status`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/costoptimizationhub_enrollment_status).
+Refer to the Terraform Registry for docs: [`aws_costoptimizationhub_enrollment_status`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/costoptimizationhub_enrollment_status).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class CostoptimizationhubEnrollmentStatus(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.costoptimizationhubEnrollmentStatus.CostoptimizationhubEnrollmentStatus",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/costoptimizationhub_enrollment_status aws_costoptimizationhub_enrollment_status}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/costoptimizationhub_enrollment_status aws_costoptimizationhub_enrollment_status}.'''
 
     def __init__(
         self,
@@ -64,11 +64,11 @@ class CostoptimizationhubEnrollmentStatus(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/costoptimizationhub_enrollment_status aws_costoptimizationhub_enrollment_status} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/costoptimizationhub_enrollment_status aws_costoptimizationhub_enrollment_status} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param include_member_accounts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/costoptimizationhub_enrollment_status#include_member_accounts CostoptimizationhubEnrollmentStatus#include_member_accounts}.
+        :param include_member_accounts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/costoptimizationhub_enrollment_status#include_member_accounts CostoptimizationhubEnrollmentStatus#include_member_accounts}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -107,7 +107,7 @@ class CostoptimizationhubEnrollmentStatus(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the CostoptimizationhubEnrollmentStatus to import.
-        :param import_from_id: The id of the existing CostoptimizationhubEnrollmentStatus that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/costoptimizationhub_enrollment_status#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing CostoptimizationhubEnrollmentStatus that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/costoptimizationhub_enrollment_status#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the CostoptimizationhubEnrollmentStatus to import is found.
         '''
         if __debug__:
@@ -206,7 +206,7 @@ class CostoptimizationhubEnrollmentStatusConfig(_cdktn_78ede62e.TerraformMetaArg
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param include_member_accounts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/costoptimizationhub_enrollment_status#include_member_accounts CostoptimizationhubEnrollmentStatus#include_member_accounts}.
+        :param include_member_accounts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/costoptimizationhub_enrollment_status#include_member_accounts CostoptimizationhubEnrollmentStatus#include_member_accounts}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -308,7 +308,7 @@ class CostoptimizationhubEnrollmentStatusConfig(_cdktn_78ede62e.TerraformMetaArg
     def include_member_accounts(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/costoptimizationhub_enrollment_status#include_member_accounts CostoptimizationhubEnrollmentStatus#include_member_accounts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/costoptimizationhub_enrollment_status#include_member_accounts CostoptimizationhubEnrollmentStatus#include_member_accounts}.'''
         result = self._values.get("include_member_accounts")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 

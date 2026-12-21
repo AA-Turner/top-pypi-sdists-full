@@ -38,6 +38,7 @@ instead of the full m·n.
 """
 
 import math
+import os
 import warnings
 
 import numpy as np
@@ -214,6 +215,11 @@ class _AugmentedFactoredSolve:
         Baug = np.zeros((N, B.shape[1]), dtype=np.complex128)
         Baug[:n] = B
         X, iters = self._block_gmres(Baug, rtol)
+        # The augmented right-hand sides and solution, multipliers included,
+        # for `HMatrixSolver.resistance_floor` (momwire#1101): the residual
+        # half of that estimate needs the WHOLE augmented vector, and the
+        # caller is handed only the top `n` rows. References, not copies.
+        self.last_solve = (Baug, X)
         return X[:n], iters
 
     def _block_gmres(self, Baug, rtol, restart=None, maxiter=2000):
@@ -465,7 +471,8 @@ _FRAG_MIN_FAR_BLOCKS = 2000
 # matrix is sized first (16 bytes a complex entry) and the route only changes
 # when it fits. elt_whip is 12,405 bases = 2.46 GB and fits; a fragmented deck
 # twice that would not, and keeps the slow-but-bounded H-matrix path with a
-# different sentence.
+# different sentence. The R-resolution fallback (momwire#1101) sizes its
+# dense solve against the same budget.
 _FRAG_DENSE_MAX_GB = 6.0
 
 
@@ -485,6 +492,113 @@ class HMatrixFragmented(UserWarning):
 
     Advisory only — the answer is unchanged either way, and which route ran is
     named in the text. Raised once per solver.
+    """
+
+
+# momwire#1101: WHEN THIS ROUTE CANNOT RESOLVE R.
+#
+# The route serves Z_in from an operator that is not Z (the far blocks are
+# ACA factorisations, each truncated at `aca_tol`) and a solve that is not
+# exact (GMRES stops at `solve_tol`). Both errors are relative to the
+# STRUCTURE's scale, so they land on Z_in as an ABSOLUTE floor; on a 50 ohm
+# antenna it is invisible, and on a small, heavily reactive loop it is larger
+# than R itself (the issue's spiral loop: R 1.75 mohm, served 0.19 mohm, and
+# negative with a lossless tuning capacitor).
+#
+# The floor is computed from the solve this route already paid for, by
+# first-order perturbation. Write the augmented system A x = b (Z plus the
+# KCL rows; reciprocal, so A is complex SYMMETRIC) and let the served drive
+# put total coefficients x on the structure and current I through the
+# source. Loads and networks sit outside A, in series with ports, and keep
+# the loaded system symmetric, so the adjoint of a single-source drive is the
+# drive itself. Then the error in the source admittance is
+#
+#     dY_in = ( x^T r  -  x^T dZ x ) / V^2,      r = b - A x (true residual)
+#
+# and dZ_in = -Z_in^2 dY_in, i.e. |dZ_in| = |x^T r - x^T dZ x| / |I|^2.
+#
+#   * x^T r is COMPUTED, not bounded: one extra operator apply. Measured on
+#     four decks with the ACA error removed (aca_tol 1e-13), it reproduces the
+#     served dY to every printed digit (1.006e-08 / 1.006e-08 on the 1 MHz
+#     loop below, 4.416e-09 / 4.417e-09 on a three-dipole deck).
+#   * x^T dZ x needs dZ, which nobody has. What the route DOES have is the
+#     quantity ACA stopped on: each far block's last rank-one term u v^T,
+#     whose size `aca_partial` tested against `aca_tol` x the block. It is the
+#     standard estimate of the truncation left behind, so the block's
+#     contribution is estimated as |x_I . u| |v . x_J| — the stopping test
+#     projected onto the currents actually served. The terms are added in
+#     magnitude (no cancellation credited). Measured with GMRES error removed
+#     (solve_tol 1e-13), this over-estimates the true |dY| by 5.5x, 7x, 45x
+#     and 31x on the four decks; aca_tol x ||block||_F in its place (the
+#     Cauchy-Schwarz bound) over-estimates by 100-1000x, which is why it is
+#     not the estimate.
+#
+# The advisory fires when the floor is at least |R| itself: the route's own
+# error estimate is as large as the quantity it reports, which is what
+# "cannot resolve R" means. There is no tuning constant in that line, and
+# because the estimate errs high, an R that is merely 1 % uncertain does not
+# reach it. It is also self-protecting, as the issue predicted: an
+# unresolved R comes out of the order of the floor or below it, so a wrong
+# value cannot pass by being large. Measured on rocketlake, R from dense bs2
+# and the floor against the R this route SERVED (which is what it compares):
+#
+#   invented decks, free space        R (bs2)    R served   floor/|R served|
+#     1 m loop, 32 x 16 seg, 1 MHz    3.78e-05    1.77e-02     107     fires
+#                            3.5 MHz  5.99e-03    7.64e-03      81     fires
+#                            14 MHz   4.57        4.57        0.070    silent
+#     1 m loop, 16 x 12 seg, 1 MHz    3.63e-05   -4.23e-04     489     fires
+#     three parallel dipoles, 14 MHz  15.65       15.65       2.2e-06  silent
+#   the 32 x 16 loop 3 m over a Sommerfeld ground (13, 0.005 S/m)
+#     1.0 MHz                         4.89e-03    2.34e-03     623     fires
+#     3.5 MHz                         4.90e-02    4.96e-02     8.9     fires
+#     3.5 MHz, lossless 230 pF load   4.62e-02    4.22e-02      14     fires
+#     14 MHz                          3.92        3.92        0.084    silent
+#
+# The grounded 3.5 MHz row is the estimate's conservative side, not a miss:
+# R is off by 1.3 % there, but X by 0.15 ohm, and the floor estimates
+# |dZ_in| (0.44 ohm, 3x the true |dZ|) with no way to know the error would
+# fall mostly in X. An advisory there reads "R is not assured", which is
+# true; the same loop with its tuning capacitor is off by 8.7 %.
+#
+# and over the banked catalog (tests/fixtures/catalog_geometries.json, all
+# three rungs, `compute_impedance`): the 21 single-feed cells peak at 3.2e-04
+# (loops.skyloop_lmatch, coarse), three thousand times inside the line; none
+# fires.
+#
+# Scope: a single source. With several, the adjoint of one port's readout is
+# not the served drive, and the identity above does not hold; those decks are
+# not judged (no stamp, not a pass). The drop-ins judge a single-source deck
+# whatever its LD loads and networks (they are the served drive's own port
+# weights); `compute_impedance` judges a solver with exactly one port, so the
+# 18 catalog cells driven through junction ports are not judged there.
+#
+# WHAT HAPPENS WHEN IT FIRES (Steve, 2026-12-19): the dense route answers
+# instead, if its matrix fits the budget the fragmentation fallback already
+# enforces (`_dense_matrix_gb(n) <= _FRAG_DENSE_MAX_GB`); otherwise the
+# H-matrix answer is served with the advisory, as before. #1101 measured why
+# dense, not a tightened H-matrix: the decks that fire are electrically small,
+# so few unknowns, and the tolerances that resolve R (1e-9 on both knobs)
+# cost 3.6x dense on the issue's deck, where the default was already 1.7x
+# dense and 19 % wrong. The judgement needs the served drive, which only the
+# caller holds, so the re-solve is the caller's: `compute_impedance` returns
+# `BSplineSolver.compute_impedance`, and the drop-ins replace the port
+# solution with `dense_port_solution()` and answer again from it. Either way
+# it is the same dense route the fragmentation fallback takes. A deck that
+# does not fire takes no new branch. `r_dense_fallback=False`, or
+# MOMWIRE_HMATRIX_R_DENSE_FALLBACK=0, keeps the H-matrix answer and the
+# advisory's earlier sentence.
+_R_DENSE_FALLBACK_ENV = "MOMWIRE_HMATRIX_R_DENSE_FALLBACK"
+
+
+class HMatrixUnresolvedResistance(UserWarning):
+    """The H-matrix route's own error estimate is as large as the R it served
+    (momwire#1101).
+
+    Raised once per solver; `HMatrixSolver.resistance_floor` computes the
+    estimate, and the comment above this class derives it. The text names
+    which answer is served: the dense route's when its matrix fits
+    `_FRAG_DENSE_MAX_GB` and the fallback is on, the H-matrix route's
+    otherwise.
     """
 
 
@@ -2372,6 +2486,9 @@ class HMatrixSolver(BSplineSolver):
         """
         fac = self._factored_solve(H, kcl_A)
         X, self._last_solve_iters = fac.solve(B, self.solve_tol)
+        # What `resistance_floor` reads (momwire#1101), kept per solve so a
+        # later solve on this solver can never be judged by an earlier one.
+        self._r_floor_solve = (H, fac) + fac.last_solve + (X,)
         return X
 
     def _fragmentation(self):
@@ -2496,6 +2613,117 @@ class HMatrixSolver(BSplineSolver):
         `compute_port_solution()` and nothing else (#232)."""
         return self.compute_port_solution().y
 
+    def resistance_floor(self, weights, current, coeffs=None):
+        """The estimated |dZ_in| (ohm) of the last solve: the sum of
+        `resistance_floor_parts`, or None when that is."""
+        parts = self.resistance_floor_parts(weights, current, coeffs)
+        return None if parts is None else parts[0] + parts[1]
+
+    def resistance_floor_parts(self, weights, current, coeffs=None):
+        """`(solve, aca)`: the two halves of the estimated |dZ_in| (ohm) of
+        the last solve, the GMRES residual's (computed) and the ACA
+        truncation's (estimated), for the drive that put port voltages
+        `weights` on this solve's right-hand-side columns and current
+        `current` through its one source (momwire#1101; the derivation is the
+        comment above `HMatrixUnresolvedResistance`).
+
+        `weights` is in the SOLVER's port space and convention: the vector
+        the last solve's columns are combined with to give the served
+        coefficients (`coeffs @ weights`). Only the ratio matters, so any
+        consistent scale of `weights` and `current` gives the same floor.
+        `coeffs`, when given, must be the very array the last solve returned
+        (a `PortSolution.coeffs`), so a front end holding an older solution
+        is not judged by a newer solve.
+
+        None when there is nothing to judge: the last solve took the dense
+        route, ran on an operator that is not an `HMatrix` (an
+        `ArrayBlockSolver` lattice), or the source carries no current.
+        """
+        state = getattr(self, "_r_floor_solve", None)
+        if state is None or current == 0:
+            return None
+        H, fac, Baug, Xaug, returned = state
+        if coeffs is not None and coeffs is not returned:
+            return None
+        if not isinstance(H, HMatrix):
+            return None
+        w = np.asarray(weights, dtype=np.complex128).reshape(-1)
+        if w.shape[0] != Xaug.shape[1]:
+            return None
+        x_aug = Xaug @ w
+        r_aug = Baug @ w - fac._aug_matmat(x_aug[:, None])[:, 0]
+        x = x_aug[: H.n]
+        solve_part = abs(x_aug @ r_aug)
+        aca_part = 0.0
+        for I, J, U, V in H.far:
+            if U.shape[1]:
+                aca_part += abs(x[I] @ U[:, -1]) * abs(V[-1] @ x[J])
+        return float(solve_part / abs(current) ** 2), float(
+            aca_part / abs(current) ** 2
+        )
+
+    def advise_r_resolution(self, weights, current, impedance, coeffs=None):
+        """Judge the last solve: when its `resistance_floor` is at least
+        |Re(impedance)|, raise `HMatrixUnresolvedResistance` (once per
+        solver) and set `r_dense_fallback_due` when the dense route should
+        answer instead (`r_dense_fallback` on and the dense matrix within
+        `_FRAG_DENSE_MAX_GB`). Returns the floor (None when not judged).
+
+        The answer itself is the caller's to replace: this solve's drive is
+        known only there (the comment above `HMatrixUnresolvedResistance`)."""
+        self.r_dense_fallback_due = False
+        floor = self.resistance_floor(weights, current, coeffs)
+        if floor is None:
+            return None
+        r = abs(complex(impedance).real)
+        if floor < r:
+            return floor
+        head = (
+            f"the H-matrix route cannot resolve R here: its own error "
+            f"estimate, {floor:.3g} ohm, is as large as the R it served "
+            f"({complex(impedance).real:.4g} ohm), as on a small or "
+            "heavily reactive loop."
+        )
+        # The H-matrix solve being judged sizes the dense one. With none (the
+        # dense answer is already in hand) there is nothing to replace, which
+        # is also what keeps a caller's re-run from asking again.
+        solve = getattr(self, "_r_floor_solve", None)
+        if self.r_dense_fallback and solve is not None:
+            n_basis = solve[0].n
+            dense_gb = _dense_matrix_gb(n_basis)
+            if dense_gb <= _FRAG_DENSE_MAX_GB:
+                self.r_dense_fallback_due = True
+                tail = (
+                    f" The dense matrix fits ({dense_gb:.2g} GB), so this "
+                    "answer is the DENSE route's, BSplineSolver's. "
+                    f"r_dense_fallback=False or {_R_DENSE_FALLBACK_ENV}=0 "
+                    "keeps the H-matrix answer."
+                )
+            else:
+                tail = (
+                    f" The dense matrix would need {dense_gb:.1f} GB, over "
+                    f"the {_FRAG_DENSE_MAX_GB:.0f} GB the dense fallback "
+                    "allows, so the H-matrix answer is served. Tighten "
+                    "aca_tol and solve_tol together."
+                )
+        else:
+            tail = (
+                " Use the dense bs2 basis instead, or tighten aca_tol and "
+                "solve_tol together."
+            )
+        if not getattr(self, "_r_resolution_warned", False):
+            self._r_resolution_warned = True
+            warnings.warn(head + tail, HMatrixUnresolvedResistance, stacklevel=3)
+        return floor
+
+    def dense_port_solution(self):
+        """`compute_port_solution` on the dense route, BSplineSolver's: what
+        a drop-in answers from once `advise_r_resolution` has set
+        `r_dense_fallback_due` (momwire#1101). The same route the
+        fragmentation fallback takes."""
+        self._r_floor_solve = None
+        return super().compute_port_solution()
+
     def compute_port_solution(self, same_edge_prep=None):
         """Solve every port from ONE operator fill and ONE block-GMRES group.
 
@@ -2520,6 +2748,7 @@ class HMatrixSolver(BSplineSolver):
         back in with the sweep's hoisted same-edge block — and is ignored on
         the accelerated path, which builds its own blocks.
         """
+        self._r_floor_solve = None  # momwire#1101: judge only this solve
         if self._hmatrix_unsupported() or self._prefers_dense_for_fragmentation():
             return super().compute_port_solution(same_edge_prep=same_edge_prep)
         ctx = self._context()
@@ -2563,6 +2792,7 @@ class HMatrixSolver(BSplineSolver):
         method with the hoist. Before it did, an enriched sweep on an
         H-matrix solver raised `TypeError` from inside the base sweep.
         """
+        self._r_floor_solve = None  # momwire#1101: judge only this solve
         if self._hmatrix_unsupported() or self._prefers_dense_for_fragmentation():
             return super().compute_impedance(same_edge_prep=same_edge_prep)
         refuse_undriven(self._configured_port_voltages())  # momwire#1164
@@ -2583,7 +2813,16 @@ class HMatrixSolver(BSplineSolver):
         )
         coeffs = self._solve_hmatrix(H, kcl_con, v[:, None])[:, 0]
         self._hmatrix = H
-        return self._per_feed_z(coeffs, port_vectors, all_voltages), coeffs
+        z = self._per_feed_z(coeffs, port_vectors, all_voltages)
+        if len(port_vectors) == 1:
+            # One port, so the single right-hand side IS the drive and its
+            # weight is 1 (momwire#1101).
+            u = port_vectors[0]
+            self.advise_r_resolution([1.0], u @ coeffs[: u.shape[0]], z)
+            if self.r_dense_fallback_due:
+                self._r_floor_solve = None
+                return super().compute_impedance(same_edge_prep=same_edge_prep)
+        return z, coeffs
 
     # ------------------------------------------------------------------
     # Size-based swept dispatch (issue #262)
@@ -2793,9 +3032,18 @@ class HMatrixSolver(BSplineSolver):
         hmatrix_use_accel=True,
         precond_eta=None,
         swept_dense_max_bases=None,
+        r_dense_fallback=None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
+        # momwire#1101: answer dense when the R-resolution estimate fires and
+        # the dense matrix fits (the comment above
+        # `HMatrixUnresolvedResistance`). None reads the environment, so a
+        # drop-in, which takes no keyword from the user, can still be told no.
+        if r_dense_fallback is None:
+            r_dense_fallback = os.environ.get(_R_DENSE_FALLBACK_ENV, "1") != "0"
+        self.r_dense_fallback = bool(r_dense_fallback)
+        self.r_dense_fallback_due = False
         self.aca_eta = float(aca_eta)
         self.aca_leaf_size = int(aca_leaf_size)
         self.aca_tol = float(aca_tol)

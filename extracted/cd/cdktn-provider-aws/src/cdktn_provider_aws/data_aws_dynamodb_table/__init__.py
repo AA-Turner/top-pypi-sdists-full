@@ -1,7 +1,7 @@
 r'''
 # `data_aws_dynamodb_table`
 
-Refer to the Terraform Registry for docs: [`data_aws_dynamodb_table`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table).
+Refer to the Terraform Registry for docs: [`data_aws_dynamodb_table`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsDynamodbTable(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsDynamodbTable.DataAwsDynamodbTable",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table aws_dynamodb_table}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table aws_dynamodb_table}.'''
 
     def __init__(
         self,
@@ -68,15 +68,15 @@ class DataAwsDynamodbTable(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table aws_dynamodb_table} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table aws_dynamodb_table} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#name DataAwsDynamodbTable#name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#id DataAwsDynamodbTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#region DataAwsDynamodbTable#region}
-        :param server_side_encryption: server_side_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#server_side_encryption DataAwsDynamodbTable#server_side_encryption}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#tags DataAwsDynamodbTable#tags}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#name DataAwsDynamodbTable#name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#id DataAwsDynamodbTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#region DataAwsDynamodbTable#region}
+        :param server_side_encryption: server_side_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#server_side_encryption DataAwsDynamodbTable#server_side_encryption}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#tags DataAwsDynamodbTable#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -119,7 +119,7 @@ class DataAwsDynamodbTable(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsDynamodbTable to import.
-        :param import_from_id: The id of the existing DataAwsDynamodbTable that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsDynamodbTable that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsDynamodbTable to import is found.
         '''
         if __debug__:
@@ -499,11 +499,11 @@ class DataAwsDynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#name DataAwsDynamodbTable#name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#id DataAwsDynamodbTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#region DataAwsDynamodbTable#region}
-        :param server_side_encryption: server_side_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#server_side_encryption DataAwsDynamodbTable#server_side_encryption}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#tags DataAwsDynamodbTable#tags}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#name DataAwsDynamodbTable#name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#id DataAwsDynamodbTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#region DataAwsDynamodbTable#region}
+        :param server_side_encryption: server_side_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#server_side_encryption DataAwsDynamodbTable#server_side_encryption}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#tags DataAwsDynamodbTable#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -617,14 +617,14 @@ class DataAwsDynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#name DataAwsDynamodbTable#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#name DataAwsDynamodbTable#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#id DataAwsDynamodbTable#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#id DataAwsDynamodbTable#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -636,7 +636,7 @@ class DataAwsDynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#region DataAwsDynamodbTable#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#region DataAwsDynamodbTable#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -647,14 +647,14 @@ class DataAwsDynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["DataAwsDynamodbTableServerSideEncryption"]:
         '''server_side_encryption block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#server_side_encryption DataAwsDynamodbTable#server_side_encryption}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#server_side_encryption DataAwsDynamodbTable#server_side_encryption}
         '''
         result = self._values.get("server_side_encryption")
         return typing.cast(typing.Optional["DataAwsDynamodbTableServerSideEncryption"], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/dynamodb_table#tags DataAwsDynamodbTable#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/dynamodb_table#tags DataAwsDynamodbTable#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -861,97 +861,6 @@ class DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughput:
         )
 
 
-class DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsDynamodbTable.DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94de5c6242a6292976a76a867a43a430207be6da5982dc174d27af1ece64fd92)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2e55e4205c57574ab2e6c34d26ab0725b559fa014a44aa4718683c0778280599)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsDynamodbTable.DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e003c4e6fcf724cf3fe57e24f751f195853113badd28cf3ba1393739580b1ede)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="maxReadRequestUnits")
-    def max_read_request_units(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxReadRequestUnits"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxWriteRequestUnits")
-    def max_write_request_units(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxWriteRequestUnits"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughput"]:
-        return typing.cast(typing.Optional["DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughput"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughput"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d5f54a7ff6589d7780bdb6496c0f2df7513255ecaf544e7f7918d0421089773d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 class DataAwsDynamodbTableGlobalSecondaryIndexOutputReference(
     _cdktn_78ede62e.ComplexObject,
     metaclass=jsii.JSIIMeta,
@@ -1000,10 +909,8 @@ class DataAwsDynamodbTableGlobalSecondaryIndexOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="onDemandThroughput")
-    def on_demand_throughput(
-        self,
-    ) -> "DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputList":
-        return typing.cast("DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputList", jsii.get(self, "onDemandThroughput"))
+    def on_demand_throughput(self) -> "DataAwsDynamodbTableOnDemandThroughputList":
+        return typing.cast("DataAwsDynamodbTableOnDemandThroughputList", jsii.get(self, "onDemandThroughput"))
 
     @builtins.property
     @jsii.member(jsii_name="projectionType")
@@ -1022,10 +929,8 @@ class DataAwsDynamodbTableGlobalSecondaryIndexOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="warmThroughput")
-    def warm_throughput(
-        self,
-    ) -> "DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputList":
-        return typing.cast("DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputList", jsii.get(self, "warmThroughput"))
+    def warm_throughput(self) -> "DataAwsDynamodbTableWarmThroughputList":
+        return typing.cast("DataAwsDynamodbTableWarmThroughputList", jsii.get(self, "warmThroughput"))
 
     @builtins.property
     @jsii.member(jsii_name="writeCapacity")
@@ -1069,97 +974,6 @@ class DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughput:
         return "DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughput(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsDynamodbTable.DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a729815ae3803cca626bf9a1774d7cfe4594beb3197d164b4ed986f7b77455c2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8aa3bd28ee32fba3be96aadab5e139a3050f8f0844a17aca1130ca2119948686)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsDynamodbTable.DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__89c0f6b234dab4bbcee022a9d65663517a64135199a2b56bce59ae9865b0dedf)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="readUnitsPerSecond")
-    def read_units_per_second(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "readUnitsPerSecond"))
-
-    @builtins.property
-    @jsii.member(jsii_name="writeUnitsPerSecond")
-    def write_units_per_second(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "writeUnitsPerSecond"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughput"]:
-        return typing.cast(typing.Optional["DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughput"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughput"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f6881e80e19156eaa570f8a0ae56c4c27156a7206484a96447564342dbafd4b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1910,12 +1724,8 @@ __all__ = [
     "DataAwsDynamodbTableGlobalSecondaryIndexKeySchemaOutputReference",
     "DataAwsDynamodbTableGlobalSecondaryIndexList",
     "DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughput",
-    "DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputList",
-    "DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference",
     "DataAwsDynamodbTableGlobalSecondaryIndexOutputReference",
     "DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughput",
-    "DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputList",
-    "DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference",
     "DataAwsDynamodbTableLocalSecondaryIndex",
     "DataAwsDynamodbTableLocalSecondaryIndexList",
     "DataAwsDynamodbTableLocalSecondaryIndexOutputReference",
@@ -2083,35 +1893,6 @@ def _typecheckingstub__86ce6fd36cd60c3d2fa5a94ecda513a61d50780549f36c1a01208bd3e
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__94de5c6242a6292976a76a867a43a430207be6da5982dc174d27af1ece64fd92(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2e55e4205c57574ab2e6c34d26ab0725b559fa014a44aa4718683c0778280599(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e003c4e6fcf724cf3fe57e24f751f195853113badd28cf3ba1393739580b1ede(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d5f54a7ff6589d7780bdb6496c0f2df7513255ecaf544e7f7918d0421089773d(
-    value: typing.Optional[DataAwsDynamodbTableGlobalSecondaryIndexOnDemandThroughput],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__8cf0d03fed21a2e436db42296fb5e02e102301553d7149439d98a71c21d616d6(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -2123,35 +1904,6 @@ def _typecheckingstub__8cf0d03fed21a2e436db42296fb5e02e102301553d7149439d98a71c2
 
 def _typecheckingstub__247e97dec08ff87f10816bb75dc8ac4aa5b4402e178353f03842aa65159d3b30(
     value: typing.Optional[DataAwsDynamodbTableGlobalSecondaryIndex],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a729815ae3803cca626bf9a1774d7cfe4594beb3197d164b4ed986f7b77455c2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8aa3bd28ee32fba3be96aadab5e139a3050f8f0844a17aca1130ca2119948686(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__89c0f6b234dab4bbcee022a9d65663517a64135199a2b56bce59ae9865b0dedf(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3f6881e80e19156eaa570f8a0ae56c4c27156a7206484a96447564342dbafd4b(
-    value: typing.Optional[DataAwsDynamodbTableGlobalSecondaryIndexWarmThroughput],
 ) -> None:
     """Type checking stubs"""
     pass

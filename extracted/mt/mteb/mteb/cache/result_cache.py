@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import warnings
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -50,7 +50,7 @@ from mteb.results.task_result import (
 from mteb.types import SubmitResultsResponse
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Iterable, Iterator
 
     from mteb._reversible_workflow.reversible_workflow import ReversibleAction
     from mteb.types import ModelName, Revision
@@ -993,7 +993,7 @@ class ResultCache:
         """Read metadata once per folder. Only plain runs can be identified by path."""
         model_meta_path = revision_path / "model_meta.json"
         if not model_meta_path.exists():
-            if _EXPERIMENTS_FOLDER_NAME in revision_path.parts:
+            if revision_path.parent.name == _EXPERIMENTS_FOLDER_NAME:
                 logger.warning(
                     f"No model_meta.json in experiment folder {revision_path} "
                     "— skipping every result file under it."
@@ -1316,6 +1316,10 @@ class ResultCache:
             load_experiments=load_experiments,
         )
 
+        # Each model and the skipped-experiment check reuse the same task filter.
+        if tasks is not None and not isinstance(tasks, Sequence):
+            tasks = list(tasks)
+
         try:
             self.download_from_remote()
             unsubmitted = self._get_unsubmitted_results(normalized_models, tasks)
@@ -1447,10 +1451,10 @@ class ResultCache:
         benchmarks: Sequence[Benchmark] | Benchmark | None = None
         if tasks is not None and not isinstance(tasks, Benchmark):
             task_items = list(tasks)
-            if task_items and isinstance(task_items[0], Benchmark):
-                benchmark_list = [
-                    item for item in task_items if isinstance(item, Benchmark)
-                ]
+            benchmark_list = [
+                item for item in task_items if isinstance(item, Benchmark)
+            ]
+            if benchmark_list:
                 if len(benchmark_list) != len(task_items):
                     raise TypeError(
                         "`tasks` cannot mix benchmarks with tasks or task names."

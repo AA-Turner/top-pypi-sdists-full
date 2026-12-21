@@ -54,13 +54,13 @@
     __esModule();
     exports.VizzuChart = exports.VideoStream = exports.Video = exports.VegaPlot = exports.TrendIndicator = exports.TooltipIcon = exports.ToggleIcon = exports.TimePicker = exports.TextToSpeech = exports.TextInput = void 0;
     const tslib_1 = require("tslib");
-    var ace_1 = require("95cdd35e17") /* ./ace */;
+    var ace_1 = require("857e3d7279") /* ./ace */;
     __esExport("AcePlot", ace_1.AcePlot);
     var anywidget_component_1 = require("f4bc4e23b4") /* ./anywidget_component */;
     __esExport("AnyWidgetComponent", anywidget_component_1.AnyWidgetComponent);
     var audio_1 = require("fdf76c2b8b") /* ./audio */;
     __esExport("Audio", audio_1.Audio);
-    var browser_1 = require("f25f215a58") /* ./browser */;
+    var browser_1 = require("9b1d12a77c") /* ./browser */;
     __esExport("BrowserInfo", browser_1.BrowserInfo);
     var button_1 = require("29120fca73") /* ./button */;
     __esExport("Button", button_1.Button);
@@ -74,7 +74,7 @@
     __esExport("CheckboxButtonGroup", checkbox_button_group_1.CheckboxButtonGroup);
     var chatarea_input_1 = require("a9ce3554f5") /* ./chatarea_input */;
     __esExport("ChatAreaInput", chatarea_input_1.ChatAreaInput);
-    var column_1 = require("3967d78fb5") /* ./column */;
+    var column_1 = require("ba7cf33c93") /* ./column */;
     __esExport("Column", column_1.Column);
     var comm_manager_1 = require("5f6e6991cc") /* ./comm_manager */;
     __esExport("CommManager", comm_manager_1.CommManager);
@@ -82,14 +82,14 @@
     __esExport("CustomSelect", customselect_1.CustomSelect);
     var multiselect_1 = require("8653ba687c") /* ./multiselect */;
     __esExport("CustomMultiSelect", multiselect_1.CustomMultiSelect);
-    var tabulator_1 = require("ccaec0a50f") /* ./tabulator */;
+    var tabulator_1 = require("01a254799f") /* ./tabulator */;
     __esExport("DataTabulator", tabulator_1.DataTabulator);
     __esExport("TabulatorColumn", tabulator_1.TabulatorColumn);
     var datetime_picker_1 = require("7408873be7") /* ./datetime_picker */;
     __esExport("DatetimePicker", datetime_picker_1.DatetimePicker);
     var datetime_slider_1 = require("47671196f6") /* ./datetime_slider */;
     __esExport("DatetimeSlider", datetime_slider_1.DatetimeSlider);
-    var deckgl_1 = require("2b9c25734d") /* ./deckgl */;
+    var deckgl_1 = require("ab8e7d9257") /* ./deckgl */;
     __esExport("DeckGLPlot", deckgl_1.DeckGLPlot);
     var discrete_player_1 = require("eee856b107") /* ./discrete_player */;
     __esExport("DiscretePlayer", discrete_player_1.DiscretePlayer);
@@ -105,40 +105,40 @@
     __esExport("HTML", html_1.HTML);
     var ipywidget_1 = require("fd4c3f6bc4") /* ./ipywidget */;
     __esExport("IPyWidget", ipywidget_1.IPyWidget);
-    var json_1 = require("19285971d9") /* ./json */;
+    var json_1 = require("338c251d95") /* ./json */;
     __esExport("JSON", json_1.JSON);
-    var jsoneditor_1 = require("372d3e3a52") /* ./jsoneditor */;
+    var jsoneditor_1 = require("490f53621a") /* ./jsoneditor */;
     __esExport("JSONEditor", jsoneditor_1.JSONEditor);
     var katex_1 = require("052b7b0298") /* ./katex */;
     __esExport("KaTeX", katex_1.KaTeX);
-    var location_1 = require("cc871e1a06") /* ./location */;
+    var location_1 = require("13c572ad1e") /* ./location */;
     __esExport("Location", location_1.Location);
     var mathjax_1 = require("07688254ed") /* ./mathjax */;
     __esExport("MathJax", mathjax_1.MathJax);
     var modal_1 = require("37ed29726e") /* ./modal */;
     __esExport("Modal", modal_1.Modal);
-    var pdf_1 = require("87a65d7fb5") /* ./pdf */;
+    var pdf_1 = require("523d611284") /* ./pdf */;
     __esExport("PDF", pdf_1.PDF);
-    var perspective_1 = require("7a00e4d590") /* ./perspective */;
+    var perspective_1 = require("35d6001533") /* ./perspective */;
     __esExport("Perspective", perspective_1.Perspective);
     var player_1 = require("ed49986321") /* ./player */;
     __esExport("Player", player_1.Player);
     var plotly_1 = require("f8b44cbee4") /* ./plotly */;
     __esExport("PlotlyPlot", plotly_1.PlotlyPlot);
-    var progress_1 = require("443fb5cf42") /* ./progress */;
+    var progress_1 = require("77d252dbe2") /* ./progress */;
     __esExport("Progress", progress_1.Progress);
     var quill_1 = require("3df70ba3b3") /* ./quill */;
     __esExport("QuillInput", quill_1.QuillInput);
     var radio_button_group_1 = require("08a22fed1a") /* ./radio_button_group */;
     __esExport("RadioButtonGroup", radio_button_group_1.RadioButtonGroup);
-    var react_component_1 = require("0d20a324aa") /* ./react_component */;
+    var react_component_1 = require("323b3b3c9d") /* ./react_component */;
     __esExport("ReactComponent", react_component_1.ReactComponent);
     var reactive_html_1 = require("44b7d77ba5") /* ./reactive_html */;
     __esExport("ReactiveHTML", reactive_html_1.ReactiveHTML);
-    var reactive_esm_1 = require("63ae31d699") /* ./reactive_esm */;
+    var reactive_esm_1 = require("b3954e735c") /* ./reactive_esm */;
     __esExport("ESMBundle", reactive_esm_1.ESMBundle);
     __esExport("ReactiveESM", reactive_esm_1.ReactiveESM);
-    var resources_1 = require("133ce95cfa") /* ./resources */;
+    var resources_1 = require("6cfb9f662e") /* ./resources */;
     __esExport("resources", resources_1.resources);
     var singleselect_1 = require("3766e0c917") /* ./singleselect */;
     __esExport("SingleSelect", singleselect_1.SingleSelect);
@@ -146,7 +146,7 @@
     __esExport("SpeechToText", speech_to_text_1.SpeechToText);
     var state_1 = require("188544eb0b") /* ./state */;
     __esExport("State", state_1.State);
-    var tabs_1 = require("c5ac7daa0f") /* ./tabs */;
+    var tabs_1 = require("9516f1a417") /* ./tabs */;
     __esExport("Tabs", tabs_1.Tabs);
     var terminal_1 = require("0f6298619c") /* ./terminal */;
     __esExport("Terminal", terminal_1.Terminal);
@@ -164,7 +164,7 @@
     __esExport("TooltipIcon", tooltip_icon_1.TooltipIcon);
     var trend_1 = require("eb967020e9") /* ./trend */;
     __esExport("TrendIndicator", trend_1.TrendIndicator);
-    var vega_1 = require("b6824c5110") /* ./vega */;
+    var vega_1 = require("12c2beac48") /* ./vega */;
     __esExport("VegaPlot", vega_1.VegaPlot);
     var video_1 = require("e8830cc759") /* ./video */;
     __esExport("Video", video_1.Video);
@@ -174,40 +174,88 @@
     __esExport("VizzuChart", vizzu_1.VizzuChart);
     tslib_1.__exportStar(require("c51f25e2a7") /* ./vtk */, exports);
 },
-"95cdd35e17": /* models/ace.js */ function _(require, module, exports, __esModule, __esExport) {
+"857e3d7279": /* models/ace.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const tslib_1 = require("tslib");
+    var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+        var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+        if (typeof Reflect === "object" && typeof Reflect.decorate === "function")
+            r = Reflect.decorate(decorators, target, key, desc);
+        else
+            for (var i = decorators.length - 1; i >= 0; i--)
+                if (d = decorators[i])
+                    r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+        return c > 3 && r && Object.defineProperty(target, key, r), r;
+    };
+    const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
+    const signaling_1 = require("@bokehjs/core/signaling");
+    const assert_1 = require("@bokehjs/core/util/assert");
     const dom_1 = require("@bokehjs/core/dom");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const util_1 = require("aa07eb54cc") /* ./util */;
-    const ace_css_1 = tslib_1.__importDefault(require("63195d7453") /* styles/models/ace.css */);
+    const ace_css_1 = tslib_1.__importDefault(require("77449bbe87") /* styles/models/ace.css */);
+    const identifier = /[a-zA-Z_0-9$\u00A2-\u2000\u2070-\uFFFF]/;
+    const word = new RegExp(`^${identifier.source}+$`);
+    let AceCommand = class AceCommand extends bokeh_events_1.UserEvent {
+    };
+    AceCommand = __decorate([
+        (0, bokeh_events_1.server_event)("ace_command")
+    ], AceCommand);
+    let AceEvent = class AceEvent extends bokeh_events_1.UserEvent {
+    };
+    AceEvent = __decorate([
+        (0, bokeh_events_1.event)("ace_event")
+    ], AceEvent);
     class AcePlotView extends layout_1.HTMLBoxView {
-        _editor;
+        _ace_editor = null;
         _langTools;
+        _default_completers;
+        _pending;
+        _editing = false;
         _modelist;
         _container;
         _marker_ids = [];
         _gutter_marks = [];
+        get _editor() {
+            (0, assert_1.assert)(this._ace_editor != null, "the editor is only available once the view rendered");
+            return this._ace_editor;
+        }
         connect_signals() {
             super.connect_signals();
             const { code, theme, language, filename, print_margin, annotations, markers, soft_tabs, indent, readonly, keyboard_accessible, soft_wrap } = this.model.properties;
-            this.on_change(code, () => this._update_code_from_model());
-            this.on_change(theme, () => this._update_theme());
-            this.on_change(language, () => this._update_language());
-            this.on_change(filename, () => this._update_filename());
-            this.on_change(print_margin, () => this._update_print_margin());
-            this.on_change(annotations, () => this._add_annotations());
-            this.on_change(markers, () => this._update_markers());
-            this.on_change(indent, () => this._editor.setOptions({ tabSize: this.model.indent }));
-            this.on_change(soft_tabs, () => this._editor.setOptions({ useSoftTabs: this.model.soft_tabs }));
-            this.on_change(keyboard_accessible, () => this._editor.setOptions({ enableKeyboardAccessibility: this.model.keyboard_accessible }));
-            this.on_change(soft_wrap, () => this._editor.setOptions({ wrap: this.model.soft_wrap }));
-            this.on_change(readonly, () => this._update_readonly());
+            const { cursor, completions, run_key, format_key } = this.model.properties;
+            // A view that was built but never rendered has no editor to update.
+            const rendered = (fn) => (...args) => {
+                if (this._ace_editor != null) {
+                    fn(...args);
+                }
+            };
+            this.connect(this.model.command, rendered((data) => this._command(data)));
+            this.on_change(cursor, rendered(() => this._update_cursor()));
+            this.on_change(completions, rendered(() => this._update_completions()));
+            this.on_change([run_key, format_key, this.model.properties.on_keyup], rendered(() => this._update_shortcuts()));
+            this.on_change(code, rendered(() => this._update_code_from_model()));
+            this.on_change(theme, rendered(() => this._update_theme()));
+            this.on_change(language, rendered(() => this._update_language()));
+            this.on_change(filename, rendered(() => this._update_filename()));
+            this.on_change(print_margin, rendered(() => this._update_print_margin()));
+            this.on_change(annotations, rendered(() => this._add_annotations()));
+            this.on_change(markers, rendered(() => this._update_markers()));
+            this.on_change(indent, rendered(() => this._editor.setOptions({ tabSize: this.model.indent })));
+            this.on_change(soft_tabs, rendered(() => this._editor.setOptions({ useSoftTabs: this.model.soft_tabs })));
+            this.on_change(keyboard_accessible, rendered(() => this._editor.setOptions({ enableKeyboardAccessibility: this.model.keyboard_accessible })));
+            this.on_change(soft_wrap, rendered(() => this._editor.setOptions({ wrap: this.model.soft_wrap })));
+            this.on_change(readonly, rendered(() => this._update_readonly()));
         }
         stylesheets() {
             return [...super.stylesheets(), ace_css_1.default];
         }
+        remove() {
+            this._ace_editor?.destroy();
+            super.remove();
+        }
         render() {
+            this._ace_editor?.destroy();
             super.render();
             this._container = (0, dom_1.div)({
                 id: (0, util_1.ID)(),
@@ -218,8 +266,16 @@
                 },
             });
             this.shadow_el.append(this._container);
+            // ace.css transitions the background of the 'panel' theme, so that a
+            // change of the color scheme or the CSS variables, e.g. once a theme
+            // stylesheet loads, ends in a transition.
+            this._container.addEventListener("transitionend", (event) => {
+                if (event.target === this._container) {
+                    this._update_dark();
+                }
+            });
             this._container.textContent = this.model.code;
-            this._editor = ace.edit(this._container);
+            this._ace_editor = ace.edit(this._container);
             this._editor.renderer.attachToShadowRoot();
             this._langTools = ace.require("ace/ext/language_tools");
             this._modelist = ace.require("ace/ext/modelist");
@@ -232,6 +288,8 @@
                 enableSnippets: true,
                 fontFamily: "monospace", //hack for cursor position
             });
+            this._default_completers = this._editor.completers;
+            this._update_completions();
             this._update_theme();
             this._update_filename();
             this._update_language();
@@ -240,48 +298,211 @@
             this._gutter_marks = [];
             this._update_markers();
             this._editor.setShowPrintMargin(this.model.print_margin);
-            const { on_keyup } = this.model;
+            this._update_cursor();
+            this._editor.selection.on("changeCursor", () => this._sync_cursor());
             this._editor.on("change", () => {
-                // code_input must reach the server before code: the server copies
-                // value into value_input, so a trailing code_input could overwrite
-                // a newer value_input set from Python.
-                this._update_code_input_from_editor();
-                if (on_keyup) {
-                    this._update_code_from_editor();
+                if (!this._editing) {
+                    this._sync_code(this.model.on_keyup);
                 }
             });
-            if (!on_keyup) {
-                this._editor.on("blur", () => this._update_code_from_editor());
-                this._editor.commands.addCommand({
+            this._editor.on("blur", () => {
+                if (!this.model.on_keyup) {
+                    this._sync_code(true);
+                }
+            });
+            this._update_shortcuts();
+        }
+        _update_shortcuts() {
+            const { commands } = this._editor;
+            commands.removeCommand("updateCodeFromEditor");
+            if (!this.model.on_keyup) {
+                commands.addCommand({
                     name: "updateCodeFromEditor",
                     bindKey: { win: "Ctrl-Enter", mac: "Command-Enter" },
-                    exec: () => {
-                        this._update_code_from_editor();
-                    },
+                    exec: () => this._sync_code(true),
                 });
+            }
+            for (const action of ["run", "format"]) {
+                const name = `panel-${action}`;
+                const bindKey = this.model[`${action}_key`];
+                commands.removeCommand(name);
+                if (bindKey != null && bindKey !== "") {
+                    commands.addCommand({
+                        name, bindKey,
+                        exec: () => {
+                            this._editor.completer?.detach();
+                            this._sync_code(true);
+                            this.model.trigger_event(new AceEvent({ data: { action } }));
+                        },
+                    });
+                }
+            }
+        }
+        _sync_completion = ({ command, editor }) => {
+            const completer = editor.completer;
+            // An open popup keeps filtering from its original start, even across operators.
+            if (command.name === "insertstring" && !identifier.test(editor.session.getPrecedingCharacter())) {
+                completer?.detach();
+            }
+            else if (completer?.activated === true && command.readOnly === true && !this._in_word(completer.base)) {
+                // Moving or selecting past the word must not restart completion on another one.
+                completer.detach();
+            }
+            else if (completer?.activated === true && completer.changeTimer.isPending()) {
+                // Ace refilters the popup on a timer, which queued key events run
+                // before, so Enter could insert the match over a stale prefix.
+                completer.changeTimer.cancel();
+                if (completer.completions == null) {
+                    // Before the first results arrive the timer would gather again on a
+                    // new anchor and never show the popup. The pending request shows it
+                    // and asks again if the prefix has moved on.
+                    return;
+                }
+                const { completions } = completer;
+                const pending = this._pending != null;
+                completer.updateCompletions(true);
+                // When the keywords run out Python may still match, but a sole exact
+                // match also closes the popup and must stay closed so Enter starts a
+                // new line and an accepted match is not reopened.
+                if (pending && completions.filtered.length === 0) {
+                    this._restart_completion();
+                }
+            }
+        };
+        // Ace only handles Escape once the popup is open, so a completion still
+        // waiting for Python would open after it.
+        _escape_completion = {
+            handleKeyboard: (_data, hashId, keyString) => {
+                const { completer } = this._editor;
+                if (hashId === 0 && keyString === "esc" && completer?.activated === true) {
+                    completer.detach();
+                }
+            },
+        };
+        _update_completions() {
+            const { completions } = this.model;
+            this._editor.commands.off("afterExec", this._sync_completion);
+            this._editor.keyBinding.removeKeyboardHandler(this._escape_completion);
+            this._editor.completer?.detach();
+            this._pending = undefined;
+            this._editor.setOptions({ enableLiveAutocompletion: completions != null });
+            if (completions == null) {
+                this._editor.completers = this._default_completers;
+                return;
+            }
+            this._editor.commands.on("afterExec", this._sync_completion);
+            this._editor.keyBinding.addKeyboardHandler(this._escape_completion);
+            const words = {
+                identifierRegexps: [identifier],
+                getCompletions: (_editor, _session, _position, prefix, callback) => {
+                    if (Array.isArray(completions)) {
+                        callback(null, completions.map((item) => ({ ...item, score: 1000 })));
+                    }
+                    else {
+                        this._request_completions(prefix, callback);
+                    }
+                },
+                cancel: () => { this._pending = undefined; },
+            };
+            this._editor.completers = [words, this._langTools.keyWordCompleter];
+        }
+        _request_completions(prefix, callback) {
+            const request = (0, util_1.ID)();
+            this._pending = { request, prefix, callback };
+            this.model.trigger_event(new AceEvent({ data: { action: "complete", prefix, request } }));
+        }
+        _in_word(base) {
+            const editor = this._editor;
+            const current = editor.session.getTextRange({ start: base, end: editor.getCursorPosition() });
+            return current === "" || word.test(current);
+        }
+        _restart_completion() {
+            const editor = this._editor;
+            const completer = editor.completer;
+            if (identifier.test(editor.session.getPrecedingCharacter()) && "showPopup" in completer) {
+                completer.showPopup(editor);
+            }
+            else {
+                completer.detach();
+            }
+        }
+        _command(data) {
+            const editor = this._editor;
+            if (data.command === "focus") {
+                editor.focus();
+                editor.renderer.scrollCursorIntoView();
+            }
+            else if (data.command === "complete") {
+                if (this._pending?.request !== data.request) {
+                    return;
+                }
+                const { prefix, callback } = this._pending;
+                this._pending = undefined;
+                const { base } = editor.completer;
+                const current = editor.session.getTextRange({ start: base, end: editor.getCursorPosition() });
+                if (current === prefix) {
+                    callback(null, data.items.map((item) => ({ ...item, score: 1000 })));
+                }
+                else if (word.test(current)) {
+                    this._request_completions(current, callback);
+                }
+                else {
+                    // Indenting or pasting moved the cursor past the anchored word.
+                    this._restart_completion();
+                }
+            }
+            else {
+                this._replace(data.text, data.start, data.end);
+            }
+        }
+        _replace(text, start, end) {
+            const { session } = this._editor;
+            const last = session.getLength() - 1;
+            const [row, column] = start ?? [0, 0];
+            const [end_row, end_column] = end ?? [last, session.getLine(last).length];
+            const range = new ace.Range(row, column, end_row, end_column);
+            this._edit(() => {
+                session.markUndoGroup();
+                session.replace(range, text);
+                session.markUndoGroup();
+            }, start == null);
+            this._sync_code(true);
+        }
+        _edit(edit, preserve_cursor) {
+            const cursor = this._editor.getCursorPosition();
+            // Ace emits separate changes for removal and insertion.
+            this._editing = true;
+            try {
+                edit();
+                this._editor.clearSelection();
+                if (preserve_cursor) {
+                    this._editor.moveCursorToPosition(cursor);
+                }
+            }
+            finally {
+                this._editing = false;
+            }
+            this._sync_cursor();
+        }
+        _sync_cursor() {
+            if (!this._editing) {
+                const { row, column } = this._editor.getCursorPosition();
+                this.model.cursor = [row, column];
+            }
+        }
+        _update_cursor() {
+            const [row, column] = this.model.cursor;
+            const pos = this._editor.getCursorPosition();
+            if (row !== pos.row || column !== pos.column) {
+                this._editor.gotoLine(row + 1, column, false);
+                this._sync_cursor();
             }
         }
         _update_code_from_model() {
-            if (this._editor && this._editor.getValue() != this.model.code) {
-                // Save the current cursor position
-                const cursorPosition = this._editor.getCursorPosition();
+            if (this._editor.getValue() != this.model.code) {
                 const scrollTop = this._editor.session.getScrollTop();
                 const scrollLeft = this._editor.session.getScrollLeft();
-                // Update the value without selecting all text
-                // The second parameter (-1) keeps cursor where it is
-                this._editor.setValue(this.model.code, -1);
-                // Restore cursor position only if it's valid in the new content
-                const newRowCount = this._editor.session.getLength();
-                if (cursorPosition.row < newRowCount) {
-                    const newRowLength = this._editor.session.getLine(cursorPosition.row).length;
-                    const newColumn = Math.min(cursorPosition.column, newRowLength);
-                    this._editor.moveCursorToPosition({ row: cursorPosition.row, column: newColumn });
-                }
-                else {
-                    // If the cursor was beyond the new document length, move to end
-                    this._editor.moveCursorToPosition({ row: newRowCount - 1, column: this._editor.session.getLine(newRowCount - 1).length });
-                }
-                this._editor.clearSelection();
+                this._edit(() => this._editor.setValue(this.model.code, -1), true);
                 this._editor.session.setScrollTop(scrollTop);
                 this._editor.session.setScrollLeft(scrollLeft);
             }
@@ -334,20 +555,41 @@
         _update_print_margin() {
             this._editor.setShowPrintMargin(this.model.print_margin);
         }
-        _update_code_from_editor() {
-            if (this._editor.getValue() != this.model.code) {
-                this.model.code = this._editor.getValue();
-            }
-        }
-        _update_code_input_from_editor() {
-            if (this._editor.getValue() != this.model.code_input) {
-                this.model.code_input = this._editor.getValue();
+        _sync_code(commit) {
+            const code = this._editor.getValue();
+            // Python copies value into value_input, so send code_input first.
+            this.model.code_input = code;
+            if (commit) {
+                this.model.code = code;
             }
         }
         _update_theme() {
-            if (this._editor) {
+            if (this.model.theme === "panel") {
+                // ace.css, installed in the shadow root, styles the theme, so there
+                // is no CSS for Ace to inject.
+                const theme = { cssClass: "ace-panel", cssText: "", isDark: false };
+                this._editor.setTheme(theme, () => this._update_dark());
+            }
+            else {
                 this._editor.setTheme(`ace/theme/${this.model.theme}`);
             }
+        }
+        _update_dark() {
+            // Whether the 'panel' theme is dark depends on the CSS variables and the
+            // color scheme, so Ace's dark styles follow the computed background.
+            const renderer = this._editor.renderer;
+            if (renderer.theme?.cssClass !== "ace-panel") {
+                return;
+            }
+            const bg = getComputedStyle(this._editor.container).backgroundColor;
+            const channels = (bg.match(/[\d.]+/g) ?? []).map(Number);
+            if (!bg.startsWith("rgb") || channels.length < 3 || channels[3] === 0) {
+                return;
+            }
+            const [r, g, b] = channels;
+            const dark = (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
+            renderer.theme.isDark = dark;
+            this._editor.container.classList.toggle("ace_dark", dark);
         }
         _update_filename() {
             if (this.model.filename) {
@@ -371,23 +613,30 @@
         }
         after_layout() {
             super.after_layout();
-            if (this._editor !== undefined) {
-                this._editor.resize();
+            if (this._ace_editor != null) {
+                this._ace_editor.resize();
+                this._update_dark();
             }
         }
     }
     exports.AcePlotView = AcePlotView;
     class AcePlot extends layout_1.HTMLBox {
-        constructor(attrs) {
-            super(attrs);
+        command = new signaling_1.Signal(this, "command");
+        initialize() {
+            super.initialize();
+            this.on_event(AceCommand, (event) => this.command.emit(event.values.data));
         }
         static __module__ = "panel.models.ace";
         static {
             this.prototype.default_view = AcePlotView;
-            this.define(({ Any, Bool, Int, List, Str, Nullable }) => ({
+            this.define(({ Any, Bool, Enum, Int, List, Str, Nullable, Or, Tuple }) => ({
                 annotations: [List(Any), []],
                 code: [Str, ""],
                 code_input: [Str, ""],
+                completions: [Nullable(Or(Enum("python"), List(Any))), null],
+                cursor: [Tuple(Int, Int), [0, 0]],
+                format_key: [Nullable(Str), null],
+                run_key: [Nullable(Str), null],
                 filename: [Nullable(Str), null],
                 indent: [Int, 4],
                 keyboard_accessible: [Bool, false],
@@ -408,9 +657,10 @@
     }
     exports.AcePlot = AcePlot;
 },
-"1874377162": /* models/layout.js */ function _(require, module, exports, __esModule, __esExport) {
+"3cf61f7afd": /* models/layout.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     exports.prepare_nested_layouts = prepare_nested_layouts;
+    exports.discard_if_removed = discard_if_removed;
     exports.rerender_view = rerender_view;
     exports.reset_size = reset_size;
     exports.set_size = set_size;
@@ -419,7 +669,7 @@
     const assert_1 = require("@bokehjs/core/util/assert");
     const widget_1 = require("@bokehjs/models/widgets/widget");
     const layout_dom_1 = require("@bokehjs/models/layouts/layout_dom");
-    const resources_1 = require("133ce95cfa") /* ./resources */;
+    const resources_1 = require("6cfb9f662e") /* ./resources */;
     function* unmanaged_layout_views(view) {
         for (const child of view.children()) {
             if (child instanceof layout_dom_1.LayoutDOMView && !(view instanceof layout_dom_1.LayoutDOMView)) {
@@ -447,6 +697,25 @@
             }
         }
         return nested;
+    }
+    /**
+     * Removes the child views a build created for a view that was removed while
+     * the build was pending, and returns whether it was.
+     *
+     * `build_views` stores and connects the views it creates after awaiting their
+     * initialization, so a build that outlives its parent leaves views that are
+     * never rendered nor removed, yet still react to their models.
+     */
+    function discard_if_removed(view, created) {
+        if (!view.is_destroyed) {
+            return false;
+        }
+        for (const child_view of created) {
+            if (!child_view.is_destroyed) {
+                child_view.remove();
+            }
+        }
+        return true;
     }
     /**
      * Re-renders a view, including its layout.
@@ -774,10 +1043,11 @@
     }
     exports.HTMLBox = HTMLBox;
 },
-"133ce95cfa": /* models/resources.js */ function _(require, module, exports, __esModule, __esExport) {
+"6cfb9f662e": /* models/resources.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     exports.cdn_url = cdn_url;
     exports.resource_url = resource_url;
+    exports.page_url = page_url;
     exports.define_external_resources = define_external_resources;
     exports.load_resources = load_resources;
     exports.await_resources = await_resources;
@@ -845,6 +1115,21 @@
      * theme css, font-awesome), so this is only safe because the urls a spec
      * asks for carry their package version.
      */
+    /**
+     * Resolves an import map key or target the way es-module-shims stores it: bare
+     * specifiers stay as they are, url-like keys are made absolute.
+     */
+    function map_key(key, base) {
+        if (/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(key)) {
+            try {
+                return new URL(key, base).href;
+            }
+            catch {
+                return key;
+            }
+        }
+        return key;
+    }
     function on_page(urls, url) {
         if (urls.has(url_key(url))) {
             return true;
@@ -931,9 +1216,33 @@
     function resource_url(url) {
         const global = globalThis;
         if (global.__panel_live_notebook__ === false || global.__panel_endpoint_failed__ === true) {
-            return cdn_url(url) ?? url;
+            url = cdn_url(url) ?? url;
         }
-        return url;
+        return page_url(url);
+    }
+    // The URL of the page as it was loaded, before an app changed it, e.g.
+    // with pn.state.location.
+    const LOADED_URL = typeof document === "undefined" ? null : document.baseURI;
+    /**
+     * Resolves a relative url against the URL the page was loaded on.
+     *
+     * The server writes resource urls relative to the page that was loaded,
+     * but the browser resolves a relative url against the current URL when
+     * it requests it. Once an app changes the URL, e.g. to the path of the
+     * page it navigated to, a stylesheet or module requested from then on,
+     * including by a component rendered before, would otherwise miss.
+     */
+    function page_url(url) {
+        // Urls with a scheme or an absolute path do not depend on the page
+        if (LOADED_URL == null || /^([a-z][a-z0-9+.-]*:|\/)/i.test(url)) {
+            return url;
+        }
+        try {
+            return new URL(url, LOADED_URL).href;
+        }
+        catch (e) {
+            return url;
+        }
     }
     /**
      * Rewrites a failed Jupyter-extension-endpoint url to its CDN equivalent,
@@ -1146,6 +1455,8 @@
         /** export name -> resolved module handle */
         exports = new Map();
         _shim = null;
+        // The shim fixes its base at load time, and resolve("./") can itself be remapped.
+        _shim_base = LOADED_URL;
         /**
          * Records resources that are already on the page, without fetching.
          *
@@ -1353,6 +1664,7 @@
             }
             const key = url_key(url);
             const scripts = existing_urls("script[src]", "src");
+            this._shim_base = document.baseURI;
             const promise = on_page(scripts, url) ? Promise.resolve() : inject_script(url);
             this.urls.set(key, promise);
             this._shim = promise.catch((e) => {
@@ -1382,9 +1694,42 @@
             }
             return module;
         }
+        /**
+         * Adds a component's import map to the page.
+         *
+         * es-module-shims rejects a whole map if any one specifier is already
+         * mapped to a different url, so specifiers an earlier component already
+         * claimed keep their existing mapping and only the remaining entries are
+         * added.
+         */
         add_import_map(map) {
+            const shim = globalThis.importShim;
+            const current = shim.getImportMap?.() ?? { imports: {}, scopes: {} };
+            const base = this._shim_base ?? document.baseURI;
+            const conflicts = [];
+            const keep = (entries, existing = {}) => {
+                const kept = {};
+                for (const [key, value] of Object.entries(entries ?? {})) {
+                    const resolved = map_key(key, base);
+                    if (!(resolved in existing)) {
+                        kept[key] = value;
+                    }
+                    else if (existing[resolved] !== value && existing[resolved] !== map_key(value, base)) {
+                        conflicts.push(`"${key}" (${value}, already mapped to ${existing[resolved]})`);
+                    }
+                }
+                return kept;
+            };
+            const scopes = {};
+            for (const [scope, entries] of Object.entries(map.scopes ?? {})) {
+                scopes[scope] = keep(entries, current.scopes?.[map_key(scope, base)]);
+            }
+            const filtered = { ...map, imports: keep(map.imports, current.imports), scopes };
+            if (conflicts.length > 0) {
+                console.warn(`Panel: keeping the existing import map entries for ${conflicts.join(", ")}.`);
+            }
             try {
-                globalThis.importShim.addImportMap({ ...map });
+                shim.addImportMap(filtered);
             }
             catch (e) {
                 console.warn(`Failed to add import map: ${e}`);
@@ -1557,6 +1902,18 @@
     stylesheets_1.ImportedStyleSheet.prototype.underlying = function () {
         const url = resource_url(this.url);
         return url === this.url ? underlying.call(this) : new dom.ImportedStyleSheet(url);
+    };
+    const global_underlying = stylesheets_1.GlobalImportedStyleSheet.prototype.underlying;
+    stylesheets_1.GlobalImportedStyleSheet.prototype.underlying = function () {
+        const url = resource_url(this.url);
+        if (url === this.url) {
+            return global_underlying.call(this);
+        }
+        const self = this;
+        if (self._underlying == null) {
+            self._underlying = new dom.GlobalImportedStyleSheet(url);
+        }
+        return self._underlying;
     };
 },
 "aa07eb54cc": /* models/util.js */ function _(require, module, exports, __esModule, __esExport) {
@@ -1777,13 +2134,13 @@
         return visit(input);
     }
 },
-"63195d7453": /* styles/models/ace.css.js */ function _(require, module, exports, __esModule, __esExport) {
+"77449bbe87": /* styles/models/ace.css.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
-    exports.default = `.ace_marker-layer .pn-ace-marker{position:absolute;background:rgba(255, 213, 79, 0.3);}`;
+    exports.default = `.ace_marker-layer .pn-ace-marker{position:absolute;background:rgba(255, 213, 79, 0.3);}.ace-panel{--ace-panel-bg:var(--code-block-bg, var(--code-bg-color, #263238));--ace-panel-text:var(--code-text, var(--code-text-color, #82aaff));color-scheme:var(--code-color-scheme);background-color:var(--ace-panel-bg);color:var(--ace-panel-text);transition:background-color 1ms;}.ace-panel .ace_gutter{background:var(--ace-panel-bg);color:var(--code-comment, #546e7a);}.ace-panel .ace_gutter-active-line,.ace-panel .ace_marker-layer .ace_active-line{background:color-mix(in srgb, var(--ace-panel-text) 8%, transparent);}.ace-panel .ace_print-margin{width:1px;background:color-mix(in srgb, var(--ace-panel-text) 15%, transparent);}.ace-panel .ace_cursor{color:var(--ace-panel-text);}.ace-panel .ace_marker-layer .ace_selection{background:color-mix(in srgb, var(--ace-panel-text) 25%, transparent);}.ace-panel.ace_multiselect .ace_selection.ace_start{box-shadow:0 0 3px 0 var(--ace-panel-bg);}.ace-panel .ace_marker-layer .ace_step{background:color-mix(in srgb, var(--code-name-class, var(--code-name, #ffcb6b)) 30%, transparent);}.ace-panel .ace_marker-layer .ace_bracket,.ace-panel .ace_marker-layer .ace_selected-word{border:1px solid color-mix(in srgb, var(--ace-panel-text) 50%, transparent);}.ace-panel .ace_marker-layer .ace_bracket{margin:-1px 0 0 -1px;}.ace-panel .ace_invisible{color:color-mix(in srgb, var(--code-comment, #546e7a) 60%, transparent);}.ace-panel .ace_indent-guide{background:none;box-shadow:inset -1px 0 color-mix(in srgb, var(--code-comment, #546e7a) 30%, transparent);}.ace-panel .ace_indent-guide-active{background:none;box-shadow:inset -1px 0 color-mix(in srgb, var(--code-comment, #546e7a) 80%, transparent);}.ace-panel .ace_fold{background-color:var(--code-name-function, var(--code-name, #82aaff));border-color:var(--ace-panel-text);}.ace-panel .ace_comment,.ace-panel .ace_xml-pe{color:var(--code-comment, #546e7a);font-style:italic;}.ace-panel .ace_keyword{color:var(--code-keyword, #bb80b3);}.ace-panel .ace_storage{color:var(--code-keyword-declaration, var(--code-keyword, #bb80b3));}.ace-panel .ace_storage.ace_type{color:var(--code-keyword-type, var(--code-keyword, #bb80b3));}.ace-panel .ace_keyword.ace_operator{color:var(--code-operator, #89ddff);}.ace-panel .ace_paren,.ace-panel .ace_punctuation,.ace-panel .ace_meta.ace_tag.ace_punctuation{color:var(--code-punctuation, #89ddff);}.ace-panel .ace_identifier,.ace-panel .ace_variable.ace_parameter{color:var(--code-name, #eeffff);}.ace-panel .ace_variable{color:var(--code-name-variable, var(--code-name, #89ddff));}.ace-panel .ace_variable.ace_language{color:var(--code-name-builtin-pseudo, var(--code-name-builtin, var(--code-name, #89ddff)));}.ace-panel .ace_support.ace_function,.ace-panel .ace_support.ace_constant,.ace-panel .ace_support.ace_variable{color:var(--code-name-builtin, var(--code-name, #82aaff));}.ace-panel .ace_support.ace_class,.ace-panel .ace_support.ace_type,.ace-panel .ace_entity.ace_name.ace_class,.ace-panel .ace_entity.ace_name.ace_type{color:var(--code-name-class, var(--code-name, #ffcb6b));}.ace-panel .ace_entity.ace_name.ace_function{color:var(--code-name-function, var(--code-name, #82aaff));}.ace-panel .ace_entity.ace_name.ace_tag,.ace-panel .ace_meta.ace_tag{color:var(--code-name-tag, var(--code-name, #ff5370));}.ace-panel .ace_entity.ace_other.ace_attribute-name{color:var(--code-name-attribute, var(--code-name, #bb80b3));}.ace-panel .ace_constant{color:var(--code-name-constant, var(--code-name, #eeffff));}.ace-panel .ace_constant.ace_language{color:var(--code-keyword-constant, var(--code-keyword, #89ddff));}.ace-panel .ace_constant.ace_numeric,.ace-panel .ace_keyword.ace_other.ace_unit{color:var(--code-literal-number, var(--code-literal, #f78c6c));}.ace-panel .ace_string{color:var(--code-literal-string, var(--code-literal, #c3e88d));}.ace-panel .ace_constant.ace_character{color:var(--code-literal-string-char, var(--code-literal-string, var(--code-literal, #c3e88d)));}.ace-panel .ace_constant.ace_language.ace_escape,.ace-panel .ace_constant.ace_character.ace_escape,.ace-panel .ace_escape{color:var(--code-literal-string-escape, var(--code-literal-string, var(--code-literal, #eeffff)));}.ace-panel .ace_regexp,.ace-panel .ace_regexp.ace_keyword.ace_operator{color:var(--code-literal-string-regex, var(--code-literal-string, var(--code-literal, #89ddff)));}.ace-panel .ace_invalid{color:var(--code-error, #ff5370);}.ace-panel .ace_markup{color:var(--code-generic, #efffff);}.ace-panel .ace_markup.ace_heading,.ace-panel .ace_heading{color:var(--code-generic-heading, var(--code-generic, #c3e88d));}.ace-panel .ace_markup.ace_list{color:var(--code-generic-prompt, var(--code-generic, #ffcb6b));}.ace-panel .ace_markup.ace_inserted{color:var(--code-generic-inserted, var(--code-generic, #c3e88d));}.ace-panel .ace_markup.ace_deleted{color:var(--code-generic-deleted, var(--code-generic, #ff5370));}.ace-panel .ace_string.ace_emphasis{color:var(--code-generic-emph, var(--code-generic, #89ddff));font-style:italic;}.ace-panel .ace_string.ace_strong{color:var(--code-generic-strong, var(--code-generic, #ff5370));}`;
 },
 "f4bc4e23b4": /* models/anywidget_component.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
-    const reactive_esm_1 = require("63ae31d699") /* ./reactive_esm */;
+    const reactive_esm_1 = require("b3954e735c") /* ./reactive_esm */;
     class AnyWidgetModelAdapter {
         constructor(model) {
             this.view = null;
@@ -1943,7 +2300,7 @@
     }
     exports.AnyWidgetComponent = AnyWidgetComponent;
 },
-"63ae31d699": /* models/reactive_esm.js */ function _(require, module, exports, __esModule, __esExport) {
+"b3954e735c": /* models/reactive_esm.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     exports.model_getter = model_getter;
     exports.model_setter = model_setter;
@@ -1971,8 +2328,8 @@
     const model_1 = require("@bokehjs/model");
     const event_to_object_1 = require("e5a0036205") /* ./event-to-object */;
     const html_1 = require("e40e09e4dd") /* ./html */;
-    const layout_1 = require("1874377162") /* ./layout */;
-    const resources_1 = require("133ce95cfa") /* ./resources */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
+    const resources_1 = require("6cfb9f662e") /* ./resources */;
     const util_1 = require("aa07eb54cc") /* ./util */;
     const esm_css_1 = tslib_1.__importDefault(require("727a14f76b") /* styles/models/esm.css */);
     // Deliberately module local rather than on the shared resource registry:
@@ -2260,6 +2617,14 @@
                 this.connect(cp.change, () => this.update_children());
             }
             this.model._event_views.add(this);
+            // The child views were built from the children as they were when this
+            // view started to initialize; a change that arrived before now had no
+            // listener.
+            const built = this._child_views;
+            const wanted = this.child_models;
+            if (wanted.length !== built.size || wanted.some((model) => !built.has(model))) {
+                this.update_children();
+            }
         }
         disconnect_signals() {
             super.disconnect_signals();
@@ -2685,6 +3050,9 @@
         }
         async _update_children_pass() {
             const created_children = new Set(await this.build_child_views());
+            if ((0, layout_1.discard_if_removed)(this, created_children)) {
+                return;
+            }
             const all_views = this.child_views;
             if (this.model.render_policy !== "manual") {
                 for (const child_view of all_views) {
@@ -19355,7 +19723,7 @@ ${namesToRegister
     const object_1 = require("@bokehjs/core/util/object");
     const markup_1 = require("@bokehjs/models/widgets/markup");
     const version_1 = require("@bokehjs/version");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const event_to_object_1 = require("e5a0036205") /* ./event-to-object */;
     const util_1 = require("aa07eb54cc") /* ./util */;
     const html_css_1 = tslib_1.__importDefault(require("9b8139e439") /* styles/models/html.css */);
@@ -19950,7 +20318,7 @@ ${namesToRegister
 },
 "fdf76c2b8b": /* models/audio.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     class AudioView extends layout_1.HTMLBoxView {
         audioEl;
         dialogEl;
@@ -20080,41 +20448,42 @@ ${namesToRegister
     }
     exports.Audio = Audio;
 },
-"f25f215a58": /* models/browser.js */ function _(require, module, exports, __esModule, __esExport) {
+"9b1d12a77c": /* models/browser.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const view_1 = require("@bokehjs/core/view");
     const model_1 = require("@bokehjs/model");
     class BrowserInfoView extends view_1.View {
         initialize() {
             super.initialize();
+            const info = { device_pixel_ratio: window.devicePixelRatio };
             if (window.matchMedia != null) {
                 const darkModeMediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
                 darkModeMediaQuery.addEventListener("change", (e) => {
                     this.model.dark_mode = e.matches;
                 });
-                this.model.dark_mode = darkModeMediaQuery.matches;
+                info.dark_mode = darkModeMediaQuery.matches;
             }
-            this.model.device_pixel_ratio = window.devicePixelRatio;
             if (navigator != null) {
-                this.model.language = navigator.language;
-                this.model.webdriver = navigator.webdriver;
+                info.language = navigator.language;
+                info.webdriver = navigator.webdriver;
             }
             const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
             if (timezone != null) {
-                this.model.timezone = timezone;
+                info.timezone = timezone;
             }
             const timezone_offset = new Date().getTimezoneOffset();
             if (timezone_offset != null) {
-                this.model.timezone_offset = timezone_offset;
+                info.timezone_offset = timezone_offset;
             }
             try {
                 const canvas = document.createElement("canvas");
-                this.model.webgl = !!(window.WebGLRenderingContext &&
+                info.webgl = !!(window.WebGLRenderingContext &&
                     (canvas.getContext("webgl") || canvas.getContext("experimental-webgl")));
             }
             catch (e) {
-                this.model.webgl = false;
+                info.webgl = false;
             }
+            this.model.setv(info);
             this._has_finished = true;
             this.notify_finished();
         }
@@ -20438,7 +20807,7 @@ ${namesToRegister
     const layout_dom_1 = require("@bokehjs/models/layouts/layout_dom");
     const markup_1 = require("@bokehjs/models/widgets/markup");
     const widget_1 = require("@bokehjs/models/widgets/widget");
-    const column_1 = require("3967d78fb5") /* ./column */;
+    const column_1 = require("ba7cf33c93") /* ./column */;
     const card_css_1 = tslib_1.__importDefault(require("6342ac8e26") /* styles/models/card.css */);
     const CHEVRON_RIGHT = `
 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-chevron-right"><path stroke="none" d="M0 0h12v12H0z" fill="none"/><path d="M9 6l6 6l-6 6" /></svg>
@@ -20745,7 +21114,7 @@ ${namesToRegister
     }
     exports.Card = Card;
 },
-"3967d78fb5": /* models/column.js */ function _(require, module, exports, __esModule, __esExport) {
+"ba7cf33c93": /* models/column.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
         var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
@@ -20762,6 +21131,7 @@ ${namesToRegister
     const dom_1 = require("@bokehjs/core/dom");
     const column_1 = require("@bokehjs/models/layouts/column");
     const layout_dom_1 = require("@bokehjs/models/layouts/layout_dom");
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     class ScrollButtonClick extends bokeh_events_1.ModelEvent {
         static {
             this.prototype.event_name = "scroll_button_click";
@@ -20929,6 +21299,9 @@ ${namesToRegister
         }
         async update_children() {
             const created = await this.build_child_views();
+            if ((0, layout_1.discard_if_removed)(this, created)) {
+                return;
+            }
             const created_views = new Set(created);
             // Find index up to which the order of the existing views
             // matches the order of the new views. This allows us to
@@ -21544,7 +21917,7 @@ ${namesToRegister
     }
     exports.CustomMultiSelect = CustomMultiSelect;
 },
-"ccaec0a50f": /* models/tabulator.js */ function _(require, module, exports, __esModule, __esExport) {
+"01a254799f": /* models/tabulator.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const tslib_1 = require("tslib");
     const dom_1 = require("@bokehjs/core/dom");
@@ -21561,7 +21934,7 @@ ${namesToRegister
     const cell_formatters_1 = require("254387d0dc") /* ./cell_formatters */;
     const comm_manager_1 = require("5f6e6991cc") /* ./comm_manager */;
     const data_1 = require("ce212d2be6") /* ./data */;
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const util_1 = require("aa07eb54cc") /* ./util */;
     const tabulator_css_1 = tslib_1.__importDefault(require("b0fdc4e99b") /* styles/models/tabulator.css */);
     class TableEditEvent extends bokeh_events_1.ModelEvent {
@@ -21711,6 +22084,8 @@ ${namesToRegister
             for (const column of columns.slice(1)) {
                 subgroup[column.field] = record[column.field];
             }
+            // Leaf rows keep the row index so cell styles can be looked up
+            subgroup._index = record._index;
         }
         const aggs = [];
         for (const index of indexes) {
@@ -21912,6 +22287,14 @@ ${namesToRegister
         }
         return values ? values : [];
     };
+    function page_counter(page_size, current_row, _page, total_rows) {
+        const total = total_rows ?? 0;
+        if (total === 0 || current_row === 0) {
+            return `0–0 of ${total}`;
+        }
+        const last = Math.min(current_row + page_size - 1, total);
+        return `${current_row}–${last} of ${total}`;
+    }
     function find_column(group, field) {
         if (group.columns != null) {
             for (const col of group.columns) {
@@ -22002,29 +22385,30 @@ ${namesToRegister
         _restored_scroll = { top: NaN, left: NaN };
         _is_scrolling = false;
         _automatic_page_size = false;
+        _scrolled_x = false;
         _last_after_resize_el_width = null;
         _last_after_resize_el_height = null;
         _fonts_loaded = null;
         connect_signals() {
             super.connect_signals();
-            const { configuration, layout, columns, groupby, visible, download, children, expanded, cell_styles, hidden_columns, page_size, page, max_page, frozen_rows, movable_columns, sorters, theme_classes, } = this.model.properties;
-            this.on_change([configuration, layout, groupby, movable_columns], (0, debounce_1.debounce)(() => {
+            const { configuration, layout, columns, groupby, visible, download, children, expanded, cell_styles, hidden_columns, page_size, page, max_page, frozen_rows, movable_columns, sorters, theme_classes, page_size_options, placeholder, row_count, } = this.model.properties;
+            this.on_change([configuration, layout, groupby, movable_columns, page_size_options, placeholder], (0, debounce_1.debounce)(() => {
                 this.invalidate_render();
             }, 20, false));
             this.on_change(columns, () => {
+                if (this.tabulator == null) {
+                    return;
+                }
                 this.tabulator.setColumns(this.getColumns());
                 this.setHidden();
             });
             this.on_change(download, () => {
                 const ftype = this.model.filename.endsWith(".json") ? "json" : "csv";
-                this.tabulator.download(ftype, this.model.filename);
+                this.tabulator?.download(ftype, this.model.filename);
             });
             this.on_change(children, () => this.renderChildren());
             this.on_change(expanded, () => {
-                // A view whose render() has not run, or which has been torn down, has no Tabulator
-                // instance. It can still be subscribed to the model, and throwing here aborts the whole
-                // emit chain, so a sibling view that *is* rendered never gets to draw the row content and
-                // the expand click appears to do nothing. Every other handler in this file guards this way.
+                // Throwing before render would prevent sibling views from drawing row content.
                 if (this.tabulator == null) {
                     return;
                 }
@@ -22034,7 +22418,9 @@ ${namesToRegister
                 for (const row of this.tabulator.rowManager.getRows()) {
                     if (row.cells.length > 1) {
                         row.cells[0].layoutElement();
-                        row.cells[1].element.innerText = expanded.has(row.data._index) ? "▼" : "►";
+                        const is_expanded = expanded.has(row.data._index);
+                        row.cells[1].element.innerText = is_expanded ? "▼" : "►";
+                        row.cells[1].element.setAttribute("aria-expanded", String(is_expanded));
                     }
                 }
                 // If content is embedded, views may not have been
@@ -22049,6 +22435,9 @@ ${namesToRegister
                 this.setStyles();
             });
             this.on_change(hidden_columns, () => {
+                if (this.tabulator == null) {
+                    return;
+                }
                 this.setHidden();
                 this.tabulator.columnManager.redraw(false);
             });
@@ -22062,7 +22451,19 @@ ${namesToRegister
             this.on_change(max_page, () => this.setMaxPage());
             this.on_change(frozen_rows, () => this.setFrozen());
             this.on_change(sorters, () => this.setSorters());
-            this.on_change(theme_classes, () => this.setCSSClasses(this.tabulator.element));
+            this.on_change(theme_classes, () => {
+                if (this.tabulator == null) {
+                    return;
+                }
+                this.setCSSClasses(this.tabulator.element);
+                // Row heights are cached, so a density class only applies after a full redraw.
+                this.record_scroll();
+                this._updating_scroll = true;
+                this.redraw();
+                this._updating_scroll = false;
+                this.restore_scroll();
+            });
+            this.on_change(row_count, () => this.setRowCount());
             this.on_change(this.model.source.properties.data, () => {
                 if (this.tabulator == null) {
                     return;
@@ -22080,6 +22481,9 @@ ${namesToRegister
                     this.refitColumns();
                     this.postUpdate();
                     this.restore_scroll();
+                    if (this.model.pagination === "remote" && this.model.page_size == null) {
+                        this._request_resize_redraw();
+                    }
                 });
             });
             // The streaming signal carries no payload; the document event also tells how
@@ -22287,6 +22691,7 @@ ${namesToRegister
             for (const cls of this.model.theme_classes) {
                 el.classList.add(cls);
             }
+            el.classList.toggle("pnx-scrolled-x", this._scrolled_x);
         }
         remove() {
             this.unwatch_fonts();
@@ -22294,6 +22699,7 @@ ${namesToRegister
             this._last_after_resize_el_width = null;
             this._last_after_resize_el_height = null;
             this.tabulator?.destroy();
+            this.tabulator = null;
             super.remove();
         }
         render() {
@@ -22402,6 +22808,15 @@ ${namesToRegister
             this.tabulator.on("pageLoaded", (pageno) => {
                 this.updatePage(pageno);
             });
+            this.tabulator.on("pageSizeChanged", (size) => {
+                // Fired just before Tabulator rebuilds the selector from this list.
+                this.setPageSizeSelector(size);
+                if (this._initializing || this.model.page_size_options.length === 0 || size === this.page_size) {
+                    return;
+                }
+                this._automatic_page_size = false;
+                this.model.page_size = size;
+            });
             this.tabulator.on("renderComplete", () => {
                 if (this._building || this._updating_data) {
                     return;
@@ -22431,6 +22846,11 @@ ${namesToRegister
             let scroll_timeout;
             if (holder) {
                 holder.addEventListener("scroll", () => {
+                    const scrolled_x = holder.scrollLeft > 0;
+                    if (scrolled_x !== this._scrolled_x) {
+                        this._scrolled_x = scrolled_x;
+                        this.tabulator.element.classList.toggle("pnx-scrolled-x", scrolled_x);
+                    }
                     this.record_scroll();
                     this._is_scrolling = true;
                     clearTimeout(scroll_timeout);
@@ -22439,7 +22859,10 @@ ${namesToRegister
                     }, 200);
                 });
             }
-            if (this.model.pagination) {
+            if (this.model.pagination === "remote") {
+                this.setRemotePage();
+            }
+            else if (this.model.pagination === "local") {
                 this.setMaxPage();
                 this.tabulator.setPage(this.model.page);
             }
@@ -22453,9 +22876,19 @@ ${namesToRegister
             }
             this._request_resize_redraw();
         }
+        get page_size() {
+            return this.model.page_size ?? this.model.initial_page_size;
+        }
         recompute_page_size() {
             if (!this.model.pagination || (this.model.page_size !== null && !this._automatic_page_size) || this._initializing || !this.tabulator) {
                 return;
+            }
+            if (this.model.pagination === "remote" && this.model.page_size == null) {
+                // A resize between the size reset and the data update would measure the old page.
+                const remaining = this.model.row_count - (this.model.page - 1) * this.page_size;
+                if (this.model.source.get_length() !== Math.min(this.page_size, remaining)) {
+                    return;
+                }
             }
             const holder = this.shadow_el.querySelector(".tabulator-tableholder");
             const table = this.shadow_el.querySelector(".tabulator-table");
@@ -22564,7 +22997,7 @@ ${namesToRegister
                 layout: this.getLayout(),
                 pagination: this.model.pagination != null,
                 paginationMode: this.model.pagination,
-                paginationSize: this.model.page_size || 20,
+                paginationSize: this.page_size,
                 paginationInitialPage: 1,
                 popupContainer: this.model.container_popup && this.container,
                 groupBy: this.groupBy,
@@ -22582,6 +23015,19 @@ ${namesToRegister
             if (this.model.pagination === "remote") {
                 configuration.ajaxURL = "http://panel.pyviz.org";
                 configuration.sortMode = "remote";
+            }
+            if (this.model.pagination != null) {
+                configuration.paginationCounter ??= page_counter;
+                if (this.model.page_size_options.length > 0) {
+                    configuration.paginationSizeSelector = this.pageSizeSelector(configuration.paginationSize);
+                }
+            }
+            if (this.model.placeholder) {
+                // Tabulator inserts string placeholders as HTML, so pass an element holding the text.
+                const placeholder = document.createElement("div");
+                placeholder.classList.add("tabulator-placeholder-contents");
+                placeholder.textContent = this.model.placeholder;
+                configuration.placeholder = placeholder;
             }
             const data = this.getData();
             return {
@@ -22606,9 +23052,8 @@ ${namesToRegister
             return children;
         }
         get row_index() {
-            const rows = this.tabulator.getRows();
             const lookup = new Map();
-            for (const row of rows) {
+            for (const row of this.tabulator?.getRows() ?? []) {
                 const index = row._row?.data._index;
                 if (index != null) {
                     lookup.set(index, row);
@@ -22616,20 +23061,23 @@ ${namesToRegister
             }
             return lookup;
         }
-        renderChildren() {
-            void new Promise(async () => {
-                await this.build_child_views();
-                const lookup = this.row_index;
-                const expanded = this.model.expanded;
-                for (const index of expanded) {
-                    const model = this.get_child(index);
-                    const row = lookup.get(index);
-                    const view = model == null ? null : this._child_views.get(model);
-                    if (view != null) {
-                        this._render_row(row, index === expanded[expanded.length - 1]);
-                    }
+        async renderChildren() {
+            const table = this.tabulator;
+            if (table == null) {
+                return;
+            }
+            await this.build_child_views();
+            if (table !== this.tabulator) {
+                return;
+            }
+            const lookup = this.row_index;
+            const expanded = this.model.expanded;
+            for (const index of expanded) {
+                const row = lookup.get(index);
+                if (row != null) {
+                    this._render_row(row, index === expanded[expanded.length - 1]);
                 }
-            });
+            }
         }
         _render_row(row, resize = true) {
             const index = row._row?.data._index;
@@ -22641,7 +23089,11 @@ ${namesToRegister
             if (view == null) {
                 return;
             }
+            const table = this.tabulator;
             (0, util_1.schedule_when)(() => {
+                if (table !== this.tabulator) {
+                    return;
+                }
                 const rowEl = row.getElement();
                 const neg_margin = rowEl.style.paddingLeft ? `-${rowEl.style.paddingLeft}` : "0";
                 const prev_child = rowEl.children[rowEl.children.length - 1];
@@ -22679,7 +23131,9 @@ ${namesToRegister
         }
         _expand_render(cell) {
             const index = cell._cell.row.data._index;
-            return as_set(this.model.expanded).has(index) ? "▼" : "►";
+            const expanded = as_set(this.model.expanded).has(index);
+            cell.getElement().setAttribute("aria-expanded", String(expanded));
+            return expanded ? "▼" : "►";
         }
         _update_expand(cell) {
             const index = cell._cell.row.data._index;
@@ -22740,6 +23194,8 @@ ${namesToRegister
                     if (column.formatter === "expand") {
                         const expand = {
                             hozAlign: "center",
+                            cssClass: "pnx-expand",
+                            headerSort: false,
                             cellClick: (_, cell) => {
                                 this._update_expand(cell);
                             },
@@ -22855,6 +23311,8 @@ ${namesToRegister
                 const button_column = {
                     formatter: button_formatter,
                     hozAlign: "center",
+                    cssClass: "pnx-button",
+                    headerSort: false,
                     cellClick: (_, cell) => {
                         const index = cell.getData()._index;
                         const event = new CellClickEvent(col, index);
@@ -22943,7 +23401,8 @@ ${namesToRegister
          * `_index`, so that case (and anything out of sync) rebuilds the table.
          */
         addData(streamed, rollover) {
-            if (this.tabulator == null) {
+            const table = this.tabulator;
+            if (table == null) {
                 return;
             }
             const rows = this.tabulator.rowManager.getRows();
@@ -22972,11 +23431,14 @@ ${namesToRegister
             }
             void update.then(async () => {
                 try {
-                    if (!this.model.follow) {
+                    if (!this.model.follow || table !== this.tabulator) {
                         return;
                     }
                     if (this.model.pagination) {
-                        await this.tabulator.setPage(Math.max(1, Math.ceil(this.tabulator.rowManager.getDataCount() / (this.model.page_size || 20))));
+                        await table.setPage(Math.max(1, Math.ceil(table.rowManager.getDataCount() / this.page_size)));
+                        if (table !== this.tabulator) {
+                            return;
+                        }
                     }
                     // With pagination the previous last row is often on an earlier page than
                     // the one now shown, and Tabulator rejects scrolling to a row not displayed.
@@ -23051,11 +23513,16 @@ ${namesToRegister
                     // Rows updated in place are not re-sorted or re-filtered, refreshing
                     // the filter re-runs the filter and sort stages of the data pipeline.
                     const refresh = this.tabulator.getSorters().length > 0 || this.tabulator.getFilters(true).length > 0;
-                    this.tabulator.updateData(records).then(() => {
-                        if (refresh) {
-                            this.tabulator.refreshFilter();
+                    const table = this.tabulator;
+                    table.updateData(records).then(() => {
+                        if (refresh && table === this.tabulator) {
+                            table.refreshFilter();
                         }
-                    }).catch(() => this.replaceData());
+                    }).catch(() => {
+                        if (table === this.tabulator) {
+                            this.replaceData();
+                        }
+                    });
                     return;
                 }
             }
@@ -23068,11 +23535,12 @@ ${namesToRegister
             // Temporarily set minHeight to avoid "scroll-to-top" issues caused
             // by Tabulator JS entirely destroying the table when .setData is called.
             // Inspired by https://github.com/olifolkerd/tabulator/issues/4155
-            const prev_minheight = this.tabulator.element.style.minHeight;
-            this.tabulator.element.style.minHeight = `${this.tabulator.element.offsetHeight}px`;
+            const { element } = this.tabulator;
+            const prev_minheight = element.style.minHeight;
+            element.style.minHeight = `${element.offsetHeight}px`;
             const data = this.getData();
             this.tabulator.setData(data).then(() => {
-                this.tabulator.element.style.minHeight = prev_minheight;
+                element.style.minHeight = prev_minheight;
             });
             this._updating_scroll = false;
             // Restore indices since updating data may have reset checkbox column
@@ -23080,6 +23548,9 @@ ${namesToRegister
             this.restore_scroll();
         }
         setFrozen() {
+            if (this.tabulator == null) {
+                return;
+            }
             for (const row of this.model.frozen_rows) {
                 this.tabulator.getRow(row).freeze();
             }
@@ -23096,7 +23567,7 @@ ${namesToRegister
             this.tabulator.setGroupBy(this.groupBy);
         }
         setSorters() {
-            if (this._updating_sort) {
+            if (this.tabulator == null || this._updating_sort) {
                 return;
             }
             this.tabulator.setSort(this.sorters);
@@ -23162,24 +23633,84 @@ ${namesToRegister
                 }
             }
         }
+        setRowCount() {
+            const page = this.tabulator?.modules.page;
+            if (page == null || this.model.pagination !== "remote") {
+                return;
+            }
+            // Remote pages are fetched by Panel, so Tabulator never learns the row count.
+            page.remoteRowCountEstimate = this.model.row_count;
+            if (page.pageCounterElement != null) {
+                page._setPageCounter(this.model.row_count);
+            }
+        }
+        setRemotePage() {
+            // Tabulator's public setters can request an intermediate page back from Python.
+            const page = this.tabulator.modules.page;
+            page.max = Math.max(1, this.model.max_page);
+            page.page = Math.max(1, Math.min(page.max, this.model.page));
+            if (page.pagesElement) {
+                page._setPageButtons();
+            }
+            this.setRowCount();
+        }
         setMaxPage() {
+            if (this.tabulator == null) {
+                return;
+            }
+            if (this.model.pagination === "remote") {
+                this.setRemotePage();
+                return;
+            }
             this.tabulator.setMaxPage(this.model.max_page);
             if (this.tabulator.modules.page.pagesElement) {
                 this.tabulator.modules.page._setPageButtons();
             }
         }
         setPage() {
+            if (this.tabulator == null) {
+                return;
+            }
+            if (this.model.pagination === "remote") {
+                this.setRemotePage();
+                return;
+            }
             this.tabulator.setPage(Math.min(this.model.max_page, this.model.page));
             if (this.model.pagination === "local") {
                 this.setStyles();
             }
         }
-        setPageSize() {
-            if (!this._updating_page_size) {
-                this._automatic_page_size = false;
+        pageSizeSelector(size) {
+            // Tabulator prepends a missing current size to the list in place, so build a
+            // new list each time, holding the options plus only the current size.
+            const sizes = [...this.model.page_size_options];
+            if (!sizes.includes(size)) {
+                sizes.push(size);
             }
-            this.tabulator.setPageSize(this.model.page_size);
-            if (this.model.pagination === "local") {
+            return sizes.sort((a, b) => a - b);
+        }
+        setPageSizeSelector(size) {
+            if (this.model.pagination != null && this.model.page_size_options.length > 0) {
+                this.tabulator.options.paginationSizeSelector = this.pageSizeSelector(size);
+            }
+        }
+        setPageSize() {
+            if (this.tabulator == null) {
+                return;
+            }
+            if (!this._updating_page_size) {
+                this._automatic_page_size = this.model.page_size == null;
+            }
+            if (this.model.pagination === "remote") {
+                // The public setter also requests page 1, overriding the page clamped by Python.
+                this.tabulator.modules.page.setPageSize(this.page_size);
+                this.setRowCount();
+                if (this.model.page_size == null) {
+                    this._request_resize_redraw();
+                }
+            }
+            else if (this.model.pagination === "local") {
+                this.tabulator.setPageSize(this.model.page_size);
                 this.setStyles();
             }
         }
@@ -23442,12 +23973,16 @@ ${namesToRegister
                 groupby: [List(Str), []],
                 hidden_columns: [List(Str), []],
                 indexes: [List(Str), []],
+                initial_page_size: [Float, 20],
                 layout: [exports.TableLayout, "fit_data"],
                 max_page: [Float, 0],
                 movable_columns: [Bool, false],
                 pagination: [Nullable(Str), null],
                 page: [Float, 0],
                 page_size: [Nullable(Float), null],
+                page_size_options: [List(Float), []],
+                placeholder: [Nullable(Str), null],
+                row_count: [Float, 0],
                 select_mode: [Any, true],
                 selectable_rows: [Nullable(List(Float)), null],
                 source: [Ref(column_data_source_1.ColumnDataSource)],
@@ -26905,7 +27440,7 @@ ${namesToRegister
     }
     exports.DatetimeSlider = DatetimeSlider;
 },
-"2b9c25734d": /* models/deckgl.js */ function _(require, module, exports, __esModule, __esExport) {
+"ab8e7d9257": /* models/deckgl.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const dom_1 = require("@bokehjs/core/dom");
     const types_1 = require("@bokehjs/core/util/types");
@@ -26913,10 +27448,42 @@ ${namesToRegister
     const column_data_source_1 = require("@bokehjs/models/sources/column_data_source");
     const debounce_1 = require("99a25e6992") /* debounce */;
     const data_1 = require("ce212d2be6") /* ./data */;
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const lumagl_1 = require("16d69e2b49") /* ./lumagl */;
-    const resources_1 = require("133ce95cfa") /* ./resources */;
+    const resources_1 = require("6cfb9f662e") /* ./resources */;
     const tooltips_1 = require("f8f8ea4284") /* ./tooltips */;
+    const WEBGL_UNAVAILABLE = "This browser can't draw this map: WebGL is unavailable";
+    let _webgl2 = null;
+    // deck.gl 9 and MapLibre both need WebGL2. The probe context is released
+    // straight away because browsers cap the number of live contexts per page.
+    function webgl2_available() {
+        if (_webgl2 == null) {
+            try {
+                const gl = document.createElement("canvas").getContext("webgl2");
+                _webgl2 = gl != null;
+                gl?.getExtension("WEBGL_lose_context")?.loseContext();
+            }
+            catch {
+                _webgl2 = false;
+            }
+        }
+        return _webgl2;
+    }
+    // deck.gl reports a failed device to onError and then rethrows it from a
+    // promise nobody awaits, which would surface as an uncaught page error.
+    const _reported = new WeakSet();
+    window.addEventListener("unhandledrejection", (event) => {
+        if (event.reason instanceof Object && _reported.has(event.reason)) {
+            event.preventDefault();
+        }
+    });
+    function unavailable_el() {
+        const el = (0, dom_1.div)({ class: "deckgl-unavailable" });
+        el.style.cssText = "display: flex; align-items: center; justify-content: center; text-align: center; width: 100%; height: 100%; padding: 1em; box-sizing: border-box; opacity: 0.7;";
+        el.setAttribute("role", "status");
+        el.textContent = WEBGL_UNAVAILABLE;
+        return el;
+    }
     function extractClasses() {
         // Get classes for registration from standalone deck.gl
         const classesDict = {};
@@ -26949,6 +27516,7 @@ ${namesToRegister
         _layer_map;
         _view_cb;
         _initialized = false;
+        _unavailable = false;
         async lazy_initialize() {
             await super.lazy_initialize();
             const error = await (0, resources_1.await_resources)(this.model);
@@ -26976,7 +27544,7 @@ ${namesToRegister
             this._connect_sources();
         }
         remove() {
-            this.deckGL?.finalize();
+            this._dispose();
             super.remove();
         }
         _update_layers() {
@@ -27157,12 +27725,22 @@ ${namesToRegister
                 else if (props.mapStyle.includes("carto")) {
                     // Positioned up front rather than on deck.gl's first view state
                     // change, which only comes once its WebGL device has initialized.
-                    this._map = new window.maplibregl.Map({
-                        container,
-                        style: props.mapStyle,
-                        interactive: false,
-                        ...this._map_camera(props.initialViewState),
-                    });
+                    try {
+                        this._map = new window.maplibregl.Map({
+                            container,
+                            style: props.mapStyle,
+                            interactive: false,
+                            ...this._map_camera(props.initialViewState),
+                        });
+                    }
+                    catch (err) {
+                        if (!/webgl/i.test(String(err))) {
+                            throw err;
+                        }
+                        console.warn(err);
+                        this._unavailable = true;
+                        return;
+                    }
                     props.controller = true;
                     props.map = null;
                     delete props.mapStyle;
@@ -27175,6 +27753,7 @@ ${namesToRegister
                     ...props,
                     container,
                     getTooltip,
+                    onError: (error, layer) => this._on_deck_error(deckgl, error, layer),
                     height: "100%",
                     width: "100%",
                 });
@@ -27184,8 +27763,47 @@ ${namesToRegister
             }
             return deckgl;
         }
+        _on_deck_error(deck, error, layer) {
+            // Without a device deck.gl could not create its WebGL context, so
+            // nothing will ever be drawn.
+            if (layer == null && deck != null && deck.device == null) {
+                console.warn(error);
+                if (error instanceof Object) {
+                    _reported.add(error);
+                }
+                if (deck === this.deckGL) {
+                    this._render_unavailable();
+                }
+            }
+            else {
+                console.error(error);
+            }
+        }
+        _dispose() {
+            // finalize() leaves deck.gl's context alive until it is collected, and
+            // Chrome evicts the oldest contexts, e.g. another pane's, past its limit.
+            const gl = this.deckGL?.device?.gl;
+            this.deckGL?.finalize();
+            gl?.getExtension("WEBGL_lose_context")?.loseContext();
+            this.deckGL = null;
+            this._map?.remove();
+            this._map = null;
+        }
+        _render_unavailable() {
+            this._dispose();
+            const container = (0, dom_1.div)({ class: "deckgl" });
+            (0, layout_1.set_size)(container, this.model, false);
+            container.appendChild(unavailable_el());
+            this.shadow_el.querySelector(".deckgl")?.remove();
+            this.shadow_el.appendChild(container);
+        }
         render() {
             super.render();
+            this._dispose();
+            if (!webgl2_available()) {
+                this._render_unavailable();
+                return;
+            }
             const container = (0, dom_1.div)({ class: "deckgl" });
             (0, layout_1.set_size)(container, this.model, false);
             const MAPBOX_API_KEY = this.model.mapbox_api_key;
@@ -27206,6 +27824,11 @@ ${namesToRegister
                     jsonInput: data,
                     tooltip,
                 });
+            }
+            if (this._unavailable) {
+                this._unavailable = false;
+                this._render_unavailable();
+                return;
             }
             this.shadow_el.appendChild(container);
             this._initialized = false;
@@ -28929,7 +29552,7 @@ ${namesToRegister
     const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
     const dom_1 = require("@bokehjs/core/dom");
     const event_to_object_1 = require("e5a0036205") /* ./event-to-object */;
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const util_1 = require("aa07eb54cc") /* ./util */;
     const mouse_events = [
         "click", "dblclick", "mousedown", "mousemove", "mouseup", "mouseover", "mouseout",
@@ -29111,7 +29734,7 @@ ${namesToRegister
         return c > 3 && r && Object.defineProperty(target, key, r), r;
     };
     var ScrollLatestEvent_1;
-    const column_1 = require("3967d78fb5") /* ./column */;
+    const column_1 = require("ba7cf33c93") /* ./column */;
     const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
     const build_views_1 = require("@bokehjs/core/build_views");
     const column_2 = require("@bokehjs/models/layouts/column");
@@ -29647,7 +30270,7 @@ ${namesToRegister
     const input_widget_1 = require("@bokehjs/models/widgets/input_widget");
     const inputs = tslib_1.__importStar(require("@bokehjs/styles/widgets/inputs.css"));
     const filedropper_css_1 = tslib_1.__importDefault(require("c03dd3c931") /* styles/models/filedropper.css */);
-    const resources_1 = require("133ce95cfa") /* ./resources */;
+    const resources_1 = require("6cfb9f662e") /* ./resources */;
     class UploadEvent extends bokeh_events_1.ModelEvent {
         data;
         constructor(data) {
@@ -29952,7 +30575,7 @@ ${namesToRegister
 "fd4c3f6bc4": /* models/ipywidget.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const dom_1 = require("@bokehjs/core/dom");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const Jupyter = window.Jupyter;
     class IPyWidgetView extends layout_1.HTMLBoxView {
         ipyview;
@@ -30034,20 +30657,43 @@ ${namesToRegister
     }
     exports.IPyWidget = IPyWidget;
 },
-"19285971d9": /* models/json.js */ function _(require, module, exports, __esModule, __esExport) {
+"338c251d95": /* models/json.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const tslib_1 = require("tslib");
     const kinds_1 = require("@bokehjs/core/kinds");
     const markup_1 = require("@bokehjs/models/widgets/markup");
     const json_formatter_js_1 = tslib_1.__importDefault(require("ec9d1ffc2e") /* json-formatter-js */);
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
+    function open_links_in_new_tab(root) {
+        const links = root instanceof HTMLAnchorElement && root.hasAttribute("href")
+            ? [root] : root.querySelectorAll("a[href]");
+        for (const link of links) {
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+        }
+    }
     class JSONView extends layout_1.PanelMarkupView {
+        // The formatter adds rows lazily when a node is expanded.
+        _link_observer = new MutationObserver((mutations) => {
+            for (const { addedNodes } of mutations) {
+                for (const row of addedNodes) {
+                    if (row instanceof Element) {
+                        open_links_in_new_tab(row);
+                    }
+                }
+            }
+        });
         connect_signals() {
             super.connect_signals();
             const { depth, hover_preview, text, theme } = this.model.properties;
             this.on_change([depth, hover_preview, text, theme], () => this.rerender_());
         }
+        remove() {
+            this._link_observer.disconnect();
+            super.remove();
+        }
         render() {
+            this._link_observer.disconnect();
             super.render();
             const text = this.model.text.replace(/(\r\n|\n|\r)/gm, "");
             let json;
@@ -30069,7 +30715,9 @@ ${namesToRegister
             else {
                 rendered.style.cssText = style;
             }
+            open_links_in_new_tab(rendered);
             this.container.append(rendered);
+            this._link_observer.observe(rendered, { childList: true, subtree: true });
         }
     }
     exports.JSONView = JSONView;
@@ -30189,12 +30837,13 @@ ${namesToRegister
     }();
     exports.default = d;
 },
-"372d3e3a52": /* models/jsoneditor.js */ function _(require, module, exports, __esModule, __esExport) {
+"490f53621a": /* models/jsoneditor.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const tslib_1 = require("tslib");
     const dom_1 = require("@bokehjs/core/dom");
     const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
+    const resources_1 = require("6cfb9f662e") /* ./resources */;
     const jsoneditor_css_1 = tslib_1.__importDefault(require("317a12d360") /* styles/models/jsoneditor.css */);
     class JSONEditEvent extends bokeh_events_1.ModelEvent {
         data;
@@ -30238,7 +30887,7 @@ ${namesToRegister
             const styles = super.stylesheets();
             styles.push(jsoneditor_css_1.default);
             for (const css of this.model.css) {
-                styles.push(new dom_1.ImportedStyleSheet(css));
+                styles.push(new dom_1.ImportedStyleSheet((0, resources_1.resource_url)(css)));
             }
             return styles;
         }
@@ -30302,8 +30951,8 @@ ${namesToRegister
 "052b7b0298": /* models/katex.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const markup_1 = require("@bokehjs/models/widgets/markup");
-    const layout_1 = require("1874377162") /* ./layout */;
-    const resources_1 = require("133ce95cfa") /* ./resources */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
+    const resources_1 = require("6cfb9f662e") /* ./resources */;
     class KaTeXView extends layout_1.PanelMarkupView {
         connect_signals() {
             super.connect_signals();
@@ -30343,29 +30992,45 @@ ${namesToRegister
     }
     exports.KaTeX = KaTeX;
 },
-"cc871e1a06": /* models/location.js */ function _(require, module, exports, __esModule, __esExport) {
+"13c572ad1e": /* models/location.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const view_1 = require("@bokehjs/core/view");
     const model_1 = require("@bokehjs/model");
     class LocationView extends view_1.View {
         _hash_listener;
+        _popstate_listener;
         _idle_ready = false;
-        _pending_url = null;
         _idle_connected = false;
+        _from_history = false;
+        _flush_scheduled = false;
+        _reload_pending = false;
+        _pending = false;
         initialize() {
             super.initialize();
-            this.model.pathname = window.location.pathname;
-            this.model.search = window.location.search;
-            this.model.hash = window.location.hash;
-            // Readonly parameters on python side
-            this.model.href = window.location.href;
-            this.model.hostname = window.location.hostname;
-            this.model.protocol = window.location.protocol;
-            this.model.port = window.location.port;
+            const { pathname, search, hash, href, hostname, protocol, port } = window.location;
+            this.model.setv({ pathname, search, hash, href, hostname, protocol, port });
             this._hash_listener = () => {
                 this.model.hash = window.location.hash;
             };
             window.addEventListener("hashchange", this._hash_listener);
+            // Back and forward navigation moves between entries the app pushed,
+            // so the model follows the URL without writing it back.
+            this._popstate_listener = () => {
+                this._from_history = true;
+                try {
+                    this.model.setv({
+                        pathname: window.location.pathname,
+                        search: window.location.search,
+                        hash: window.location.hash,
+                        href: window.location.href,
+                        navigation: this.model.navigation + 1,
+                    });
+                }
+                finally {
+                    this._from_history = false;
+                }
+            };
+            window.addEventListener("popstate", this._popstate_listener);
             this._has_finished = true;
             this.notify_finished();
         }
@@ -30380,6 +31045,7 @@ ${namesToRegister
         remove() {
             super.remove();
             window.removeEventListener("hashchange", this._hash_listener);
+            window.removeEventListener("popstate", this._popstate_listener);
         }
         _ensure_idle_gate() {
             if (this._idle_connected) {
@@ -30391,46 +31057,121 @@ ${namesToRegister
                 this._idle_ready = true;
                 return;
             }
-            doc.idle.connect(() => {
+            this.connect(doc.idle, () => {
                 this._idle_ready = true;
-                if (this._pending_url != null) {
-                    const url = this._pending_url;
-                    this._pending_url = null;
-                    window.history.pushState({}, "", url);
-                    this.model.href = window.location.href;
+                if (this._pending) {
+                    this._pending = false;
+                    this._write_url(true);
                 }
             });
         }
-        _set_url_gated(url) {
-            this._ensure_idle_gate();
-            if (this._idle_ready) {
-                window.history.pushState({}, "", url);
-                this.model.href = window.location.href;
-            }
-            else {
-                this._pending_url = url;
-            }
+        get url() {
+            return `${this.model.pathname}${this.model.search}${this.model.hash}`;
         }
-        update(change) {
-            const url = `${this.model.pathname}${this.model.search}${this.model.hash}`;
-            if (change === "reload") {
-                if (!this.model.reload) {
-                    return;
+        // The URL resolved against the page, or null if it is on another
+        // origin, e.g. a pathname starting with "//", which the browser reads
+        // as the host.
+        _resolve(url) {
+            let resolved;
+            try {
+                resolved = new URL(url, window.location.href);
+            }
+            catch {
+                console.warn(`Panel Location could not resolve the URL ${JSON.stringify(url)} against the page.`);
+                return null;
+            }
+            const { protocol, host } = window.location;
+            if (resolved.protocol !== protocol || resolved.host !== host) {
+                console.warn(`Panel Location did not navigate to ${JSON.stringify(url)}, which is not on the origin of the page.`);
+                return null;
+            }
+            return resolved.href;
+        }
+        _push_url(url, replace) {
+            const resolved = this._resolve(url);
+            if (resolved == null) {
+                return false;
+            }
+            try {
+                if (replace) {
+                    window.history.replaceState({}, "", resolved);
                 }
-                window.history.pushState({}, "", url);
-                this.model.href = window.location.href;
-                window.location.reload();
+                else {
+                    window.history.pushState({}, "", resolved);
+                }
+            }
+            catch (e) {
+                console.warn(`Panel Location could not update the URL to ${JSON.stringify(url)}:`, e);
+                return false;
+            }
+            this.model.href = window.location.href;
+            return true;
+        }
+        _write_url(replace) {
+            const url = this.url;
+            const path_and_search = `${window.location.pathname}${window.location.search}`;
+            const current = url === path_and_search + window.location.hash;
+            if (this._reload_pending) {
+                this._reload_pending = false;
+                if (current || this._push_url(url, replace)) {
+                    window.location.reload();
+                }
+                return;
+            }
+            if (current) {
                 return;
             }
             if (!this.model.reload) {
-                this._set_url_gated(url);
+                this._push_url(url, replace);
                 return;
             }
-            if (change === "hash") {
-                window.location.hash = this.model.hash;
+            // Clearing the fragment needs a trailing # to stay in the same document.
+            const resolved = this._resolve(url === path_and_search ? `${url}#` : url);
+            if (resolved == null) {
                 return;
             }
-            window.location.href = url;
+            if (replace) {
+                window.location.replace(resolved);
+            }
+            else {
+                window.location.href = resolved;
+            }
+        }
+        _schedule_write() {
+            // Until the document is idle the URL must not change, since relative
+            // resource urls resolve against it. The state an app applies while
+            // the page loads describes the page that was requested, so it then
+            // replaces that page's history entry.
+            if (!this.model.reload) {
+                this._ensure_idle_gate();
+                if (!this._idle_ready) {
+                    this._pending = true;
+                    return;
+                }
+            }
+            // The URL fields and replace flag may arrive separately in one patch.
+            if (this._flush_scheduled) {
+                return;
+            }
+            this._flush_scheduled = true;
+            queueMicrotask(() => {
+                this._flush_scheduled = false;
+                if (!this.is_destroyed) {
+                    this._write_url(this.model.replace);
+                }
+            });
+        }
+        update(change) {
+            if (this._from_history) {
+                return;
+            }
+            if (change === "reload") {
+                this._reload_pending = this.model.reload;
+                if (!this.model.reload) {
+                    return;
+                }
+            }
+            this._schedule_write();
         }
     }
     exports.LocationView = LocationView;
@@ -30441,7 +31182,7 @@ ${namesToRegister
         }
         static {
             this.prototype.default_view = LocationView;
-            this.define(({ Bool, Str }) => ({
+            this.define(({ Bool, Int, Str }) => ({
                 href: [Str, ""],
                 hostname: [Str, ""],
                 pathname: [Str, ""],
@@ -30450,6 +31191,8 @@ ${namesToRegister
                 search: [Str, ""],
                 hash: [Str, ""],
                 reload: [Bool, false],
+                replace: [Bool, false],
+                navigation: [Int, 0],
             }));
         }
     }
@@ -30458,7 +31201,7 @@ ${namesToRegister
 "07688254ed": /* models/mathjax.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const markup_1 = require("@bokehjs/models/widgets/markup");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     class MathJaxView extends layout_1.PanelMarkupView {
         connect_signals() {
             super.connect_signals();
@@ -30514,7 +31257,7 @@ ${namesToRegister
     const ui_element_1 = require("@bokehjs/models/ui/ui_element");
     const types_1 = require("@bokehjs/core/util/types");
     const modal_css_1 = tslib_1.__importDefault(require("be4b4352c6") /* styles/models/modal.css */);
-    const resources_1 = require("133ce95cfa") /* ./resources */;
+    const resources_1 = require("6cfb9f662e") /* ./resources */;
     let ModalDialogEvent = ModalDialogEvent_1 = class ModalDialogEvent extends bokeh_events_1.ModelEvent {
         model;
         open;
@@ -30667,12 +31410,13 @@ ${namesToRegister
     exports.panel_models_modal_Modal = "bk-panel-models-modal-Modal";
     exports.default = `:host(.bk-panel-models-modal-Modal){width:0;height:0;}.dialog-container,.dialog-overlay{position:fixed;top:0;right:0;bottom:0;left:0;}.dialog-container{z-index:100002;display:flex;}.dialog-overlay{z-index:100001;background-color:rgba(43, 46, 56, 0.9);}.dialog-content{margin:auto;z-index:100002;position:relative;background-color:white;border-radius:2px;padding:10px;padding-bottom:20px;}@keyframes fade-in{from{opacity:0;}}@keyframes slide-up{from{transform:translateY(10%);}}.dialog-overlay{animation:fade-in 200ms both;}.dialog-content{animation:fade-in 400ms 200ms both, slide-up 400ms 200ms both;}@media (prefers-reduced-motion: reduce){.dialog-overlay,.dialog-content{animation:none;}}.pnx-dialog-close{position:absolute;top:0;right:0;border:0;padding:0;background-color:transparent;font-size:1.5em;width:1.5em;height:1.5em;text-align:center;cursor:pointer;transition:0.15s;border-radius:50%;z-index:100003;}.pnx-dialog-close:hover{background-color:rgba(50, 50, 0, 0.15);}.lm-Widget.p-Widget.lm-TabBar.p-TabBar.lm-DockPanel-tabBar.jp-Activity{z-index:-1;}`;
 },
-"87a65d7fb5": /* models/pdf.js */ function _(require, module, exports, __esModule, __esExport) {
+"523d611284": /* models/pdf.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const markup_1 = require("@bokehjs/models/widgets/markup");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const html_1 = require("e40e09e4dd") /* ./html */;
     class PDFView extends layout_1.PanelMarkupView {
+        _object_url = null;
         connect_signals() {
             super.connect_signals();
             const { text, width, height, embed, start_page } = this.model.properties;
@@ -30682,16 +31426,35 @@ ${namesToRegister
             super.render();
             this.update();
         }
+        remove() {
+            super.remove();
+            this._revoke_object_url();
+        }
+        _revoke_object_url() {
+            if (this._object_url != null) {
+                URL.revokeObjectURL(this._object_url);
+                this._object_url = null;
+            }
+        }
         update() {
-            if (this.model.embed) {
-                const blob = this.convert_base64_to_blob();
-                const url = URL.createObjectURL(blob);
-                this.container.innerHTML = `<embed src="${url}#page=${this.model.start_page}" type="application/pdf" width="100%" height="100%"></embed>`;
+            if (this.container == null) {
+                return;
+            }
+            const { embed, text, start_page } = this.model;
+            let url = null;
+            if (!embed) {
+                this.container.innerHTML = (0, html_1.html_decode)(text) || "";
+            }
+            else if (!text || text.startsWith("<") || text.startsWith("&")) {
+                // Clearing the pane or switching from a URL can leave HTML instead of base64.
+                this.container.replaceChildren();
             }
             else {
-                const html = (0, html_1.html_decode)(this.model.text);
-                this.container.innerHTML = html || "";
+                url = URL.createObjectURL(this.convert_base64_to_blob());
+                this.container.innerHTML = `<embed src="${url}#page=${start_page}" type="application/pdf" width="100%" height="100%"></embed>`;
             }
+            this._revoke_object_url();
+            this._object_url = url;
         }
         convert_base64_to_blob() {
             const byte_characters = atob(this.model.text);
@@ -30724,21 +31487,29 @@ ${namesToRegister
     }
     exports.PDF = PDF;
 },
-"7a00e4d590": /* models/perspective.js */ function _(require, module, exports, __esModule, __esExport) {
+"35d6001533": /* models/perspective.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
-    const tslib_1 = require("tslib");
     const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
     const dom_1 = require("@bokehjs/core/dom");
     const column_data_source_1 = require("@bokehjs/models/sources/column_data_source");
-    const layout_1 = require("1874377162") /* ./layout */;
-    const perspective_css_1 = tslib_1.__importDefault(require("2e2913ea54") /* styles/models/perspective.css */);
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const THEMES = {
-        "pro-dark": "Pro Dark",
         pro: "Pro Light",
-        vaporwave: "Vaporwave",
+        "pro-dark": "Pro Dark",
+        blueprint: "Blueprint",
+        botanical: "Botanical",
+        dracula: "Dracula",
+        eggplant: "Eggplant",
+        gruvbox: "Gruvbox Light",
+        "gruvbox-dark": "Gruvbox Dark",
+        ledger: "Ledger",
+        monokai: "Monokai",
+        nord: "Nord",
+        phosphor: "Phosphor",
         solarized: "Solarized",
         "solarized-dark": "Solarized Dark",
-        monokai: "Monokai",
+        vaporwave: "Vaporwave",
+        velvet: "Velvet",
     };
     const PLUGINS = {
         datagrid: "Datagrid",
@@ -30754,16 +31525,86 @@ ${namesToRegister
         d3_sunburst: "Sunburst",
         d3_heatmap: "Heatmap",
         d3_ohlc: "OHLC",
+        box: "Box",
+        density: "Density",
+        map_scatter: "Map Scatter",
+        map_line: "Map Line",
+        map_density: "Map Density",
     };
     function objectFlip(obj) {
         const ret = {};
-        Object.keys(obj).forEach(key => {
+        for (const key of Object.keys(obj)) {
             ret[obj[key]] = key;
-        });
+        }
         return ret;
     }
     const PLUGINS_REVERSE = objectFlip(PLUGINS);
     const THEMES_REVERSE = objectFlip(THEMES);
+    function plugin_name(plugin) {
+        return plugin === "hypergrid" ? PLUGINS.datagrid : PLUGINS[plugin];
+    }
+    const SELECT_MODES = ["SELECT_ROW", "SELECT_COLUMN", "SELECT_REGION", "SELECT_ROW_TREE"];
+    function edit_mode(editable, selectable, current) {
+        if (editable === true) {
+            return "EDIT";
+        }
+        else if (selectable === true) {
+            return current != null && SELECT_MODES.includes(current) ? current : "SELECT_ROW";
+        }
+        return "READ_ONLY";
+    }
+    // Options of the datagrid's column and plugin config that Perspective
+    // renamed or restructured since 2.x.
+    const LEGACY_DATE_KEYS = ["dateStyle", "timeStyle", "timeZone"];
+    const LEGACY_COLUMN_KEYS = [
+        "number_fg_mode", "number_bg_mode", "pos_fg_color", "neg_fg_color", "pos_bg_color",
+        "neg_bg_color", "string_color_mode", "datetime_color_mode", "format", "color", "fixed",
+        ...LEGACY_DATE_KEYS,
+    ];
+    const LEGACY_PLUGIN_KEYS = ["columns", "editable", "selectable"];
+    function is_legacy(plugin_config, columns_config) {
+        return (LEGACY_PLUGIN_KEYS.some((key) => key in plugin_config) ||
+            Object.values(columns_config).some((config) => (config != null && LEGACY_COLUMN_KEYS.some((key) => key in config))));
+    }
+    // The upstream migration leaves the top-level date and precision options
+    // alone, which the current schema nests under date_format and number_format.
+    function nest_formats(columns_config) {
+        const nested = {};
+        for (const [col, config] of Object.entries(columns_config)) {
+            if (config == null) {
+                nested[col] = config;
+                continue;
+            }
+            const { fixed, ...rest } = config;
+            const date_format = { ...rest.date_format };
+            for (const key of LEGACY_DATE_KEYS) {
+                if (key in rest) {
+                    date_format[key] = rest[key];
+                    delete rest[key];
+                }
+            }
+            if (Object.keys(date_format).length > 0) {
+                rest.date_format = date_format;
+            }
+            if (fixed != null) {
+                rest.number_format = { ...rest.number_format, minimumFractionDigits: fixed, maximumFractionDigits: fixed };
+            }
+            nested[col] = rest;
+        }
+        return nested;
+    }
+    // Every viewer on the page shares one engine and hosts its own table on it,
+    // so a page with many panes does not start a worker and wasm instance apiece.
+    let WORKER = null;
+    function shared_worker() {
+        if (WORKER == null) {
+            const worker = window.perspective.worker();
+            worker.catch(() => { WORKER = null; });
+            WORKER = worker;
+        }
+        return WORKER;
+    }
+    const STYLES = "__styles__";
     class PerspectiveClickEvent extends bokeh_events_1.ModelEvent {
         config;
         column_names;
@@ -30785,91 +31626,192 @@ ${namesToRegister
     class PerspectiveView extends layout_1.HTMLBoxView {
         perspective_element;
         table;
+        _candidate = null;
         worker;
         _updating = false;
-        _config_listener = null;
+        _listeners = new AbortController();
         _current_config = null;
         _current_plugin = null;
         _loaded = false;
+        // Changes that arrive while the viewer loads are applied once it has.
+        _missed = { data: false, schema: false, config: {} };
         _plugin_configs = new Map();
+        _pending = null;
+        _restoring = Promise.resolve();
         connect_signals() {
             super.connect_signals();
             this.connect(this.model.source.properties.data.change, () => this.setData());
             this.connect(this.model.source.streaming, () => this.stream());
             this.connect(this.model.source.patching, () => this.patch());
-            const { schema, columns, expressions, split_by, group_by, aggregates, filters, sort, plugin, selectable, editable, theme, title, settings, } = this.model.properties;
-            const not_updating = (fn) => {
+            const { schema, columns, columns_config, expressions, split_by, group_by, aggregates, filters, sort, plugin, plugin_config, selectable, editable, theme, title, settings, } = this.model.properties;
+            const restore = (update) => {
                 return () => {
                     if (this._updating) {
                         return;
                     }
-                    fn();
+                    else if (this._loaded) {
+                        this.queue_restore(update());
+                    }
+                    else {
+                        Object.assign(this._missed.config, update());
+                    }
                 };
             };
             this.on_change(schema, () => {
-                this.worker.table(this.model.schema).then((table) => {
-                    this.table = table;
-                    this.table.update(this.data);
-                    this.perspective_element.load(this.table);
-                });
+                if (this._loaded) {
+                    void this.enqueue(() => this.reload());
+                }
+                else {
+                    this._missed.schema = true;
+                }
             });
-            this.on_change(columns, not_updating(() => {
-                this.perspective_element.restore({ columns: this.model.columns });
-            }));
-            this.on_change(expressions, not_updating(() => {
-                this.perspective_element.restore({ expressions: this.model.expressions });
-            }));
-            this.on_change(split_by, not_updating(() => {
-                this.perspective_element.restore({ split_by: this.model.split_by });
-            }));
-            this.on_change(group_by, not_updating(() => {
-                this.perspective_element.restore({ group_by: this.model.group_by });
-            }));
-            this.on_change(aggregates, not_updating(() => {
-                this.perspective_element.restore({ aggregates: this.model.aggregates });
-            }));
-            this.on_change(filters, not_updating(() => {
-                this.perspective_element.restore({ filter: this.model.filters });
-            }));
-            this.on_change(settings, not_updating(() => {
-                this.perspective_element.restore({ settings: this.model.settings });
-            }));
-            this.on_change(title, not_updating(() => {
-                this.perspective_element.restore({ title: this.model.title });
-            }));
-            this.on_change(sort, not_updating(() => {
-                this.perspective_element.restore({ sort: this.model.sort });
-            }));
-            this.on_change(plugin, not_updating(() => {
-                this.perspective_element.restore({ plugin: PLUGINS[this.model.plugin], ...settings });
-            }));
-            this.on_change(selectable, not_updating(() => {
-                this.perspective_element.restore({ plugin_config: { ...this._current_config, selectable: this.model.selectable } });
-            }));
-            this.on_change(editable, not_updating(() => {
-                this.perspective_element.restore({ plugin_config: { ...this._current_config, editable: this.model.editable } });
-            }));
-            this.on_change(theme, not_updating(() => {
-                this.perspective_element.restore({ theme: THEMES[this.model.theme] }).catch(() => { });
-            }));
+            this.on_change(columns, restore(() => ({ columns: this.columns })));
+            this.on_change(expressions, restore(() => ({ expressions: this.model.expressions ?? {} })));
+            this.on_change(split_by, restore(() => ({ split_by: this.model.split_by ?? [] })));
+            this.on_change(group_by, restore(() => ({ group_by: this.model.group_by ?? [] })));
+            this.on_change(aggregates, restore(() => ({ aggregates: this.model.aggregates ?? {} })));
+            this.on_change(filters, restore(() => ({ filter: this.model.filters ?? [] })));
+            this.on_change(sort, restore(() => ({ sort: this.model.sort ?? [] })));
+            this.on_change(settings, restore(() => ({ settings: this.model.settings })));
+            this.on_change(title, restore(() => ({ title: this.model.title })));
+            this.on_change(theme, restore(() => ({ theme: THEMES[this.model.theme] })));
+            this.on_change(plugin, restore(() => ({ plugin: plugin_name(this.model.plugin) })));
+            this.on_change([plugin_config, columns_config, selectable, editable], restore(() => ({ [STYLES]: true })));
         }
-        disconnect_signals() {
-            if (this._config_listener != null) {
-                this.perspective_element.removeEventListener("perspective-config-update", this._config_listener);
+        // Properties changed together, e.g. columns along with the expressions
+        // they reference, have to reach the viewer in a single restore.
+        queue_restore(update) {
+            if (this._pending == null) {
+                const viewer = this.perspective_element;
+                const pending = this._pending = {};
+                queueMicrotask(() => {
+                    if (viewer !== this.perspective_element) {
+                        return;
+                    }
+                    this._pending = null;
+                    void this.enqueue(async () => {
+                        let migrated = false;
+                        if (STYLES in pending) {
+                            delete pending[STYLES];
+                            const styles = await this.styles();
+                            if (viewer !== this.perspective_element) {
+                                return;
+                            }
+                            migrated = styles.migrated;
+                            // The viewer merges columns_config by column, an empty config
+                            // clears the columns that were dropped.
+                            const { columns_config } = await viewer.save();
+                            if (viewer !== this.perspective_element) {
+                                return;
+                            }
+                            for (const col of Object.keys(columns_config ?? {})) {
+                                if (!(col in styles.columns_config)) {
+                                    styles.columns_config[col] = {};
+                                }
+                            }
+                            pending.plugin_config = styles.plugin_config;
+                            pending.columns_config = styles.columns_config;
+                        }
+                        await viewer.restore(pending);
+                        if (migrated && viewer === this.perspective_element) {
+                            await this.sync_styles();
+                        }
+                    });
+                });
             }
-            this._config_listener = null;
-            super.disconnect_signals();
+            Object.assign(this._pending, update);
+        }
+        enqueue(fn) {
+            const viewer = this.perspective_element;
+            this._restoring = this._restoring.then(() => {
+                return viewer === this.perspective_element ? fn() : undefined;
+            }).catch((e) => console.warn(e));
+            return this._restoring;
         }
         remove() {
-            if (this.perspective_element) {
-                this.perspective_element.delete(() => this.worker.terminate());
-            }
+            this.teardown();
             super.remove();
         }
-        stylesheets() {
-            return [...super.stylesheets(), perspective_css_1.default];
+        // Leaking a viewer without calling delete() leaks its wasm memory.
+        teardown() {
+            const viewer = this.perspective_element;
+            const table = this.table;
+            const candidate = this._candidate;
+            this._candidate = null;
+            this._listeners.abort();
+            this._listeners = new AbortController();
+            this._pending = null;
+            this._restoring = Promise.resolve();
+            this._loaded = false;
+            this._missed = { data: false, schema: false, config: {} };
+            this.perspective_element = null;
+            this.table = null;
+            if (viewer != null) {
+                viewer.delete().catch(() => { }).then(() => Promise.allSettled([table?.delete(), candidate?.delete()]));
+            }
+        }
+        get columns() {
+            const columns = this.model.columns;
+            return columns == null || columns.length === 0 ? Object.keys(this.model.schema) : columns;
+        }
+        // The plugin and column config, upgraded to the current schema when they
+        // were written for an earlier Perspective release.
+        async styles() {
+            let plugin_config = { ...this.model.plugin_config };
+            let columns_config = { ...this.model.columns_config };
+            const plugin = plugin_name(this.model.plugin);
+            const migrated = is_legacy(plugin_config, columns_config);
+            if (migrated) {
+                const { value, notices } = await window.perspective_viewer.migrate("viewer", { plugin, plugin_config, columns_config: nest_formats(columns_config) }, "2.0.0");
+                if (notices.length) {
+                    console.warn("Perspective could not upgrade some of the plugin_config and columns_config options:", notices);
+                }
+                plugin_config = value.plugin_config ?? {};
+                columns_config = value.columns_config ?? {};
+            }
+            if (plugin === PLUGINS.datagrid) {
+                plugin_config = {
+                    ...plugin_config,
+                    edit_mode: edit_mode(this.model.editable, this.model.selectable, plugin_config.edit_mode),
+                };
+            }
+            return { plugin_config, columns_config, migrated };
+        }
+        // Reflects an upgraded plugin and column config back onto the model.
+        async sync_styles() {
+            const viewer = this.perspective_element;
+            const { plugin_config, columns_config } = await viewer.save();
+            if (viewer !== this.perspective_element) {
+                return;
+            }
+            this._updating = true;
+            try {
+                this.model.setv({ plugin_config, columns_config });
+            }
+            finally {
+                this._updating = false;
+            }
+        }
+        get viewer_config() {
+            const config = {
+                plugin: plugin_name(this.model.plugin),
+                settings: this.model.settings,
+                theme: THEMES[this.model.theme],
+                title: this.model.title,
+                group_by: this.model.group_by ?? [],
+                split_by: this.model.split_by ?? [],
+                aggregates: this.model.aggregates ?? {},
+                expressions: this.model.expressions ?? {},
+                filter: this.model.filters ?? [],
+                sort: this.model.sort ?? [],
+            };
+            if (this.model.columns != null && this.model.columns.length > 0) {
+                config.columns = this.model.columns;
+            }
+            return config;
         }
         render() {
+            this.teardown();
             super.render();
             const container = (0, dom_1.div)({
                 class: "pnx-perspective-viewer",
@@ -30877,60 +31819,166 @@ ${namesToRegister
                     zIndex: "0",
                 },
             });
-            this._current_plugin = this.model.plugin;
             (0, layout_1.set_size)(container, this.model);
             this.shadow_el.appendChild(container);
+            const viewer = document.createElement("perspective-viewer");
+            viewer.style.height = "100%";
+            viewer.style.width = "100%";
+            container.appendChild(viewer);
+            this.perspective_element = viewer;
+            this._initialize(viewer).catch((e) => {
+                if (viewer === this.perspective_element) {
+                    console.error(e);
+                    this.teardown();
+                }
+            });
+        }
+        async _initialize(viewer) {
             // The resource registry has already resolved perspective by the time the
             // view renders, so there is nothing left to wait for here.
-            window.perspective.worker().then((worker) => {
-                this.worker = worker;
-                worker.table(this.model.schema).then((table) => {
-                    this.table = table;
-                    this.table.update(this.data);
-                    container.innerHTML = "<perspective-viewer style='height:100%; width:100%;'></perspective-viewer>";
-                    this.perspective_element = container.children[0];
-                    const themesArray = Object.values(THEMES);
-                    const filteredThemes = themesArray.filter(t => t !== this.model.theme);
-                    const orderedThemes = [this.model.theme, ...filteredThemes];
-                    this.perspective_element.resetThemes(orderedThemes).catch(() => { });
-                    this.perspective_element.load(this.table);
-                    const plugin_config = {
-                        ...this.model.plugin_config,
-                        editable: this.model.editable,
-                        selectable: this.model.selectable,
-                    };
-                    this.perspective_element.restore({
-                        aggregates: this.model.aggregates,
-                        columns: this.model.columns,
-                        columns_config: this.model.columns_config,
-                        expressions: this.model.expressions,
-                        filter: this.model.filters,
-                        split_by: this.model.split_by,
-                        group_by: this.model.group_by,
-                        plugin: PLUGINS[this.model.plugin],
-                        plugin_config,
-                        settings: this.model.settings,
-                        sort: this.model.sort,
-                        theme: THEMES[this.model.theme],
-                        title: this.model.title,
-                    }).catch(() => { });
-                    this.perspective_element.save().then((config) => {
-                        this._current_config = config;
-                    });
-                    this._config_listener = () => this.sync_config();
-                    this.perspective_element.addEventListener("perspective-config-update", this._config_listener);
-                    this.perspective_element.addEventListener("perspective-click", (event) => {
-                        this.model.trigger_event(new PerspectiveClickEvent(event.detail.config, event.detail.column_names, event.detail.row));
-                    });
-                    this._loaded = true;
-                });
-            });
+            const worker = await shared_worker();
+            if (viewer !== this.perspective_element) {
+                return;
+            }
+            this.worker = worker;
+            await this.reload();
+            if (viewer !== this.perspective_element) {
+                return;
+            }
+            const config = await viewer.save();
+            if (viewer !== this.perspective_element) {
+                return;
+            }
+            this._current_config = config;
+            this._current_plugin = config.plugin;
+            const { signal } = this._listeners;
+            viewer.addEventListener("perspective-config-update", () => this.sync_config(), { signal });
+            viewer.addEventListener("perspective-click", (event) => {
+                const { config, column_names, row } = event.detail;
+                this.model.trigger_event(new PerspectiveClickEvent(config, column_names, row));
+            }, { signal });
+            this._loaded = true;
+            const missed = this._missed;
+            this._missed = { data: false, schema: false, config: {} };
+            if (missed.schema) {
+                void this.enqueue(() => this.reload());
+            }
+            else if (missed.data) {
+                this.setData();
+            }
+            if (Object.keys(missed.config).length) {
+                this.queue_restore(missed.config);
+            }
+        }
+        async reload() {
+            const viewer = this.perspective_element;
+            if (viewer == null) {
+                return;
+            }
+            const old_table = this.table;
+            const table = await this.worker.table(this.model.schema);
+            if (viewer !== this.perspective_element) {
+                await table.delete();
+                return;
+            }
+            // Teardown must detach the viewer before deleting either table during restore.
+            this._candidate = table;
+            try {
+                await table.update(this.data);
+                if (viewer !== this.perspective_element) {
+                    return;
+                }
+                if (old_table == null) {
+                    const theme = THEMES[this.model.theme];
+                    const themes = [theme, ...Object.values(THEMES).filter(t => t !== theme)];
+                    await viewer.resetThemes(themes).catch(() => { });
+                    if (viewer !== this.perspective_element) {
+                        return;
+                    }
+                    await viewer.load(this.worker);
+                    if (viewer !== this.perspective_element) {
+                        return;
+                    }
+                }
+                const [{ migrated, ...styles }, name, previous] = await Promise.all([
+                    this.styles(), table.get_name(), old_table == null ? null : viewer.save(),
+                ]);
+                if (viewer !== this.perspective_element) {
+                    return;
+                }
+                const config = old_table == null ? this.viewer_config : this.valid_config();
+                try {
+                    await viewer.restore({ table: name, ...config, ...styles });
+                }
+                catch (e) {
+                    if (viewer === this.perspective_element) {
+                        if (previous != null) {
+                            await this.recover(viewer, previous);
+                        }
+                        else {
+                            console.warn(e);
+                            this.teardown();
+                        }
+                        throw e;
+                    }
+                    return;
+                }
+                if (viewer !== this.perspective_element) {
+                    return;
+                }
+                this.table = table;
+                this._candidate = null;
+                await old_table?.delete().catch(() => { });
+                if (migrated && old_table == null && viewer === this.perspective_element) {
+                    await this.sync_styles();
+                }
+            }
+            finally {
+                if (this._candidate === table) {
+                    this._candidate = null;
+                    await table.delete().catch(() => { });
+                }
+            }
+        }
+        // A failed restore can already have attached the new table.
+        async recover(viewer, previous) {
+            try {
+                const { table } = await viewer.save();
+                if (viewer === this.perspective_element && table !== previous.table) {
+                    await viewer.restore(previous);
+                }
+            }
+            catch (e) {
+                if (viewer === this.perspective_element) {
+                    console.warn(e);
+                    this.teardown();
+                }
+            }
+        }
+        // The new data may lack columns the current config refers to, which the
+        // viewer would reject, so those references are dropped.
+        valid_config() {
+            const config = this.viewer_config;
+            const available = new Set([...Object.keys(this.model.schema), ...Object.keys(config.expressions)]);
+            const valid = (col) => col == null || available.has(col);
+            const columns = config.columns ?? [];
+            config.columns = columns.length && columns.every(valid) ? columns : Object.keys(this.model.schema);
+            config.group_by = config.group_by.filter(valid);
+            config.split_by = config.split_by.filter(valid);
+            config.sort = config.sort.filter(([col]) => valid(col));
+            config.filter = config.filter.filter(([col]) => valid(col));
+            config.aggregates = Object.fromEntries(Object.entries(config.aggregates).filter(([col]) => valid(col)));
+            return config;
         }
         sync_config() {
             if (this._updating) {
                 return true;
             }
-            this.perspective_element.save().then((config) => {
+            const viewer = this.perspective_element;
+            viewer.save().then((config) => {
+                if (viewer !== this.perspective_element) {
+                    return;
+                }
                 if (config.plugin !== this._current_plugin) {
                     this._plugin_configs.set(this._current_plugin, {
                         columns: this._current_config.columns,
@@ -30939,39 +31987,61 @@ ${namesToRegister
                     });
                     if (this._plugin_configs.has(config.plugin)) {
                         const overrides = this._plugin_configs.get(config.plugin);
-                        this.perspective_element.restore(overrides);
+                        viewer.restore(overrides).catch(() => { });
                         config = { ...config, ...overrides };
                     }
                 }
                 this._current_config = config;
                 this._current_plugin = config.plugin;
                 const props = {};
-                for (let option in config) {
-                    let value = config[option];
-                    if (value === undefined || (option == "plugin" && value === "debug") || option == "version" || this.model.properties.hasOwnProperty(option) === undefined) {
+                for (const key of Object.keys(config)) {
+                    const option = key === "filter" ? "filters" : key;
+                    let value = config[key];
+                    if (value === undefined || option === "schema" || option === "source" || !(option in this.model.properties)) {
                         continue;
                     }
-                    if (option === "filter") {
-                        option = "filters";
-                    }
-                    else if (option === "plugin") {
+                    if (option === "plugin") {
+                        if (!(value in PLUGINS_REVERSE)) {
+                            continue;
+                        }
                         value = PLUGINS_REVERSE[value];
                     }
                     else if (option === "theme") {
+                        if (!(value in THEMES_REVERSE)) {
+                            continue;
+                        }
                         value = THEMES_REVERSE[value];
+                    }
+                    else if (option === "plugin_config" && config.plugin === PLUGINS.datagrid) {
+                        const mode = value?.edit_mode ?? "READ_ONLY";
+                        props.editable = mode === "EDIT";
+                        if (mode !== "EDIT") {
+                            props.selectable = SELECT_MODES.includes(mode);
+                        }
                     }
                     props[option] = value;
                 }
                 this._updating = true;
-                this.model.setv(props);
-                this._updating = false;
-            });
+                try {
+                    this.model.setv(props);
+                }
+                finally {
+                    this._updating = false;
+                }
+            }).catch(() => { });
             return true;
         }
         get data() {
             const data = {};
-            for (const column of this.model.source.columns()) {
+            const columns = this.model.source.columns();
+            // BokehJS does not truncate a plain Array column when a stream into it
+            // with a rollover arrives as a typed array, leaving stale rows at its end.
+            const length = Math.min(...columns.map((col) => this.model.source.get_array(col).length));
+            for (const column of columns) {
                 let array = this.model.source.get_array(column);
+                if (array.length > length) {
+                    array = array.slice(0, length);
+                }
                 if (this.model.schema[column] == "datetime" && array.includes(-9223372036854776)) {
                     array = array.map((v) => v === -9223372036854776 ? null : v);
                 }
@@ -30981,6 +32051,7 @@ ${namesToRegister
         }
         setData() {
             if (!this._loaded) {
+                this._missed.data = true;
                 return;
             }
             for (const col of this.model.source.columns()) {
@@ -30988,17 +32059,27 @@ ${namesToRegister
                     return;
                 }
             }
-            this.table.replace(this.data);
+            this.replace();
         }
         stream() {
             if (this._loaded) {
-                this.table.replace(this.data);
+                this.replace();
+            }
+            else {
+                this._missed.data = true;
             }
         }
         patch() {
             if (this._loaded) {
-                this.table.replace(this.data);
+                this.replace();
             }
+            else {
+                this._missed.data = true;
+            }
+        }
+        replace() {
+            const data = this.data;
+            void this.enqueue(() => this.table?.replace(data));
         }
     }
     exports.PerspectiveView = PerspectiveView;
@@ -31011,7 +32092,7 @@ ${namesToRegister
             this.prototype.default_view = PerspectiveView;
             this.define(({ Any, List, Bool, Ref, Nullable, Str }) => ({
                 aggregates: [Any, {}],
-                columns: [List(Nullable(Str)), []],
+                columns: [Nullable(List(Nullable(Str))), null],
                 columns_config: [Any, {}],
                 expressions: [Any, {}],
                 split_by: [Nullable(List(Str)), null],
@@ -31032,12 +32113,6 @@ ${namesToRegister
     }
     exports.Perspective = Perspective;
 },
-"2e2913ea54": /* styles/models/perspective.css.js */ function _(require, module, exports, __esModule, __esExport) {
-    __esModule();
-    exports.default = `regular-table{padding:0;margin:12px 0 0 12px;scrollbar-color:transparent transparent;scrollbar-width:thin;outline:none;}regular-table:hover{scrollbar-color:rgba(0, 0, 0, 0.3) transparent;}.sub-cell-scroll-enabled regular-table table tbody td,.sub-cell-scroll-enabled regular-table table thead th:not(.rt-group-corner){transform:translate(var(--regular-table--transform-x, 0px));}.sub-cell-scroll-enabled regular-table table tbody{transform:translate(0, var(--regular-table--transform-y, 0px));}.sub-cell-scroll-enabled regular-table table tbody tr:first-child td,.sub-cell-scroll-enabled regular-table table tbody tr:first-child th{clip-path:polygon(0 var(--regular-table--clip-y, 0), 0 200%, 200% 200%, 200% var(--regular-table--clip-y, 0));}.sub-cell-scroll-enabled regular-table table thead th.rt-group-corner{background:var(--plugin--background, white);z-index:1;}.sub-cell-scroll-enabled regular-table table tbody tr td:first-of-type{clip-path:polygon(var(--regular-table--clip-x, 0) 0, var(--regular-table--clip-x, 0) 200%, 200% 200%, 200% 0);}.sub-cell-scroll-enabled regular-table table tbody tr:first-child td:first-of-type{clip-path:polygon(var(--regular-table--clip-x, 0) var(--regular-table--clip-y, 0), var(--regular-table--clip-x, 0) 200%, 200% 200%, 200% var(--regular-table--clip-y, 0));}regular-table{font-family:inherit;}regular-table div[tabindex]{outline:none;}regular-table > div{position:absolute;top:0;left:0;right:0;bottom:0;overflow:hidden;}regular-table th{text-align:center;}regular-table thead tr:not(:last-child) th{overflow:hidden;max-width:0px;}regular-table thead tr:last-child .rt-float,regular-table tbody .rt-float{text-align:right;}regular-table thead .rt-integer,regular-table tbody .rt-integer{text-align:right;}regular-table tbody th{text-align:left;}regular-table span.rt-tree-container{display:flex;align-items:center;height:100%;}regular-table thead .rt-string,regular-table tbody .rt-string,regular-table thead .rt-date,regular-table tbody .rt-date,regular-table thead .rt-datetime,regular-table tbody .rt-datetime{text-align:left;}regular-table thead tr:last-child th{border-bottom:1px solid #eaedef;}regular-table tbody tr:first-child td,regular-table tbody tr:first-child th{border-top:1px solid transparent !important;}regular-table th{position:relative;}regular-table tr th span.rt-tree-group{margin-left:5px;margin-right:15px;border-left:1px solid #eee;height:100%;}regular-table td,regular-table th{white-space:nowrap;font-size:12px;padding-right:5px;padding-left:5px;padding-top:0px;padding-bottom:0px;height:19px;}regular-table tr:hover td{background:#eee;opacity:1;}regular-table tr:hover{color:#333;}regular-table table *{box-sizing:border-box;}regular-table table{position:absolute;overflow:hidden;color:#666;outline:none;}regular-table span.rt-row-header-icon{color:#aaa;padding-right:4px;font-family:var(--button--font-family, 'Material Icons');}regular-table span.rt-column-header-icon{font-size:10px;padding-left:3px;display:inline-block;width:10px;font-family:var(--button--font-family, 'Material Icons');}regular-table span.rt-row-header-icon:hover{color:#1a7da1;text-shadow:0px 0px 3px #1a7da1;}regular-table .rt-selected td{background-color:#eee;}regular-table .rt-cell-clip{overflow:hidden;text-overflow:ellipsis;}regular-table td span.rt-group-name,regular-table th span.rt-group-name{margin-right:-5px;padding-right:5px;padding-left:8px;flex:1;height:100%;}regular-table th span.rt-group-name{text-align:left;}regular-table td th span.rt-group-leaf,regular-table th span.rt-group-leaf{margin-left:16px;height:100%;}regular-table .rt-column-resize{height:100%;width:10px;position:absolute;top:0;right:0;cursor:col-resize;}regular-table a{color:var(--rt-pos-cell--color);}regular-table a:visited{color:var(--active--color);}regular-table::-webkit-scrollbar,regular-table::-webkit-scrollbar-corner{background-color:transparent;height:12px;width:12px;}regular-table::-webkit-scrollbar-thumb{background-clip:content-box;background-color:rgba(0, 0, 0, 0);border-radius:5px;}regular-table::-webkit-scrollbar-thumb:horizontal{border-bottom:2px solid transparent;border-top:2px solid transparent;}regular-table::-webkit-scrollbar-thumb:vertical{border-left:2px solid transparent;border-right:2px solid transparent;}regular-table:hover::-webkit-scrollbar-thumb{background-color:rgba(0, 0, 0, 0.15);}regular-table::-webkit-scrollbar-thumb:hover{background-color:rgba(0, 0, 0, 0.3);}.psp-header-border:not(.psp-is-top):not(.psp-header-leaf){box-shadow:1px 0px var(--inactive--color, #eaedef);}.psp-header-group{box-shadow:0px 10px 0 -9px var(--inactive--color, #eaedef);}.psp-is-top{box-shadow:5px 4px 0px -4px var(--inactive--color, #eaedef);}.psp-is-top.psp-header-group:not(.psp-header-group-corner){box-shadow:5px 4px 0px -4px var(--inactive--color, #eaedef), 0px 10px 0 -9px var(--inactive--color, #eaedef);}.psp-header-border.psp-header-group:not(.psp-is-top):not(
-    .psp-header-group-corner
-  ){box-shadow:1px 0px var(--inactive--color, #eaedef), 0px 10px 0 -9px var(--inactive--color, #eaedef);}.psp-header-leaf.psp-header-border{box-shadow:5px -4px 0px -4px var(--inactive--color, #eaedef);}tr:only-child th{box-shadow:none !important;}regular-table tbody tr:hover th.psp-tree-leaf:not(.psp-row-selected):not(.psp-row-subselected),regular-table tbody tr:hover th.psp-tree-label:not(.psp-row-selected):not(.psp-row-subselected),regular-table tbody tr:hover td:not(.psp-row-selected):not(.psp-row-subselected){border-color:var(--rt-hover--border-color, #c5c9d080) !important;background-color:transparent;box-shadow:0px 1px 0px var(--rt-hover--border-color, #c5c9d080), 0px 3px 0px rgba(0, 0, 0, 0.05), 0px 5px 0px rgba(0, 0, 0, 0.01);}regular-table tbody tr:hover + tr th.psp-tree-leaf:not(.psp-row-selected):not(.psp-row-subselected),regular-table tbody tr:hover + tr th.psp-tree-label:not(.psp-row-selected):not(.psp-row-subselected),regular-table tbody tr:hover + tr td:not(.psp-row-selected):not(.psp-row-subselected){border-top-color:transparent;}regular-table tbody tr th:first-child:not(:empty),regular-table tbody tr th:first-child:empty + th:not(:empty),regular-table tbody tr th:first-child:empty ~ th:empty + th:not(:empty),regular-table tbody tr td:first-child{border-left-width:1px;border-left-color:transparent;}regular-table tbody tr th:last-child,regular-table tbody tr td:last-child{border-right-width:1px;border-right-color:transparent;}regular-table tbody tr:hover{color:#161616;}regular-table tbody tr:hover th:first-child:not(:empty),regular-table tbody tr:hover th:first-child:empty + th:not(:empty),regular-table tbody tr:hover th:first-child:empty ~ th:empty + th:not(:empty),regular-table tbody tr:hover td:first-child{border-left-color:var(--rt-hover--border-color, #c5c9d080) !important;}regular-table tbody tr:hover th:last-child,regular-table tbody tr:hover td:last-child{border-right-color:var(--rt-hover--border-color, #c5c9d080) !important;}perspective-viewer[settings] regular-table .psp-header-leaf{height:36px;vertical-align:top;padding-top:2px;}perspective-viewer[settings] regular-table .psp-header-leaf:not(.psp-header-corner):before{font-family:var(--button--font-family, inherit);content:var(--column-style-open-button--content, var(--config-button-icon--content, '\u1f527'));position:absolute;width:calc(100% - 8px);left:5px;bottom:0px;color:var(--inactive--color, #b4b7be);}perspective-viewer[settings] regular-table .psp-header-leaf.psp-menu-enabled:not(.psp-header-corner):before{color:inherit;cursor:pointer;}perspective-viewer[settings] regular-table .psp-header-leaf.psp-menu-open:not(.psp-header-corner){pointer-events:none;}perspective-viewer[settings] regular-table .psp-header-leaf.psp-menu-open:not(.psp-header-corner):before{content:var(--column-style-close-button--content, 'X');}perspective-viewer[settings] regular-table .psp-header-leaf.psp-menu-enabled:hover:before{color:#338dcd;}perspective-viewer[settings] regular-table .psp-header-leaf .rt-column-resize{height:18px;}.psp-row-selected,:hover .psp-row-selected,:hover th.psp-tree-leaf.psp-row-selected,:hover th.psp-tree-label.psp-row-selected{color:white !important;background-color:#ea7319 !important;border-color:#ea7319 !important;}.psp-row-selected.psp-tree-label:not(:hover):before{color:white;}.psp-row-subselected,:hover .psp-row-subselected,:hover th.psp-tree-leaf.psp-row-subselected,:hover th.psp-tree-label.psp-row-subselected{background:rgba(234, 115, 25, 0.2) !important;}.psp-error{color:red;}td:focus{outline:#666;outline-style:dotted;outline-width:1px;}perspective-viewer.dragging regular-table{pointer-events:none;}.psp-header-border:last-child{border-right-width:0px;}.psp-header-sort-desc:after{font-family:var(--button--font-family, inherit);font-size:10px;content:var(--sort-order-desc--content, '\u2193');}.psp-header-sort-asc:after{font-family:var(--button--font-family, inherit);font-size:10px;content:var(--sort-order-asc--content, '\u2191');}.psp-header-sort-col-desc:after{font-family:var(--button--font-family, inherit);font-size:10px;content:var(--sort-order-col-desc--content, '\u2190');}.psp-header-sort-col-asc:after{font-family:var(--button--font-family, inherit);font-size:10px;content:var(--sort-order-col-asc--content, '\u2192');}tbody th:last-of-type{border-right:1px solid #eaedef;overflow:hidden;text-overflow:ellipsis;}tbody th:empty{background-image:linear-gradient(to right, transparent 9px, #eee 10px, transparent 11px);background-repeat:no-repeat;min-width:20px;max-width:20px;pointer-events:none;}.psp-tree-label{max-width:0px;min-width:0px;}.psp-tree-label:before{color:#ccc;font-family:var(--button--font-family, inherit);padding-right:11px;vertical-align:-1px;}.psp-tree-label-expand:before{content:var(--tree-label-expand--content, '+');}.psp-tree-label-collapse:before{content:var(--tree-label-collapse--content, '-');}.psp-tree-label:hover:before{color:#338dcd;text-shadow:0px 0px 5px #338dcd;}regular-table thead tr:last-child th{border-bottom-width:1px;border-bottom-color:var(--inactive--color, #eaedef);}.psp-tree-leaf{padding-left:24px;}.psp-align-right{text-align:right;}.psp-align-left{text-align:left;}.psp-positive:not(:focus){color:var(--rt-pos-cell--color, #338dcd);}.psp-negative:not(:focus){color:var(--rt-neg-cell--color, #ff5942);}regular-table table tbody td{min-width:52px !important;}.psp-is-width-override .rt-column-resize,.rt-column-resize:hover{border:1px dashed #999;border-bottom-width:0px;border-left-width:0px;}.psp-bool-type{font-family:var(--button--font-family, 'Material Icons');}.boolean-editable{cursor:pointer;}regular-table table{user-select:none;color:#161616;border-collapse:separate;}regular-table table th{font-weight:400;}regular-table table td,regular-table table th{border-color:#eaedef;height:23px;}regular-table table .psp-header-group{text-overflow:ellipsis;}regular-table table .psp-header-leaf{border-bottom-width:0px;}regular-table table td,regular-table table th.psp-tree-label,regular-table table th.psp-tree-label,regular-table table th.psp-tree-leaf,regular-table table tbody tr:first-child th{border-style:solid;border-width:0px;border-top-width:1px;}regular-table table tbody th:empty{background-position:0px -10px;}@keyframes pulse_pos{0%{background-color:var(--pulse--background-color-start, rgba(0, 128, 255, 0.5));}100%{background-color:var(--pulse--background-color-end, rgba(0, 128, 255, 0));}}@keyframes pulse_pos2{0%{background-color:var(--pulse--background-color-start, rgba(0, 128, 255, 0.5));}100%{background-color:var(--pulse--background-color-end, rgba(0, 128, 255, 0));}}@keyframes pulse_neg{0%{background-color:var(--pulse--background-color-start, rgba(255, 25, 0, 0.5));}100%{background-color:var(--pulse--background-color-end, rgba(255, 25, 0, 0));}}@keyframes pulse_neg2{0%{background-color:var(--pulse--background-color-start, rgba(255, 25, 0, 0.5));}100%{background-color:var(--pulse--background-color-end, rgba(255, 25, 0, 0));}}`;
-},
 "f8b44cbee4": /* models/plotly.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     exports.queue_update = queue_update;
@@ -31049,7 +32124,7 @@ ${namesToRegister
     const eq_1 = require("@bokehjs/core/util/eq");
     const column_data_source_1 = require("@bokehjs/models/sources/column_data_source");
     const debounce_1 = require("99a25e6992") /* debounce */;
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const util_1 = require("aa07eb54cc") /* ./util */;
     const plotly_css_1 = tslib_1.__importDefault(require("3d56c75186") /* styles/models/plotly.css */);
     const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor"]);
@@ -31745,10 +32820,11 @@ ${namesToRegister
     __esModule();
     exports.default = `.js-plotly-plot .plotly,.js-plotly-plot .plotly div{direction:ltr;font-family:'Open Sans', verdana, arial, sans-serif;margin:0;padding:0;}.js-plotly-plot .plotly input,.js-plotly-plot .plotly button{font-family:'Open Sans', verdana, arial, sans-serif;}.js-plotly-plot .plotly input:focus,.js-plotly-plot .plotly button:focus{outline:none;}.js-plotly-plot .plotly a{text-decoration:none;}.js-plotly-plot .plotly a:hover{text-decoration:none;}.js-plotly-plot .plotly .crisp{shape-rendering:crispEdges;}.js-plotly-plot .plotly .user-select-none{-webkit-user-select:none;-moz-user-select:none;-ms-user-select:none;-o-user-select:none;user-select:none;}.js-plotly-plot .plotly svg{overflow:hidden;}.js-plotly-plot .plotly svg a{fill:#447adb;}.js-plotly-plot .plotly svg a:hover{fill:#3c6dc5;}.js-plotly-plot .plotly .main-svg{position:absolute;top:0;left:0;pointer-events:none;}.js-plotly-plot .plotly .main-svg .draglayer{pointer-events:all;}.js-plotly-plot .plotly .cursor-default{cursor:default;}.js-plotly-plot .plotly .cursor-pointer{cursor:pointer;}.js-plotly-plot .plotly .cursor-crosshair{cursor:crosshair;}.js-plotly-plot .plotly .cursor-move{cursor:move;}.js-plotly-plot .plotly .cursor-col-resize{cursor:col-resize;}.js-plotly-plot .plotly .cursor-row-resize{cursor:row-resize;}.js-plotly-plot .plotly .cursor-ns-resize{cursor:ns-resize;}.js-plotly-plot .plotly .cursor-ew-resize{cursor:ew-resize;}.js-plotly-plot .plotly .cursor-sw-resize{cursor:sw-resize;}.js-plotly-plot .plotly .cursor-s-resize{cursor:s-resize;}.js-plotly-plot .plotly .cursor-se-resize{cursor:se-resize;}.js-plotly-plot .plotly .cursor-w-resize{cursor:w-resize;}.js-plotly-plot .plotly .cursor-e-resize{cursor:e-resize;}.js-plotly-plot .plotly .cursor-nw-resize{cursor:nw-resize;}.js-plotly-plot .plotly .cursor-n-resize{cursor:n-resize;}.js-plotly-plot .plotly .cursor-ne-resize{cursor:ne-resize;}.js-plotly-plot .plotly .cursor-grab{cursor:-webkit-grab;cursor:grab;}.js-plotly-plot .plotly .modebar{position:absolute;top:2px;right:2px;}.js-plotly-plot .plotly .ease-bg{-webkit-transition:background-color 0.3s ease 0s;-moz-transition:background-color 0.3s ease 0s;-ms-transition:background-color 0.3s ease 0s;-o-transition:background-color 0.3s ease 0s;transition:background-color 0.3s ease 0s;}.js-plotly-plot .plotly .modebar--hover > :not(.watermark){opacity:0;-webkit-transition:opacity 0.3s ease 0s;-moz-transition:opacity 0.3s ease 0s;-ms-transition:opacity 0.3s ease 0s;-o-transition:opacity 0.3s ease 0s;transition:opacity 0.3s ease 0s;}.js-plotly-plot .plotly:hover .modebar--hover .modebar-group{opacity:1;}.js-plotly-plot .plotly .modebar-group{float:left;display:inline-block;box-sizing:border-box;padding-left:8px;position:relative;vertical-align:middle;white-space:nowrap;}.js-plotly-plot .plotly .modebar-btn{fill:var(--plotly-icon-color);background-color:unset;border:none;position:relative;font-size:16px;padding:3px 4px;height:22px;cursor:pointer;line-height:normal;box-sizing:border-box;}.js-plotly-plot .plotly .modebar-btn.active{fill:var(--plotly-active-icon-color);}.js-plotly-plot .plotly .modebar-btn svg{position:relative;top:2px;}.js-plotly-plot .plotly .modebar.vertical{display:flex;flex-direction:column;flex-wrap:wrap;align-content:flex-end;max-height:100%;}.js-plotly-plot .plotly .modebar.vertical svg{top:-1px;}.js-plotly-plot .plotly .modebar.vertical .modebar-group{display:block;float:none;padding-left:0px;padding-bottom:8px;}.js-plotly-plot .plotly .modebar.vertical .modebar-group .modebar-btn{display:block;text-align:center;}.js-plotly-plot .plotly [data-title]{}.js-plotly-plot .plotly [data-title]:before,.js-plotly-plot .plotly [data-title]:after{position:absolute;-webkit-transform:translate3d(0, 0, 0);-moz-transform:translate3d(0, 0, 0);-ms-transform:translate3d(0, 0, 0);-o-transform:translate3d(0, 0, 0);transform:translate3d(0, 0, 0);display:none;opacity:0;z-index:1001;pointer-events:none;top:110%;right:50%;}.js-plotly-plot .plotly [data-title]:hover:before,.js-plotly-plot .plotly [data-title]:hover:after{display:block;opacity:1;}.js-plotly-plot .plotly [data-title]:before{content:'';position:absolute;background:transparent;border:6px solid transparent;z-index:1002;margin-top:-12px;border-bottom-color:#69738a;margin-right:-6px;}.js-plotly-plot .plotly [data-title]:after{content:attr(data-title);background:#69738a;color:white;padding:8px 10px;font-size:12px;line-height:12px;white-space:nowrap;margin-right:-18px;border-radius:2px;}.js-plotly-plot .plotly .vertical [data-title]:before,.js-plotly-plot .plotly .vertical [data-title]:after{top:0%;right:200%;}.js-plotly-plot .plotly .vertical [data-title]:before{border:6px solid transparent;border-left-color:#69738a;margin-top:8px;margin-right:-30px;}.plotly-notifier{font-family:'Open Sans', verdana, arial, sans-serif;position:fixed;top:50px;right:20px;z-index:10000;font-size:10pt;max-width:180px;}.plotly-notifier p{margin:0;}.plotly-notifier .notifier-note{min-width:180px;max-width:250px;border:1px solid #fff;z-index:3000;margin:0;background-color:#8c97af;background-color:rgba(140, 151, 175, 0.9);color:#fff;padding:10px;overflow-wrap:break-word;word-wrap:break-word;-ms-hyphens:auto;-webkit-hyphens:auto;hyphens:auto;}.plotly-notifier .notifier-close{color:#fff;opacity:0.8;float:right;padding:0 5px;background:none;border:none;font-size:20px;font-weight:bold;line-height:20px;}.plotly-notifier .notifier-close:hover{color:#444;text-decoration:none;cursor:pointer;}`;
 },
-"443fb5cf42": /* models/progress.js */ function _(require, module, exports, __esModule, __esExport) {
+"77d252dbe2": /* models/progress.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const dom_1 = require("@bokehjs/core/dom");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
+    const resources_1 = require("6cfb9f662e") /* ./resources */;
     class ProgressView extends layout_1.HTMLBoxView {
         progressEl;
         connect_signals() {
@@ -31778,7 +32854,7 @@ ${namesToRegister
         stylesheets() {
             const styles = super.stylesheets();
             for (const css of this.model.css) {
-                styles.push(new dom_1.ImportedStyleSheet(css));
+                styles.push(new dom_1.ImportedStyleSheet((0, resources_1.resource_url)(css)));
             }
             return styles;
         }
@@ -31828,7 +32904,7 @@ ${namesToRegister
 "3df70ba3b3": /* models/quill.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const dom_1 = require("@bokehjs/core/dom");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     class QuillInputView extends layout_1.HTMLBoxView {
         container;
         _editor;
@@ -32145,7 +33221,7 @@ ${namesToRegister
     }
     exports.RadioButtonGroup = RadioButtonGroup;
 },
-"0d20a324aa": /* models/react_component.js */ function _(require, module, exports, __esModule, __esExport) {
+"323b3b3c9d": /* models/react_component.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const build_views_1 = require("@bokehjs/core/build_views");
     const view_1 = require("@bokehjs/core/view");
@@ -32153,7 +33229,8 @@ ${namesToRegister
     const array_1 = require("@bokehjs/core/util/array");
     const assert_1 = require("@bokehjs/core/util/assert");
     const types_1 = require("@bokehjs/core/util/types");
-    const reactive_esm_1 = require("63ae31d699") /* ./reactive_esm */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
+    const reactive_esm_1 = require("b3954e735c") /* ./reactive_esm */;
     class HostedStyleSheet extends dom_1.InlineStyleSheet {
         persistent;
         host_id;
@@ -32199,10 +33276,11 @@ ${namesToRegister
         for (const model of new_models) {
             const view = await _build_view(cls(model), model, options);
             view_storage.set(model, view);
-            created_views.push(view);
-        }
-        for (const view of created_views) {
+            // Connected before the next child is built, which may take a while,
+            // e.g. to import its module: a change the server sends in the meantime
+            // would otherwise reach a view that does not listen yet and be lost.
             view.connect_signals();
+            created_views.push(view);
         }
         return {
             created: created_views,
@@ -32444,6 +33522,11 @@ ${namesToRegister
         }
         async _update_children_pass() {
             const created_children = new Set(await this.build_child_views());
+            if ((0, layout_1.discard_if_removed)(this, created_children)) {
+                // The views this build replaced were queued after remove() flushed.
+                this.flush_scheduled_removals();
+                return;
+            }
             const new_views = this._group_new_views(created_children);
             for (const child of this.model.children) {
                 const callbacks = this._child_callbacks.get(child) || [];
@@ -32939,11 +34022,26 @@ export default {React, createRoot, flushSync}`;
     // repaints the whole page for every one of those frames. Mounts are instead
     // queued and flushed synchronously in batches, yielding once a batch has run
     // for MOUNT_BUDGET ms.
+    //
+    // Nested roots are queued from their parent's mount, so each nesting level
+    // starts another microtask flush within the same task. The budget is therefore
+    // shared by every flush in a task, otherwise the levels of a deep layout would
+    // run back to back without ever yielding to the browser.
     const MOUNT_BUDGET = 50;
     let pending_mounts = [];
     let mount_channel = null;
+    let task_start = null;
+    let task_frame = null;
     function flush_mounts() {
-        const start = performance.now();
+        // A frame callback can run between the task that spent the budget and the
+        // timer that clears it, so a new frame also starts a new budget.
+        const frame = document.timeline.currentTime;
+        if (task_start == null || frame !== task_frame) {
+            task_start = performance.now();
+            task_frame = frame;
+            setTimeout(() => { task_start = null; }, 0);
+        }
+        const start = task_start;
         let i = 0;
         while (i < pending_mounts.length && performance.now() - start < MOUNT_BUDGET) {
             try {
@@ -32963,11 +34061,17 @@ export default {React, createRoot, flushSync}`;
     function queue_mount(mount) {
         if (mount_channel == null) {
             mount_channel = new MessageChannel();
-            mount_channel.port1.onmessage = flush_mounts;
+            mount_channel.port1.onmessage = () => {
+                task_start = null;
+                flush_mounts();
+            };
         }
         pending_mounts.push(mount);
         if (pending_mounts.length === 1) {
-            mount_channel.port2.postMessage(null);
+            // The first batch runs in a microtask rather than in a task of its own,
+            // so a root mounted in response to a commit, e.g. a child replacing
+            // another, renders before the browser paints its still empty container.
+            queueMicrotask(flush_mounts);
         }
     }
     function mount_root(view, root, rendered, flushSync) {
@@ -33107,7 +34211,7 @@ ${compiled}`;
     const data_1 = require("ce212d2be6") /* ./data */;
     const event_to_object_1 = require("e5a0036205") /* ./event-to-object */;
     const html_1 = require("e40e09e4dd") /* ./html */;
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const util_1 = require("aa07eb54cc") /* ./util */;
     function serialize_attrs(attrs) {
         const serialized = {};
@@ -34172,7 +35276,7 @@ ${compiled}`;
 },
 "95fa78f501": /* models/speech_to_text.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const iconStarted = `<svg xmlns="http://www.w3.org/2000/svg" height="22px" style="vertical-align: middle;" fill="currentColor" class="bi bi-mic" viewBox="0 0 16 16">
   <path fill-rule="evenodd" d="M3.5 6.5A.5.5 0 0 1 4 7v1a4 4 0 0 0 8 0V7a.5.5 0 0 1 1 0v1a5 5 0 0 1-4.5 4.975V15h3a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1h3v-2.025A5 5 0 0 1 3 8V7a.5.5 0 0 1 .5-.5z"/>
   <path fill-rule="evenodd" d="M10 8V3a2 2 0 1 0-4 0v5a2 2 0 1 0 4 0zM8 0a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V3a3 3 0 0 0-3-3z"/>
@@ -34459,15 +35563,19 @@ ${compiled}`;
     }
     exports.State = State;
 },
-"c5ac7daa0f": /* models/tabs.js */ function _(require, module, exports, __esModule, __esExport) {
+"9516f1a417": /* models/tabs.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const tslib_1 = require("tslib");
     const tabs = tslib_1.__importStar(require("@bokehjs/styles/tabs.css"));
+    const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
+    const eq_1 = require("@bokehjs/core/util/eq");
+    const events_1 = require("@bokehjs/document/events");
     const grid_1 = require("@bokehjs/core/layout/grid");
     const enums_1 = require("@bokehjs/core/enums");
     const alignments_1 = require("@bokehjs/models/layouts/alignments");
     const tabs_1 = require("@bokehjs/models/layouts/tabs");
     const layout_dom_1 = require("@bokehjs/models/layouts/layout_dom");
+    const plot_1 = require("@bokehjs/models/plots/plot");
     function show(element) {
         element.style.visibility = "";
         element.style.opacity = "";
@@ -34480,8 +35588,34 @@ ${compiled}`;
         element.style.pointerEvents = "none";
         element.setAttribute("aria-hidden", "true");
     }
+    function plots(model) {
+        return [...model.references()].filter((ref) => ref instanceof plot_1.Plot);
+    }
+    function range_values(plot) {
+        const { x_range, y_range } = plot;
+        return [x_range.start, x_range.end, y_range.start, y_range.end];
+    }
     class TabsView extends tabs_1.TabsView {
         _children_update = Promise.resolve();
+        // A plot in a hidden tab has no view, so it is not told when a plot
+        // in another tab changes the ranges they share.
+        _hidden_ranges = new Map();
+        // A property can lose its last reference even when its new value contains no models.
+        _tab_plots = null;
+        _disconnect_document = null;
+        _on_document_change = (event) => {
+            if (this._tab_plots != null && event instanceof events_1.ModelChangedEvent && event.model.property(event.attr).may_have_refs) {
+                this._tab_plots = null;
+                // A plot added to a hidden tab needs its ranges recorded before
+                // they can change
+                const disconnect = this._disconnect_document;
+                queueMicrotask(() => {
+                    if (disconnect === this._disconnect_document) {
+                        this._update_hidden_ranges();
+                    }
+                });
+            }
+        };
         // build_views is not reentrant
         update_children() {
             const update = this._children_update.then(() => super.update_children());
@@ -34490,6 +35624,11 @@ ${compiled}`;
         }
         connect_signals() {
             super.connect_signals();
+            const doc = this.model.document;
+            if (doc != null) {
+                doc.on_change(this._on_document_change);
+                this._disconnect_document = () => doc.remove_on_change(this._on_document_change);
+            }
             this.on_transitive_change(this.model.properties.tabs, () => {
                 this._update_headers();
                 this.update_active();
@@ -34502,10 +35641,54 @@ ${compiled}`;
                 view = view.parent || view._parent; // Handle ReactiveHTML
             }
         }
+        disconnect_signals() {
+            this._disconnect_document?.();
+            this._disconnect_document = null;
+            this._tab_plots = null;
+            this._hidden_ranges.clear();
+            super.disconnect_signals();
+        }
+        _plots(child) {
+            if (this._tab_plots == null) {
+                this._tab_plots = new Map();
+            }
+            let tab_plots = this._tab_plots.get(child);
+            if (tab_plots == null) {
+                tab_plots = plots(child);
+                this._tab_plots.set(child, tab_plots);
+            }
+            return tab_plots;
+        }
         update_active() {
             super.update_active();
             this._update_child_visibility();
             this.update_zindex();
+            this._update_hidden_ranges();
+        }
+        _update_hidden_ranges() {
+            const active = this.is_visible ? this.model.tabs[this.model.active]?.child : undefined;
+            const hidden_ranges = new Map();
+            for (const tab of this.model.tabs) {
+                for (const plot of this._plots(tab.child)) {
+                    const previous = this._hidden_ranges.get(plot);
+                    const current = range_values(plot);
+                    if (tab.child !== active) {
+                        hidden_ranges.set(plot, previous ?? current);
+                    }
+                    else if (previous == null || (0, eq_1.is_equal)(previous, current)) {
+                        continue;
+                    }
+                    else if (!current.every(Number.isFinite)) {
+                        // Layout may still need to resolve the unlinked axis.
+                        hidden_ranges.set(plot, previous);
+                    }
+                    else {
+                        const [x0, x1, y0, y1] = current;
+                        plot.trigger_event(new bokeh_events_1.RangesUpdate(x0, x1, y0, y1));
+                    }
+                }
+            }
+            this._hidden_ranges = hidden_ranges;
         }
         _active_child_view() {
             const tab = this.model.tabs[this.model.active];
@@ -34561,6 +35744,7 @@ ${compiled}`;
         _after_layout() {
             layout_dom_1.LayoutDOMView.prototype._after_layout.call(this);
             this._update_child_visibility();
+            this._update_hidden_ranges();
         }
         _update_layout() {
             layout_dom_1.LayoutDOMView.prototype._update_layout.call(this);
@@ -34599,7 +35783,7 @@ ${compiled}`;
     __esModule();
     const dom_1 = require("@bokehjs/core/dom");
     const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     class KeystrokeEvent extends bokeh_events_1.ModelEvent {
         key;
         constructor(key) {
@@ -34764,7 +35948,7 @@ ${compiled}`;
 },
 "1fb38b62cd": /* models/text_to_speech.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     function toVoicesList(voices) {
         const voicesList = [];
         for (const voice of voices) {
@@ -35066,7 +36250,7 @@ ${compiled}`;
 },
 "eb967020e9": /* models/trend.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const build_views_1 = require("@bokehjs/core/build_views");
     const plots_1 = require("@bokehjs/models/plots");
     const glyphs_1 = require("@bokehjs/models/glyphs");
@@ -35290,14 +36474,14 @@ ${compiled}`;
     }
     exports.TrendIndicator = TrendIndicator;
 },
-"b6824c5110": /* models/vega.js */ function _(require, module, exports, __esModule, __esExport) {
+"12c2beac48": /* models/vega.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const dom_1 = require("@bokehjs/core/dom");
     const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
     const types_1 = require("@bokehjs/core/util/types");
     const layout_dom_1 = require("@bokehjs/models/layouts/layout_dom");
-    const layout_1 = require("1874377162") /* ./layout */;
-    const resources_1 = require("133ce95cfa") /* ./resources */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
+    const resources_1 = require("6cfb9f662e") /* ./resources */;
     const debounce_1 = require("99a25e6992") /* debounce */;
     class VegaEvent extends bokeh_events_1.ModelEvent {
         data;
@@ -35525,8 +36709,10 @@ ${compiled}`;
         }
         // Bokeh's ResizeObserver calls this whenever the element's box changes,
         // including CSS-driven changes (flex, splitters) that skip after_layout.
-        _after_resize() {
-            super._after_resize();
+        // Not _after_resize: Bokeh skips that when a parent resized in the same
+        // frame has already updated this view's bbox. _resize checks the size.
+        after_resize() {
+            super.after_resize();
             this._schedule_resize();
         }
         _container_size() {
@@ -35597,7 +36783,7 @@ ${compiled}`;
     __esModule();
     const tslib_1 = require("tslib");
     const dom_1 = require("@bokehjs/core/dom");
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     const video_css_1 = tslib_1.__importDefault(require("dfe21e6f1b") /* styles/models/video.css */);
     class VideoView extends layout_1.HTMLBoxView {
         video_el;
@@ -35757,7 +36943,7 @@ ${compiled}`;
 },
 "73b5826147": /* models/videostream.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     class VideoStreamView extends layout_1.HTMLBoxView {
         videoEl;
         canvasEl;
@@ -35878,7 +37064,7 @@ ${compiled}`;
     const column_data_source_1 = require("@bokehjs/models/sources/column_data_source");
     const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
     const debounce_1 = require("99a25e6992") /* debounce */;
-    const layout_1 = require("1874377162") /* ./layout */;
+    const layout_1 = require("3cf61f7afd") /* ./layout */;
     class VizzuEvent extends bokeh_events_1.ModelEvent {
         data;
         event_name = "vizzu_event";
@@ -36142,7 +37328,7 @@ ${compiled}`;
     const object_1 = require("@bokehjs/core/util/object");
     const color_mapper_1 = require("@bokehjs/models/mappers/color_mapper");
     const kinds_1 = require("@bokehjs/core/kinds");
-    const layout_1 = require("1874377162") /* ../layout */;
+    const layout_1 = require("3cf61f7afd") /* ../layout */;
     const util_1 = require("df9946ff52") /* ./util */;
     const vtkcolorbar_1 = require("db98967aab") /* ./vtkcolorbar */;
     const vtkaxes_1 = require("a9b2ad3ad4") /* ./vtkaxes */;
@@ -37710,5 +38896,5 @@ ${compiled}`;
         util_1.vtkns.FullScreenRenderWindowSynchronized = FullScreenRenderWindowSynchronized;
     }
 },
-}, "4e90918c0a", {"index":"4e90918c0a","models/index":"606d4d059d","models/ace":"95cdd35e17","models/layout":"1874377162","models/resources":"133ce95cfa","models/util":"aa07eb54cc","styles/models/ace.css":"63195d7453","models/anywidget_component":"f4bc4e23b4","models/reactive_esm":"63ae31d699","models/event-to-object":"e5a0036205","models/html":"e40e09e4dd","styles/models/html.css":"9b8139e439","styles/models/esm.css":"727a14f76b","models/audio":"fdf76c2b8b","models/browser":"f25f215a58","models/button":"29120fca73","models/button_icon":"7e77f478cb","models/icon":"ac804884fa","models/card":"a668a42a0f","models/column":"3967d78fb5","styles/models/card.css":"6342ac8e26","models/checkbox_button_group":"138d8a2ed1","models/chatarea_input":"a9ce3554f5","models/textarea_input":"2f8fe6797e","models/comm_manager":"5f6e6991cc","models/customselect":"9bb1156335","models/multiselect":"8653ba687c","models/tabulator":"ccaec0a50f","models/cell_formatters":"254387d0dc","models/data":"ce212d2be6","styles/models/tabulator.css":"b0fdc4e99b","models/datetime_picker":"7408873be7","models/datetime_slider":"47671196f6","models/deckgl":"2b9c25734d","models/lumagl":"16d69e2b49","models/tooltips":"f8f8ea4284","models/discrete_player":"eee856b107","models/player":"ed49986321","models/echarts":"df5e7d36e5","models/feed":"21518e4c71","models/file_download":"a7746def5a","models/file_dropper":"bff8eeed36","styles/models/filedropper.css":"c03dd3c931","models/ipywidget":"fd4c3f6bc4","models/json":"19285971d9","models/jsoneditor":"372d3e3a52","styles/models/jsoneditor.css":"317a12d360","models/katex":"052b7b0298","models/location":"cc871e1a06","models/mathjax":"07688254ed","models/modal":"37ed29726e","styles/models/modal.css":"be4b4352c6","models/pdf":"87a65d7fb5","models/perspective":"7a00e4d590","styles/models/perspective.css":"2e2913ea54","models/plotly":"f8b44cbee4","styles/models/plotly.css":"3d56c75186","models/progress":"443fb5cf42","models/quill":"3df70ba3b3","models/radio_button_group":"08a22fed1a","models/react_component":"0d20a324aa","models/reactive_html":"44b7d77ba5","models/singleselect":"3766e0c917","models/speech_to_text":"95fa78f501","models/state":"188544eb0b","models/tabs":"c5ac7daa0f","models/terminal":"0f6298619c","models/text_input":"e9d16ed037","models/text_to_speech":"1fb38b62cd","models/time_picker":"5e05e2d651","models/toggle_icon":"49efbd99ad","models/tooltip_icon":"aad04f1876","models/trend":"eb967020e9","models/vega":"b6824c5110","models/video":"e8830cc759","styles/models/video.css":"dfe21e6f1b","models/videostream":"73b5826147","models/vizzu":"e8cb25b7b8","models/vtk/index":"c51f25e2a7","models/vtk/vtkjs":"f0476173e2","models/vtk/vtklayout":"d44e946ae8","models/vtk/util":"df9946ff52","models/vtk/vtkcolorbar":"db98967aab","models/vtk/vtkaxes":"a9b2ad3ad4","models/vtk/vtkvolume":"2d0f1e4d96","models/vtk/vtksynchronized":"04077eec70","models/vtk/panel_fullscreen_renwin_sync":"5e89c7b3eb"}, {});});
+}, "4e90918c0a", {"index":"4e90918c0a","models/index":"606d4d059d","models/ace":"857e3d7279","models/layout":"3cf61f7afd","models/resources":"6cfb9f662e","models/util":"aa07eb54cc","styles/models/ace.css":"77449bbe87","models/anywidget_component":"f4bc4e23b4","models/reactive_esm":"b3954e735c","models/event-to-object":"e5a0036205","models/html":"e40e09e4dd","styles/models/html.css":"9b8139e439","styles/models/esm.css":"727a14f76b","models/audio":"fdf76c2b8b","models/browser":"9b1d12a77c","models/button":"29120fca73","models/button_icon":"7e77f478cb","models/icon":"ac804884fa","models/card":"a668a42a0f","models/column":"ba7cf33c93","styles/models/card.css":"6342ac8e26","models/checkbox_button_group":"138d8a2ed1","models/chatarea_input":"a9ce3554f5","models/textarea_input":"2f8fe6797e","models/comm_manager":"5f6e6991cc","models/customselect":"9bb1156335","models/multiselect":"8653ba687c","models/tabulator":"01a254799f","models/cell_formatters":"254387d0dc","models/data":"ce212d2be6","styles/models/tabulator.css":"b0fdc4e99b","models/datetime_picker":"7408873be7","models/datetime_slider":"47671196f6","models/deckgl":"ab8e7d9257","models/lumagl":"16d69e2b49","models/tooltips":"f8f8ea4284","models/discrete_player":"eee856b107","models/player":"ed49986321","models/echarts":"df5e7d36e5","models/feed":"21518e4c71","models/file_download":"a7746def5a","models/file_dropper":"bff8eeed36","styles/models/filedropper.css":"c03dd3c931","models/ipywidget":"fd4c3f6bc4","models/json":"338c251d95","models/jsoneditor":"490f53621a","styles/models/jsoneditor.css":"317a12d360","models/katex":"052b7b0298","models/location":"13c572ad1e","models/mathjax":"07688254ed","models/modal":"37ed29726e","styles/models/modal.css":"be4b4352c6","models/pdf":"523d611284","models/perspective":"35d6001533","models/plotly":"f8b44cbee4","styles/models/plotly.css":"3d56c75186","models/progress":"77d252dbe2","models/quill":"3df70ba3b3","models/radio_button_group":"08a22fed1a","models/react_component":"323b3b3c9d","models/reactive_html":"44b7d77ba5","models/singleselect":"3766e0c917","models/speech_to_text":"95fa78f501","models/state":"188544eb0b","models/tabs":"9516f1a417","models/terminal":"0f6298619c","models/text_input":"e9d16ed037","models/text_to_speech":"1fb38b62cd","models/time_picker":"5e05e2d651","models/toggle_icon":"49efbd99ad","models/tooltip_icon":"aad04f1876","models/trend":"eb967020e9","models/vega":"12c2beac48","models/video":"e8830cc759","styles/models/video.css":"dfe21e6f1b","models/videostream":"73b5826147","models/vizzu":"e8cb25b7b8","models/vtk/index":"c51f25e2a7","models/vtk/vtkjs":"f0476173e2","models/vtk/vtklayout":"d44e946ae8","models/vtk/util":"df9946ff52","models/vtk/vtkcolorbar":"db98967aab","models/vtk/vtkaxes":"a9b2ad3ad4","models/vtk/vtkvolume":"2d0f1e4d96","models/vtk/vtksynchronized":"04077eec70","models/vtk/panel_fullscreen_renwin_sync":"5e89c7b3eb"}, {});});
 //# sourceMappingURL=panel.js.map

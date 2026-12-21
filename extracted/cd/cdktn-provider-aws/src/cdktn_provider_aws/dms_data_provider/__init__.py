@@ -1,7 +1,7 @@
 r'''
 # `aws_dms_data_provider`
 
-Refer to the Terraform Registry for docs: [`aws_dms_data_provider`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider).
+Refer to the Terraform Registry for docs: [`aws_dms_data_provider`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DmsDataProvider(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dmsDataProvider.DmsDataProvider",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider aws_dms_data_provider}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider aws_dms_data_provider}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class DmsDataProvider(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider aws_dms_data_provider} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider aws_dms_data_provider} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param engine: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#engine DmsDataProvider#engine}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#description DmsDataProvider#description}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#name DmsDataProvider#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#region DmsDataProvider#region}
-        :param settings: settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#settings DmsDataProvider#settings}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#tags DmsDataProvider#tags}.
-        :param virtual: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#virtual DmsDataProvider#virtual}.
+        :param engine: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#engine DmsDataProvider#engine}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#description DmsDataProvider#description}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#name DmsDataProvider#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#region DmsDataProvider#region}
+        :param settings: settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#settings DmsDataProvider#settings}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#tags DmsDataProvider#tags}.
+        :param virtual: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#virtual DmsDataProvider#virtual}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class DmsDataProvider(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DmsDataProvider to import.
-        :param import_from_id: The id of the existing DmsDataProvider that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DmsDataProvider that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DmsDataProvider to import is found.
         '''
         if __debug__:
@@ -369,13 +369,13 @@ class DmsDataProviderConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param engine: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#engine DmsDataProvider#engine}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#description DmsDataProvider#description}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#name DmsDataProvider#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#region DmsDataProvider#region}
-        :param settings: settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#settings DmsDataProvider#settings}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#tags DmsDataProvider#tags}.
-        :param virtual: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#virtual DmsDataProvider#virtual}.
+        :param engine: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#engine DmsDataProvider#engine}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#description DmsDataProvider#description}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#name DmsDataProvider#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#region DmsDataProvider#region}
+        :param settings: settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#settings DmsDataProvider#settings}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#tags DmsDataProvider#tags}.
+        :param virtual: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#virtual DmsDataProvider#virtual}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -493,20 +493,20 @@ class DmsDataProviderConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def engine(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#engine DmsDataProvider#engine}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#engine DmsDataProvider#engine}.'''
         result = self._values.get("engine")
         assert result is not None, "Required property 'engine' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#description DmsDataProvider#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#description DmsDataProvider#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#name DmsDataProvider#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#name DmsDataProvider#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -514,7 +514,7 @@ class DmsDataProviderConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#region DmsDataProvider#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#region DmsDataProvider#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -525,14 +525,14 @@ class DmsDataProviderConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettings"]]]:
         '''settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#settings DmsDataProvider#settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#settings DmsDataProvider#settings}
         '''
         result = self._values.get("settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettings"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#tags DmsDataProvider#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#tags DmsDataProvider#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -540,7 +540,7 @@ class DmsDataProviderConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def virtual(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#virtual DmsDataProvider#virtual}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#virtual DmsDataProvider#virtual}.'''
         result = self._values.get("virtual")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -590,17 +590,17 @@ class DmsDataProviderSettings:
         sybase_ase_settings: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DmsDataProviderSettingsSybaseAseSettings", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param doc_db_settings: doc_db_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#doc_db_settings DmsDataProvider#doc_db_settings}
-        :param ibm_db2_luw_settings: ibm_db2_luw_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ibm_db2_luw_settings DmsDataProvider#ibm_db2_luw_settings}
-        :param ibm_db2_zos_settings: ibm_db2_zos_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ibm_db2_zos_settings DmsDataProvider#ibm_db2_zos_settings}
-        :param maria_db_settings: maria_db_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#maria_db_settings DmsDataProvider#maria_db_settings}
-        :param microsoft_sql_server_settings: microsoft_sql_server_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#microsoft_sql_server_settings DmsDataProvider#microsoft_sql_server_settings}
-        :param mongo_db_settings: mongo_db_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#mongo_db_settings DmsDataProvider#mongo_db_settings}
-        :param mysql_settings: mysql_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#mysql_settings DmsDataProvider#mysql_settings}
-        :param oracle_settings: oracle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#oracle_settings DmsDataProvider#oracle_settings}
-        :param postgresql_settings: postgresql_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#postgresql_settings DmsDataProvider#postgresql_settings}
-        :param redshift_settings: redshift_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#redshift_settings DmsDataProvider#redshift_settings}
-        :param sybase_ase_settings: sybase_ase_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#sybase_ase_settings DmsDataProvider#sybase_ase_settings}
+        :param doc_db_settings: doc_db_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#doc_db_settings DmsDataProvider#doc_db_settings}
+        :param ibm_db2_luw_settings: ibm_db2_luw_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ibm_db2_luw_settings DmsDataProvider#ibm_db2_luw_settings}
+        :param ibm_db2_zos_settings: ibm_db2_zos_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ibm_db2_zos_settings DmsDataProvider#ibm_db2_zos_settings}
+        :param maria_db_settings: maria_db_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#maria_db_settings DmsDataProvider#maria_db_settings}
+        :param microsoft_sql_server_settings: microsoft_sql_server_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#microsoft_sql_server_settings DmsDataProvider#microsoft_sql_server_settings}
+        :param mongo_db_settings: mongo_db_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#mongo_db_settings DmsDataProvider#mongo_db_settings}
+        :param mysql_settings: mysql_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#mysql_settings DmsDataProvider#mysql_settings}
+        :param oracle_settings: oracle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#oracle_settings DmsDataProvider#oracle_settings}
+        :param postgresql_settings: postgresql_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#postgresql_settings DmsDataProvider#postgresql_settings}
+        :param redshift_settings: redshift_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#redshift_settings DmsDataProvider#redshift_settings}
+        :param sybase_ase_settings: sybase_ase_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#sybase_ase_settings DmsDataProvider#sybase_ase_settings}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c6ce620d29dc1e2165cece95a7467c15b248df6a9ed2b5827c3927f113a78e5c)
@@ -645,7 +645,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsDocDbSettings"]]]:
         '''doc_db_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#doc_db_settings DmsDataProvider#doc_db_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#doc_db_settings DmsDataProvider#doc_db_settings}
         '''
         result = self._values.get("doc_db_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsDocDbSettings"]]], result)
@@ -656,7 +656,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsIbmDb2LuwSettings"]]]:
         '''ibm_db2_luw_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ibm_db2_luw_settings DmsDataProvider#ibm_db2_luw_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ibm_db2_luw_settings DmsDataProvider#ibm_db2_luw_settings}
         '''
         result = self._values.get("ibm_db2_luw_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsIbmDb2LuwSettings"]]], result)
@@ -667,7 +667,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsIbmDb2ZosSettings"]]]:
         '''ibm_db2_zos_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ibm_db2_zos_settings DmsDataProvider#ibm_db2_zos_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ibm_db2_zos_settings DmsDataProvider#ibm_db2_zos_settings}
         '''
         result = self._values.get("ibm_db2_zos_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsIbmDb2ZosSettings"]]], result)
@@ -678,7 +678,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMariaDbSettings"]]]:
         '''maria_db_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#maria_db_settings DmsDataProvider#maria_db_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#maria_db_settings DmsDataProvider#maria_db_settings}
         '''
         result = self._values.get("maria_db_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMariaDbSettings"]]], result)
@@ -689,7 +689,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMicrosoftSqlServerSettings"]]]:
         '''microsoft_sql_server_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#microsoft_sql_server_settings DmsDataProvider#microsoft_sql_server_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#microsoft_sql_server_settings DmsDataProvider#microsoft_sql_server_settings}
         '''
         result = self._values.get("microsoft_sql_server_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMicrosoftSqlServerSettings"]]], result)
@@ -700,7 +700,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMongoDbSettings"]]]:
         '''mongo_db_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#mongo_db_settings DmsDataProvider#mongo_db_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#mongo_db_settings DmsDataProvider#mongo_db_settings}
         '''
         result = self._values.get("mongo_db_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMongoDbSettings"]]], result)
@@ -711,7 +711,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMysqlSettings"]]]:
         '''mysql_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#mysql_settings DmsDataProvider#mysql_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#mysql_settings DmsDataProvider#mysql_settings}
         '''
         result = self._values.get("mysql_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMysqlSettings"]]], result)
@@ -722,7 +722,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsOracleSettings"]]]:
         '''oracle_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#oracle_settings DmsDataProvider#oracle_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#oracle_settings DmsDataProvider#oracle_settings}
         '''
         result = self._values.get("oracle_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsOracleSettings"]]], result)
@@ -733,7 +733,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsPostgresqlSettings"]]]:
         '''postgresql_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#postgresql_settings DmsDataProvider#postgresql_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#postgresql_settings DmsDataProvider#postgresql_settings}
         '''
         result = self._values.get("postgresql_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsPostgresqlSettings"]]], result)
@@ -744,7 +744,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsRedshiftSettings"]]]:
         '''redshift_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#redshift_settings DmsDataProvider#redshift_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#redshift_settings DmsDataProvider#redshift_settings}
         '''
         result = self._values.get("redshift_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsRedshiftSettings"]]], result)
@@ -755,7 +755,7 @@ class DmsDataProviderSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsSybaseAseSettings"]]]:
         '''sybase_ase_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#sybase_ase_settings DmsDataProvider#sybase_ase_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#sybase_ase_settings DmsDataProvider#sybase_ase_settings}
         '''
         result = self._values.get("sybase_ase_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsSybaseAseSettings"]]], result)
@@ -794,11 +794,11 @@ class DmsDataProviderSettingsDocDbSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__58296e5014bbe07d36fda88e5dbd8f3f96e585fb32a21a825d5cd5c14df10039)
@@ -821,31 +821,31 @@ class DmsDataProviderSettingsDocDbSettings:
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1094,15 +1094,15 @@ class DmsDataProviderSettingsIbmDb2LuwSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
-        :param encryption_algorithm: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#encryption_algorithm DmsDataProvider#encryption_algorithm}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
-        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
-        :param security_mechanism: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#security_mechanism DmsDataProvider#security_mechanism}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
+        :param encryption_algorithm: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#encryption_algorithm DmsDataProvider#encryption_algorithm}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
+        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
+        :param security_mechanism: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#security_mechanism DmsDataProvider#security_mechanism}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8e916709f81cf4e0fa50b7a9ac60df0ed02508f11f9a0c771ef8ab7b5f7088de)
@@ -1137,55 +1137,55 @@ class DmsDataProviderSettingsIbmDb2LuwSettings:
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def encryption_algorithm(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#encryption_algorithm DmsDataProvider#encryption_algorithm}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#encryption_algorithm DmsDataProvider#encryption_algorithm}.'''
         result = self._values.get("encryption_algorithm")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def s3_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
         result = self._values.get("s3_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
         result = self._values.get("s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def security_mechanism(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#security_mechanism DmsDataProvider#security_mechanism}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#security_mechanism DmsDataProvider#security_mechanism}.'''
         result = self._values.get("security_mechanism")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1514,13 +1514,13 @@ class DmsDataProviderSettingsIbmDb2ZosSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
-        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
+        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__29519365e6e09465f3b874641748f42482feaddea71325999128ba779376ffe5)
@@ -1549,43 +1549,43 @@ class DmsDataProviderSettingsIbmDb2ZosSettings:
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def s3_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
         result = self._values.get("s3_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
         result = self._values.get("s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1921,12 +1921,12 @@ class DmsDataProviderSettingsMariaDbSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
-        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
+        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__aa3f5805954b5342d32661fe3b20b9373646870389270b966066b9c4a87fd414)
@@ -1952,37 +1952,37 @@ class DmsDataProviderSettingsMariaDbSettings:
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def s3_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
         result = self._values.get("s3_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
         result = self._values.get("s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1996,230 +1996,6 @@ class DmsDataProviderSettingsMariaDbSettings:
         return "DmsDataProviderSettingsMariaDbSettings(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DmsDataProviderSettingsMariaDbSettingsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dmsDataProvider.DmsDataProviderSettingsMariaDbSettingsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a6737ae5f8af9e967875d0d2ec1f9e5e88ef28ccc12b2c8997f8186a5dcb345)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DmsDataProviderSettingsMariaDbSettingsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2f988d6f1a2971b2f5d40c0b659a4917163d5f13ecc7799e0e3fbc0b87d3eca5)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DmsDataProviderSettingsMariaDbSettingsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMariaDbSettings"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMariaDbSettings"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMariaDbSettings"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a46528bb0e5a02f9ea72a4976088aea2d0e22ffc42a8f0b932328b80d2653044)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DmsDataProviderSettingsMariaDbSettingsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dmsDataProvider.DmsDataProviderSettingsMariaDbSettingsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__82eac3962bd3ddd5e326b04a5887ce0872e640ee285d9e2973f36e4ff9416590)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetCertificateArn")
-    def reset_certificate_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCertificateArn", []))
-
-    @jsii.member(jsii_name="resetPort")
-    def reset_port(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPort", []))
-
-    @jsii.member(jsii_name="resetS3AccessRoleArn")
-    def reset_s3_access_role_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3AccessRoleArn", []))
-
-    @jsii.member(jsii_name="resetS3Path")
-    def reset_s3_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3Path", []))
-
-    @jsii.member(jsii_name="resetServerName")
-    def reset_server_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetServerName", []))
-
-    @jsii.member(jsii_name="resetSslMode")
-    def reset_ssl_mode(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSslMode", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateArnInput")
-    def certificate_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "certificateArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="portInput")
-    def port_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "portInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3AccessRoleArnInput")
-    def s3_access_role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3AccessRoleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3PathInput")
-    def s3_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3PathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="serverNameInput")
-    def server_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "serverNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sslModeInput")
-    def ssl_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sslModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateArn")
-    def certificate_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "certificateArn"))
-
-    @certificate_arn.setter
-    def certificate_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d02ad82699fabb58cd78388289e52dcbaae07a7cadd07d5e2294335c3348f0a4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @port.setter
-    def port(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b65e91acfa2f36775941b85c2f6b489acc504e898818393cf7c1197240b59f5c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "port", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3AccessRoleArn")
-    def s3_access_role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3AccessRoleArn"))
-
-    @s3_access_role_arn.setter
-    def s3_access_role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b60c7ae434ca8801dee5843fe08f94ba664fb6473d426221fc9a51bf2d1b13e0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3AccessRoleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Path")
-    def s3_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Path"))
-
-    @s3_path.setter
-    def s3_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f18836bdb833519bb8cf1a649e455cf460385e219f92de5c877690362752b02b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Path", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="serverName")
-    def server_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "serverName"))
-
-    @server_name.setter
-    def server_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f798db60a4bbefea6c4b74284fd368380ae640428d944185def35fdaa11f9e20)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "serverName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sslMode")
-    def ssl_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sslMode"))
-
-    @ssl_mode.setter
-    def ssl_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f36e9bf77a6a4e3b84295315a8f3554464835b1dd01ba52bfe9f5df1fff2578e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sslMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsDataProviderSettingsMariaDbSettings"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsDataProviderSettingsMariaDbSettings"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsDataProviderSettingsMariaDbSettings"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5e7ee081fffcf48b1c956cbb28052cfa0c1ac7c0373aeb497541899c58d87d30)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2248,13 +2024,13 @@ class DmsDataProviderSettingsMicrosoftSqlServerSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
-        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
+        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d5b2d8b84249ff8b8909fff9a6e9b7fa53841a09a6af0cc236836bbf8cad41f2)
@@ -2283,43 +2059,43 @@ class DmsDataProviderSettingsMicrosoftSqlServerSettings:
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def s3_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
         result = self._values.get("s3_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
         result = self._values.get("s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2333,251 +2109,6 @@ class DmsDataProviderSettingsMicrosoftSqlServerSettings:
         return "DmsDataProviderSettingsMicrosoftSqlServerSettings(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DmsDataProviderSettingsMicrosoftSqlServerSettingsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dmsDataProvider.DmsDataProviderSettingsMicrosoftSqlServerSettingsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__456182244c52c42fe4f44caf3088776f1d35295a81657d5292cc90960759a24f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DmsDataProviderSettingsMicrosoftSqlServerSettingsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a7393fe66dfa592c08f52885b7c2fccbb366ffa323b2e81fbd7e809f2d027c0b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DmsDataProviderSettingsMicrosoftSqlServerSettingsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMicrosoftSqlServerSettings"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMicrosoftSqlServerSettings"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsMicrosoftSqlServerSettings"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ac3d11e2792d259ec329c1de9fffdce0800600f9310492fc256ba953553c306f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DmsDataProviderSettingsMicrosoftSqlServerSettingsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dmsDataProvider.DmsDataProviderSettingsMicrosoftSqlServerSettingsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f7fb440e77b7bbbd4d7d1d29438864539d9db166aaa7065a04f6b97b8f6f74b4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetCertificateArn")
-    def reset_certificate_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCertificateArn", []))
-
-    @jsii.member(jsii_name="resetDatabaseName")
-    def reset_database_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDatabaseName", []))
-
-    @jsii.member(jsii_name="resetPort")
-    def reset_port(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPort", []))
-
-    @jsii.member(jsii_name="resetS3AccessRoleArn")
-    def reset_s3_access_role_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3AccessRoleArn", []))
-
-    @jsii.member(jsii_name="resetS3Path")
-    def reset_s3_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3Path", []))
-
-    @jsii.member(jsii_name="resetServerName")
-    def reset_server_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetServerName", []))
-
-    @jsii.member(jsii_name="resetSslMode")
-    def reset_ssl_mode(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSslMode", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateArnInput")
-    def certificate_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "certificateArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="databaseNameInput")
-    def database_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "databaseNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="portInput")
-    def port_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "portInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3AccessRoleArnInput")
-    def s3_access_role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3AccessRoleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3PathInput")
-    def s3_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3PathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="serverNameInput")
-    def server_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "serverNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sslModeInput")
-    def ssl_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sslModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateArn")
-    def certificate_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "certificateArn"))
-
-    @certificate_arn.setter
-    def certificate_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5657e2572258bf315b0e58acbbfa0987d9f36093209adbd57f7623cbf97da840)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="databaseName")
-    def database_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "databaseName"))
-
-    @database_name.setter
-    def database_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__425d55d1f45cb0761a337fa61042871ddd9d658936e845a825d816c1c89692ab)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "databaseName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @port.setter
-    def port(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e2e8776e7d939073352083bbe2d0a786422c6e1f127faa01659f6a2752bb9c2d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "port", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3AccessRoleArn")
-    def s3_access_role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3AccessRoleArn"))
-
-    @s3_access_role_arn.setter
-    def s3_access_role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e53c7285d9f26b5875e676e42931d6eb55341c52b5743f57d4c2b2809f650e57)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3AccessRoleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Path")
-    def s3_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Path"))
-
-    @s3_path.setter
-    def s3_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7b989e745bfdb0edfa7e6b6bd5404ca15959771252d74d602da0b852878434f4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Path", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="serverName")
-    def server_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "serverName"))
-
-    @server_name.setter
-    def server_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cf5137bc2b0f83ac5667561d52f5647c11d15b18dd4f78d225472536293afffe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "serverName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sslMode")
-    def ssl_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sslMode"))
-
-    @ssl_mode.setter
-    def ssl_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ef1e9a732a30eef6f8a634536da97611c4474a2a3721b294831c8380f9b126b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sslMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsDataProviderSettingsMicrosoftSqlServerSettings"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsDataProviderSettingsMicrosoftSqlServerSettings"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsDataProviderSettingsMicrosoftSqlServerSettings"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__981a028cc74340b6412e21df2a65fd77a8613415a51110bdedfebb673672728f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2608,14 +2139,14 @@ class DmsDataProviderSettingsMongoDbSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_mechanism: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#auth_mechanism DmsDataProvider#auth_mechanism}.
-        :param auth_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#auth_source DmsDataProvider#auth_source}.
-        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#auth_type DmsDataProvider#auth_type}.
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param auth_mechanism: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#auth_mechanism DmsDataProvider#auth_mechanism}.
+        :param auth_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#auth_source DmsDataProvider#auth_source}.
+        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#auth_type DmsDataProvider#auth_type}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8723812f39fcb14294775d6e6783a58523f96f2aaf4f0fa0d77d894e5aeec580)
@@ -2647,49 +2178,49 @@ class DmsDataProviderSettingsMongoDbSettings:
 
     @builtins.property
     def auth_mechanism(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#auth_mechanism DmsDataProvider#auth_mechanism}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#auth_mechanism DmsDataProvider#auth_mechanism}.'''
         result = self._values.get("auth_mechanism")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def auth_source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#auth_source DmsDataProvider#auth_source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#auth_source DmsDataProvider#auth_source}.'''
         result = self._values.get("auth_source")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def auth_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#auth_type DmsDataProvider#auth_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#auth_type DmsDataProvider#auth_type}.'''
         result = self._values.get("auth_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2995,12 +2526,12 @@ class DmsDataProviderSettingsMysqlSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
-        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
+        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__96a9bdc41b6a6c8a2ea176037bda5d12acfc322c82a3eeecfd78d3d1af97e800)
@@ -3026,37 +2557,37 @@ class DmsDataProviderSettingsMysqlSettings:
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def s3_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
         result = self._values.get("s3_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
         result = self._values.get("s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3332,18 +2863,18 @@ class DmsDataProviderSettingsOracleSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param asm_server: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#asm_server DmsDataProvider#asm_server}.
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
-        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
-        :param secrets_manager_oracle_asm_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#secrets_manager_oracle_asm_access_role_arn DmsDataProvider#secrets_manager_oracle_asm_access_role_arn}.
-        :param secrets_manager_oracle_asm_secret_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#secrets_manager_oracle_asm_secret_id DmsDataProvider#secrets_manager_oracle_asm_secret_id}.
-        :param secrets_manager_security_db_encryption_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#secrets_manager_security_db_encryption_access_role_arn DmsDataProvider#secrets_manager_security_db_encryption_access_role_arn}.
-        :param secrets_manager_security_db_encryption_secret_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#secrets_manager_security_db_encryption_secret_id DmsDataProvider#secrets_manager_security_db_encryption_secret_id}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param asm_server: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#asm_server DmsDataProvider#asm_server}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
+        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
+        :param secrets_manager_oracle_asm_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#secrets_manager_oracle_asm_access_role_arn DmsDataProvider#secrets_manager_oracle_asm_access_role_arn}.
+        :param secrets_manager_oracle_asm_secret_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#secrets_manager_oracle_asm_secret_id DmsDataProvider#secrets_manager_oracle_asm_secret_id}.
+        :param secrets_manager_security_db_encryption_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#secrets_manager_security_db_encryption_access_role_arn DmsDataProvider#secrets_manager_security_db_encryption_access_role_arn}.
+        :param secrets_manager_security_db_encryption_secret_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#secrets_manager_security_db_encryption_secret_id DmsDataProvider#secrets_manager_security_db_encryption_secret_id}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2d1a9ac0462b0e5d9a455fb0acb5f914168d599ddca0e92845ad0212527f0c77)
@@ -3387,37 +2918,37 @@ class DmsDataProviderSettingsOracleSettings:
 
     @builtins.property
     def asm_server(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#asm_server DmsDataProvider#asm_server}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#asm_server DmsDataProvider#asm_server}.'''
         result = self._values.get("asm_server")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def s3_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
         result = self._values.get("s3_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
         result = self._values.get("s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3425,13 +2956,13 @@ class DmsDataProviderSettingsOracleSettings:
     def secrets_manager_oracle_asm_access_role_arn(
         self,
     ) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#secrets_manager_oracle_asm_access_role_arn DmsDataProvider#secrets_manager_oracle_asm_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#secrets_manager_oracle_asm_access_role_arn DmsDataProvider#secrets_manager_oracle_asm_access_role_arn}.'''
         result = self._values.get("secrets_manager_oracle_asm_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def secrets_manager_oracle_asm_secret_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#secrets_manager_oracle_asm_secret_id DmsDataProvider#secrets_manager_oracle_asm_secret_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#secrets_manager_oracle_asm_secret_id DmsDataProvider#secrets_manager_oracle_asm_secret_id}.'''
         result = self._values.get("secrets_manager_oracle_asm_secret_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3439,7 +2970,7 @@ class DmsDataProviderSettingsOracleSettings:
     def secrets_manager_security_db_encryption_access_role_arn(
         self,
     ) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#secrets_manager_security_db_encryption_access_role_arn DmsDataProvider#secrets_manager_security_db_encryption_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#secrets_manager_security_db_encryption_access_role_arn DmsDataProvider#secrets_manager_security_db_encryption_access_role_arn}.'''
         result = self._values.get("secrets_manager_security_db_encryption_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3447,19 +2978,19 @@ class DmsDataProviderSettingsOracleSettings:
     def secrets_manager_security_db_encryption_secret_id(
         self,
     ) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#secrets_manager_security_db_encryption_secret_id DmsDataProvider#secrets_manager_security_db_encryption_secret_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#secrets_manager_security_db_encryption_secret_id DmsDataProvider#secrets_manager_security_db_encryption_secret_id}.'''
         result = self._values.get("secrets_manager_security_db_encryption_secret_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4069,15 +3600,15 @@ class DmsDataProviderSettingsOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="mariaDbSettings")
-    def maria_db_settings(self) -> "DmsDataProviderSettingsMariaDbSettingsList":
-        return typing.cast("DmsDataProviderSettingsMariaDbSettingsList", jsii.get(self, "mariaDbSettings"))
+    def maria_db_settings(self) -> "DmsDataProviderSettingsMysqlSettingsList":
+        return typing.cast("DmsDataProviderSettingsMysqlSettingsList", jsii.get(self, "mariaDbSettings"))
 
     @builtins.property
     @jsii.member(jsii_name="microsoftSqlServerSettings")
     def microsoft_sql_server_settings(
         self,
-    ) -> "DmsDataProviderSettingsMicrosoftSqlServerSettingsList":
-        return typing.cast("DmsDataProviderSettingsMicrosoftSqlServerSettingsList", jsii.get(self, "microsoftSqlServerSettings"))
+    ) -> "DmsDataProviderSettingsIbmDb2ZosSettingsList":
+        return typing.cast("DmsDataProviderSettingsIbmDb2ZosSettingsList", jsii.get(self, "microsoftSqlServerSettings"))
 
     @builtins.property
     @jsii.member(jsii_name="mongoDbSettings")
@@ -4096,8 +3627,8 @@ class DmsDataProviderSettingsOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="postgresqlSettings")
-    def postgresql_settings(self) -> "DmsDataProviderSettingsPostgresqlSettingsList":
-        return typing.cast("DmsDataProviderSettingsPostgresqlSettingsList", jsii.get(self, "postgresqlSettings"))
+    def postgresql_settings(self) -> "DmsDataProviderSettingsIbmDb2ZosSettingsList":
+        return typing.cast("DmsDataProviderSettingsIbmDb2ZosSettingsList", jsii.get(self, "postgresqlSettings"))
 
     @builtins.property
     @jsii.member(jsii_name="redshiftSettings")
@@ -4230,13 +3761,13 @@ class DmsDataProviderSettingsPostgresqlSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
-        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
+        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__554a8721e449c683a56a89bbf74bc2579dec49f248b6dcab98bf96b3472c99b7)
@@ -4265,43 +3796,43 @@ class DmsDataProviderSettingsPostgresqlSettings:
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def s3_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
         result = self._values.get("s3_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
         result = self._values.get("s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4315,251 +3846,6 @@ class DmsDataProviderSettingsPostgresqlSettings:
         return "DmsDataProviderSettingsPostgresqlSettings(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DmsDataProviderSettingsPostgresqlSettingsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dmsDataProvider.DmsDataProviderSettingsPostgresqlSettingsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e81a6284a11cd3a2cd54ea0f2855db372e3eb6098cee8877e4eab7a6fd8de6f2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DmsDataProviderSettingsPostgresqlSettingsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a783821af197e32d6c782dbe51359aa1265a95c74e187d5ee1defe83e8e367c2)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DmsDataProviderSettingsPostgresqlSettingsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsPostgresqlSettings"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsPostgresqlSettings"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsDataProviderSettingsPostgresqlSettings"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__809dcb9f28ba1f820920cc4a94acf17cb9a1c9a29b0c59a1e94711aab1fb9299)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DmsDataProviderSettingsPostgresqlSettingsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dmsDataProvider.DmsDataProviderSettingsPostgresqlSettingsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f6d96c5d89024ff5a325c9d07a1263cb6a2cbd49b2293c0c3923e3e2d42c3666)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetCertificateArn")
-    def reset_certificate_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCertificateArn", []))
-
-    @jsii.member(jsii_name="resetDatabaseName")
-    def reset_database_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDatabaseName", []))
-
-    @jsii.member(jsii_name="resetPort")
-    def reset_port(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPort", []))
-
-    @jsii.member(jsii_name="resetS3AccessRoleArn")
-    def reset_s3_access_role_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3AccessRoleArn", []))
-
-    @jsii.member(jsii_name="resetS3Path")
-    def reset_s3_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3Path", []))
-
-    @jsii.member(jsii_name="resetServerName")
-    def reset_server_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetServerName", []))
-
-    @jsii.member(jsii_name="resetSslMode")
-    def reset_ssl_mode(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSslMode", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateArnInput")
-    def certificate_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "certificateArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="databaseNameInput")
-    def database_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "databaseNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="portInput")
-    def port_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "portInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3AccessRoleArnInput")
-    def s3_access_role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3AccessRoleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3PathInput")
-    def s3_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3PathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="serverNameInput")
-    def server_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "serverNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sslModeInput")
-    def ssl_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sslModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateArn")
-    def certificate_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "certificateArn"))
-
-    @certificate_arn.setter
-    def certificate_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__506adbbc35713211a8c78123b19cb08677ea7965796fa10daffdccd2d572aeb1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="databaseName")
-    def database_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "databaseName"))
-
-    @database_name.setter
-    def database_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__75a2333388f449a05d7fc583a173095ca2dfba02146130a5e4b6f28f0b0b2841)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "databaseName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @port.setter
-    def port(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c2d4175260e8c9e397af280e566094fe0a9c6104f595580456b9cf994fa706d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "port", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3AccessRoleArn")
-    def s3_access_role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3AccessRoleArn"))
-
-    @s3_access_role_arn.setter
-    def s3_access_role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__237ddf06144d14aeec4dc8769d1e2ce141ad788c44c7e1f65cfc822e864846c1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3AccessRoleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Path")
-    def s3_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Path"))
-
-    @s3_path.setter
-    def s3_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e1e6f04b14bf283c39b8bd286a9f37c0e792e8af2acd4490f000e33560e0ff7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Path", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="serverName")
-    def server_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "serverName"))
-
-    @server_name.setter
-    def server_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d93abd56c7a731c3b35baccb9b13edf4d56db4f47db0f6192f1b1d6ea9f6fdc6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "serverName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sslMode")
-    def ssl_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sslMode"))
-
-    @ssl_mode.setter
-    def ssl_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__47a22059577015ee2990fa9c093452293684da526e6391e68926f3f4700e80a1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sslMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsDataProviderSettingsPostgresqlSettings"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsDataProviderSettingsPostgresqlSettings"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsDataProviderSettingsPostgresqlSettings"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5cecae4e43e651b48045759cc4b641033d27d757dfd9f71cc754345a8c1b07ae)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4584,11 +3870,11 @@ class DmsDataProviderSettingsRedshiftSettings:
         server_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
-        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param s3_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.
+        :param s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9f5a444dc521c9983b40e0cc29ad9f37dc07331b91f498a6e1e19783e3c2c9e9)
@@ -4611,31 +3897,31 @@ class DmsDataProviderSettingsRedshiftSettings:
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def s3_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_access_role_arn DmsDataProvider#s3_access_role_arn}.'''
         result = self._values.get("s3_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#s3_path DmsDataProvider#s3_path}.'''
         result = self._values.get("s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4878,12 +4164,12 @@ class DmsDataProviderSettingsSybaseAseSettings:
         ssl_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
-        :param encrypt_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#encrypt_password DmsDataProvider#encrypt_password}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
-        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
-        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.
+        :param encrypt_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#encrypt_password DmsDataProvider#encrypt_password}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.
+        :param server_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.
+        :param ssl_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__50d8dc46f2e9464e66c0ca85817ac9e2f0e72c7b0625b377b96df1085d793028)
@@ -4909,13 +4195,13 @@ class DmsDataProviderSettingsSybaseAseSettings:
 
     @builtins.property
     def certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#certificate_arn DmsDataProvider#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#database_name DmsDataProvider#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4923,25 +4209,25 @@ class DmsDataProviderSettingsSybaseAseSettings:
     def encrypt_password(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#encrypt_password DmsDataProvider#encrypt_password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#encrypt_password DmsDataProvider#encrypt_password}.'''
         result = self._values.get("encrypt_password")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#port DmsDataProvider#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def server_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#server_name DmsDataProvider#server_name}.'''
         result = self._values.get("server_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ssl_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_data_provider#ssl_mode DmsDataProvider#ssl_mode}.'''
         result = self._values.get("ssl_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5203,11 +4489,7 @@ __all__ = [
     "DmsDataProviderSettingsIbmDb2ZosSettingsOutputReference",
     "DmsDataProviderSettingsList",
     "DmsDataProviderSettingsMariaDbSettings",
-    "DmsDataProviderSettingsMariaDbSettingsList",
-    "DmsDataProviderSettingsMariaDbSettingsOutputReference",
     "DmsDataProviderSettingsMicrosoftSqlServerSettings",
-    "DmsDataProviderSettingsMicrosoftSqlServerSettingsList",
-    "DmsDataProviderSettingsMicrosoftSqlServerSettingsOutputReference",
     "DmsDataProviderSettingsMongoDbSettings",
     "DmsDataProviderSettingsMongoDbSettingsList",
     "DmsDataProviderSettingsMongoDbSettingsOutputReference",
@@ -5219,8 +4501,6 @@ __all__ = [
     "DmsDataProviderSettingsOracleSettingsOutputReference",
     "DmsDataProviderSettingsOutputReference",
     "DmsDataProviderSettingsPostgresqlSettings",
-    "DmsDataProviderSettingsPostgresqlSettingsList",
-    "DmsDataProviderSettingsPostgresqlSettingsOutputReference",
     "DmsDataProviderSettingsRedshiftSettings",
     "DmsDataProviderSettingsRedshiftSettingsList",
     "DmsDataProviderSettingsRedshiftSettingsOutputReference",
@@ -5643,77 +4923,6 @@ def _typecheckingstub__aa3f5805954b5342d32661fe3b20b9373646870389270b966066b9c4a
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__9a6737ae5f8af9e967875d0d2ec1f9e5e88ef28ccc12b2c8997f8186a5dcb345(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2f988d6f1a2971b2f5d40c0b659a4917163d5f13ecc7799e0e3fbc0b87d3eca5(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a46528bb0e5a02f9ea72a4976088aea2d0e22ffc42a8f0b932328b80d2653044(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DmsDataProviderSettingsMariaDbSettings]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__82eac3962bd3ddd5e326b04a5887ce0872e640ee285d9e2973f36e4ff9416590(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d02ad82699fabb58cd78388289e52dcbaae07a7cadd07d5e2294335c3348f0a4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b65e91acfa2f36775941b85c2f6b489acc504e898818393cf7c1197240b59f5c(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b60c7ae434ca8801dee5843fe08f94ba664fb6473d426221fc9a51bf2d1b13e0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f18836bdb833519bb8cf1a649e455cf460385e219f92de5c877690362752b02b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f798db60a4bbefea6c4b74284fd368380ae640428d944185def35fdaa11f9e20(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f36e9bf77a6a4e3b84295315a8f3554464835b1dd01ba52bfe9f5df1fff2578e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5e7ee081fffcf48b1c956cbb28052cfa0c1ac7c0373aeb497541899c58d87d30(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DmsDataProviderSettingsMariaDbSettings]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d5b2d8b84249ff8b8909fff9a6e9b7fa53841a09a6af0cc236836bbf8cad41f2(
     *,
     certificate_arn: typing.Optional[builtins.str] = None,
@@ -5723,83 +4932,6 @@ def _typecheckingstub__d5b2d8b84249ff8b8909fff9a6e9b7fa53841a09a6af0cc236836bbf8
     s3_path: typing.Optional[builtins.str] = None,
     server_name: typing.Optional[builtins.str] = None,
     ssl_mode: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__456182244c52c42fe4f44caf3088776f1d35295a81657d5292cc90960759a24f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a7393fe66dfa592c08f52885b7c2fccbb366ffa323b2e81fbd7e809f2d027c0b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ac3d11e2792d259ec329c1de9fffdce0800600f9310492fc256ba953553c306f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DmsDataProviderSettingsMicrosoftSqlServerSettings]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f7fb440e77b7bbbd4d7d1d29438864539d9db166aaa7065a04f6b97b8f6f74b4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5657e2572258bf315b0e58acbbfa0987d9f36093209adbd57f7623cbf97da840(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__425d55d1f45cb0761a337fa61042871ddd9d658936e845a825d816c1c89692ab(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e2e8776e7d939073352083bbe2d0a786422c6e1f127faa01659f6a2752bb9c2d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e53c7285d9f26b5875e676e42931d6eb55341c52b5743f57d4c2b2809f650e57(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7b989e745bfdb0edfa7e6b6bd5404ca15959771252d74d602da0b852878434f4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cf5137bc2b0f83ac5667561d52f5647c11d15b18dd4f78d225472536293afffe(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ef1e9a732a30eef6f8a634536da97611c4474a2a3721b294831c8380f9b126b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__981a028cc74340b6412e21df2a65fd77a8613415a51110bdedfebb673672728f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DmsDataProviderSettingsMicrosoftSqlServerSettings]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6199,83 +5331,6 @@ def _typecheckingstub__554a8721e449c683a56a89bbf74bc2579dec49f248b6dcab98bf96b34
     s3_path: typing.Optional[builtins.str] = None,
     server_name: typing.Optional[builtins.str] = None,
     ssl_mode: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e81a6284a11cd3a2cd54ea0f2855db372e3eb6098cee8877e4eab7a6fd8de6f2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a783821af197e32d6c782dbe51359aa1265a95c74e187d5ee1defe83e8e367c2(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__809dcb9f28ba1f820920cc4a94acf17cb9a1c9a29b0c59a1e94711aab1fb9299(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DmsDataProviderSettingsPostgresqlSettings]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f6d96c5d89024ff5a325c9d07a1263cb6a2cbd49b2293c0c3923e3e2d42c3666(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__506adbbc35713211a8c78123b19cb08677ea7965796fa10daffdccd2d572aeb1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__75a2333388f449a05d7fc583a173095ca2dfba02146130a5e4b6f28f0b0b2841(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c2d4175260e8c9e397af280e566094fe0a9c6104f595580456b9cf994fa706d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__237ddf06144d14aeec4dc8769d1e2ce141ad788c44c7e1f65cfc822e864846c1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3e1e6f04b14bf283c39b8bd286a9f37c0e792e8af2acd4490f000e33560e0ff7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d93abd56c7a731c3b35baccb9b13edf4d56db4f47db0f6192f1b1d6ea9f6fdc6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__47a22059577015ee2990fa9c093452293684da526e6391e68926f3f4700e80a1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5cecae4e43e651b48045759cc4b641033d27d757dfd9f71cc754345a8c1b07ae(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DmsDataProviderSettingsPostgresqlSettings]],
 ) -> None:
     """Type checking stubs"""
     pass

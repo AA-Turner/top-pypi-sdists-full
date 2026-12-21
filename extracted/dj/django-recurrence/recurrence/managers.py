@@ -50,7 +50,7 @@ class RuleManager(manager.Manager):
                     # see recurrence.base docstrings about byday handling
                     weekday = recurrence.to_weekday(value)
                     rule_model.params.create(
-                        param=param, value=weekday.number, index=weekday.index)
+                        param=param, value=weekday.number, index=weekday.index or 0)
                 else:
                     rule_model.params.create(param=param, value=value)
 

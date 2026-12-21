@@ -68,6 +68,7 @@ export declare class DataTabulatorView extends HTMLBoxView {
     };
     _is_scrolling: boolean;
     _automatic_page_size: boolean;
+    _scrolled_x: boolean;
     _last_after_resize_el_width: number | null;
     _last_after_resize_el_height: number | null;
     _fonts_loaded: (() => void) | null;
@@ -110,6 +111,7 @@ export declare class DataTabulatorView extends HTMLBoxView {
     tableInit(): void;
     init_callbacks(): void;
     tableBuilt(): void;
+    get page_size(): number;
     recompute_page_size(): void;
     requestPage(page: number, sorters: any[]): Promise<void>;
     getLayout(): string;
@@ -117,7 +119,7 @@ export declare class DataTabulatorView extends HTMLBoxView {
     get_child(idx: number): LayoutDOM | null;
     get child_models(): LayoutDOM[];
     get row_index(): Map<number, any>;
-    renderChildren(): void;
+    renderChildren(): Promise<void>;
     _render_row(row: any, resize?: boolean): void;
     resize_table(): void;
     _expand_render(cell: any): string;
@@ -153,8 +155,12 @@ export declare class DataTabulatorView extends HTMLBoxView {
     setStyles(): void;
     _style_row(row: any): void;
     setHidden(): void;
+    setRowCount(): void;
+    setRemotePage(): void;
     setMaxPage(): void;
     setPage(): void;
+    pageSizeSelector(size: number): number[];
+    setPageSizeSelector(size: number): void;
     setPageSize(): void;
     setSelection(): void;
     restore_scroll(horizontal?: boolean, vertical?: boolean): void;
@@ -201,12 +207,16 @@ export declare namespace DataTabulator {
         groupby: p.Property<string[]>;
         hidden_columns: p.Property<string[]>;
         indexes: p.Property<string[]>;
+        initial_page_size: p.Property<number>;
         layout: p.Property<typeof TableLayout["__type__"]>;
         max_page: p.Property<number>;
         movable_columns: p.Property<boolean>;
         page: p.Property<number>;
         page_size: p.Property<number | null>;
+        page_size_options: p.Property<number[]>;
         pagination: p.Property<string | null>;
+        placeholder: p.Property<string | null>;
+        row_count: p.Property<number>;
         select_mode: p.Property<any>;
         selectable_rows: p.Property<number[] | null>;
         source: p.Property<ColumnDataSource>;

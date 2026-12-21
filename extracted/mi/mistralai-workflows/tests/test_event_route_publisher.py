@@ -312,6 +312,32 @@ class TestEventRoutePublisher:
         ]
 
     @pytest.mark.asyncio
+    async def test_route_token_rejected_after_a_refresh_is_not_reused(self) -> None:
+        def expire_the_first_two_tokens(request: httpx.Request) -> httpx.Response:
+            if request.headers[EVENT_ROUTE_TOKEN_HEADER] in {"route-token-1", "route-token-2"}:
+                return httpx.Response(
+                    HTTPStatus.UNAUTHORIZED,
+                    json={"detail": "Expired route token", "code": EVENT_ROUTE_TOKEN_EXPIRED_CODE},
+                )
+            return _event_publish_success_response(request)
+
+        transport = _MockEventRouteTransport(overrides={"/v2/workflows/events": expire_the_first_two_tokens})
+
+        async with _publisher_harness(transport) as publisher:
+            with pytest.raises(WorkflowsException):
+                await publisher.publish([create_test_workflow_event()])
+            await publisher.publish([create_test_workflow_event()])
+
+        assert transport.requests == [
+            ("/v2/workflows/workers/event-route-token", None),
+            ("/v2/workflows/events", "route-token-1"),
+            ("/v2/workflows/workers/event-route-token", None),
+            ("/v2/workflows/events", "route-token-2"),
+            ("/v2/workflows/workers/event-route-token", None),
+            ("/v2/workflows/events", "route-token-3"),
+        ]
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(("events", "send_path"), _EVENT_CASES)
     @pytest.mark.parametrize("scenario", _V2_FAILURE_SCENARIOS)
     async def test_v2_failure_raises_without_downgrade(

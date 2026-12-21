@@ -1,7 +1,7 @@
 r'''
 # `aws_apprunner_service`
 
-Refer to the Terraform Registry for docs: [`aws_apprunner_service`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service).
+Refer to the Terraform Registry for docs: [`aws_apprunner_service`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class ApprunnerService(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.apprunnerService.ApprunnerService",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service aws_apprunner_service}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service aws_apprunner_service}.'''
 
     def __init__(
         self,
@@ -75,22 +75,22 @@ class ApprunnerService(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service aws_apprunner_service} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service aws_apprunner_service} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#service_name ApprunnerService#service_name}.
-        :param source_configuration: source_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#source_configuration ApprunnerService#source_configuration}
-        :param auto_scaling_configuration_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#auto_scaling_configuration_arn ApprunnerService#auto_scaling_configuration_arn}.
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#encryption_configuration ApprunnerService#encryption_configuration}
-        :param health_check_configuration: health_check_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#health_check_configuration ApprunnerService#health_check_configuration}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#id ApprunnerService#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param instance_configuration: instance_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#instance_configuration ApprunnerService#instance_configuration}
-        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#network_configuration ApprunnerService#network_configuration}
-        :param observability_configuration: observability_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#observability_configuration ApprunnerService#observability_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#region ApprunnerService#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#tags ApprunnerService#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#tags_all ApprunnerService#tags_all}.
+        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#service_name ApprunnerService#service_name}.
+        :param source_configuration: source_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#source_configuration ApprunnerService#source_configuration}
+        :param auto_scaling_configuration_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#auto_scaling_configuration_arn ApprunnerService#auto_scaling_configuration_arn}.
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#encryption_configuration ApprunnerService#encryption_configuration}
+        :param health_check_configuration: health_check_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#health_check_configuration ApprunnerService#health_check_configuration}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#id ApprunnerService#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param instance_configuration: instance_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#instance_configuration ApprunnerService#instance_configuration}
+        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#network_configuration ApprunnerService#network_configuration}
+        :param observability_configuration: observability_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#observability_configuration ApprunnerService#observability_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#region ApprunnerService#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#tags ApprunnerService#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#tags_all ApprunnerService#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -140,7 +140,7 @@ class ApprunnerService(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the ApprunnerService to import.
-        :param import_from_id: The id of the existing ApprunnerService that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing ApprunnerService that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the ApprunnerService to import is found.
         '''
         if __debug__:
@@ -154,7 +154,7 @@ class ApprunnerService(
     @jsii.member(jsii_name="putEncryptionConfiguration")
     def put_encryption_configuration(self, *, kms_key: builtins.str) -> None:
         '''
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#kms_key ApprunnerService#kms_key}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#kms_key ApprunnerService#kms_key}.
         '''
         value = ApprunnerServiceEncryptionConfiguration(kms_key=kms_key)
 
@@ -172,12 +172,12 @@ class ApprunnerService(
         unhealthy_threshold: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#healthy_threshold ApprunnerService#healthy_threshold}.
-        :param interval: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#interval ApprunnerService#interval}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#path ApprunnerService#path}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#protocol ApprunnerService#protocol}.
-        :param timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#timeout ApprunnerService#timeout}.
-        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#unhealthy_threshold ApprunnerService#unhealthy_threshold}.
+        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#healthy_threshold ApprunnerService#healthy_threshold}.
+        :param interval: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#interval ApprunnerService#interval}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#path ApprunnerService#path}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#protocol ApprunnerService#protocol}.
+        :param timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#timeout ApprunnerService#timeout}.
+        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#unhealthy_threshold ApprunnerService#unhealthy_threshold}.
         '''
         value = ApprunnerServiceHealthCheckConfiguration(
             healthy_threshold=healthy_threshold,
@@ -199,9 +199,9 @@ class ApprunnerService(
         memory: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#cpu ApprunnerService#cpu}.
-        :param instance_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#instance_role_arn ApprunnerService#instance_role_arn}.
-        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#memory ApprunnerService#memory}.
+        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#cpu ApprunnerService#cpu}.
+        :param instance_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#instance_role_arn ApprunnerService#instance_role_arn}.
+        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#memory ApprunnerService#memory}.
         '''
         value = ApprunnerServiceInstanceConfiguration(
             cpu=cpu, instance_role_arn=instance_role_arn, memory=memory
@@ -218,9 +218,9 @@ class ApprunnerService(
         ip_address_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param egress_configuration: egress_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#egress_configuration ApprunnerService#egress_configuration}
-        :param ingress_configuration: ingress_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#ingress_configuration ApprunnerService#ingress_configuration}
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#ip_address_type ApprunnerService#ip_address_type}.
+        :param egress_configuration: egress_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#egress_configuration ApprunnerService#egress_configuration}
+        :param ingress_configuration: ingress_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#ingress_configuration ApprunnerService#ingress_configuration}
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#ip_address_type ApprunnerService#ip_address_type}.
         '''
         value = ApprunnerServiceNetworkConfiguration(
             egress_configuration=egress_configuration,
@@ -238,8 +238,8 @@ class ApprunnerService(
         observability_configuration_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param observability_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#observability_enabled ApprunnerService#observability_enabled}.
-        :param observability_configuration_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#observability_configuration_arn ApprunnerService#observability_configuration_arn}.
+        :param observability_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#observability_enabled ApprunnerService#observability_enabled}.
+        :param observability_configuration_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#observability_configuration_arn ApprunnerService#observability_configuration_arn}.
         '''
         value = ApprunnerServiceObservabilityConfiguration(
             observability_enabled=observability_enabled,
@@ -258,10 +258,10 @@ class ApprunnerService(
         image_repository: typing.Optional[typing.Union["ApprunnerServiceSourceConfigurationImageRepository", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#authentication_configuration ApprunnerService#authentication_configuration}
-        :param auto_deployments_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#auto_deployments_enabled ApprunnerService#auto_deployments_enabled}.
-        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#code_repository ApprunnerService#code_repository}
-        :param image_repository: image_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_repository ApprunnerService#image_repository}
+        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#authentication_configuration ApprunnerService#authentication_configuration}
+        :param auto_deployments_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#auto_deployments_enabled ApprunnerService#auto_deployments_enabled}.
+        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#code_repository ApprunnerService#code_repository}
+        :param image_repository: image_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_repository ApprunnerService#image_repository}
         '''
         value = ApprunnerServiceSourceConfiguration(
             authentication_configuration=authentication_configuration,
@@ -592,18 +592,18 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#service_name ApprunnerService#service_name}.
-        :param source_configuration: source_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#source_configuration ApprunnerService#source_configuration}
-        :param auto_scaling_configuration_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#auto_scaling_configuration_arn ApprunnerService#auto_scaling_configuration_arn}.
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#encryption_configuration ApprunnerService#encryption_configuration}
-        :param health_check_configuration: health_check_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#health_check_configuration ApprunnerService#health_check_configuration}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#id ApprunnerService#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param instance_configuration: instance_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#instance_configuration ApprunnerService#instance_configuration}
-        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#network_configuration ApprunnerService#network_configuration}
-        :param observability_configuration: observability_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#observability_configuration ApprunnerService#observability_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#region ApprunnerService#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#tags ApprunnerService#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#tags_all ApprunnerService#tags_all}.
+        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#service_name ApprunnerService#service_name}.
+        :param source_configuration: source_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#source_configuration ApprunnerService#source_configuration}
+        :param auto_scaling_configuration_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#auto_scaling_configuration_arn ApprunnerService#auto_scaling_configuration_arn}.
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#encryption_configuration ApprunnerService#encryption_configuration}
+        :param health_check_configuration: health_check_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#health_check_configuration ApprunnerService#health_check_configuration}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#id ApprunnerService#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param instance_configuration: instance_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#instance_configuration ApprunnerService#instance_configuration}
+        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#network_configuration ApprunnerService#network_configuration}
+        :param observability_configuration: observability_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#observability_configuration ApprunnerService#observability_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#region ApprunnerService#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#tags ApprunnerService#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#tags_all ApprunnerService#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -747,7 +747,7 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def service_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#service_name ApprunnerService#service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#service_name ApprunnerService#service_name}.'''
         result = self._values.get("service_name")
         assert result is not None, "Required property 'service_name' is missing"
         return typing.cast(builtins.str, result)
@@ -756,7 +756,7 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def source_configuration(self) -> "ApprunnerServiceSourceConfiguration":
         '''source_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#source_configuration ApprunnerService#source_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#source_configuration ApprunnerService#source_configuration}
         '''
         result = self._values.get("source_configuration")
         assert result is not None, "Required property 'source_configuration' is missing"
@@ -764,7 +764,7 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def auto_scaling_configuration_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#auto_scaling_configuration_arn ApprunnerService#auto_scaling_configuration_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#auto_scaling_configuration_arn ApprunnerService#auto_scaling_configuration_arn}.'''
         result = self._values.get("auto_scaling_configuration_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -774,7 +774,7 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["ApprunnerServiceEncryptionConfiguration"]:
         '''encryption_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#encryption_configuration ApprunnerService#encryption_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#encryption_configuration ApprunnerService#encryption_configuration}
         '''
         result = self._values.get("encryption_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceEncryptionConfiguration"], result)
@@ -785,14 +785,14 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["ApprunnerServiceHealthCheckConfiguration"]:
         '''health_check_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#health_check_configuration ApprunnerService#health_check_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#health_check_configuration ApprunnerService#health_check_configuration}
         '''
         result = self._values.get("health_check_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceHealthCheckConfiguration"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#id ApprunnerService#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#id ApprunnerService#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -806,7 +806,7 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["ApprunnerServiceInstanceConfiguration"]:
         '''instance_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#instance_configuration ApprunnerService#instance_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#instance_configuration ApprunnerService#instance_configuration}
         '''
         result = self._values.get("instance_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceInstanceConfiguration"], result)
@@ -817,7 +817,7 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["ApprunnerServiceNetworkConfiguration"]:
         '''network_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#network_configuration ApprunnerService#network_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#network_configuration ApprunnerService#network_configuration}
         '''
         result = self._values.get("network_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceNetworkConfiguration"], result)
@@ -828,7 +828,7 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["ApprunnerServiceObservabilityConfiguration"]:
         '''observability_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#observability_configuration ApprunnerService#observability_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#observability_configuration ApprunnerService#observability_configuration}
         '''
         result = self._values.get("observability_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceObservabilityConfiguration"], result)
@@ -837,20 +837,20 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#region ApprunnerService#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#region ApprunnerService#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#tags ApprunnerService#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#tags ApprunnerService#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#tags_all ApprunnerService#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#tags_all ApprunnerService#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -874,7 +874,7 @@ class ApprunnerServiceConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class ApprunnerServiceEncryptionConfiguration:
     def __init__(self, *, kms_key: builtins.str) -> None:
         '''
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#kms_key ApprunnerService#kms_key}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#kms_key ApprunnerService#kms_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9bba09ae72cb41b697cec4c25c7a55e3d9d10b6b3b7bacba5dc24bf73bfa883b)
@@ -885,7 +885,7 @@ class ApprunnerServiceEncryptionConfiguration:
 
     @builtins.property
     def kms_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#kms_key ApprunnerService#kms_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#kms_key ApprunnerService#kms_key}.'''
         result = self._values.get("kms_key")
         assert result is not None, "Required property 'kms_key' is missing"
         return typing.cast(builtins.str, result)
@@ -981,12 +981,12 @@ class ApprunnerServiceHealthCheckConfiguration:
         unhealthy_threshold: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#healthy_threshold ApprunnerService#healthy_threshold}.
-        :param interval: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#interval ApprunnerService#interval}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#path ApprunnerService#path}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#protocol ApprunnerService#protocol}.
-        :param timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#timeout ApprunnerService#timeout}.
-        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#unhealthy_threshold ApprunnerService#unhealthy_threshold}.
+        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#healthy_threshold ApprunnerService#healthy_threshold}.
+        :param interval: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#interval ApprunnerService#interval}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#path ApprunnerService#path}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#protocol ApprunnerService#protocol}.
+        :param timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#timeout ApprunnerService#timeout}.
+        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#unhealthy_threshold ApprunnerService#unhealthy_threshold}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e8e00885dcc11ebc1f3f8ece7b82fe3254d700d38e3280d7eb2028db2b2e0f52)
@@ -1012,37 +1012,37 @@ class ApprunnerServiceHealthCheckConfiguration:
 
     @builtins.property
     def healthy_threshold(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#healthy_threshold ApprunnerService#healthy_threshold}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#healthy_threshold ApprunnerService#healthy_threshold}.'''
         result = self._values.get("healthy_threshold")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def interval(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#interval ApprunnerService#interval}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#interval ApprunnerService#interval}.'''
         result = self._values.get("interval")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#path ApprunnerService#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#path ApprunnerService#path}.'''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def protocol(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#protocol ApprunnerService#protocol}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#protocol ApprunnerService#protocol}.'''
         result = self._values.get("protocol")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def timeout(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#timeout ApprunnerService#timeout}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#timeout ApprunnerService#timeout}.'''
         result = self._values.get("timeout")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def unhealthy_threshold(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#unhealthy_threshold ApprunnerService#unhealthy_threshold}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#unhealthy_threshold ApprunnerService#unhealthy_threshold}.'''
         result = self._values.get("unhealthy_threshold")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1240,9 +1240,9 @@ class ApprunnerServiceInstanceConfiguration:
         memory: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#cpu ApprunnerService#cpu}.
-        :param instance_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#instance_role_arn ApprunnerService#instance_role_arn}.
-        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#memory ApprunnerService#memory}.
+        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#cpu ApprunnerService#cpu}.
+        :param instance_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#instance_role_arn ApprunnerService#instance_role_arn}.
+        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#memory ApprunnerService#memory}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7f9b9e7c19ffad8390936753bcc3f03cd4551b1219dd3c5b58c632265a52e96a)
@@ -1259,19 +1259,19 @@ class ApprunnerServiceInstanceConfiguration:
 
     @builtins.property
     def cpu(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#cpu ApprunnerService#cpu}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#cpu ApprunnerService#cpu}.'''
         result = self._values.get("cpu")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def instance_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#instance_role_arn ApprunnerService#instance_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#instance_role_arn ApprunnerService#instance_role_arn}.'''
         result = self._values.get("instance_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def memory(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#memory ApprunnerService#memory}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#memory ApprunnerService#memory}.'''
         result = self._values.get("memory")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1406,9 +1406,9 @@ class ApprunnerServiceNetworkConfiguration:
         ip_address_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param egress_configuration: egress_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#egress_configuration ApprunnerService#egress_configuration}
-        :param ingress_configuration: ingress_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#ingress_configuration ApprunnerService#ingress_configuration}
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#ip_address_type ApprunnerService#ip_address_type}.
+        :param egress_configuration: egress_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#egress_configuration ApprunnerService#egress_configuration}
+        :param ingress_configuration: ingress_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#ingress_configuration ApprunnerService#ingress_configuration}
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#ip_address_type ApprunnerService#ip_address_type}.
         '''
         if isinstance(egress_configuration, dict):
             egress_configuration = ApprunnerServiceNetworkConfigurationEgressConfiguration(**egress_configuration)
@@ -1433,7 +1433,7 @@ class ApprunnerServiceNetworkConfiguration:
     ) -> typing.Optional["ApprunnerServiceNetworkConfigurationEgressConfiguration"]:
         '''egress_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#egress_configuration ApprunnerService#egress_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#egress_configuration ApprunnerService#egress_configuration}
         '''
         result = self._values.get("egress_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceNetworkConfigurationEgressConfiguration"], result)
@@ -1444,14 +1444,14 @@ class ApprunnerServiceNetworkConfiguration:
     ) -> typing.Optional["ApprunnerServiceNetworkConfigurationIngressConfiguration"]:
         '''ingress_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#ingress_configuration ApprunnerService#ingress_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#ingress_configuration ApprunnerService#ingress_configuration}
         '''
         result = self._values.get("ingress_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceNetworkConfigurationIngressConfiguration"], result)
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#ip_address_type ApprunnerService#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#ip_address_type ApprunnerService#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1480,8 +1480,8 @@ class ApprunnerServiceNetworkConfigurationEgressConfiguration:
         vpc_connector_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param egress_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#egress_type ApprunnerService#egress_type}.
-        :param vpc_connector_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#vpc_connector_arn ApprunnerService#vpc_connector_arn}.
+        :param egress_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#egress_type ApprunnerService#egress_type}.
+        :param vpc_connector_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#vpc_connector_arn ApprunnerService#vpc_connector_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0a4de99a2e793cd247db9ddf43ae2937ad0f0dda6259ba5ec75086d1fabff5d7)
@@ -1495,13 +1495,13 @@ class ApprunnerServiceNetworkConfigurationEgressConfiguration:
 
     @builtins.property
     def egress_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#egress_type ApprunnerService#egress_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#egress_type ApprunnerService#egress_type}.'''
         result = self._values.get("egress_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def vpc_connector_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#vpc_connector_arn ApprunnerService#vpc_connector_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#vpc_connector_arn ApprunnerService#vpc_connector_arn}.'''
         result = self._values.get("vpc_connector_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1609,7 +1609,7 @@ class ApprunnerServiceNetworkConfigurationIngressConfiguration:
         is_publicly_accessible: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param is_publicly_accessible: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#is_publicly_accessible ApprunnerService#is_publicly_accessible}.
+        :param is_publicly_accessible: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#is_publicly_accessible ApprunnerService#is_publicly_accessible}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__da3a08b50cba93bc93fca1b234368197d0dcfe39ae7925ab9840a12ed621b670)
@@ -1622,7 +1622,7 @@ class ApprunnerServiceNetworkConfigurationIngressConfiguration:
     def is_publicly_accessible(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#is_publicly_accessible ApprunnerService#is_publicly_accessible}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#is_publicly_accessible ApprunnerService#is_publicly_accessible}.'''
         result = self._values.get("is_publicly_accessible")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1732,8 +1732,8 @@ class ApprunnerServiceNetworkConfigurationOutputReference(
         vpc_connector_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param egress_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#egress_type ApprunnerService#egress_type}.
-        :param vpc_connector_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#vpc_connector_arn ApprunnerService#vpc_connector_arn}.
+        :param egress_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#egress_type ApprunnerService#egress_type}.
+        :param vpc_connector_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#vpc_connector_arn ApprunnerService#vpc_connector_arn}.
         '''
         value = ApprunnerServiceNetworkConfigurationEgressConfiguration(
             egress_type=egress_type, vpc_connector_arn=vpc_connector_arn
@@ -1748,7 +1748,7 @@ class ApprunnerServiceNetworkConfigurationOutputReference(
         is_publicly_accessible: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param is_publicly_accessible: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#is_publicly_accessible ApprunnerService#is_publicly_accessible}.
+        :param is_publicly_accessible: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#is_publicly_accessible ApprunnerService#is_publicly_accessible}.
         '''
         value = ApprunnerServiceNetworkConfigurationIngressConfiguration(
             is_publicly_accessible=is_publicly_accessible
@@ -1845,8 +1845,8 @@ class ApprunnerServiceObservabilityConfiguration:
         observability_configuration_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param observability_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#observability_enabled ApprunnerService#observability_enabled}.
-        :param observability_configuration_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#observability_configuration_arn ApprunnerService#observability_configuration_arn}.
+        :param observability_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#observability_enabled ApprunnerService#observability_enabled}.
+        :param observability_configuration_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#observability_configuration_arn ApprunnerService#observability_configuration_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2dec349316c737ff840768a656046578a58212b40982d1e053fc08891dce9a30)
@@ -1862,14 +1862,14 @@ class ApprunnerServiceObservabilityConfiguration:
     def observability_enabled(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#observability_enabled ApprunnerService#observability_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#observability_enabled ApprunnerService#observability_enabled}.'''
         result = self._values.get("observability_enabled")
         assert result is not None, "Required property 'observability_enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def observability_configuration_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#observability_configuration_arn ApprunnerService#observability_configuration_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#observability_configuration_arn ApprunnerService#observability_configuration_arn}.'''
         result = self._values.get("observability_configuration_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1988,10 +1988,10 @@ class ApprunnerServiceSourceConfiguration:
         image_repository: typing.Optional[typing.Union["ApprunnerServiceSourceConfigurationImageRepository", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#authentication_configuration ApprunnerService#authentication_configuration}
-        :param auto_deployments_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#auto_deployments_enabled ApprunnerService#auto_deployments_enabled}.
-        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#code_repository ApprunnerService#code_repository}
-        :param image_repository: image_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_repository ApprunnerService#image_repository}
+        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#authentication_configuration ApprunnerService#authentication_configuration}
+        :param auto_deployments_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#auto_deployments_enabled ApprunnerService#auto_deployments_enabled}.
+        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#code_repository ApprunnerService#code_repository}
+        :param image_repository: image_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_repository ApprunnerService#image_repository}
         '''
         if isinstance(authentication_configuration, dict):
             authentication_configuration = ApprunnerServiceSourceConfigurationAuthenticationConfiguration(**authentication_configuration)
@@ -2021,7 +2021,7 @@ class ApprunnerServiceSourceConfiguration:
     ) -> typing.Optional["ApprunnerServiceSourceConfigurationAuthenticationConfiguration"]:
         '''authentication_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#authentication_configuration ApprunnerService#authentication_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#authentication_configuration ApprunnerService#authentication_configuration}
         '''
         result = self._values.get("authentication_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceSourceConfigurationAuthenticationConfiguration"], result)
@@ -2030,7 +2030,7 @@ class ApprunnerServiceSourceConfiguration:
     def auto_deployments_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#auto_deployments_enabled ApprunnerService#auto_deployments_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#auto_deployments_enabled ApprunnerService#auto_deployments_enabled}.'''
         result = self._values.get("auto_deployments_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2040,7 +2040,7 @@ class ApprunnerServiceSourceConfiguration:
     ) -> typing.Optional["ApprunnerServiceSourceConfigurationCodeRepository"]:
         '''code_repository block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#code_repository ApprunnerService#code_repository}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#code_repository ApprunnerService#code_repository}
         '''
         result = self._values.get("code_repository")
         return typing.cast(typing.Optional["ApprunnerServiceSourceConfigurationCodeRepository"], result)
@@ -2051,7 +2051,7 @@ class ApprunnerServiceSourceConfiguration:
     ) -> typing.Optional["ApprunnerServiceSourceConfigurationImageRepository"]:
         '''image_repository block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_repository ApprunnerService#image_repository}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_repository ApprunnerService#image_repository}
         '''
         result = self._values.get("image_repository")
         return typing.cast(typing.Optional["ApprunnerServiceSourceConfigurationImageRepository"], result)
@@ -2084,8 +2084,8 @@ class ApprunnerServiceSourceConfigurationAuthenticationConfiguration:
         connection_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#access_role_arn ApprunnerService#access_role_arn}.
-        :param connection_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#connection_arn ApprunnerService#connection_arn}.
+        :param access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#access_role_arn ApprunnerService#access_role_arn}.
+        :param connection_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#connection_arn ApprunnerService#connection_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d45e17899938632ac3bb7ea8f33989f85d3151a1e9703fdf672bb48a4f644721)
@@ -2099,13 +2099,13 @@ class ApprunnerServiceSourceConfigurationAuthenticationConfiguration:
 
     @builtins.property
     def access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#access_role_arn ApprunnerService#access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#access_role_arn ApprunnerService#access_role_arn}.'''
         result = self._values.get("access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def connection_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#connection_arn ApprunnerService#connection_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#connection_arn ApprunnerService#connection_arn}.'''
         result = self._values.get("connection_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2221,10 +2221,10 @@ class ApprunnerServiceSourceConfigurationCodeRepository:
         source_directory: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param repository_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#repository_url ApprunnerService#repository_url}.
-        :param source_code_version: source_code_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#source_code_version ApprunnerService#source_code_version}
-        :param code_configuration: code_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#code_configuration ApprunnerService#code_configuration}
-        :param source_directory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#source_directory ApprunnerService#source_directory}.
+        :param repository_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#repository_url ApprunnerService#repository_url}.
+        :param source_code_version: source_code_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#source_code_version ApprunnerService#source_code_version}
+        :param code_configuration: code_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#code_configuration ApprunnerService#code_configuration}
+        :param source_directory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#source_directory ApprunnerService#source_directory}.
         '''
         if isinstance(source_code_version, dict):
             source_code_version = ApprunnerServiceSourceConfigurationCodeRepositorySourceCodeVersion(**source_code_version)
@@ -2247,7 +2247,7 @@ class ApprunnerServiceSourceConfigurationCodeRepository:
 
     @builtins.property
     def repository_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#repository_url ApprunnerService#repository_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#repository_url ApprunnerService#repository_url}.'''
         result = self._values.get("repository_url")
         assert result is not None, "Required property 'repository_url' is missing"
         return typing.cast(builtins.str, result)
@@ -2258,7 +2258,7 @@ class ApprunnerServiceSourceConfigurationCodeRepository:
     ) -> "ApprunnerServiceSourceConfigurationCodeRepositorySourceCodeVersion":
         '''source_code_version block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#source_code_version ApprunnerService#source_code_version}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#source_code_version ApprunnerService#source_code_version}
         '''
         result = self._values.get("source_code_version")
         assert result is not None, "Required property 'source_code_version' is missing"
@@ -2270,14 +2270,14 @@ class ApprunnerServiceSourceConfigurationCodeRepository:
     ) -> typing.Optional["ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfiguration"]:
         '''code_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#code_configuration ApprunnerService#code_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#code_configuration ApprunnerService#code_configuration}
         '''
         result = self._values.get("code_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfiguration"], result)
 
     @builtins.property
     def source_directory(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#source_directory ApprunnerService#source_directory}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#source_directory ApprunnerService#source_directory}.'''
         result = self._values.get("source_directory")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2309,8 +2309,8 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfiguration:
         code_configuration_values: typing.Optional[typing.Union["ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConfigurationValues", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param configuration_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#configuration_source ApprunnerService#configuration_source}.
-        :param code_configuration_values: code_configuration_values block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#code_configuration_values ApprunnerService#code_configuration_values}
+        :param configuration_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#configuration_source ApprunnerService#configuration_source}.
+        :param code_configuration_values: code_configuration_values block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#code_configuration_values ApprunnerService#code_configuration_values}
         '''
         if isinstance(code_configuration_values, dict):
             code_configuration_values = ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConfigurationValues(**code_configuration_values)
@@ -2326,7 +2326,7 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfiguration:
 
     @builtins.property
     def configuration_source(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#configuration_source ApprunnerService#configuration_source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#configuration_source ApprunnerService#configuration_source}.'''
         result = self._values.get("configuration_source")
         assert result is not None, "Required property 'configuration_source' is missing"
         return typing.cast(builtins.str, result)
@@ -2337,7 +2337,7 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfiguration:
     ) -> typing.Optional["ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConfigurationValues"]:
         '''code_configuration_values block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#code_configuration_values ApprunnerService#code_configuration_values}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#code_configuration_values ApprunnerService#code_configuration_values}
         '''
         result = self._values.get("code_configuration_values")
         return typing.cast(typing.Optional["ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConfigurationValues"], result)
@@ -2378,12 +2378,12 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConf
         start_command: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param runtime: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime ApprunnerService#runtime}.
-        :param build_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#build_command ApprunnerService#build_command}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#port ApprunnerService#port}.
-        :param runtime_environment_secrets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.
-        :param runtime_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.
-        :param start_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.
+        :param runtime: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime ApprunnerService#runtime}.
+        :param build_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#build_command ApprunnerService#build_command}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#port ApprunnerService#port}.
+        :param runtime_environment_secrets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.
+        :param runtime_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.
+        :param start_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f0c1f90b06912a16fe4af736ac45ec58c1ad167fb22ca44eb412af5111157443)
@@ -2409,20 +2409,20 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConf
 
     @builtins.property
     def runtime(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime ApprunnerService#runtime}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime ApprunnerService#runtime}.'''
         result = self._values.get("runtime")
         assert result is not None, "Required property 'runtime' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def build_command(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#build_command ApprunnerService#build_command}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#build_command ApprunnerService#build_command}.'''
         result = self._values.get("build_command")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#port ApprunnerService#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#port ApprunnerService#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2430,7 +2430,7 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConf
     def runtime_environment_secrets(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.'''
         result = self._values.get("runtime_environment_secrets")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2438,13 +2438,13 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConf
     def runtime_environment_variables(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.'''
         result = self._values.get("runtime_environment_variables")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def start_command(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.'''
         result = self._values.get("start_command")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2664,12 +2664,12 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationOutputRe
         start_command: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param runtime: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime ApprunnerService#runtime}.
-        :param build_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#build_command ApprunnerService#build_command}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#port ApprunnerService#port}.
-        :param runtime_environment_secrets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.
-        :param runtime_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.
-        :param start_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.
+        :param runtime: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime ApprunnerService#runtime}.
+        :param build_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#build_command ApprunnerService#build_command}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#port ApprunnerService#port}.
+        :param runtime_environment_secrets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.
+        :param runtime_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.
+        :param start_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.
         '''
         value = ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConfigurationValues(
             runtime=runtime,
@@ -2763,8 +2763,8 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryOutputReference(
         code_configuration_values: typing.Optional[typing.Union["ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfigurationCodeConfigurationValues", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param configuration_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#configuration_source ApprunnerService#configuration_source}.
-        :param code_configuration_values: code_configuration_values block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#code_configuration_values ApprunnerService#code_configuration_values}
+        :param configuration_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#configuration_source ApprunnerService#configuration_source}.
+        :param code_configuration_values: code_configuration_values block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#code_configuration_values ApprunnerService#code_configuration_values}
         '''
         value = ApprunnerServiceSourceConfigurationCodeRepositoryCodeConfiguration(
             configuration_source=configuration_source,
@@ -2781,8 +2781,8 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryOutputReference(
         value: builtins.str,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#type ApprunnerService#type}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#value ApprunnerService#value}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#type ApprunnerService#type}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#value ApprunnerService#value}.
         '''
         value_ = ApprunnerServiceSourceConfigurationCodeRepositorySourceCodeVersion(
             type=type, value=value
@@ -2886,8 +2886,8 @@ class ApprunnerServiceSourceConfigurationCodeRepositoryOutputReference(
 class ApprunnerServiceSourceConfigurationCodeRepositorySourceCodeVersion:
     def __init__(self, *, type: builtins.str, value: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#type ApprunnerService#type}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#value ApprunnerService#value}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#type ApprunnerService#type}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#value ApprunnerService#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2e1eef1bee6dfcdd6b01783bf0de7387ad0dcb7db85b9299152a4a4793547ce2)
@@ -2900,14 +2900,14 @@ class ApprunnerServiceSourceConfigurationCodeRepositorySourceCodeVersion:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#type ApprunnerService#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#type ApprunnerService#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#value ApprunnerService#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#value ApprunnerService#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -3014,9 +3014,9 @@ class ApprunnerServiceSourceConfigurationImageRepository:
         image_configuration: typing.Optional[typing.Union["ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param image_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_identifier ApprunnerService#image_identifier}.
-        :param image_repository_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_repository_type ApprunnerService#image_repository_type}.
-        :param image_configuration: image_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_configuration ApprunnerService#image_configuration}
+        :param image_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_identifier ApprunnerService#image_identifier}.
+        :param image_repository_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_repository_type ApprunnerService#image_repository_type}.
+        :param image_configuration: image_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_configuration ApprunnerService#image_configuration}
         '''
         if isinstance(image_configuration, dict):
             image_configuration = ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration(**image_configuration)
@@ -3034,14 +3034,14 @@ class ApprunnerServiceSourceConfigurationImageRepository:
 
     @builtins.property
     def image_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_identifier ApprunnerService#image_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_identifier ApprunnerService#image_identifier}.'''
         result = self._values.get("image_identifier")
         assert result is not None, "Required property 'image_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def image_repository_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_repository_type ApprunnerService#image_repository_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_repository_type ApprunnerService#image_repository_type}.'''
         result = self._values.get("image_repository_type")
         assert result is not None, "Required property 'image_repository_type' is missing"
         return typing.cast(builtins.str, result)
@@ -3052,7 +3052,7 @@ class ApprunnerServiceSourceConfigurationImageRepository:
     ) -> typing.Optional["ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration"]:
         '''image_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_configuration ApprunnerService#image_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_configuration ApprunnerService#image_configuration}
         '''
         result = self._values.get("image_configuration")
         return typing.cast(typing.Optional["ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration"], result)
@@ -3089,10 +3089,10 @@ class ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration:
         start_command: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#port ApprunnerService#port}.
-        :param runtime_environment_secrets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.
-        :param runtime_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.
-        :param start_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#port ApprunnerService#port}.
+        :param runtime_environment_secrets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.
+        :param runtime_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.
+        :param start_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__851fa8e57f4bb9f207470d178f6a32ba340cf1a387167799316a28a47e22c34a)
@@ -3112,7 +3112,7 @@ class ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration:
 
     @builtins.property
     def port(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#port ApprunnerService#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#port ApprunnerService#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3120,7 +3120,7 @@ class ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration:
     def runtime_environment_secrets(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.'''
         result = self._values.get("runtime_environment_secrets")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -3128,13 +3128,13 @@ class ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration:
     def runtime_environment_variables(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.'''
         result = self._values.get("runtime_environment_variables")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def start_command(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.'''
         result = self._values.get("start_command")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3314,10 +3314,10 @@ class ApprunnerServiceSourceConfigurationImageRepositoryOutputReference(
         start_command: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#port ApprunnerService#port}.
-        :param runtime_environment_secrets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.
-        :param runtime_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.
-        :param start_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#port ApprunnerService#port}.
+        :param runtime_environment_secrets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_secrets ApprunnerService#runtime_environment_secrets}.
+        :param runtime_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#runtime_environment_variables ApprunnerService#runtime_environment_variables}.
+        :param start_command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#start_command ApprunnerService#start_command}.
         '''
         value = ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration(
             port=port,
@@ -3426,8 +3426,8 @@ class ApprunnerServiceSourceConfigurationOutputReference(
         connection_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#access_role_arn ApprunnerService#access_role_arn}.
-        :param connection_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#connection_arn ApprunnerService#connection_arn}.
+        :param access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#access_role_arn ApprunnerService#access_role_arn}.
+        :param connection_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#connection_arn ApprunnerService#connection_arn}.
         '''
         value = ApprunnerServiceSourceConfigurationAuthenticationConfiguration(
             access_role_arn=access_role_arn, connection_arn=connection_arn
@@ -3445,10 +3445,10 @@ class ApprunnerServiceSourceConfigurationOutputReference(
         source_directory: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param repository_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#repository_url ApprunnerService#repository_url}.
-        :param source_code_version: source_code_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#source_code_version ApprunnerService#source_code_version}
-        :param code_configuration: code_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#code_configuration ApprunnerService#code_configuration}
-        :param source_directory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#source_directory ApprunnerService#source_directory}.
+        :param repository_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#repository_url ApprunnerService#repository_url}.
+        :param source_code_version: source_code_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#source_code_version ApprunnerService#source_code_version}
+        :param code_configuration: code_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#code_configuration ApprunnerService#code_configuration}
+        :param source_directory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#source_directory ApprunnerService#source_directory}.
         '''
         value = ApprunnerServiceSourceConfigurationCodeRepository(
             repository_url=repository_url,
@@ -3468,9 +3468,9 @@ class ApprunnerServiceSourceConfigurationOutputReference(
         image_configuration: typing.Optional[typing.Union["ApprunnerServiceSourceConfigurationImageRepositoryImageConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param image_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_identifier ApprunnerService#image_identifier}.
-        :param image_repository_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_repository_type ApprunnerService#image_repository_type}.
-        :param image_configuration: image_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/apprunner_service#image_configuration ApprunnerService#image_configuration}
+        :param image_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_identifier ApprunnerService#image_identifier}.
+        :param image_repository_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_repository_type ApprunnerService#image_repository_type}.
+        :param image_configuration: image_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/apprunner_service#image_configuration ApprunnerService#image_configuration}
         '''
         value = ApprunnerServiceSourceConfigurationImageRepository(
             image_identifier=image_identifier,

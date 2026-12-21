@@ -1,7 +1,7 @@
 r'''
 # `aws_bedrockagent_prompt`
 
-Refer to the Terraform Registry for docs: [`aws_bedrockagent_prompt`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt).
+Refer to the Terraform Registry for docs: [`aws_bedrockagent_prompt`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class BedrockagentPrompt(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPrompt",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt aws_bedrockagent_prompt}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt aws_bedrockagent_prompt}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class BedrockagentPrompt(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt aws_bedrockagent_prompt} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt aws_bedrockagent_prompt} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
-        :param customer_encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#customer_encryption_key_arn BedrockagentPrompt#customer_encryption_key_arn}.
-        :param default_variant: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#default_variant BedrockagentPrompt#default_variant}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#region BedrockagentPrompt#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tags BedrockagentPrompt#tags}.
-        :param variant: variant block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#variant BedrockagentPrompt#variant}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
+        :param customer_encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#customer_encryption_key_arn BedrockagentPrompt#customer_encryption_key_arn}.
+        :param default_variant: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#default_variant BedrockagentPrompt#default_variant}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#region BedrockagentPrompt#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tags BedrockagentPrompt#tags}.
+        :param variant: variant block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#variant BedrockagentPrompt#variant}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class BedrockagentPrompt(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the BedrockagentPrompt to import.
-        :param import_from_id: The id of the existing BedrockagentPrompt that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing BedrockagentPrompt that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the BedrockagentPrompt to import is found.
         '''
         if __debug__:
@@ -379,13 +379,13 @@ class BedrockagentPromptConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
-        :param customer_encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#customer_encryption_key_arn BedrockagentPrompt#customer_encryption_key_arn}.
-        :param default_variant: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#default_variant BedrockagentPrompt#default_variant}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#region BedrockagentPrompt#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tags BedrockagentPrompt#tags}.
-        :param variant: variant block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#variant BedrockagentPrompt#variant}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
+        :param customer_encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#customer_encryption_key_arn BedrockagentPrompt#customer_encryption_key_arn}.
+        :param default_variant: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#default_variant BedrockagentPrompt#default_variant}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#region BedrockagentPrompt#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tags BedrockagentPrompt#tags}.
+        :param variant: variant block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#variant BedrockagentPrompt#variant}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -503,26 +503,26 @@ class BedrockagentPromptConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def customer_encryption_key_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#customer_encryption_key_arn BedrockagentPrompt#customer_encryption_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#customer_encryption_key_arn BedrockagentPrompt#customer_encryption_key_arn}.'''
         result = self._values.get("customer_encryption_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def default_variant(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#default_variant BedrockagentPrompt#default_variant}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#default_variant BedrockagentPrompt#default_variant}.'''
         result = self._values.get("default_variant")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -530,14 +530,14 @@ class BedrockagentPromptConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#region BedrockagentPrompt#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#region BedrockagentPrompt#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tags BedrockagentPrompt#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tags BedrockagentPrompt#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -547,7 +547,7 @@ class BedrockagentPromptConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariant"]]]:
         '''variant block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#variant BedrockagentPrompt#variant}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#variant BedrockagentPrompt#variant}
         '''
         result = self._values.get("variant")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariant"]]], result)
@@ -592,14 +592,14 @@ class BedrockagentPromptVariant:
         template_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
-        :param template_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#template_type BedrockagentPrompt#template_type}.
-        :param additional_model_request_fields: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#additional_model_request_fields BedrockagentPrompt#additional_model_request_fields}.
-        :param gen_ai_resource: gen_ai_resource block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#gen_ai_resource BedrockagentPrompt#gen_ai_resource}
-        :param inference_configuration: inference_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#inference_configuration BedrockagentPrompt#inference_configuration}
-        :param metadata: metadata block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#metadata BedrockagentPrompt#metadata}
-        :param model_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#model_id BedrockagentPrompt#model_id}.
-        :param template_configuration: template_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#template_configuration BedrockagentPrompt#template_configuration}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
+        :param template_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#template_type BedrockagentPrompt#template_type}.
+        :param additional_model_request_fields: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#additional_model_request_fields BedrockagentPrompt#additional_model_request_fields}.
+        :param gen_ai_resource: gen_ai_resource block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#gen_ai_resource BedrockagentPrompt#gen_ai_resource}
+        :param inference_configuration: inference_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#inference_configuration BedrockagentPrompt#inference_configuration}
+        :param metadata: metadata block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#metadata BedrockagentPrompt#metadata}
+        :param model_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#model_id BedrockagentPrompt#model_id}.
+        :param template_configuration: template_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#template_configuration BedrockagentPrompt#template_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ab59a95de08b2d804b7128294669ab5f3bbf3a3f21b09b3abd59a4ea19611811)
@@ -630,21 +630,21 @@ class BedrockagentPromptVariant:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def template_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#template_type BedrockagentPrompt#template_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#template_type BedrockagentPrompt#template_type}.'''
         result = self._values.get("template_type")
         assert result is not None, "Required property 'template_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def additional_model_request_fields(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#additional_model_request_fields BedrockagentPrompt#additional_model_request_fields}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#additional_model_request_fields BedrockagentPrompt#additional_model_request_fields}.'''
         result = self._values.get("additional_model_request_fields")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -654,7 +654,7 @@ class BedrockagentPromptVariant:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantGenAiResource"]]]:
         '''gen_ai_resource block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#gen_ai_resource BedrockagentPrompt#gen_ai_resource}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#gen_ai_resource BedrockagentPrompt#gen_ai_resource}
         '''
         result = self._values.get("gen_ai_resource")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantGenAiResource"]]], result)
@@ -665,7 +665,7 @@ class BedrockagentPromptVariant:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantInferenceConfiguration"]]]:
         '''inference_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#inference_configuration BedrockagentPrompt#inference_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#inference_configuration BedrockagentPrompt#inference_configuration}
         '''
         result = self._values.get("inference_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantInferenceConfiguration"]]], result)
@@ -676,14 +676,14 @@ class BedrockagentPromptVariant:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantMetadata"]]]:
         '''metadata block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#metadata BedrockagentPrompt#metadata}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#metadata BedrockagentPrompt#metadata}
         '''
         result = self._values.get("metadata")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantMetadata"]]], result)
 
     @builtins.property
     def model_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#model_id BedrockagentPrompt#model_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#model_id BedrockagentPrompt#model_id}.'''
         result = self._values.get("model_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -693,7 +693,7 @@ class BedrockagentPromptVariant:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfiguration"]]]:
         '''template_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#template_configuration BedrockagentPrompt#template_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#template_configuration BedrockagentPrompt#template_configuration}
         '''
         result = self._values.get("template_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfiguration"]]], result)
@@ -722,7 +722,7 @@ class BedrockagentPromptVariantGenAiResource:
         agent: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantGenAiResourceAgent", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param agent: agent block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#agent BedrockagentPrompt#agent}
+        :param agent: agent block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#agent BedrockagentPrompt#agent}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1422a91f57a22314c5a06da145aeca3990d27050ec9210053540240db5c73a0c)
@@ -737,7 +737,7 @@ class BedrockagentPromptVariantGenAiResource:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantGenAiResourceAgent"]]]:
         '''agent block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#agent BedrockagentPrompt#agent}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#agent BedrockagentPrompt#agent}
         '''
         result = self._values.get("agent")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantGenAiResourceAgent"]]], result)
@@ -762,7 +762,7 @@ class BedrockagentPromptVariantGenAiResource:
 class BedrockagentPromptVariantGenAiResourceAgent:
     def __init__(self, *, agent_identifier: builtins.str) -> None:
         '''
-        :param agent_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#agent_identifier BedrockagentPrompt#agent_identifier}.
+        :param agent_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#agent_identifier BedrockagentPrompt#agent_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__44d4fe73d572aa44143f0235b21cba2c4666309c09970692d47edd3deb26a59c)
@@ -773,7 +773,7 @@ class BedrockagentPromptVariantGenAiResourceAgent:
 
     @builtins.property
     def agent_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#agent_identifier BedrockagentPrompt#agent_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#agent_identifier BedrockagentPrompt#agent_identifier}.'''
         result = self._values.get("agent_identifier")
         assert result is not None, "Required property 'agent_identifier' is missing"
         return typing.cast(builtins.str, result)
@@ -1044,7 +1044,7 @@ class BedrockagentPromptVariantInferenceConfiguration:
         text: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantInferenceConfigurationText", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param text: text block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}
+        :param text: text block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0c2220c881fdcfea0cc142544ff254f9b3f667da04b5564d37096cbb733ccd0d)
@@ -1059,7 +1059,7 @@ class BedrockagentPromptVariantInferenceConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantInferenceConfigurationText"]]]:
         '''text block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}
         '''
         result = self._values.get("text")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantInferenceConfigurationText"]]], result)
@@ -1223,10 +1223,10 @@ class BedrockagentPromptVariantInferenceConfigurationText:
         top_p: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_tokens: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#max_tokens BedrockagentPrompt#max_tokens}.
-        :param stop_sequences: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#stop_sequences BedrockagentPrompt#stop_sequences}.
-        :param temperature: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#temperature BedrockagentPrompt#temperature}.
-        :param top_p: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#top_p BedrockagentPrompt#top_p}.
+        :param max_tokens: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#max_tokens BedrockagentPrompt#max_tokens}.
+        :param stop_sequences: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#stop_sequences BedrockagentPrompt#stop_sequences}.
+        :param temperature: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#temperature BedrockagentPrompt#temperature}.
+        :param top_p: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#top_p BedrockagentPrompt#top_p}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__54e1a910b7ac4bcd546757719a418523c098b5c2269dfd1e59f1a91870c625e0)
@@ -1246,25 +1246,25 @@ class BedrockagentPromptVariantInferenceConfigurationText:
 
     @builtins.property
     def max_tokens(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#max_tokens BedrockagentPrompt#max_tokens}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#max_tokens BedrockagentPrompt#max_tokens}.'''
         result = self._values.get("max_tokens")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def stop_sequences(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#stop_sequences BedrockagentPrompt#stop_sequences}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#stop_sequences BedrockagentPrompt#stop_sequences}.'''
         result = self._values.get("stop_sequences")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def temperature(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#temperature BedrockagentPrompt#temperature}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#temperature BedrockagentPrompt#temperature}.'''
         result = self._values.get("temperature")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def top_p(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#top_p BedrockagentPrompt#top_p}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#top_p BedrockagentPrompt#top_p}.'''
         result = self._values.get("top_p")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1521,8 +1521,8 @@ class BedrockagentPromptVariantList(
 class BedrockagentPromptVariantMetadata:
     def __init__(self, *, key: builtins.str, value: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#key BedrockagentPrompt#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#value BedrockagentPrompt#value}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#key BedrockagentPrompt#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#value BedrockagentPrompt#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2528441c2c892bfef3829b74a0a9918d2f522406ddedef06d6b1ffcacea58867)
@@ -1535,14 +1535,14 @@ class BedrockagentPromptVariantMetadata:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#key BedrockagentPrompt#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#key BedrockagentPrompt#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#value BedrockagentPrompt#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#value BedrockagentPrompt#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -1944,8 +1944,8 @@ class BedrockagentPromptVariantTemplateConfiguration:
         text: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfigurationText", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param chat: chat block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#chat BedrockagentPrompt#chat}
-        :param text: text block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}
+        :param chat: chat block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#chat BedrockagentPrompt#chat}
+        :param text: text block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d9854dad196c51771be7426940bf413dc7192a9ce1e2818f4d34d783d1642a73)
@@ -1963,7 +1963,7 @@ class BedrockagentPromptVariantTemplateConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChat"]]]:
         '''chat block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#chat BedrockagentPrompt#chat}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#chat BedrockagentPrompt#chat}
         '''
         result = self._values.get("chat")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChat"]]], result)
@@ -1974,7 +1974,7 @@ class BedrockagentPromptVariantTemplateConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationText"]]]:
         '''text block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}
         '''
         result = self._values.get("text")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationText"]]], result)
@@ -2011,10 +2011,10 @@ class BedrockagentPromptVariantTemplateConfigurationChat:
         tool_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfigurationChatToolConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param input_variable: input_variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#input_variable BedrockagentPrompt#input_variable}
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#message BedrockagentPrompt#message}
-        :param system_attribute: system block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#system BedrockagentPrompt#system}
-        :param tool_configuration: tool_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool_configuration BedrockagentPrompt#tool_configuration}
+        :param input_variable: input_variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#input_variable BedrockagentPrompt#input_variable}
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#message BedrockagentPrompt#message}
+        :param system_attribute: system block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#system BedrockagentPrompt#system}
+        :param tool_configuration: tool_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool_configuration BedrockagentPrompt#tool_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2a9359ab5d25601b8f52abc0a3789006c6d0943085670dacd16ecbc504d83d10)
@@ -2038,7 +2038,7 @@ class BedrockagentPromptVariantTemplateConfigurationChat:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatInputVariable"]]]:
         '''input_variable block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#input_variable BedrockagentPrompt#input_variable}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#input_variable BedrockagentPrompt#input_variable}
         '''
         result = self._values.get("input_variable")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatInputVariable"]]], result)
@@ -2049,7 +2049,7 @@ class BedrockagentPromptVariantTemplateConfigurationChat:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessage"]]]:
         '''message block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#message BedrockagentPrompt#message}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#message BedrockagentPrompt#message}
         '''
         result = self._values.get("message")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessage"]]], result)
@@ -2060,7 +2060,7 @@ class BedrockagentPromptVariantTemplateConfigurationChat:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatSystem"]]]:
         '''system block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#system BedrockagentPrompt#system}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#system BedrockagentPrompt#system}
         '''
         result = self._values.get("system_attribute")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatSystem"]]], result)
@@ -2071,7 +2071,7 @@ class BedrockagentPromptVariantTemplateConfigurationChat:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfiguration"]]]:
         '''tool_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool_configuration BedrockagentPrompt#tool_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool_configuration BedrockagentPrompt#tool_configuration}
         '''
         result = self._values.get("tool_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfiguration"]]], result)
@@ -2096,7 +2096,7 @@ class BedrockagentPromptVariantTemplateConfigurationChat:
 class BedrockagentPromptVariantTemplateConfigurationChatInputVariable:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2035be3579b85df434bb4aac65ac4f40d93c95220b6a79ec2371f4cc289a5abf)
@@ -2107,7 +2107,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatInputVariable:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -2306,8 +2306,8 @@ class BedrockagentPromptVariantTemplateConfigurationChatMessage:
         content: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfigurationChatMessageContent", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#role BedrockagentPrompt#role}.
-        :param content: content block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#content BedrockagentPrompt#content}
+        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#role BedrockagentPrompt#role}.
+        :param content: content block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#content BedrockagentPrompt#content}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__def5b751755c9fa4d4d09e47747094eb8c3b825a7ca81e6a3c6f1dcd3e1ca8da)
@@ -2321,7 +2321,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatMessage:
 
     @builtins.property
     def role(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#role BedrockagentPrompt#role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#role BedrockagentPrompt#role}.'''
         result = self._values.get("role")
         assert result is not None, "Required property 'role' is missing"
         return typing.cast(builtins.str, result)
@@ -2332,7 +2332,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatMessage:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContent"]]]:
         '''content block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#content BedrockagentPrompt#content}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#content BedrockagentPrompt#content}
         '''
         result = self._values.get("content")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContent"]]], result)
@@ -2362,8 +2362,8 @@ class BedrockagentPromptVariantTemplateConfigurationChatMessageContent:
         text: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cache_point: cache_point block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.
+        :param cache_point: cache_point block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__db95a43e83067f27569b4608d6cdc8abe45d21b0febfbacbad23ec98eb229810)
@@ -2381,14 +2381,14 @@ class BedrockagentPromptVariantTemplateConfigurationChatMessageContent:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]]]:
         '''cache_point block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
         '''
         result = self._values.get("cache_point")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]]], result)
 
     @builtins.property
     def text(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.'''
         result = self._values.get("text")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2412,7 +2412,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatMessageContent:
 class BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint:
     def __init__(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__193fecf4b7141bc936913a198ba0d3b2908eafd2ad4861a51ceb3e7a0f468d7d)
@@ -2423,7 +2423,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -2438,271 +2438,6 @@ class BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint
         return "BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f30c440ad8ee8f16f5aa874a58092725b9e8cc06f0392e9628ab3d51263e662a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e8339de82c1f358636fe7020073b15e2a06cc39377ae21a9e653a1ad234f02bb)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bdc3cfb175a3e8f4b7cee727b4a48ddddf3e2c367f2ef01edbe9ca08235aeb84)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__48894bd4a211d8620fa0fac33dc37d6ba29f2d7fe306b29dea5d4004e73d0dea)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__940d5df9d8331cce0155b8e0a485bcd126175a5bed471e7f95af30509571a198)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee288a022faf488119ed089abeb28553586055d514a9c84055acaacbbfe3ed20)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatMessageContentList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatMessageContentList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab0e230d33432a558f6627e83081cedc15a25deecef05914dc2f4b1e57ae5bb0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatMessageContentOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8ab8fc90c669d6c3b30ae5b350d9fdb08a656b9b7dbe68adaabf8fe987f990f3)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatMessageContentOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContent"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContent"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContent"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e72eb04cfc11ef08e6cec64dae9e241089edf5d3ca760c19fe27191c138422a3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatMessageContentOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatMessageContentOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__73df03fd27a38f4b91db0205213375d311554f37b234fb8998efaddd4e802453)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putCachePoint")
-    def put_cache_point(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5e2cda707fefd85098a6c611f70b122e1eda2f05912566494d66300667baceab)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putCachePoint", [value]))
-
-    @jsii.member(jsii_name="resetCachePoint")
-    def reset_cache_point(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCachePoint", []))
-
-    @jsii.member(jsii_name="resetText")
-    def reset_text(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetText", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="cachePoint")
-    def cache_point(
-        self,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointList":
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointList", jsii.get(self, "cachePoint"))
-
-    @builtins.property
-    @jsii.member(jsii_name="cachePointInput")
-    def cache_point_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint"]]], jsii.get(self, "cachePointInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="textInput")
-    def text_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "textInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="text")
-    def text(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "text"))
-
-    @text.setter
-    def text(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3348595433bcbba73c890d5e9ba89c87b707f7a29205589d46445ff039b5a79d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "text", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatMessageContent"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatMessageContent"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatMessageContent"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2828ecca621376238420399bdf80716f56ee6f1d9460ca55d12d662929f94b69)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockagentPromptVariantTemplateConfigurationChatMessageList(
@@ -2804,10 +2539,8 @@ class BedrockagentPromptVariantTemplateConfigurationChatMessageOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="content")
-    def content(
-        self,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatMessageContentList":
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatMessageContentList", jsii.get(self, "content"))
+    def content(self) -> "BedrockagentPromptVariantTemplateConfigurationChatSystemList":
+        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatSystemList", jsii.get(self, "content"))
 
     @builtins.property
     @jsii.member(jsii_name="contentInput")
@@ -3032,8 +2765,8 @@ class BedrockagentPromptVariantTemplateConfigurationChatSystem:
         text: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cache_point: cache_point block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.
+        :param cache_point: cache_point block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__332a683c5f8565cdf5817aa590be12bfbd8aea2168fd15a402e69407bf59dd9b)
@@ -3051,14 +2784,14 @@ class BedrockagentPromptVariantTemplateConfigurationChatSystem:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint"]]]:
         '''cache_point block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
         '''
         result = self._values.get("cache_point")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint"]]], result)
 
     @builtins.property
     def text(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.'''
         result = self._values.get("text")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3082,7 +2815,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatSystem:
 class BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint:
     def __init__(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b11c7963f9dafe1926c258aaa2504eb721d52e58c0e6f504c3d7c48d47488180)
@@ -3093,7 +2826,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -3108,121 +2841,6 @@ class BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint:
         return "BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ac87715bffbef417157cc26e10939358d3c70ed6ec47dc453d39b00083957d7a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__13f82d3fd1bbf709c45f69812e20ef5be5531edda4ed2ca1ff78b7752081bd7f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7c07e887069d604b43991b4ceb59a315b232d3c5b76150926f3067678fcf7adc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__64ade1948edbb626040c440a57b533be31ad022b257b600b0af40f29cdc11b26)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__74b2d0dd9c5462a9ac87cb607bb20da844118ee7b5175f430ca544a62becfc03)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__858a7bb422e50698cf72e0219f64091bae167286be219db47d5b79b0f675e42c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockagentPromptVariantTemplateConfigurationChatSystemList(
@@ -3330,8 +2948,8 @@ class BedrockagentPromptVariantTemplateConfigurationChatSystemOutputReference(
     @jsii.member(jsii_name="cachePoint")
     def cache_point(
         self,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointList":
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointList", jsii.get(self, "cachePoint"))
+    ) -> "BedrockagentPromptVariantTemplateConfigurationTextCachePointList":
+        return typing.cast("BedrockagentPromptVariantTemplateConfigurationTextCachePointList", jsii.get(self, "cachePoint"))
 
     @builtins.property
     @jsii.member(jsii_name="cachePointInput")
@@ -3388,8 +3006,8 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfiguration:
         tool_choice: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoice", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param tool: tool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool BedrockagentPrompt#tool}
-        :param tool_choice: tool_choice block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool_choice BedrockagentPrompt#tool_choice}
+        :param tool: tool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool BedrockagentPrompt#tool}
+        :param tool_choice: tool_choice block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool_choice BedrockagentPrompt#tool_choice}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__60342cba01b7f670a1621530bbe34abb889e988cc270d5126aa30074329b2b2f)
@@ -3407,7 +3025,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationTool"]]]:
         '''tool block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool BedrockagentPrompt#tool}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool BedrockagentPrompt#tool}
         '''
         result = self._values.get("tool")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationTool"]]], result)
@@ -3418,7 +3036,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoice"]]]:
         '''tool_choice block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool_choice BedrockagentPrompt#tool_choice}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool_choice BedrockagentPrompt#tool_choice}
         '''
         result = self._values.get("tool_choice")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoice"]]], result)
@@ -3608,8 +3226,8 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationTool:
         tool_spec: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToolSpec", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param cache_point: cache_point block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
-        :param tool_spec: tool_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool_spec BedrockagentPrompt#tool_spec}
+        :param cache_point: cache_point block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
+        :param tool_spec: tool_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool_spec BedrockagentPrompt#tool_spec}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e7dac48491bfa232b59888c34c853bb3fbc986fde3757e86f55605ca91d779e2)
@@ -3627,7 +3245,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationTool:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint"]]]:
         '''cache_point block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
         '''
         result = self._values.get("cache_point")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint"]]], result)
@@ -3638,7 +3256,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationTool:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToolSpec"]]]:
         '''tool_spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool_spec BedrockagentPrompt#tool_spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool_spec BedrockagentPrompt#tool_spec}
         '''
         result = self._values.get("tool_spec")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToolSpec"]]], result)
@@ -3663,7 +3281,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationTool:
 class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint:
     def __init__(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__350984462617732de49383f9d14b857510ade2fa66ce50e28f26c35a60677c10)
@@ -3674,7 +3292,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCac
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -3691,121 +3309,6 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCac
         )
 
 
-class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2a81fd5fcb33823cfc55d73333395dc60583788aa2b455147b0aa5ba660964c5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__70bc2f9759014e480f272f3961d3a782caeb9b0da1de644664a67e5dc3e2ad39)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ce6acb9d57bd953b3ebe73d770c14e4ec92d6df4ff663ca3758aa7b51dcd7d97)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94be23aa1ed02233a03c131b23c32ec263f8b5cd974b75490f5c6c09c570b534)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d519b53f997609394ed5c35536b51cbaca8744178f0a61ff4d305c9bd3f9eebc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d5a89eb8690f3d4032a8eec2eb676fff883ee6f91d0e0987ee48c64c9218ca2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoice",
     jsii_struct_bases=[],
@@ -3820,9 +3323,9 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCho
         tool: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param any: any block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#any BedrockagentPrompt#any}
-        :param auto: auto block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#auto BedrockagentPrompt#auto}
-        :param tool: tool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool BedrockagentPrompt#tool}
+        :param any: any block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#any BedrockagentPrompt#any}
+        :param auto: auto block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#auto BedrockagentPrompt#auto}
+        :param tool: tool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool BedrockagentPrompt#tool}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f83d31cb45c23e45c0858a63ce173cd7245faa97fc8cb133a53eecf8be653393)
@@ -3843,7 +3346,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCho
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAny"]]]:
         '''any block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#any BedrockagentPrompt#any}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#any BedrockagentPrompt#any}
         '''
         result = self._values.get("any")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAny"]]], result)
@@ -3854,7 +3357,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCho
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto"]]]:
         '''auto block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#auto BedrockagentPrompt#auto}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#auto BedrockagentPrompt#auto}
         '''
         result = self._values.get("auto")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto"]]], result)
@@ -3865,7 +3368,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCho
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool"]]]:
         '''tool block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#tool BedrockagentPrompt#tool}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#tool BedrockagentPrompt#tool}
         '''
         result = self._values.get("tool")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool"]]], result)
@@ -4022,104 +3525,6 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCho
         )
 
 
-class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__88422731bb831a9e140b4c70251f8df3b31d1a37192827640bc449f6e0bfa4df)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1487c026d655b4148079e78d1ba334df4b6250e2ba355fdb36315132ea07bd3f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e60a06236a5781bcf84e6de104686bbfd948fe9c4fabc4bdf41b3279c4aec9ef)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d3c2e52ee91083723c441efdfcc30cfa7a489ccfec92e5a48d126d57e3be2c20)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eda565dc11707d8fa8ddeaa15ef812109169b8256e68f58e78998e92b00913b7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceList(
     _cdktn_78ede62e.ComplexList,
     metaclass=jsii.JSIIMeta,
@@ -4262,15 +3667,15 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCho
     @jsii.member(jsii_name="auto")
     def auto(
         self,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoList":
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoList", jsii.get(self, "auto"))
+    ) -> "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAnyList":
+        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAnyList", jsii.get(self, "auto"))
 
     @builtins.property
     @jsii.member(jsii_name="tool")
     def tool(
         self,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolList":
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolList", jsii.get(self, "tool"))
+    ) -> "BedrockagentPromptVariantTemplateConfigurationChatInputVariableList":
+        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatInputVariableList", jsii.get(self, "tool"))
 
     @builtins.property
     @jsii.member(jsii_name="anyInput")
@@ -4319,7 +3724,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCho
 class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5cb2273300f69529889914aa8dc580d682e21b96a9639cd1b926bfa3edabb503)
@@ -4330,7 +3735,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCho
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -4345,121 +3750,6 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCho
         return "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f88b76108f07734a21eb3a766eb7fc70cc2cbb46eccd0e6d1a5220bd7376f498)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__793bc37351bc89f7750be22cfef83b25ddc9d0c862d2876933e71a6b945d33d6)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3fc057af045a571470344ee77ef0578e15ab8eb15586e648c908fca863dbaae2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__31227634732d108e40c8f851177b2d76ab8e1c92ac572e242d9dfc76aaf8958f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6127aec46390f73b2eab536b0211ce569e8dc69da280633e6ce3272312018464)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0ac5fdf12287f60ce32fbbc991bdeeb639a1e9e8df383d31058e2aa4169cff52)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolList(
@@ -4580,8 +3870,8 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolOut
     @jsii.member(jsii_name="cachePoint")
     def cache_point(
         self,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointList":
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointList", jsii.get(self, "cachePoint"))
+    ) -> "BedrockagentPromptVariantTemplateConfigurationTextCachePointList":
+        return typing.cast("BedrockagentPromptVariantTemplateConfigurationTextCachePointList", jsii.get(self, "cachePoint"))
 
     @builtins.property
     @jsii.member(jsii_name="toolSpec")
@@ -4640,9 +3930,9 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToo
         input_schema: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToolSpecInputSchema", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.
-        :param input_schema: input_schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#input_schema BedrockagentPrompt#input_schema}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.
+        :param input_schema: input_schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#input_schema BedrockagentPrompt#input_schema}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6e1d46a01e00de74018bbf6576329cdd2b96f1a48c2629c54a9faad782d9b3d6)
@@ -4659,14 +3949,14 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToo
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#description BedrockagentPrompt#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4676,7 +3966,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToo
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToolSpecInputSchema"]]]:
         '''input_schema block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#input_schema BedrockagentPrompt#input_schema}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#input_schema BedrockagentPrompt#input_schema}
         '''
         result = self._values.get("input_schema")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToolSpecInputSchema"]]], result)
@@ -4701,7 +3991,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToo
 class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToolSpecInputSchema:
     def __init__(self, *, json: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#json BedrockagentPrompt#json}.
+        :param json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#json BedrockagentPrompt#json}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1faba50c81d4ca6daa34fdd0020b1c18b098cef25ba9dc1a19f2a972de92f1ed)
@@ -4712,7 +4002,7 @@ class BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToo
 
     @builtins.property
     def json(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#json BedrockagentPrompt#json}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#json BedrockagentPrompt#json}.'''
         result = self._values.get("json")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5188,9 +4478,9 @@ class BedrockagentPromptVariantTemplateConfigurationText:
         input_variable: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockagentPromptVariantTemplateConfigurationTextInputVariable", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.
-        :param cache_point: cache_point block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
-        :param input_variable: input_variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#input_variable BedrockagentPrompt#input_variable}
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.
+        :param cache_point: cache_point block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
+        :param input_variable: input_variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#input_variable BedrockagentPrompt#input_variable}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2623602f750d3bf5e8e1c2aa810155b9734616275e1ae0b2b375055747f86905)
@@ -5207,7 +4497,7 @@ class BedrockagentPromptVariantTemplateConfigurationText:
 
     @builtins.property
     def text(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#text BedrockagentPrompt#text}.'''
         result = self._values.get("text")
         assert result is not None, "Required property 'text' is missing"
         return typing.cast(builtins.str, result)
@@ -5218,7 +4508,7 @@ class BedrockagentPromptVariantTemplateConfigurationText:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationTextCachePoint"]]]:
         '''cache_point block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#cache_point BedrockagentPrompt#cache_point}
         '''
         result = self._values.get("cache_point")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationTextCachePoint"]]], result)
@@ -5229,7 +4519,7 @@ class BedrockagentPromptVariantTemplateConfigurationText:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationTextInputVariable"]]]:
         '''input_variable block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#input_variable BedrockagentPrompt#input_variable}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#input_variable BedrockagentPrompt#input_variable}
         '''
         result = self._values.get("input_variable")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationTextInputVariable"]]], result)
@@ -5254,7 +4544,7 @@ class BedrockagentPromptVariantTemplateConfigurationText:
 class BedrockagentPromptVariantTemplateConfigurationTextCachePoint:
     def __init__(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d7a8650f3301f340171a2eb3ab29617a71e1b31d3c728977e64d24037e8d8ecf)
@@ -5265,7 +4555,7 @@ class BedrockagentPromptVariantTemplateConfigurationTextCachePoint:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#type BedrockagentPrompt#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -5405,7 +4695,7 @@ class BedrockagentPromptVariantTemplateConfigurationTextCachePointOutputReferenc
 class BedrockagentPromptVariantTemplateConfigurationTextInputVariable:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8cf087ab608a39ae4ebe89273df183eb26e37c45f78de1ae3dbab5378990b98b)
@@ -5416,7 +4706,7 @@ class BedrockagentPromptVariantTemplateConfigurationTextInputVariable:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockagent_prompt#name BedrockagentPrompt#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -5431,121 +4721,6 @@ class BedrockagentPromptVariantTemplateConfigurationTextInputVariable:
         return "BedrockagentPromptVariantTemplateConfigurationTextInputVariable(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockagentPromptVariantTemplateConfigurationTextInputVariableList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationTextInputVariableList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c25c8e70514231576cd84ef11d0612da7c5d8f18c25f40e474bb8b5d5d47be33)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationTextInputVariableOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94a437c9ac4640709b103bb683648e1d7a48f2c530e862c73c326e480bf83aaa)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationTextInputVariableOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationTextInputVariable"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationTextInputVariable"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockagentPromptVariantTemplateConfigurationTextInputVariable"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__05ee378c22d9754233711927757d363497051adfb9bd4cd4df5ca16e65799646)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockagentPromptVariantTemplateConfigurationTextInputVariableOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockagentPrompt.BedrockagentPromptVariantTemplateConfigurationTextInputVariableOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a2c761ef6e1683ce8078c8f1c3a7b261c79b72d0dee238cd24f51db4dd04a89)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3acc05f850c1e3378e298e810feb2078a503a96e5ccf222946d21c9917978bf6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationTextInputVariable"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationTextInputVariable"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockagentPromptVariantTemplateConfigurationTextInputVariable"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3970dcfaa58ee3f972874a83411b2b309122b5450a9176c61446b2ac1208f172)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockagentPromptVariantTemplateConfigurationTextList(
@@ -5673,8 +4848,8 @@ class BedrockagentPromptVariantTemplateConfigurationTextOutputReference(
     @jsii.member(jsii_name="inputVariable")
     def input_variable(
         self,
-    ) -> "BedrockagentPromptVariantTemplateConfigurationTextInputVariableList":
-        return typing.cast("BedrockagentPromptVariantTemplateConfigurationTextInputVariableList", jsii.get(self, "inputVariable"))
+    ) -> "BedrockagentPromptVariantTemplateConfigurationChatInputVariableList":
+        return typing.cast("BedrockagentPromptVariantTemplateConfigurationChatInputVariableList", jsii.get(self, "inputVariable"))
 
     @builtins.property
     @jsii.member(jsii_name="cachePointInput")
@@ -5755,17 +4930,11 @@ __all__ = [
     "BedrockagentPromptVariantTemplateConfigurationChatMessage",
     "BedrockagentPromptVariantTemplateConfigurationChatMessageContent",
     "BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint",
-    "BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointList",
-    "BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePointOutputReference",
-    "BedrockagentPromptVariantTemplateConfigurationChatMessageContentList",
-    "BedrockagentPromptVariantTemplateConfigurationChatMessageContentOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatMessageList",
     "BedrockagentPromptVariantTemplateConfigurationChatMessageOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatSystem",
     "BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint",
-    "BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointList",
-    "BedrockagentPromptVariantTemplateConfigurationChatSystemCachePointOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatSystemList",
     "BedrockagentPromptVariantTemplateConfigurationChatSystemOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfiguration",
@@ -5773,20 +4942,14 @@ __all__ = [
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationTool",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint",
-    "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointList",
-    "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePointOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoice",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAny",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAnyList",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAnyOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto",
-    "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoList",
-    "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAutoOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceList",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool",
-    "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolList",
-    "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceToolOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolList",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolToolSpec",
@@ -5802,8 +4965,6 @@ __all__ = [
     "BedrockagentPromptVariantTemplateConfigurationTextCachePointList",
     "BedrockagentPromptVariantTemplateConfigurationTextCachePointOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationTextInputVariable",
-    "BedrockagentPromptVariantTemplateConfigurationTextInputVariableList",
-    "BedrockagentPromptVariantTemplateConfigurationTextInputVariableOutputReference",
     "BedrockagentPromptVariantTemplateConfigurationTextList",
     "BedrockagentPromptVariantTemplateConfigurationTextOutputReference",
 ]
@@ -6377,94 +5538,6 @@ def _typecheckingstub__193fecf4b7141bc936913a198ba0d3b2908eafd2ad4861a51ceb3e7a0
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__f30c440ad8ee8f16f5aa874a58092725b9e8cc06f0392e9628ab3d51263e662a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e8339de82c1f358636fe7020073b15e2a06cc39377ae21a9e653a1ad234f02bb(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bdc3cfb175a3e8f4b7cee727b4a48ddddf3e2c367f2ef01edbe9ca08235aeb84(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__48894bd4a211d8620fa0fac33dc37d6ba29f2d7fe306b29dea5d4004e73d0dea(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__940d5df9d8331cce0155b8e0a485bcd126175a5bed471e7f95af30509571a198(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ee288a022faf488119ed089abeb28553586055d514a9c84055acaacbbfe3ed20(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ab0e230d33432a558f6627e83081cedc15a25deecef05914dc2f4b1e57ae5bb0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8ab8fc90c669d6c3b30ae5b350d9fdb08a656b9b7dbe68adaabf8fe987f990f3(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e72eb04cfc11ef08e6cec64dae9e241089edf5d3ca760c19fe27191c138422a3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockagentPromptVariantTemplateConfigurationChatMessageContent]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__73df03fd27a38f4b91db0205213375d311554f37b234fb8998efaddd4e802453(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5e2cda707fefd85098a6c611f70b122e1eda2f05912566494d66300667baceab(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockagentPromptVariantTemplateConfigurationChatMessageContentCachePoint, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3348595433bcbba73c890d5e9ba89c87b707f7a29205589d46445ff039b5a79d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2828ecca621376238420399bdf80716f56ee6f1d9460ca55d12d662929f94b69(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockagentPromptVariantTemplateConfigurationChatMessageContent]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__feb7341ba8b16eeaa7b9c6ae1e9c21fcdef61af0c0ec2cde5037a33806b51218(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -6562,47 +5635,6 @@ def _typecheckingstub__332a683c5f8565cdf5817aa590be12bfbd8aea2168fd15a402e69407b
 def _typecheckingstub__b11c7963f9dafe1926c258aaa2504eb721d52e58c0e6f504c3d7c48d47488180(
     *,
     type: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ac87715bffbef417157cc26e10939358d3c70ed6ec47dc453d39b00083957d7a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__13f82d3fd1bbf709c45f69812e20ef5be5531edda4ed2ca1ff78b7752081bd7f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7c07e887069d604b43991b4ceb59a315b232d3c5b76150926f3067678fcf7adc(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__64ade1948edbb626040c440a57b533be31ad022b257b600b0af40f29cdc11b26(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__74b2d0dd9c5462a9ac87cb607bb20da844118ee7b5175f430ca544a62becfc03(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__858a7bb422e50698cf72e0219f64091bae167286be219db47d5b79b0f675e42c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockagentPromptVariantTemplateConfigurationChatSystemCachePoint]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6724,47 +5756,6 @@ def _typecheckingstub__350984462617732de49383f9d14b857510ade2fa66ce50e28f26c35a6
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__2a81fd5fcb33823cfc55d73333395dc60583788aa2b455147b0aa5ba660964c5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__70bc2f9759014e480f272f3961d3a782caeb9b0da1de644664a67e5dc3e2ad39(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ce6acb9d57bd953b3ebe73d770c14e4ec92d6df4ff663ca3758aa7b51dcd7d97(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94be23aa1ed02233a03c131b23c32ec263f8b5cd974b75490f5c6c09c570b534(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d519b53f997609394ed5c35536b51cbaca8744178f0a61ff4d305c9bd3f9eebc(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d5a89eb8690f3d4032a8eec2eb676fff883ee6f91d0e0987ee48c64c9218ca2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolCachePoint]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f83d31cb45c23e45c0858a63ce173cd7245faa97fc8cb133a53eecf8be653393(
     *,
     any: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAny, typing.Dict[builtins.str, typing.Any]]]]] = None,
@@ -6805,41 +5796,6 @@ def _typecheckingstub__10b452c388deb52198361759dbba12263497490d62a64341c5c4454ba
 
 def _typecheckingstub__c9731215ad8fdd2ae01eeb16c7012f3836d3010fefe39a5f782ee559cc04236b(
     value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAny]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__88422731bb831a9e140b4c70251f8df3b31d1a37192827640bc449f6e0bfa4df(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1487c026d655b4148079e78d1ba334df4b6250e2ba355fdb36315132ea07bd3f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e60a06236a5781bcf84e6de104686bbfd948fe9c4fabc4bdf41b3279c4aec9ef(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d3c2e52ee91083723c441efdfcc30cfa7a489ccfec92e5a48d126d57e3be2c20(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eda565dc11707d8fa8ddeaa15ef812109169b8256e68f58e78998e92b00913b7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceAuto]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6900,47 +5856,6 @@ def _typecheckingstub__191ff5ccc2a8d24fe9313a687c03626a426ec46650118804a7d54ee8c
 def _typecheckingstub__5cb2273300f69529889914aa8dc580d682e21b96a9639cd1b926bfa3edabb503(
     *,
     name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f88b76108f07734a21eb3a766eb7fc70cc2cbb46eccd0e6d1a5220bd7376f498(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__793bc37351bc89f7750be22cfef83b25ddc9d0c862d2876933e71a6b945d33d6(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3fc057af045a571470344ee77ef0578e15ab8eb15586e648c908fca863dbaae2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__31227634732d108e40c8f851177b2d76ab8e1c92ac572e242d9dfc76aaf8958f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6127aec46390f73b2eab536b0211ce569e8dc69da280633e6ce3272312018464(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0ac5fdf12287f60ce32fbbc991bdeeb639a1e9e8df383d31058e2aa4169cff52(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockagentPromptVariantTemplateConfigurationChatToolConfigurationToolChoiceTool]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -7209,47 +6124,6 @@ def _typecheckingstub__965daae1c1a1d6b7bc80767b4d0feff5050c4c50503096ccb573b5a51
 def _typecheckingstub__8cf087ab608a39ae4ebe89273df183eb26e37c45f78de1ae3dbab5378990b98b(
     *,
     name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c25c8e70514231576cd84ef11d0612da7c5d8f18c25f40e474bb8b5d5d47be33(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94a437c9ac4640709b103bb683648e1d7a48f2c530e862c73c326e480bf83aaa(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__05ee378c22d9754233711927757d363497051adfb9bd4cd4df5ca16e65799646(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockagentPromptVariantTemplateConfigurationTextInputVariable]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9a2c761ef6e1683ce8078c8f1c3a7b261c79b72d0dee238cd24f51db4dd04a89(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3acc05f850c1e3378e298e810feb2078a503a96e5ccf222946d21c9917978bf6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3970dcfaa58ee3f972874a83411b2b309122b5450a9176c61446b2ac1208f172(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockagentPromptVariantTemplateConfigurationTextInputVariable]],
 ) -> None:
     """Type checking stubs"""
     pass

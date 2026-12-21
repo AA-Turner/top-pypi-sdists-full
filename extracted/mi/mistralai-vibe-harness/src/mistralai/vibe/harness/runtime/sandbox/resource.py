@@ -71,6 +71,7 @@ from .port import (
     SandboxReadFileRequest,
     SandboxReadFileResult,
     SandboxTools,
+    SandboxTransportSettings,
 )
 from .processes import SandboxProcessTransport
 from .provisioning import (
@@ -293,9 +294,11 @@ class SandboxResource:
         provisioning_steps: Sequence[SandboxProvisioningStep] = (),
         replace_on_loss: bool = True,
         durability: SandboxDurability | None = None,
+        transport: SandboxTransportSettings | None = None,
     ) -> None:
         self._definition = definition
         self._execution = execution
+        self._transport = SandboxTransportSettings() if transport is None else transport
         self._durability = durability
         self._replace_on_loss = replace_on_loss
         self._config = config
@@ -342,6 +345,7 @@ class SandboxResource:
         provisioning_steps: Sequence[SandboxProvisioningStep] = (),
         replace_on_loss: bool = True,
         durability: SandboxDurability | None = None,
+        transport: SandboxTransportSettings | None = None,
     ) -> "SandboxResource":
         """Open an eager sandbox resource, preserving the existing public contract."""
 
@@ -356,6 +360,7 @@ class SandboxResource:
             provisioning_steps=provisioning_steps,
             replace_on_loss=replace_on_loss,
             durability=durability,
+            transport=transport,
         )
         await resource.provision_at_open()
         return resource
@@ -374,6 +379,7 @@ class SandboxResource:
         provisioning_steps: Sequence[SandboxProvisioningStep] = (),
         replace_on_loss: bool = True,
         durability: SandboxDurability | None = None,
+        transport: SandboxTransportSettings | None = None,
     ) -> "SandboxResource":
         """Compose a resource and reattach restored state without creating a new sandbox.
 
@@ -387,6 +393,9 @@ class SandboxResource:
 
         ``durability`` prepares the workspace of each new sandbox and, for a
         ``SandboxCheckpointing`` driver, names the checkpoint a new sandbox is created from.
+
+        ``transport`` is the operator settings the sandbox's tools run under, such as how much
+        of a bash command's output they keep; its defaults apply when the Host states none.
         """
 
         resource = cls(
@@ -400,6 +409,7 @@ class SandboxResource:
             provisioning_steps=provisioning_steps,
             replace_on_loss=replace_on_loss,
             durability=durability,
+            transport=transport,
         )
         try:
             await resource._compose()
@@ -417,6 +427,7 @@ class SandboxResource:
         bash_guard: BashCommandGuard | None = None,
         command_environment: core_protocol.CommandEnvironment | None = None,
         bash_max_timeout: DeclaredBashMaxTimeout,
+        transport: SandboxTransportSettings | None = None,
     ) -> "SandboxResource":
         """Bind Vibe tool handlers to a sandbox whose owner manages its lifecycle.
 
@@ -429,6 +440,7 @@ class SandboxResource:
             execution=execution,
             bash_max_timeout=bash_max_timeout,
             replace_on_loss=False,
+            transport=transport,
         )
         _refuse_bash_max_above_ceiling(sandbox, bash_max_timeout)
         resource._driver = _BorrowedSandboxDriver(sandbox)
@@ -436,6 +448,7 @@ class SandboxResource:
         resource.command_environment = command_environment or core_protocol.UnixCommandEnvironment()
         resource.handlers = SandboxTools(
             resource,
+            resource._transport,
             bash_guard=bash_guard,
             command_environment=resource.command_environment,
             calls=execution,
@@ -446,6 +459,12 @@ class SandboxResource:
     def execution(self) -> SandboxExecution:
         """Where the host runs this sandbox, which a transport built over it must also use."""
         return self._execution
+
+    @property
+    def transport(self) -> SandboxTransportSettings:
+        """The Host's settings for this sandbox's tools, which a transport built over it must
+        also run under."""
+        return self._transport
 
     @property
     def workspace(self) -> str | None:
@@ -717,6 +736,12 @@ class SandboxResource:
     def prepare_continuation(self) -> None:
         self._preserve_for_continuation = True
 
+    @property
+    def kept_for_continuation(self) -> bool:
+        """Whether a next run takes this sandbox, so the Session's checkpoints are still needed."""
+
+        return self._preserve_for_continuation
+
     async def discard_continuation(self) -> None:
         """Run the cleanup a close for continuation skipped, when no next run takes the sandbox.
 
@@ -977,10 +1002,17 @@ class SandboxResource:
             # The budget's own expiry arrives here as a cancellation; ``_provision`` reports it.
             if is_cancelled_exception(error) or isinstance(error, HarnessTurnFailedError):
                 raise
+            # A lost candidate was non-retryable only for its own activity, and retryable as an
+            # in-process error: a new one can work, unless the next attempt reattaches this one
+            # (kept by ``delete_on_cleanup=False``).
+            if is_sandbox_lost_error(error):
+                retryable = not self._reattaches_candidate
+            else:
+                retryable = is_retryable(error)
             raise SandboxProvisioningError(
                 f"Sandbox provisioning failed during {stage}",
                 stage=stage,
-                retryable=is_retryable(error),
+                retryable=retryable,
                 replacing=self._replaces_earlier_sandbox,
                 fresh_sandbox_attempts=fresh_sandbox_attempts,
                 authored=authored(error),
@@ -1009,6 +1041,8 @@ class SandboxResource:
     async def _create(self, identity: SandboxProvisioningIdentity) -> None:
         driver = self._driver
         durability = self._durability
+        if isinstance(durability, SandboxCheckpoints):
+            await durability.find_revived_checkpoint(driver)
         checkpoint_id = durability.restore_from() if durability is not None else None
         if checkpoint_id is not None and isinstance(driver, SandboxCheckpointing):
             # Only the built-in durability records owners; a custom one restores as before.
@@ -1058,6 +1092,13 @@ class SandboxResource:
         """Whether a physical sandbox this resource created, or reattached, may still exist."""
 
         return isinstance(self._state, _Candidate | _Ready)
+
+    @property
+    def _reattaches_candidate(self) -> bool:
+        """Whether the next provisioning attempt reattaches the current candidate: one that was
+        neither deleted nor left behind by a failed delete."""
+
+        return isinstance(self._state, _Candidate) and not self._state.stale_driver
 
     def _steps_before_hooks(self) -> list[SandboxProvisioningStep]:
         order = ("proxy", "setup", "workspace")
@@ -1140,6 +1181,7 @@ class SandboxResource:
         self.command_environment = core_protocol.UnixCommandEnvironment()
         self.handlers = SandboxTools(
             self,
+            self._transport,
             reads_partial_results=isinstance(self._driver, SandboxPartialResultsReader),
             command_environment=self.command_environment,
             calls=self._execution,
@@ -1172,7 +1214,9 @@ class SandboxResource:
         if not isinstance(self.command_environment, core_protocol.UnixCommandEnvironment):
             return None
         return BackgroundProcessToolHandler(
-            TransportBackgroundProcessGateway(SandboxProcessTransport(self, calls=self._execution))
+            TransportBackgroundProcessGateway(
+                SandboxProcessTransport(self, self._transport, calls=self._execution)
+            )
         )
 
     async def read_file(self, request: SandboxReadFileRequest) -> SandboxReadFileResult:
@@ -1286,8 +1330,11 @@ def _never_authored(error: BaseException) -> bool:
 
 
 def _hook_authored_failure(error: BaseException) -> bool:
-    """Whether a hook raised itself: any failed activity under it is the platform's failure."""
+    """Whether a hook raised itself: any failed activity under it is the platform's failure, and
+    so is a lost Sandbox, which an in-process host raises with no activity around it."""
 
+    if is_sandbox_lost_error(error):
+        return False
     current: BaseException | None = error
     while current is not None:
         if is_activity_error(current) and not is_setup_script_failure(current):

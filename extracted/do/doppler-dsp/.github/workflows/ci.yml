@@ -356,7 +356,7 @@ jobs:
     # (0194f0074) -- was seen by no CI run. Every example self-validates, so
     # exit 0 here is each one's physical asserts holding on this arch too.
     # The whole gate, not a subset: 102 s on an 18-core aarch64 box
-    # (zen-x2elite-x, 2026-11-29), so a few minutes on this runner.
+    # (an 18-core aarch64 WSL2 box, 2026-11-29), so a few minutes on this runner.
     - name: Install uv + Python + package deps
       uses: ./.github/actions/setup-uv
       with:
@@ -400,29 +400,25 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      WIN_CMAKE_ARGS: -G Ninja -DCMAKE_C_COMPILER=clang-cl
 
+    # No MSVC step and no compiler flags: the Makefile loads the developer
+    # environment and picks clang-cl and Ninja itself, which is what
+    # docs/install/source.md tells a contributor, so this job tests it
+    # (#3694). wheel-smoke-windows loads it in a step, as release.yml does.
     steps:
     - uses: actions/checkout@v7
 
-    # clang-cl drives the MSVC toolchain the way cl.exe does and needs its
-    # environment: INCLUDE, LIB and the linker.
-    - name: MSVC developer environment (x64)
-      run: scripts/msvc-env.sh x64
-
+    # From inside make, which loads the MSVC environment: this shell's PATH
+    # has the runner image's own clang-cl and cmake.
     - name: Record the toolchain
       run: |
-        clang-cl --version
-        cmake --version | sed -n 1p
-        ninja --version
-        make --version | sed -n 1p
+        make toolchain-versions
         "$VCPKG_INSTALLATION_ROOT/vcpkg" version | sed -n 1p
 
     # The library, the tests and the benchmarks, installed and zipped by the
     # recipe release.yml runs -- one build serves the suite and the package.
     - name: Build + package the C library
-      run: make package-c-tarball VERSION=ci CMAKE_ARGS="$WIN_CMAKE_ARGS"
+      run: make package-c-tarball VERSION=ci
 
     - name: No compiler-rt complex helpers in the objects
       run: make complex-helpers-check
@@ -439,9 +435,9 @@ jobs:
     # scrubbed environment and in both configurations, which is the point:
     # that is the build a vcpkg user gets.
     #
-    # VCPKG_ROOT is named, not inherited: the MSVC step above exports it
-    # pointing at the copy bundled with Visual Studio, which is manifest-only
-    # and cannot install a port by name.
+    # VCPKG_ROOT is named, not inherited: a developer environment sets it to
+    # the copy bundled with Visual Studio, which is manifest-only and cannot
+    # install a port by name.
     - name: Install + consume through vcpkg (overlay port, clang-cl triplet)
       run: make vcpkg-smoke VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
 
@@ -455,7 +451,7 @@ jobs:
         sync: --group dev
 
     - name: Build Python C extensions
-      run: make pyext CMAKE_ARGS="$WIN_CMAKE_ARGS"
+      run: make pyext
 
     - name: Python suite
       run: make test-python
@@ -478,9 +474,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      # The same flags release.yml's build-windows passes to pyext.
-      CMAKE_ARGS: -G Ninja -DCMAKE_C_COMPILER=clang-cl
     steps:
     - uses: actions/checkout@v7
 
@@ -495,6 +488,16 @@ jobs:
     - name: Build the wheel
       run: make wheel
 
+    # The license metadata of what this PR's build produced, checked before
+    # smoke: the wheel's expression, its License-File names, and the files
+    # they name. The sdist is built here too, because only release.yml built
+    # one before, so a PR could change the sdist's metadata unseen.
+    - name: Build the sdist
+      run: make sdist
+
+    - name: Check the built artifacts' license metadata
+      run: make check-artifact-licenses WHEELS="$(ls dist/*.whl)" SDIST="$(ls dist/*.tar.gz)"
+
     - name: Install the built wheel + run the e2e from a clean dir
       run: make wheel-smoke
 
@@ -503,22 +506,26 @@ jobs:
   # its toolchain from the runner image. So the table is read the way a user's
   # install reads it -- install-deps.ps1 from just-bashit, -DryRun -- and the
   # commands it would run must name the VS Build Tools with the clang-cl
-  # component, uv and Git. A dry run installs nothing: the real install is
-  # not covered here (#3694). just-bashit is pinned to a release tag, so a push
-  # to its main cannot turn this required job red.
+  # component, make, uv and Git. Then it is installed, and
+  # docs/install/source.md's steps run from a plain PowerShell, the one place
+  # they run (#3694): the table's make, a winget uv off the pin, and no sh on
+  # PATH. just-bashit is pinned to a release tag, so a push to its main
+  # cannot turn this required job red. Every other
+  # Windows step here starts in Git Bash, where a native make finds sh by
+  # itself, and that hid a Makefile whose $(shell) ran in cmd.exe.
   bootstrap-winget:
     needs: changes
     # Docs cannot break this: skipped when code=false; see `changes`.
     if: needs.changes.outputs.code == 'true'
-    name: bootstrap.toml [dev.winget] (windows-latest, dry run)
+    name: bootstrap.toml [dev.winget] + make from PowerShell
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v7
     - uses: actions/checkout@v7
       with:
         repository: just-buildit/just-bashit
-        ref: v0.16.0
+        ref: v0.18.0
         path: just-bashit
     - name: install-deps.ps1 -DryRun names the Windows toolchain
       shell: pwsh
@@ -531,13 +538,104 @@ jobs:
         foreach ($want in 'Microsoft.VisualStudio.BuildTools',
                           'Microsoft.VisualStudio.Component.VC.Llvm.Clang',
                           'Microsoft.VisualStudio.Workload.VCTools',
-                          'astral-sh.uv', 'Git.Git') {
+                          'ezwinports.make', 'astral-sh.uv', 'Git.Git') {
           if (-not $out.Contains($want)) {
             Write-Output "::error::the dry run never names $want"
             exit 1
           }
         }
         exit 0
+
+    # A uv that is NOT the pin, at a named version so that the job does not
+    # change with winget's latest. It goes in first, so the table install
+    # below finds it and leaves it; the pin reaching it makes the last step
+    # say so.
+    - name: a uv off the pin
+      shell: pwsh
+      run: |
+        winget install astral-sh.uv --version 0.13.13 --exact --silent `
+          --accept-source-agreements --accept-package-agreements `
+          --source winget
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+
+    # The table itself, as a user's `jbx install-deps -Group dev` runs it:
+    # this is what brings make. The runner image already carries Visual
+    # Studio and Git, so for those the install only finds them.
+    - name: install-deps.ps1 installs [dev.winget]
+      shell: pwsh
+      run: |
+        pwsh -NoProfile -File just-bashit/src/just_bashit/install-deps.ps1 `
+          -File bootstrap.toml -Group dev -Yes
+        exit $LASTEXITCODE
+
+    # PATH is what a new PowerShell would get, less every directory that holds
+    # an sh, and the runner's own make: what a provisioned box has. That box
+    # also has no Python: [dev.winget] lists none, because uv brings one. So
+    # the runner's Pythons go too, two ways, as each is how one is found:
+    # off PATH, for the Makefile's own `python3` probe, and
+    # UV_PYTHON_PREFERENCE=only-managed, for uv, which also reads the
+    # registry. A fresh box does have the Store's python.exe and python3.exe
+    # stubs, on PATH but not a Python, and the runner may not: so a stand-in
+    # that does what they do (the Store's line on stderr, exit 9009) goes
+    # last on PATH, and the step checks python3 is found and does not run.
+    # Each only takes away what a box with no Python does not have, and the
+    # step prints what uv would still find without the second. The venv make
+    # built must then sit on a Python that uv installed, or the step fails.
+    - name: make test, pyext and test-python from a plain PowerShell
+      shell: pwsh
+      run: |
+        $path = 'Machine', 'User' | ForEach-Object {
+          [Environment]::GetEnvironmentVariable('Path', $_) -split ';' }
+        $isPy = { param($d) ('python.exe', 'python3.exe' | Where-Object {
+          Test-Path (Join-Path $d $_) }) -and $d -notlike '*\WindowsApps' }
+        $gone = $path | Where-Object { $_ -and (& $isPy $_) }
+        Write-Output "Pythons taken off PATH:"; $gone | Write-Output
+        $env:Path = ($path | Where-Object {
+          $_ -and -not (Test-Path (Join-Path $_ 'sh.exe')) -and
+          $_ -notlike '*mingw64*' -and -not (& $isPy $_) }) -join ';'
+        if (Get-Command sh -ErrorAction Ignore) {
+          Write-Output '::error::sh is on PATH: this step tests nothing'; exit 1 }
+        $stub = Join-Path $env:RUNNER_TEMP 'store-stub'
+        New-Item -ItemType Directory -Force $stub | Out-Null
+        Set-Content "$stub/stub.cs" ('class S { static int Main() { ' +
+          'System.Console.Error.WriteLine("Python was not found; run ' +
+          'without arguments to install from the Microsoft Store"); ' +
+          'return 9009; } }')
+        $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+        & $csc /nologo /out:"$stub\python3.exe" "$stub\stub.cs"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        Copy-Item "$stub\python3.exe" "$stub\python.exe"
+        $env:Path += ";$stub"
+        Get-Command make, uv, git | Format-Table Name, Source -AutoSize
+        Get-Command python, python3, py -All -ErrorAction Ignore |
+          Format-Table Name, Source -AutoSize
+        if (-not (Get-Command python3 -ErrorAction Ignore) -or
+            (python3 -c 'print(1)' 2>$null) -eq '1') {
+          Write-Output '::error::python3 must be found and not run'; exit 1 }
+        Write-Output 'Pythons uv finds off PATH, before only-managed:'
+        uv --no-config python list --only-installed `
+          --python-preference only-system
+        $env:UV_PYTHON_PREFERENCE = 'only-managed'
+        $have = (uv --no-config --version).Split(' ')[1]
+        $pin = make -s print-uv-version
+        Write-Output "uv on PATH $have, pin $pin"
+        if ($LASTEXITCODE -ne 0 -or $have -eq $pin) {
+          Write-Output '::error::this step needs a uv that is not the pin'; exit 1 }
+        make toolchain-versions
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        make test
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        make pyext
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $base = (Select-String -Path .venv/pyvenv.cfg `
+          -Pattern '^home\s*=\s*(.+)$').Matches[0].Groups[1].Value.Trim()
+        $managed = (uv --no-config python dir).Trim()
+        Write-Output "make's venv is on $base; uv's Pythons are in $managed"
+        if (-not $base.StartsWith($managed,
+            [StringComparison]::OrdinalIgnoreCase)) {
+          Write-Output "::error::make's venv is on $base, not uv's"; exit 1 }
+        make test-python TEST_PATHS=src/doppler/filter/tests
+        if ($LASTEXITCODE -ne 0) { exit 1 }
 
   # macOS still provisions with brew, because there is no macOS container to
   # bake: `make install-deps` is the one dep command a developer also runs and

@@ -1,5 +1,6 @@
 """Operator Turn policy: a model-call ceiling, a repeated-tool-failure ceiling,
-output-limit recovery, and the Session size from which a Turn end is logged as large.
+an automatic-Turn budget, output-limit recovery, and the Session size from which
+a Turn end is logged as large.
 
 Each is independent of the authored agent configuration.
 """
@@ -26,6 +27,10 @@ class TurnExecutionPolicy:
     """How many tool calls in a row, counting identical parallel calls one by one, may fail
     the same call the same way before Core stops the Turn with `repeated_tool_failure`. None
     sets no ceiling."""
+    max_automatic_turns: int | None = None
+    """How many Turns an agent may start on its own (from a child's input or a background
+    process's end) between two inputs of its controller (the user or its parent agent).
+    None sets no budget."""
     output_limit_retries: int = DEFAULT_OUTPUT_LIMIT_RETRIES
     """How many cut-off completions a Turn may discard and ask for again (ADR 0024).
 
@@ -40,11 +45,22 @@ class TurnExecutionPolicy:
     UTF-8 size for ASCII text, up to 3 times less for CJK text. A diagnostic threshold: it
     limits nothing."""
 
+    post_compaction_context_percent: int = 25
+    """Percentage of remaining input room shared by all post-compaction hooks.
+    Zero disables additions without disabling the hooks."""
+
     def __post_init__(self) -> None:
+        if (
+            type(self.post_compaction_context_percent) is not int
+            or not 0 <= self.post_compaction_context_percent <= 100
+        ):
+            raise ValueError("Post-compaction context percent must be an integer between 0 and 100")
         if self.max_iterations is not None and self.max_iterations < 1:
             raise ValueError("Maximum Turn iterations must be positive or None")
         if self.max_identical_tool_failures is not None and self.max_identical_tool_failures < 1:
             raise ValueError("Maximum identical tool failures must be positive or None")
+        if self.max_automatic_turns is not None and self.max_automatic_turns < 1:
+            raise ValueError("Maximum automatic Turns must be positive or None")
         if not 0 <= self.output_limit_retries <= MAX_OUTPUT_LIMIT_RETRIES:
             raise ValueError(
                 f"Output-limit retries must be between 0 and {MAX_OUTPUT_LIMIT_RETRIES}, "
@@ -68,6 +84,7 @@ class TurnExecutionPolicy:
                 authored.max_identical_tool_failures, self.max_identical_tool_failures
             ),
             output_limit_recovery=recovery,
+            post_compaction_context_percent=self.post_compaction_context_percent,
         )
 
 

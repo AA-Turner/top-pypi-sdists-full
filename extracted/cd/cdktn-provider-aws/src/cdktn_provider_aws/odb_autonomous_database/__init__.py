@@ -1,7 +1,7 @@
 r'''
 # `aws_odb_autonomous_database`
 
-Refer to the Terraform Registry for docs: [`aws_odb_autonomous_database`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database).
+Refer to the Terraform Registry for docs: [`aws_odb_autonomous_database`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class OdbAutonomousDatabase(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.odbAutonomousDatabase.OdbAutonomousDatabase",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database aws_odb_autonomous_database}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database aws_odb_autonomous_database}.'''
 
     def __init__(
         self,
@@ -115,62 +115,62 @@ class OdbAutonomousDatabase(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database aws_odb_autonomous_database} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database aws_odb_autonomous_database} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param admin_password: Password for the ADMIN user. This value is stored in Terraform state. Use admin_password_wo with Terraform 1.11 or later to avoid storing the password in state. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password OdbAutonomousDatabase#admin_password}
-        :param admin_password_source: admin_password_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password_source OdbAutonomousDatabase#admin_password_source}
-        :param admin_password_wo: Password for the ADMIN user. This write-only value is never stored in Terraform state. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password_wo OdbAutonomousDatabase#admin_password_wo}
-        :param admin_password_wo_version: Arbitrary version used to trigger an ADMIN password update. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password_wo_version OdbAutonomousDatabase#admin_password_wo_version}
-        :param allowlisted_ips: IP addresses allowed to access the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#allowlisted_ips OdbAutonomousDatabase#allowlisted_ips}
-        :param autonomous_maintenance_schedule_type: Maintenance schedule type for the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#autonomous_maintenance_schedule_type OdbAutonomousDatabase#autonomous_maintenance_schedule_type}
-        :param auto_refresh_frequency_in_seconds: Frequency at which a refreshable clone is automatically refreshed, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
-        :param auto_refresh_point_lag_in_seconds: Time lag between a refreshable clone and its source, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
-        :param backup_retention_period_in_days: Retention period for automatic backups, in days. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#backup_retention_period_in_days OdbAutonomousDatabase#backup_retention_period_in_days}
-        :param byol_compute_count_limit: Maximum compute capacity under the bring-your-own-license model. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#byol_compute_count_limit OdbAutonomousDatabase#byol_compute_count_limit}
-        :param character_set: Character set of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#character_set OdbAutonomousDatabase#character_set}
-        :param compute_count: Compute capacity in ECPUs or OCPUs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
-        :param cpu_core_count: Number of CPU cores allocated to the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#cpu_core_count OdbAutonomousDatabase#cpu_core_count}
-        :param customer_contacts_to_send_to_oci: customer_contacts_to_send_to_oci block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#customer_contacts_to_send_to_oci OdbAutonomousDatabase#customer_contacts_to_send_to_oci}
-        :param database_edition: Oracle Database edition. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#database_edition OdbAutonomousDatabase#database_edition}
-        :param data_storage_size_in_gbs: Data volume size in GB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#data_storage_size_in_gbs OdbAutonomousDatabase#data_storage_size_in_gbs}
-        :param data_storage_size_in_tbs: Data volume size in TB. Configured values must be whole numbers; computed values may be fractional when storage is configured in GB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#data_storage_size_in_tbs OdbAutonomousDatabase#data_storage_size_in_tbs}
-        :param db_name: Name of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_name OdbAutonomousDatabase#db_name}
-        :param db_tools_details: db_tools_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_tools_details OdbAutonomousDatabase#db_tools_details}
-        :param db_version: Oracle Database software version. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_version OdbAutonomousDatabase#db_version}
-        :param db_workload: Intended database workload. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_workload OdbAutonomousDatabase#db_workload}
-        :param display_name: User-friendly name for the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#display_name OdbAutonomousDatabase#display_name}
-        :param encryption_key_provider: Encryption key provider. Configurable values are ORACLE_MANAGED and AWS_KMS. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#encryption_key_provider OdbAutonomousDatabase#encryption_key_provider}
-        :param is_auto_scaling_enabled: Whether automatic compute scaling is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_auto_scaling_enabled OdbAutonomousDatabase#is_auto_scaling_enabled}
-        :param is_auto_scaling_for_storage_enabled: Whether automatic storage scaling is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_auto_scaling_for_storage_enabled OdbAutonomousDatabase#is_auto_scaling_for_storage_enabled}
-        :param is_backup_retention_locked: Whether the backup retention period is locked. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_backup_retention_locked OdbAutonomousDatabase#is_backup_retention_locked}
-        :param is_local_data_guard_enabled: Whether local Oracle Data Guard is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_local_data_guard_enabled OdbAutonomousDatabase#is_local_data_guard_enabled}
-        :param is_mtls_connection_required: Whether mutual TLS authentication is required. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_mtls_connection_required OdbAutonomousDatabase#is_mtls_connection_required}
-        :param is_refreshable_clone: Whether the Autonomous Database is a refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_refreshable_clone OdbAutonomousDatabase#is_refreshable_clone}
-        :param kms_key_id: ARN of the AWS KMS key used to encrypt the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#kms_key_id OdbAutonomousDatabase#kms_key_id}
-        :param license_model: Oracle license model. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#license_model OdbAutonomousDatabase#license_model}
-        :param local_adg_auto_failover_max_data_loss_limit: Maximum data-loss limit for automatic local Data Guard failover, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#local_adg_auto_failover_max_data_loss_limit OdbAutonomousDatabase#local_adg_auto_failover_max_data_loss_limit}
-        :param long_term_backup_schedule: long_term_backup_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#long_term_backup_schedule OdbAutonomousDatabase#long_term_backup_schedule}
-        :param ncharacter_set: National character set of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#ncharacter_set OdbAutonomousDatabase#ncharacter_set}
-        :param odb_network_id: ID of the associated ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#odb_network_id OdbAutonomousDatabase#odb_network_id}
-        :param open_mode: Open mode of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
-        :param permission_level: Permission level of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#permission_level OdbAutonomousDatabase#permission_level}
-        :param private_endpoint_ip: Private endpoint IP address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#private_endpoint_ip OdbAutonomousDatabase#private_endpoint_ip}
-        :param private_endpoint_label: Private endpoint label. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#private_endpoint_label OdbAutonomousDatabase#private_endpoint_label}
-        :param refreshable_mode: Refresh mode of a refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#region OdbAutonomousDatabase#region}
-        :param resource_pool_leader_id: ID of the resource-pool leader Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#resource_pool_leader_id OdbAutonomousDatabase#resource_pool_leader_id}
-        :param resource_pool_summary: resource_pool_summary block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#resource_pool_summary OdbAutonomousDatabase#resource_pool_summary}
-        :param scheduled_operations: scheduled_operations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#scheduled_operations OdbAutonomousDatabase#scheduled_operations}
-        :param source: Source from which to create the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source OdbAutonomousDatabase#source}
-        :param source_configuration: source_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_configuration OdbAutonomousDatabase#source_configuration}
-        :param standby_allowlisted_ips: IP addresses allowed to access the standby Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips OdbAutonomousDatabase#standby_allowlisted_ips}
-        :param standby_allowlisted_ips_source: Source of the standby allowlisted IP addresses. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips_source OdbAutonomousDatabase#standby_allowlisted_ips_source}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#tags OdbAutonomousDatabase#tags}.
-        :param time_of_auto_refresh_start: Date and time when automatic refresh begins. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#timeouts OdbAutonomousDatabase#timeouts}
-        :param transportable_tablespace: transportable_tablespace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#transportable_tablespace OdbAutonomousDatabase#transportable_tablespace}
+        :param admin_password: Password for the ADMIN user. This value is stored in Terraform state. Use admin_password_wo with Terraform 1.11 or later to avoid storing the password in state. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password OdbAutonomousDatabase#admin_password}
+        :param admin_password_source: admin_password_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password_source OdbAutonomousDatabase#admin_password_source}
+        :param admin_password_wo: Password for the ADMIN user. This write-only value is never stored in Terraform state. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password_wo OdbAutonomousDatabase#admin_password_wo}
+        :param admin_password_wo_version: Arbitrary version used to trigger an ADMIN password update. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password_wo_version OdbAutonomousDatabase#admin_password_wo_version}
+        :param allowlisted_ips: IP addresses allowed to access the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#allowlisted_ips OdbAutonomousDatabase#allowlisted_ips}
+        :param autonomous_maintenance_schedule_type: Maintenance schedule type for the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#autonomous_maintenance_schedule_type OdbAutonomousDatabase#autonomous_maintenance_schedule_type}
+        :param auto_refresh_frequency_in_seconds: Frequency at which a refreshable clone is automatically refreshed, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
+        :param auto_refresh_point_lag_in_seconds: Time lag between a refreshable clone and its source, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
+        :param backup_retention_period_in_days: Retention period for automatic backups, in days. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#backup_retention_period_in_days OdbAutonomousDatabase#backup_retention_period_in_days}
+        :param byol_compute_count_limit: Maximum compute capacity under the bring-your-own-license model. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#byol_compute_count_limit OdbAutonomousDatabase#byol_compute_count_limit}
+        :param character_set: Character set of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#character_set OdbAutonomousDatabase#character_set}
+        :param compute_count: Compute capacity in ECPUs or OCPUs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
+        :param cpu_core_count: Number of CPU cores allocated to the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#cpu_core_count OdbAutonomousDatabase#cpu_core_count}
+        :param customer_contacts_to_send_to_oci: customer_contacts_to_send_to_oci block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#customer_contacts_to_send_to_oci OdbAutonomousDatabase#customer_contacts_to_send_to_oci}
+        :param database_edition: Oracle Database edition. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#database_edition OdbAutonomousDatabase#database_edition}
+        :param data_storage_size_in_gbs: Data volume size in GB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#data_storage_size_in_gbs OdbAutonomousDatabase#data_storage_size_in_gbs}
+        :param data_storage_size_in_tbs: Data volume size in TB. Configured values must be whole numbers; computed values may be fractional when storage is configured in GB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#data_storage_size_in_tbs OdbAutonomousDatabase#data_storage_size_in_tbs}
+        :param db_name: Name of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_name OdbAutonomousDatabase#db_name}
+        :param db_tools_details: db_tools_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_tools_details OdbAutonomousDatabase#db_tools_details}
+        :param db_version: Oracle Database software version. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_version OdbAutonomousDatabase#db_version}
+        :param db_workload: Intended database workload. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_workload OdbAutonomousDatabase#db_workload}
+        :param display_name: User-friendly name for the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#display_name OdbAutonomousDatabase#display_name}
+        :param encryption_key_provider: Encryption key provider. Configurable values are ORACLE_MANAGED and AWS_KMS. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#encryption_key_provider OdbAutonomousDatabase#encryption_key_provider}
+        :param is_auto_scaling_enabled: Whether automatic compute scaling is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_auto_scaling_enabled OdbAutonomousDatabase#is_auto_scaling_enabled}
+        :param is_auto_scaling_for_storage_enabled: Whether automatic storage scaling is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_auto_scaling_for_storage_enabled OdbAutonomousDatabase#is_auto_scaling_for_storage_enabled}
+        :param is_backup_retention_locked: Whether the backup retention period is locked. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_backup_retention_locked OdbAutonomousDatabase#is_backup_retention_locked}
+        :param is_local_data_guard_enabled: Whether local Oracle Data Guard is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_local_data_guard_enabled OdbAutonomousDatabase#is_local_data_guard_enabled}
+        :param is_mtls_connection_required: Whether mutual TLS authentication is required. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_mtls_connection_required OdbAutonomousDatabase#is_mtls_connection_required}
+        :param is_refreshable_clone: Whether the Autonomous Database is a refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_refreshable_clone OdbAutonomousDatabase#is_refreshable_clone}
+        :param kms_key_id: ARN of the AWS KMS key used to encrypt the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#kms_key_id OdbAutonomousDatabase#kms_key_id}
+        :param license_model: Oracle license model. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#license_model OdbAutonomousDatabase#license_model}
+        :param local_adg_auto_failover_max_data_loss_limit: Maximum data-loss limit for automatic local Data Guard failover, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#local_adg_auto_failover_max_data_loss_limit OdbAutonomousDatabase#local_adg_auto_failover_max_data_loss_limit}
+        :param long_term_backup_schedule: long_term_backup_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#long_term_backup_schedule OdbAutonomousDatabase#long_term_backup_schedule}
+        :param ncharacter_set: National character set of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#ncharacter_set OdbAutonomousDatabase#ncharacter_set}
+        :param odb_network_id: ID of the associated ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#odb_network_id OdbAutonomousDatabase#odb_network_id}
+        :param open_mode: Open mode of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
+        :param permission_level: Permission level of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#permission_level OdbAutonomousDatabase#permission_level}
+        :param private_endpoint_ip: Private endpoint IP address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#private_endpoint_ip OdbAutonomousDatabase#private_endpoint_ip}
+        :param private_endpoint_label: Private endpoint label. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#private_endpoint_label OdbAutonomousDatabase#private_endpoint_label}
+        :param refreshable_mode: Refresh mode of a refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#region OdbAutonomousDatabase#region}
+        :param resource_pool_leader_id: ID of the resource-pool leader Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#resource_pool_leader_id OdbAutonomousDatabase#resource_pool_leader_id}
+        :param resource_pool_summary: resource_pool_summary block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#resource_pool_summary OdbAutonomousDatabase#resource_pool_summary}
+        :param scheduled_operations: scheduled_operations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#scheduled_operations OdbAutonomousDatabase#scheduled_operations}
+        :param source: Source from which to create the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source OdbAutonomousDatabase#source}
+        :param source_configuration: source_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_configuration OdbAutonomousDatabase#source_configuration}
+        :param standby_allowlisted_ips: IP addresses allowed to access the standby Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips OdbAutonomousDatabase#standby_allowlisted_ips}
+        :param standby_allowlisted_ips_source: Source of the standby allowlisted IP addresses. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips_source OdbAutonomousDatabase#standby_allowlisted_ips_source}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#tags OdbAutonomousDatabase#tags}.
+        :param time_of_auto_refresh_start: Date and time when automatic refresh begins. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#timeouts OdbAutonomousDatabase#timeouts}
+        :param transportable_tablespace: transportable_tablespace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#transportable_tablespace OdbAutonomousDatabase#transportable_tablespace}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -260,7 +260,7 @@ class OdbAutonomousDatabase(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the OdbAutonomousDatabase to import.
-        :param import_from_id: The id of the existing OdbAutonomousDatabase that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing OdbAutonomousDatabase that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the OdbAutonomousDatabase to import is found.
         '''
         if __debug__:
@@ -371,9 +371,9 @@ class OdbAutonomousDatabase(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#create OdbAutonomousDatabase#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#delete OdbAutonomousDatabase#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#update OdbAutonomousDatabase#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#create OdbAutonomousDatabase#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#delete OdbAutonomousDatabase#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#update OdbAutonomousDatabase#update}
         '''
         value = OdbAutonomousDatabaseTimeouts(
             create=create, delete=delete, update=update
@@ -1637,7 +1637,7 @@ class OdbAutonomousDatabaseAdminPasswordSource:
         customer_managed_aws_secret: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["OdbAutonomousDatabaseAdminPasswordSourceCustomerManagedAwsSecret", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param customer_managed_aws_secret: customer_managed_aws_secret block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#customer_managed_aws_secret OdbAutonomousDatabase#customer_managed_aws_secret}
+        :param customer_managed_aws_secret: customer_managed_aws_secret block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#customer_managed_aws_secret OdbAutonomousDatabase#customer_managed_aws_secret}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__69104cc59c996c2df80a5fd436310c12b67fc1d7cafbe03476fbb5860cf90756)
@@ -1652,7 +1652,7 @@ class OdbAutonomousDatabaseAdminPasswordSource:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseAdminPasswordSourceCustomerManagedAwsSecret"]]]:
         '''customer_managed_aws_secret block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#customer_managed_aws_secret OdbAutonomousDatabase#customer_managed_aws_secret}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#customer_managed_aws_secret OdbAutonomousDatabase#customer_managed_aws_secret}
         '''
         result = self._values.get("customer_managed_aws_secret")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseAdminPasswordSourceCustomerManagedAwsSecret"]]], result)
@@ -1687,9 +1687,9 @@ class OdbAutonomousDatabaseAdminPasswordSourceCustomerManagedAwsSecret:
         secret_arn: builtins.str,
     ) -> None:
         '''
-        :param external_id_type: Type of OCI identifier supplied as the external ID when OCI assumes the IAM role. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#external_id_type OdbAutonomousDatabase#external_id_type}
-        :param iam_role_arn: ARN of the customer-managed IAM role OCI assumes to retrieve the secret. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#iam_role_arn OdbAutonomousDatabase#iam_role_arn}
-        :param secret_arn: ARN of the AWS Secrets Manager secret that contains the ADMIN password. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#secret_arn OdbAutonomousDatabase#secret_arn}
+        :param external_id_type: Type of OCI identifier supplied as the external ID when OCI assumes the IAM role. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#external_id_type OdbAutonomousDatabase#external_id_type}
+        :param iam_role_arn: ARN of the customer-managed IAM role OCI assumes to retrieve the secret. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#iam_role_arn OdbAutonomousDatabase#iam_role_arn}
+        :param secret_arn: ARN of the AWS Secrets Manager secret that contains the ADMIN password. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#secret_arn OdbAutonomousDatabase#secret_arn}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a6361601dfbc8b8a047ad5bf93a7506f97dbeedc7c0cdd7cca236800babe8aed)
@@ -1706,7 +1706,7 @@ class OdbAutonomousDatabaseAdminPasswordSourceCustomerManagedAwsSecret:
     def external_id_type(self) -> builtins.str:
         '''Type of OCI identifier supplied as the external ID when OCI assumes the IAM role.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#external_id_type OdbAutonomousDatabase#external_id_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#external_id_type OdbAutonomousDatabase#external_id_type}
         '''
         result = self._values.get("external_id_type")
         assert result is not None, "Required property 'external_id_type' is missing"
@@ -1716,7 +1716,7 @@ class OdbAutonomousDatabaseAdminPasswordSourceCustomerManagedAwsSecret:
     def iam_role_arn(self) -> builtins.str:
         '''ARN of the customer-managed IAM role OCI assumes to retrieve the secret.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#iam_role_arn OdbAutonomousDatabase#iam_role_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#iam_role_arn OdbAutonomousDatabase#iam_role_arn}
         '''
         result = self._values.get("iam_role_arn")
         assert result is not None, "Required property 'iam_role_arn' is missing"
@@ -1726,7 +1726,7 @@ class OdbAutonomousDatabaseAdminPasswordSourceCustomerManagedAwsSecret:
     def secret_arn(self) -> builtins.str:
         '''ARN of the AWS Secrets Manager secret that contains the ADMIN password.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#secret_arn OdbAutonomousDatabase#secret_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#secret_arn OdbAutonomousDatabase#secret_arn}
         '''
         result = self._values.get("secret_arn")
         assert result is not None, "Required property 'secret_arn' is missing"
@@ -2159,58 +2159,58 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param admin_password: Password for the ADMIN user. This value is stored in Terraform state. Use admin_password_wo with Terraform 1.11 or later to avoid storing the password in state. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password OdbAutonomousDatabase#admin_password}
-        :param admin_password_source: admin_password_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password_source OdbAutonomousDatabase#admin_password_source}
-        :param admin_password_wo: Password for the ADMIN user. This write-only value is never stored in Terraform state. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password_wo OdbAutonomousDatabase#admin_password_wo}
-        :param admin_password_wo_version: Arbitrary version used to trigger an ADMIN password update. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password_wo_version OdbAutonomousDatabase#admin_password_wo_version}
-        :param allowlisted_ips: IP addresses allowed to access the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#allowlisted_ips OdbAutonomousDatabase#allowlisted_ips}
-        :param autonomous_maintenance_schedule_type: Maintenance schedule type for the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#autonomous_maintenance_schedule_type OdbAutonomousDatabase#autonomous_maintenance_schedule_type}
-        :param auto_refresh_frequency_in_seconds: Frequency at which a refreshable clone is automatically refreshed, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
-        :param auto_refresh_point_lag_in_seconds: Time lag between a refreshable clone and its source, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
-        :param backup_retention_period_in_days: Retention period for automatic backups, in days. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#backup_retention_period_in_days OdbAutonomousDatabase#backup_retention_period_in_days}
-        :param byol_compute_count_limit: Maximum compute capacity under the bring-your-own-license model. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#byol_compute_count_limit OdbAutonomousDatabase#byol_compute_count_limit}
-        :param character_set: Character set of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#character_set OdbAutonomousDatabase#character_set}
-        :param compute_count: Compute capacity in ECPUs or OCPUs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
-        :param cpu_core_count: Number of CPU cores allocated to the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#cpu_core_count OdbAutonomousDatabase#cpu_core_count}
-        :param customer_contacts_to_send_to_oci: customer_contacts_to_send_to_oci block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#customer_contacts_to_send_to_oci OdbAutonomousDatabase#customer_contacts_to_send_to_oci}
-        :param database_edition: Oracle Database edition. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#database_edition OdbAutonomousDatabase#database_edition}
-        :param data_storage_size_in_gbs: Data volume size in GB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#data_storage_size_in_gbs OdbAutonomousDatabase#data_storage_size_in_gbs}
-        :param data_storage_size_in_tbs: Data volume size in TB. Configured values must be whole numbers; computed values may be fractional when storage is configured in GB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#data_storage_size_in_tbs OdbAutonomousDatabase#data_storage_size_in_tbs}
-        :param db_name: Name of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_name OdbAutonomousDatabase#db_name}
-        :param db_tools_details: db_tools_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_tools_details OdbAutonomousDatabase#db_tools_details}
-        :param db_version: Oracle Database software version. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_version OdbAutonomousDatabase#db_version}
-        :param db_workload: Intended database workload. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_workload OdbAutonomousDatabase#db_workload}
-        :param display_name: User-friendly name for the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#display_name OdbAutonomousDatabase#display_name}
-        :param encryption_key_provider: Encryption key provider. Configurable values are ORACLE_MANAGED and AWS_KMS. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#encryption_key_provider OdbAutonomousDatabase#encryption_key_provider}
-        :param is_auto_scaling_enabled: Whether automatic compute scaling is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_auto_scaling_enabled OdbAutonomousDatabase#is_auto_scaling_enabled}
-        :param is_auto_scaling_for_storage_enabled: Whether automatic storage scaling is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_auto_scaling_for_storage_enabled OdbAutonomousDatabase#is_auto_scaling_for_storage_enabled}
-        :param is_backup_retention_locked: Whether the backup retention period is locked. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_backup_retention_locked OdbAutonomousDatabase#is_backup_retention_locked}
-        :param is_local_data_guard_enabled: Whether local Oracle Data Guard is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_local_data_guard_enabled OdbAutonomousDatabase#is_local_data_guard_enabled}
-        :param is_mtls_connection_required: Whether mutual TLS authentication is required. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_mtls_connection_required OdbAutonomousDatabase#is_mtls_connection_required}
-        :param is_refreshable_clone: Whether the Autonomous Database is a refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_refreshable_clone OdbAutonomousDatabase#is_refreshable_clone}
-        :param kms_key_id: ARN of the AWS KMS key used to encrypt the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#kms_key_id OdbAutonomousDatabase#kms_key_id}
-        :param license_model: Oracle license model. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#license_model OdbAutonomousDatabase#license_model}
-        :param local_adg_auto_failover_max_data_loss_limit: Maximum data-loss limit for automatic local Data Guard failover, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#local_adg_auto_failover_max_data_loss_limit OdbAutonomousDatabase#local_adg_auto_failover_max_data_loss_limit}
-        :param long_term_backup_schedule: long_term_backup_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#long_term_backup_schedule OdbAutonomousDatabase#long_term_backup_schedule}
-        :param ncharacter_set: National character set of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#ncharacter_set OdbAutonomousDatabase#ncharacter_set}
-        :param odb_network_id: ID of the associated ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#odb_network_id OdbAutonomousDatabase#odb_network_id}
-        :param open_mode: Open mode of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
-        :param permission_level: Permission level of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#permission_level OdbAutonomousDatabase#permission_level}
-        :param private_endpoint_ip: Private endpoint IP address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#private_endpoint_ip OdbAutonomousDatabase#private_endpoint_ip}
-        :param private_endpoint_label: Private endpoint label. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#private_endpoint_label OdbAutonomousDatabase#private_endpoint_label}
-        :param refreshable_mode: Refresh mode of a refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#region OdbAutonomousDatabase#region}
-        :param resource_pool_leader_id: ID of the resource-pool leader Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#resource_pool_leader_id OdbAutonomousDatabase#resource_pool_leader_id}
-        :param resource_pool_summary: resource_pool_summary block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#resource_pool_summary OdbAutonomousDatabase#resource_pool_summary}
-        :param scheduled_operations: scheduled_operations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#scheduled_operations OdbAutonomousDatabase#scheduled_operations}
-        :param source: Source from which to create the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source OdbAutonomousDatabase#source}
-        :param source_configuration: source_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_configuration OdbAutonomousDatabase#source_configuration}
-        :param standby_allowlisted_ips: IP addresses allowed to access the standby Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips OdbAutonomousDatabase#standby_allowlisted_ips}
-        :param standby_allowlisted_ips_source: Source of the standby allowlisted IP addresses. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips_source OdbAutonomousDatabase#standby_allowlisted_ips_source}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#tags OdbAutonomousDatabase#tags}.
-        :param time_of_auto_refresh_start: Date and time when automatic refresh begins. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#timeouts OdbAutonomousDatabase#timeouts}
-        :param transportable_tablespace: transportable_tablespace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#transportable_tablespace OdbAutonomousDatabase#transportable_tablespace}
+        :param admin_password: Password for the ADMIN user. This value is stored in Terraform state. Use admin_password_wo with Terraform 1.11 or later to avoid storing the password in state. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password OdbAutonomousDatabase#admin_password}
+        :param admin_password_source: admin_password_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password_source OdbAutonomousDatabase#admin_password_source}
+        :param admin_password_wo: Password for the ADMIN user. This write-only value is never stored in Terraform state. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password_wo OdbAutonomousDatabase#admin_password_wo}
+        :param admin_password_wo_version: Arbitrary version used to trigger an ADMIN password update. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password_wo_version OdbAutonomousDatabase#admin_password_wo_version}
+        :param allowlisted_ips: IP addresses allowed to access the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#allowlisted_ips OdbAutonomousDatabase#allowlisted_ips}
+        :param autonomous_maintenance_schedule_type: Maintenance schedule type for the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#autonomous_maintenance_schedule_type OdbAutonomousDatabase#autonomous_maintenance_schedule_type}
+        :param auto_refresh_frequency_in_seconds: Frequency at which a refreshable clone is automatically refreshed, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
+        :param auto_refresh_point_lag_in_seconds: Time lag between a refreshable clone and its source, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
+        :param backup_retention_period_in_days: Retention period for automatic backups, in days. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#backup_retention_period_in_days OdbAutonomousDatabase#backup_retention_period_in_days}
+        :param byol_compute_count_limit: Maximum compute capacity under the bring-your-own-license model. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#byol_compute_count_limit OdbAutonomousDatabase#byol_compute_count_limit}
+        :param character_set: Character set of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#character_set OdbAutonomousDatabase#character_set}
+        :param compute_count: Compute capacity in ECPUs or OCPUs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
+        :param cpu_core_count: Number of CPU cores allocated to the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#cpu_core_count OdbAutonomousDatabase#cpu_core_count}
+        :param customer_contacts_to_send_to_oci: customer_contacts_to_send_to_oci block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#customer_contacts_to_send_to_oci OdbAutonomousDatabase#customer_contacts_to_send_to_oci}
+        :param database_edition: Oracle Database edition. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#database_edition OdbAutonomousDatabase#database_edition}
+        :param data_storage_size_in_gbs: Data volume size in GB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#data_storage_size_in_gbs OdbAutonomousDatabase#data_storage_size_in_gbs}
+        :param data_storage_size_in_tbs: Data volume size in TB. Configured values must be whole numbers; computed values may be fractional when storage is configured in GB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#data_storage_size_in_tbs OdbAutonomousDatabase#data_storage_size_in_tbs}
+        :param db_name: Name of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_name OdbAutonomousDatabase#db_name}
+        :param db_tools_details: db_tools_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_tools_details OdbAutonomousDatabase#db_tools_details}
+        :param db_version: Oracle Database software version. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_version OdbAutonomousDatabase#db_version}
+        :param db_workload: Intended database workload. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_workload OdbAutonomousDatabase#db_workload}
+        :param display_name: User-friendly name for the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#display_name OdbAutonomousDatabase#display_name}
+        :param encryption_key_provider: Encryption key provider. Configurable values are ORACLE_MANAGED and AWS_KMS. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#encryption_key_provider OdbAutonomousDatabase#encryption_key_provider}
+        :param is_auto_scaling_enabled: Whether automatic compute scaling is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_auto_scaling_enabled OdbAutonomousDatabase#is_auto_scaling_enabled}
+        :param is_auto_scaling_for_storage_enabled: Whether automatic storage scaling is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_auto_scaling_for_storage_enabled OdbAutonomousDatabase#is_auto_scaling_for_storage_enabled}
+        :param is_backup_retention_locked: Whether the backup retention period is locked. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_backup_retention_locked OdbAutonomousDatabase#is_backup_retention_locked}
+        :param is_local_data_guard_enabled: Whether local Oracle Data Guard is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_local_data_guard_enabled OdbAutonomousDatabase#is_local_data_guard_enabled}
+        :param is_mtls_connection_required: Whether mutual TLS authentication is required. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_mtls_connection_required OdbAutonomousDatabase#is_mtls_connection_required}
+        :param is_refreshable_clone: Whether the Autonomous Database is a refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_refreshable_clone OdbAutonomousDatabase#is_refreshable_clone}
+        :param kms_key_id: ARN of the AWS KMS key used to encrypt the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#kms_key_id OdbAutonomousDatabase#kms_key_id}
+        :param license_model: Oracle license model. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#license_model OdbAutonomousDatabase#license_model}
+        :param local_adg_auto_failover_max_data_loss_limit: Maximum data-loss limit for automatic local Data Guard failover, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#local_adg_auto_failover_max_data_loss_limit OdbAutonomousDatabase#local_adg_auto_failover_max_data_loss_limit}
+        :param long_term_backup_schedule: long_term_backup_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#long_term_backup_schedule OdbAutonomousDatabase#long_term_backup_schedule}
+        :param ncharacter_set: National character set of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#ncharacter_set OdbAutonomousDatabase#ncharacter_set}
+        :param odb_network_id: ID of the associated ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#odb_network_id OdbAutonomousDatabase#odb_network_id}
+        :param open_mode: Open mode of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
+        :param permission_level: Permission level of the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#permission_level OdbAutonomousDatabase#permission_level}
+        :param private_endpoint_ip: Private endpoint IP address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#private_endpoint_ip OdbAutonomousDatabase#private_endpoint_ip}
+        :param private_endpoint_label: Private endpoint label. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#private_endpoint_label OdbAutonomousDatabase#private_endpoint_label}
+        :param refreshable_mode: Refresh mode of a refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#region OdbAutonomousDatabase#region}
+        :param resource_pool_leader_id: ID of the resource-pool leader Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#resource_pool_leader_id OdbAutonomousDatabase#resource_pool_leader_id}
+        :param resource_pool_summary: resource_pool_summary block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#resource_pool_summary OdbAutonomousDatabase#resource_pool_summary}
+        :param scheduled_operations: scheduled_operations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#scheduled_operations OdbAutonomousDatabase#scheduled_operations}
+        :param source: Source from which to create the Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source OdbAutonomousDatabase#source}
+        :param source_configuration: source_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_configuration OdbAutonomousDatabase#source_configuration}
+        :param standby_allowlisted_ips: IP addresses allowed to access the standby Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips OdbAutonomousDatabase#standby_allowlisted_ips}
+        :param standby_allowlisted_ips_source: Source of the standby allowlisted IP addresses. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips_source OdbAutonomousDatabase#standby_allowlisted_ips_source}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#tags OdbAutonomousDatabase#tags}.
+        :param time_of_auto_refresh_start: Date and time when automatic refresh begins. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#timeouts OdbAutonomousDatabase#timeouts}
+        :param transportable_tablespace: transportable_tablespace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#transportable_tablespace OdbAutonomousDatabase#transportable_tablespace}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -2469,7 +2469,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
         This value is stored in Terraform state. Use admin_password_wo with Terraform 1.11 or later to avoid storing the password in state.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password OdbAutonomousDatabase#admin_password}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password OdbAutonomousDatabase#admin_password}
         '''
         result = self._values.get("admin_password")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2480,7 +2480,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseAdminPasswordSource"]]]:
         '''admin_password_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password_source OdbAutonomousDatabase#admin_password_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password_source OdbAutonomousDatabase#admin_password_source}
         '''
         result = self._values.get("admin_password_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseAdminPasswordSource"]]], result)
@@ -2489,7 +2489,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def admin_password_wo(self) -> typing.Optional[builtins.str]:
         '''Password for the ADMIN user. This write-only value is never stored in Terraform state.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password_wo OdbAutonomousDatabase#admin_password_wo}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password_wo OdbAutonomousDatabase#admin_password_wo}
         '''
         result = self._values.get("admin_password_wo")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2498,7 +2498,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def admin_password_wo_version(self) -> typing.Optional[jsii.Number]:
         '''Arbitrary version used to trigger an ADMIN password update.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#admin_password_wo_version OdbAutonomousDatabase#admin_password_wo_version}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#admin_password_wo_version OdbAutonomousDatabase#admin_password_wo_version}
         '''
         result = self._values.get("admin_password_wo_version")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2507,7 +2507,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def allowlisted_ips(self) -> typing.Optional[typing.List[builtins.str]]:
         '''IP addresses allowed to access the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#allowlisted_ips OdbAutonomousDatabase#allowlisted_ips}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#allowlisted_ips OdbAutonomousDatabase#allowlisted_ips}
         '''
         result = self._values.get("allowlisted_ips")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
@@ -2516,7 +2516,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def autonomous_maintenance_schedule_type(self) -> typing.Optional[builtins.str]:
         '''Maintenance schedule type for the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#autonomous_maintenance_schedule_type OdbAutonomousDatabase#autonomous_maintenance_schedule_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#autonomous_maintenance_schedule_type OdbAutonomousDatabase#autonomous_maintenance_schedule_type}
         '''
         result = self._values.get("autonomous_maintenance_schedule_type")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2525,7 +2525,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def auto_refresh_frequency_in_seconds(self) -> typing.Optional[jsii.Number]:
         '''Frequency at which a refreshable clone is automatically refreshed, in seconds.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
         '''
         result = self._values.get("auto_refresh_frequency_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2534,7 +2534,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def auto_refresh_point_lag_in_seconds(self) -> typing.Optional[jsii.Number]:
         '''Time lag between a refreshable clone and its source, in seconds.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
         '''
         result = self._values.get("auto_refresh_point_lag_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2543,7 +2543,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def backup_retention_period_in_days(self) -> typing.Optional[jsii.Number]:
         '''Retention period for automatic backups, in days.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#backup_retention_period_in_days OdbAutonomousDatabase#backup_retention_period_in_days}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#backup_retention_period_in_days OdbAutonomousDatabase#backup_retention_period_in_days}
         '''
         result = self._values.get("backup_retention_period_in_days")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2552,7 +2552,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def byol_compute_count_limit(self) -> typing.Optional[jsii.Number]:
         '''Maximum compute capacity under the bring-your-own-license model.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#byol_compute_count_limit OdbAutonomousDatabase#byol_compute_count_limit}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#byol_compute_count_limit OdbAutonomousDatabase#byol_compute_count_limit}
         '''
         result = self._values.get("byol_compute_count_limit")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2561,7 +2561,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def character_set(self) -> typing.Optional[builtins.str]:
         '''Character set of the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#character_set OdbAutonomousDatabase#character_set}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#character_set OdbAutonomousDatabase#character_set}
         '''
         result = self._values.get("character_set")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2570,7 +2570,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def compute_count(self) -> typing.Optional[jsii.Number]:
         '''Compute capacity in ECPUs or OCPUs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
         '''
         result = self._values.get("compute_count")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2579,7 +2579,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def cpu_core_count(self) -> typing.Optional[jsii.Number]:
         '''Number of CPU cores allocated to the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#cpu_core_count OdbAutonomousDatabase#cpu_core_count}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#cpu_core_count OdbAutonomousDatabase#cpu_core_count}
         '''
         result = self._values.get("cpu_core_count")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2590,7 +2590,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseCustomerContactsToSendToOci"]]]:
         '''customer_contacts_to_send_to_oci block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#customer_contacts_to_send_to_oci OdbAutonomousDatabase#customer_contacts_to_send_to_oci}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#customer_contacts_to_send_to_oci OdbAutonomousDatabase#customer_contacts_to_send_to_oci}
         '''
         result = self._values.get("customer_contacts_to_send_to_oci")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseCustomerContactsToSendToOci"]]], result)
@@ -2599,7 +2599,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def database_edition(self) -> typing.Optional[builtins.str]:
         '''Oracle Database edition.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#database_edition OdbAutonomousDatabase#database_edition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#database_edition OdbAutonomousDatabase#database_edition}
         '''
         result = self._values.get("database_edition")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2608,7 +2608,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def data_storage_size_in_gbs(self) -> typing.Optional[jsii.Number]:
         '''Data volume size in GB.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#data_storage_size_in_gbs OdbAutonomousDatabase#data_storage_size_in_gbs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#data_storage_size_in_gbs OdbAutonomousDatabase#data_storage_size_in_gbs}
         '''
         result = self._values.get("data_storage_size_in_gbs")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2619,7 +2619,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
         Configured values must be whole numbers; computed values may be fractional when storage is configured in GB.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#data_storage_size_in_tbs OdbAutonomousDatabase#data_storage_size_in_tbs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#data_storage_size_in_tbs OdbAutonomousDatabase#data_storage_size_in_tbs}
         '''
         result = self._values.get("data_storage_size_in_tbs")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2628,7 +2628,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def db_name(self) -> typing.Optional[builtins.str]:
         '''Name of the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_name OdbAutonomousDatabase#db_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_name OdbAutonomousDatabase#db_name}
         '''
         result = self._values.get("db_name")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2639,7 +2639,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseDbToolsDetails"]]]:
         '''db_tools_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_tools_details OdbAutonomousDatabase#db_tools_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_tools_details OdbAutonomousDatabase#db_tools_details}
         '''
         result = self._values.get("db_tools_details")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseDbToolsDetails"]]], result)
@@ -2648,7 +2648,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def db_version(self) -> typing.Optional[builtins.str]:
         '''Oracle Database software version.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_version OdbAutonomousDatabase#db_version}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_version OdbAutonomousDatabase#db_version}
         '''
         result = self._values.get("db_version")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2657,7 +2657,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def db_workload(self) -> typing.Optional[builtins.str]:
         '''Intended database workload.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#db_workload OdbAutonomousDatabase#db_workload}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#db_workload OdbAutonomousDatabase#db_workload}
         '''
         result = self._values.get("db_workload")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2666,7 +2666,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def display_name(self) -> typing.Optional[builtins.str]:
         '''User-friendly name for the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#display_name OdbAutonomousDatabase#display_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#display_name OdbAutonomousDatabase#display_name}
         '''
         result = self._values.get("display_name")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2675,7 +2675,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def encryption_key_provider(self) -> typing.Optional[builtins.str]:
         '''Encryption key provider. Configurable values are ORACLE_MANAGED and AWS_KMS.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#encryption_key_provider OdbAutonomousDatabase#encryption_key_provider}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#encryption_key_provider OdbAutonomousDatabase#encryption_key_provider}
         '''
         result = self._values.get("encryption_key_provider")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2686,7 +2686,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether automatic compute scaling is enabled.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_auto_scaling_enabled OdbAutonomousDatabase#is_auto_scaling_enabled}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_auto_scaling_enabled OdbAutonomousDatabase#is_auto_scaling_enabled}
         '''
         result = self._values.get("is_auto_scaling_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -2697,7 +2697,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether automatic storage scaling is enabled.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_auto_scaling_for_storage_enabled OdbAutonomousDatabase#is_auto_scaling_for_storage_enabled}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_auto_scaling_for_storage_enabled OdbAutonomousDatabase#is_auto_scaling_for_storage_enabled}
         '''
         result = self._values.get("is_auto_scaling_for_storage_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -2708,7 +2708,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether the backup retention period is locked.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_backup_retention_locked OdbAutonomousDatabase#is_backup_retention_locked}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_backup_retention_locked OdbAutonomousDatabase#is_backup_retention_locked}
         '''
         result = self._values.get("is_backup_retention_locked")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -2719,7 +2719,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether local Oracle Data Guard is enabled.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_local_data_guard_enabled OdbAutonomousDatabase#is_local_data_guard_enabled}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_local_data_guard_enabled OdbAutonomousDatabase#is_local_data_guard_enabled}
         '''
         result = self._values.get("is_local_data_guard_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -2730,7 +2730,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether mutual TLS authentication is required.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_mtls_connection_required OdbAutonomousDatabase#is_mtls_connection_required}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_mtls_connection_required OdbAutonomousDatabase#is_mtls_connection_required}
         '''
         result = self._values.get("is_mtls_connection_required")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -2741,7 +2741,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether the Autonomous Database is a refreshable clone.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_refreshable_clone OdbAutonomousDatabase#is_refreshable_clone}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_refreshable_clone OdbAutonomousDatabase#is_refreshable_clone}
         '''
         result = self._values.get("is_refreshable_clone")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -2750,7 +2750,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def kms_key_id(self) -> typing.Optional[builtins.str]:
         '''ARN of the AWS KMS key used to encrypt the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#kms_key_id OdbAutonomousDatabase#kms_key_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#kms_key_id OdbAutonomousDatabase#kms_key_id}
         '''
         result = self._values.get("kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2759,7 +2759,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def license_model(self) -> typing.Optional[builtins.str]:
         '''Oracle license model.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#license_model OdbAutonomousDatabase#license_model}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#license_model OdbAutonomousDatabase#license_model}
         '''
         result = self._values.get("license_model")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2770,7 +2770,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[jsii.Number]:
         '''Maximum data-loss limit for automatic local Data Guard failover, in seconds.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#local_adg_auto_failover_max_data_loss_limit OdbAutonomousDatabase#local_adg_auto_failover_max_data_loss_limit}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#local_adg_auto_failover_max_data_loss_limit OdbAutonomousDatabase#local_adg_auto_failover_max_data_loss_limit}
         '''
         result = self._values.get("local_adg_auto_failover_max_data_loss_limit")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2781,7 +2781,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseLongTermBackupSchedule"]]]:
         '''long_term_backup_schedule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#long_term_backup_schedule OdbAutonomousDatabase#long_term_backup_schedule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#long_term_backup_schedule OdbAutonomousDatabase#long_term_backup_schedule}
         '''
         result = self._values.get("long_term_backup_schedule")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseLongTermBackupSchedule"]]], result)
@@ -2790,7 +2790,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ncharacter_set(self) -> typing.Optional[builtins.str]:
         '''National character set of the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#ncharacter_set OdbAutonomousDatabase#ncharacter_set}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#ncharacter_set OdbAutonomousDatabase#ncharacter_set}
         '''
         result = self._values.get("ncharacter_set")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2799,7 +2799,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def odb_network_id(self) -> typing.Optional[builtins.str]:
         '''ID of the associated ODB network.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#odb_network_id OdbAutonomousDatabase#odb_network_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#odb_network_id OdbAutonomousDatabase#odb_network_id}
         '''
         result = self._values.get("odb_network_id")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2808,7 +2808,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def open_mode(self) -> typing.Optional[builtins.str]:
         '''Open mode of the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
         '''
         result = self._values.get("open_mode")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2817,7 +2817,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def permission_level(self) -> typing.Optional[builtins.str]:
         '''Permission level of the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#permission_level OdbAutonomousDatabase#permission_level}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#permission_level OdbAutonomousDatabase#permission_level}
         '''
         result = self._values.get("permission_level")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2826,7 +2826,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def private_endpoint_ip(self) -> typing.Optional[builtins.str]:
         '''Private endpoint IP address.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#private_endpoint_ip OdbAutonomousDatabase#private_endpoint_ip}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#private_endpoint_ip OdbAutonomousDatabase#private_endpoint_ip}
         '''
         result = self._values.get("private_endpoint_ip")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2835,7 +2835,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def private_endpoint_label(self) -> typing.Optional[builtins.str]:
         '''Private endpoint label.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#private_endpoint_label OdbAutonomousDatabase#private_endpoint_label}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#private_endpoint_label OdbAutonomousDatabase#private_endpoint_label}
         '''
         result = self._values.get("private_endpoint_label")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2844,7 +2844,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def refreshable_mode(self) -> typing.Optional[builtins.str]:
         '''Refresh mode of a refreshable clone.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
         '''
         result = self._values.get("refreshable_mode")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2853,7 +2853,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#region OdbAutonomousDatabase#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#region OdbAutonomousDatabase#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2862,7 +2862,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def resource_pool_leader_id(self) -> typing.Optional[builtins.str]:
         '''ID of the resource-pool leader Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#resource_pool_leader_id OdbAutonomousDatabase#resource_pool_leader_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#resource_pool_leader_id OdbAutonomousDatabase#resource_pool_leader_id}
         '''
         result = self._values.get("resource_pool_leader_id")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2873,7 +2873,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseResourcePoolSummary"]]]:
         '''resource_pool_summary block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#resource_pool_summary OdbAutonomousDatabase#resource_pool_summary}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#resource_pool_summary OdbAutonomousDatabase#resource_pool_summary}
         '''
         result = self._values.get("resource_pool_summary")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseResourcePoolSummary"]]], result)
@@ -2884,7 +2884,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseScheduledOperations"]]]:
         '''scheduled_operations block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#scheduled_operations OdbAutonomousDatabase#scheduled_operations}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#scheduled_operations OdbAutonomousDatabase#scheduled_operations}
         '''
         result = self._values.get("scheduled_operations")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseScheduledOperations"]]], result)
@@ -2893,7 +2893,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def source(self) -> typing.Optional[builtins.str]:
         '''Source from which to create the Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source OdbAutonomousDatabase#source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source OdbAutonomousDatabase#source}
         '''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2904,7 +2904,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfiguration"]]]:
         '''source_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_configuration OdbAutonomousDatabase#source_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_configuration OdbAutonomousDatabase#source_configuration}
         '''
         result = self._values.get("source_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfiguration"]]], result)
@@ -2913,7 +2913,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def standby_allowlisted_ips(self) -> typing.Optional[typing.List[builtins.str]]:
         '''IP addresses allowed to access the standby Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips OdbAutonomousDatabase#standby_allowlisted_ips}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips OdbAutonomousDatabase#standby_allowlisted_ips}
         '''
         result = self._values.get("standby_allowlisted_ips")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
@@ -2922,14 +2922,14 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def standby_allowlisted_ips_source(self) -> typing.Optional[builtins.str]:
         '''Source of the standby allowlisted IP addresses.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips_source OdbAutonomousDatabase#standby_allowlisted_ips_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#standby_allowlisted_ips_source OdbAutonomousDatabase#standby_allowlisted_ips_source}
         '''
         result = self._values.get("standby_allowlisted_ips_source")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#tags OdbAutonomousDatabase#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#tags OdbAutonomousDatabase#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2937,7 +2937,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def time_of_auto_refresh_start(self) -> typing.Optional[builtins.str]:
         '''Date and time when automatic refresh begins.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
         '''
         result = self._values.get("time_of_auto_refresh_start")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2946,7 +2946,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["OdbAutonomousDatabaseTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#timeouts OdbAutonomousDatabase#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#timeouts OdbAutonomousDatabase#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["OdbAutonomousDatabaseTimeouts"], result)
@@ -2957,7 +2957,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseTransportableTablespace"]]]:
         '''transportable_tablespace block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#transportable_tablespace OdbAutonomousDatabase#transportable_tablespace}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#transportable_tablespace OdbAutonomousDatabase#transportable_tablespace}
         '''
         result = self._values.get("transportable_tablespace")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseTransportableTablespace"]]], result)
@@ -2982,7 +2982,7 @@ class OdbAutonomousDatabaseConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class OdbAutonomousDatabaseCustomerContactsToSendToOci:
     def __init__(self, *, email: builtins.str) -> None:
         '''
-        :param email: Email address of the customer contact. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#email OdbAutonomousDatabase#email}
+        :param email: Email address of the customer contact. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#email OdbAutonomousDatabase#email}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__11293edda6a810b71db297c0c6214e3fe3f750adc21bc6a6d27d5a193f694f16)
@@ -2995,7 +2995,7 @@ class OdbAutonomousDatabaseCustomerContactsToSendToOci:
     def email(self) -> builtins.str:
         '''Email address of the customer contact.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#email OdbAutonomousDatabase#email}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#email OdbAutonomousDatabase#email}
         '''
         result = self._values.get("email")
         assert result is not None, "Required property 'email' is missing"
@@ -3148,10 +3148,10 @@ class OdbAutonomousDatabaseDbToolsDetails:
         name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param compute_count: Compute capacity allocated to the database tool. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
-        :param is_enabled: Whether the database tool is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_enabled OdbAutonomousDatabase#is_enabled}
-        :param max_idle_time_in_minutes: Maximum idle time before the database tool is shut down, in minutes. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#max_idle_time_in_minutes OdbAutonomousDatabase#max_idle_time_in_minutes}
-        :param name: Name of the database tool. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#name OdbAutonomousDatabase#name}
+        :param compute_count: Compute capacity allocated to the database tool. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
+        :param is_enabled: Whether the database tool is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_enabled OdbAutonomousDatabase#is_enabled}
+        :param max_idle_time_in_minutes: Maximum idle time before the database tool is shut down, in minutes. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#max_idle_time_in_minutes OdbAutonomousDatabase#max_idle_time_in_minutes}
+        :param name: Name of the database tool. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#name OdbAutonomousDatabase#name}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0463b8bd3b9fef8d03734aad982c83742fa5164936816835e42ba48add4eba36)
@@ -3173,7 +3173,7 @@ class OdbAutonomousDatabaseDbToolsDetails:
     def compute_count(self) -> typing.Optional[jsii.Number]:
         '''Compute capacity allocated to the database tool.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#compute_count OdbAutonomousDatabase#compute_count}
         '''
         result = self._values.get("compute_count")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -3184,7 +3184,7 @@ class OdbAutonomousDatabaseDbToolsDetails:
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether the database tool is enabled.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_enabled OdbAutonomousDatabase#is_enabled}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_enabled OdbAutonomousDatabase#is_enabled}
         '''
         result = self._values.get("is_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -3193,7 +3193,7 @@ class OdbAutonomousDatabaseDbToolsDetails:
     def max_idle_time_in_minutes(self) -> typing.Optional[jsii.Number]:
         '''Maximum idle time before the database tool is shut down, in minutes.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#max_idle_time_in_minutes OdbAutonomousDatabase#max_idle_time_in_minutes}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#max_idle_time_in_minutes OdbAutonomousDatabase#max_idle_time_in_minutes}
         '''
         result = self._values.get("max_idle_time_in_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -3202,7 +3202,7 @@ class OdbAutonomousDatabaseDbToolsDetails:
     def name(self) -> typing.Optional[builtins.str]:
         '''Name of the database tool.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#name OdbAutonomousDatabase#name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#name OdbAutonomousDatabase#name}
         '''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -3426,10 +3426,10 @@ class OdbAutonomousDatabaseLongTermBackupSchedule:
         time_of_backup: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param is_disabled: Whether the long-term backup schedule is disabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_disabled OdbAutonomousDatabase#is_disabled}
-        :param repeat_cadence: Cadence at which long-term backups are taken. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#repeat_cadence OdbAutonomousDatabase#repeat_cadence}
-        :param retention_period_in_days: Retention period for long-term backups, in days. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#retention_period_in_days OdbAutonomousDatabase#retention_period_in_days}
-        :param time_of_backup: Date and time at which the long-term backup is taken. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#time_of_backup OdbAutonomousDatabase#time_of_backup}
+        :param is_disabled: Whether the long-term backup schedule is disabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_disabled OdbAutonomousDatabase#is_disabled}
+        :param repeat_cadence: Cadence at which long-term backups are taken. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#repeat_cadence OdbAutonomousDatabase#repeat_cadence}
+        :param retention_period_in_days: Retention period for long-term backups, in days. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#retention_period_in_days OdbAutonomousDatabase#retention_period_in_days}
+        :param time_of_backup: Date and time at which the long-term backup is taken. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#time_of_backup OdbAutonomousDatabase#time_of_backup}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__72df316368482a21e03227eb9218b3aa7a860632fb1bc046243fcf2c296ddc87)
@@ -3453,7 +3453,7 @@ class OdbAutonomousDatabaseLongTermBackupSchedule:
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether the long-term backup schedule is disabled.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_disabled OdbAutonomousDatabase#is_disabled}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_disabled OdbAutonomousDatabase#is_disabled}
         '''
         result = self._values.get("is_disabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -3462,7 +3462,7 @@ class OdbAutonomousDatabaseLongTermBackupSchedule:
     def repeat_cadence(self) -> typing.Optional[builtins.str]:
         '''Cadence at which long-term backups are taken.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#repeat_cadence OdbAutonomousDatabase#repeat_cadence}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#repeat_cadence OdbAutonomousDatabase#repeat_cadence}
         '''
         result = self._values.get("repeat_cadence")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -3471,7 +3471,7 @@ class OdbAutonomousDatabaseLongTermBackupSchedule:
     def retention_period_in_days(self) -> typing.Optional[jsii.Number]:
         '''Retention period for long-term backups, in days.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#retention_period_in_days OdbAutonomousDatabase#retention_period_in_days}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#retention_period_in_days OdbAutonomousDatabase#retention_period_in_days}
         '''
         result = self._values.get("retention_period_in_days")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -3480,7 +3480,7 @@ class OdbAutonomousDatabaseLongTermBackupSchedule:
     def time_of_backup(self) -> typing.Optional[builtins.str]:
         '''Date and time at which the long-term backup is taken.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#time_of_backup OdbAutonomousDatabase#time_of_backup}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#time_of_backup OdbAutonomousDatabase#time_of_backup}
         '''
         result = self._values.get("time_of_backup")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -3702,9 +3702,9 @@ class OdbAutonomousDatabaseResourcePoolSummary:
         pool_storage_size_in_tbs: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param is_disabled: Whether the resource pool is disabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_disabled OdbAutonomousDatabase#is_disabled}
-        :param pool_size: Number of Autonomous Databases the resource pool can contain. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#pool_size OdbAutonomousDatabase#pool_size}
-        :param pool_storage_size_in_tbs: Total storage size of the resource pool, in TB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#pool_storage_size_in_tbs OdbAutonomousDatabase#pool_storage_size_in_tbs}
+        :param is_disabled: Whether the resource pool is disabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_disabled OdbAutonomousDatabase#is_disabled}
+        :param pool_size: Number of Autonomous Databases the resource pool can contain. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#pool_size OdbAutonomousDatabase#pool_size}
+        :param pool_storage_size_in_tbs: Total storage size of the resource pool, in TB. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#pool_storage_size_in_tbs OdbAutonomousDatabase#pool_storage_size_in_tbs}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__49a6934be058cf6193b7bd7e47de81dc1ae30a16d59f676ee4ca57a7744b3727)
@@ -3725,7 +3725,7 @@ class OdbAutonomousDatabaseResourcePoolSummary:
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether the resource pool is disabled.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_disabled OdbAutonomousDatabase#is_disabled}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_disabled OdbAutonomousDatabase#is_disabled}
         '''
         result = self._values.get("is_disabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -3734,7 +3734,7 @@ class OdbAutonomousDatabaseResourcePoolSummary:
     def pool_size(self) -> typing.Optional[jsii.Number]:
         '''Number of Autonomous Databases the resource pool can contain.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#pool_size OdbAutonomousDatabase#pool_size}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#pool_size OdbAutonomousDatabase#pool_size}
         '''
         result = self._values.get("pool_size")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -3743,7 +3743,7 @@ class OdbAutonomousDatabaseResourcePoolSummary:
     def pool_storage_size_in_tbs(self) -> typing.Optional[jsii.Number]:
         '''Total storage size of the resource pool, in TB.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#pool_storage_size_in_tbs OdbAutonomousDatabase#pool_storage_size_in_tbs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#pool_storage_size_in_tbs OdbAutonomousDatabase#pool_storage_size_in_tbs}
         '''
         result = self._values.get("pool_storage_size_in_tbs")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -3959,9 +3959,9 @@ class OdbAutonomousDatabaseScheduledOperations:
         scheduled_stop_time: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param day_of_week: Day of the week. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#day_of_week OdbAutonomousDatabase#day_of_week}
-        :param scheduled_start_time: Scheduled start time in UTC. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#scheduled_start_time OdbAutonomousDatabase#scheduled_start_time}
-        :param scheduled_stop_time: Scheduled stop time in UTC. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#scheduled_stop_time OdbAutonomousDatabase#scheduled_stop_time}
+        :param day_of_week: Day of the week. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#day_of_week OdbAutonomousDatabase#day_of_week}
+        :param scheduled_start_time: Scheduled start time in UTC. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#scheduled_start_time OdbAutonomousDatabase#scheduled_start_time}
+        :param scheduled_stop_time: Scheduled stop time in UTC. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#scheduled_stop_time OdbAutonomousDatabase#scheduled_stop_time}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8fe0617488e9670a2ef465d44282733b07700a8ee59fe9f1d5c504e36e33ff1b)
@@ -3980,7 +3980,7 @@ class OdbAutonomousDatabaseScheduledOperations:
     def day_of_week(self) -> builtins.str:
         '''Day of the week.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#day_of_week OdbAutonomousDatabase#day_of_week}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#day_of_week OdbAutonomousDatabase#day_of_week}
         '''
         result = self._values.get("day_of_week")
         assert result is not None, "Required property 'day_of_week' is missing"
@@ -3990,7 +3990,7 @@ class OdbAutonomousDatabaseScheduledOperations:
     def scheduled_start_time(self) -> typing.Optional[builtins.str]:
         '''Scheduled start time in UTC.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#scheduled_start_time OdbAutonomousDatabase#scheduled_start_time}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#scheduled_start_time OdbAutonomousDatabase#scheduled_start_time}
         '''
         result = self._values.get("scheduled_start_time")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -3999,7 +3999,7 @@ class OdbAutonomousDatabaseScheduledOperations:
     def scheduled_stop_time(self) -> typing.Optional[builtins.str]:
         '''Scheduled stop time in UTC.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#scheduled_stop_time OdbAutonomousDatabase#scheduled_stop_time}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#scheduled_stop_time OdbAutonomousDatabase#scheduled_stop_time}
         '''
         result = self._values.get("scheduled_stop_time")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4197,12 +4197,12 @@ class OdbAutonomousDatabaseSourceConfiguration:
         restore_from_backup: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["OdbAutonomousDatabaseSourceConfigurationRestoreFromBackup", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param clone_to_refreshable: clone_to_refreshable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_to_refreshable OdbAutonomousDatabase#clone_to_refreshable}
-        :param cross_region_data_guard: cross_region_data_guard block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#cross_region_data_guard OdbAutonomousDatabase#cross_region_data_guard}
-        :param cross_region_disaster_recovery: cross_region_disaster_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#cross_region_disaster_recovery OdbAutonomousDatabase#cross_region_disaster_recovery}
-        :param database_clone: database_clone block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#database_clone OdbAutonomousDatabase#database_clone}
-        :param point_in_time_restore: point_in_time_restore block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#point_in_time_restore OdbAutonomousDatabase#point_in_time_restore}
-        :param restore_from_backup: restore_from_backup block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#restore_from_backup OdbAutonomousDatabase#restore_from_backup}
+        :param clone_to_refreshable: clone_to_refreshable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_to_refreshable OdbAutonomousDatabase#clone_to_refreshable}
+        :param cross_region_data_guard: cross_region_data_guard block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#cross_region_data_guard OdbAutonomousDatabase#cross_region_data_guard}
+        :param cross_region_disaster_recovery: cross_region_disaster_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#cross_region_disaster_recovery OdbAutonomousDatabase#cross_region_disaster_recovery}
+        :param database_clone: database_clone block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#database_clone OdbAutonomousDatabase#database_clone}
+        :param point_in_time_restore: point_in_time_restore block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#point_in_time_restore OdbAutonomousDatabase#point_in_time_restore}
+        :param restore_from_backup: restore_from_backup block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#restore_from_backup OdbAutonomousDatabase#restore_from_backup}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5ba9d18618bb24fca4a69f04a56edcfe8b53f2b3a10adeb9bfd0c65349b04191)
@@ -4232,7 +4232,7 @@ class OdbAutonomousDatabaseSourceConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable"]]]:
         '''clone_to_refreshable block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_to_refreshable OdbAutonomousDatabase#clone_to_refreshable}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_to_refreshable OdbAutonomousDatabase#clone_to_refreshable}
         '''
         result = self._values.get("clone_to_refreshable")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable"]]], result)
@@ -4243,7 +4243,7 @@ class OdbAutonomousDatabaseSourceConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationCrossRegionDataGuard"]]]:
         '''cross_region_data_guard block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#cross_region_data_guard OdbAutonomousDatabase#cross_region_data_guard}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#cross_region_data_guard OdbAutonomousDatabase#cross_region_data_guard}
         '''
         result = self._values.get("cross_region_data_guard")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationCrossRegionDataGuard"]]], result)
@@ -4254,7 +4254,7 @@ class OdbAutonomousDatabaseSourceConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationCrossRegionDisasterRecovery"]]]:
         '''cross_region_disaster_recovery block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#cross_region_disaster_recovery OdbAutonomousDatabase#cross_region_disaster_recovery}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#cross_region_disaster_recovery OdbAutonomousDatabase#cross_region_disaster_recovery}
         '''
         result = self._values.get("cross_region_disaster_recovery")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationCrossRegionDisasterRecovery"]]], result)
@@ -4265,7 +4265,7 @@ class OdbAutonomousDatabaseSourceConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationDatabaseClone"]]]:
         '''database_clone block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#database_clone OdbAutonomousDatabase#database_clone}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#database_clone OdbAutonomousDatabase#database_clone}
         '''
         result = self._values.get("database_clone")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationDatabaseClone"]]], result)
@@ -4276,7 +4276,7 @@ class OdbAutonomousDatabaseSourceConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationPointInTimeRestore"]]]:
         '''point_in_time_restore block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#point_in_time_restore OdbAutonomousDatabase#point_in_time_restore}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#point_in_time_restore OdbAutonomousDatabase#point_in_time_restore}
         '''
         result = self._values.get("point_in_time_restore")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationPointInTimeRestore"]]], result)
@@ -4287,7 +4287,7 @@ class OdbAutonomousDatabaseSourceConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationRestoreFromBackup"]]]:
         '''restore_from_backup block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#restore_from_backup OdbAutonomousDatabase#restore_from_backup}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#restore_from_backup OdbAutonomousDatabase#restore_from_backup}
         '''
         result = self._values.get("restore_from_backup")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OdbAutonomousDatabaseSourceConfigurationRestoreFromBackup"]]], result)
@@ -4330,13 +4330,13 @@ class OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable:
         time_of_auto_refresh_start: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param source_autonomous_database_id: ID of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
-        :param auto_refresh_frequency_in_seconds: Frequency at which the refreshable clone is automatically refreshed, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
-        :param auto_refresh_point_lag_in_seconds: Time lag between the refreshable clone and its source, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
-        :param clone_type: Type of clone to create. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
-        :param open_mode: Open mode of the refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
-        :param refreshable_mode: Refresh mode of the clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
-        :param time_of_auto_refresh_start: Date and time when automatic refresh starts. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
+        :param source_autonomous_database_id: ID of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
+        :param auto_refresh_frequency_in_seconds: Frequency at which the refreshable clone is automatically refreshed, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
+        :param auto_refresh_point_lag_in_seconds: Time lag between the refreshable clone and its source, in seconds. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
+        :param clone_type: Type of clone to create. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
+        :param open_mode: Open mode of the refreshable clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
+        :param refreshable_mode: Refresh mode of the clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
+        :param time_of_auto_refresh_start: Date and time when automatic refresh starts. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ce1339fc2d1082a548d380c98fa00a20f0af111e02dd6ded41b44bae27e42a7a)
@@ -4367,7 +4367,7 @@ class OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable:
     def source_autonomous_database_id(self) -> builtins.str:
         '''ID of the source Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
         '''
         result = self._values.get("source_autonomous_database_id")
         assert result is not None, "Required property 'source_autonomous_database_id' is missing"
@@ -4377,7 +4377,7 @@ class OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable:
     def auto_refresh_frequency_in_seconds(self) -> typing.Optional[jsii.Number]:
         '''Frequency at which the refreshable clone is automatically refreshed, in seconds.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_frequency_in_seconds OdbAutonomousDatabase#auto_refresh_frequency_in_seconds}
         '''
         result = self._values.get("auto_refresh_frequency_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -4386,7 +4386,7 @@ class OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable:
     def auto_refresh_point_lag_in_seconds(self) -> typing.Optional[jsii.Number]:
         '''Time lag between the refreshable clone and its source, in seconds.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#auto_refresh_point_lag_in_seconds OdbAutonomousDatabase#auto_refresh_point_lag_in_seconds}
         '''
         result = self._values.get("auto_refresh_point_lag_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -4395,7 +4395,7 @@ class OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable:
     def clone_type(self) -> typing.Optional[builtins.str]:
         '''Type of clone to create.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
         '''
         result = self._values.get("clone_type")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4404,7 +4404,7 @@ class OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable:
     def open_mode(self) -> typing.Optional[builtins.str]:
         '''Open mode of the refreshable clone.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#open_mode OdbAutonomousDatabase#open_mode}
         '''
         result = self._values.get("open_mode")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4413,7 +4413,7 @@ class OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable:
     def refreshable_mode(self) -> typing.Optional[builtins.str]:
         '''Refresh mode of the clone.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#refreshable_mode OdbAutonomousDatabase#refreshable_mode}
         '''
         result = self._values.get("refreshable_mode")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4422,7 +4422,7 @@ class OdbAutonomousDatabaseSourceConfigurationCloneToRefreshable:
     def time_of_auto_refresh_start(self) -> typing.Optional[builtins.str]:
         '''Date and time when automatic refresh starts.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#time_of_auto_refresh_start OdbAutonomousDatabase#time_of_auto_refresh_start}
         '''
         result = self._values.get("time_of_auto_refresh_start")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4688,7 +4688,7 @@ class OdbAutonomousDatabaseSourceConfigurationCloneToRefreshableOutputReference(
 class OdbAutonomousDatabaseSourceConfigurationCrossRegionDataGuard:
     def __init__(self, *, source_autonomous_database_arn: builtins.str) -> None:
         '''
-        :param source_autonomous_database_arn: ARN of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_arn OdbAutonomousDatabase#source_autonomous_database_arn}
+        :param source_autonomous_database_arn: ARN of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_arn OdbAutonomousDatabase#source_autonomous_database_arn}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7b69088b7801b0a3c69ce2505da76139da288f84bfd97b492d8a1e9fb111b289)
@@ -4701,7 +4701,7 @@ class OdbAutonomousDatabaseSourceConfigurationCrossRegionDataGuard:
     def source_autonomous_database_arn(self) -> builtins.str:
         '''ARN of the source Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_arn OdbAutonomousDatabase#source_autonomous_database_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_arn OdbAutonomousDatabase#source_autonomous_database_arn}
         '''
         result = self._values.get("source_autonomous_database_arn")
         assert result is not None, "Required property 'source_autonomous_database_arn' is missing"
@@ -4852,9 +4852,9 @@ class OdbAutonomousDatabaseSourceConfigurationCrossRegionDisasterRecovery:
         is_replicate_automatic_backups: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param remote_disaster_recovery_type: Type of remote disaster recovery. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#remote_disaster_recovery_type OdbAutonomousDatabase#remote_disaster_recovery_type}
-        :param source_autonomous_database_arn: ARN of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_arn OdbAutonomousDatabase#source_autonomous_database_arn}
-        :param is_replicate_automatic_backups: Whether automatic backups are replicated to the disaster recovery database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_replicate_automatic_backups OdbAutonomousDatabase#is_replicate_automatic_backups}
+        :param remote_disaster_recovery_type: Type of remote disaster recovery. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#remote_disaster_recovery_type OdbAutonomousDatabase#remote_disaster_recovery_type}
+        :param source_autonomous_database_arn: ARN of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_arn OdbAutonomousDatabase#source_autonomous_database_arn}
+        :param is_replicate_automatic_backups: Whether automatic backups are replicated to the disaster recovery database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_replicate_automatic_backups OdbAutonomousDatabase#is_replicate_automatic_backups}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0bda6156394f3aea54d6ff34ea1e0761116849433c66aa0bc949f97ddff7b3d5)
@@ -4872,7 +4872,7 @@ class OdbAutonomousDatabaseSourceConfigurationCrossRegionDisasterRecovery:
     def remote_disaster_recovery_type(self) -> builtins.str:
         '''Type of remote disaster recovery.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#remote_disaster_recovery_type OdbAutonomousDatabase#remote_disaster_recovery_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#remote_disaster_recovery_type OdbAutonomousDatabase#remote_disaster_recovery_type}
         '''
         result = self._values.get("remote_disaster_recovery_type")
         assert result is not None, "Required property 'remote_disaster_recovery_type' is missing"
@@ -4882,7 +4882,7 @@ class OdbAutonomousDatabaseSourceConfigurationCrossRegionDisasterRecovery:
     def source_autonomous_database_arn(self) -> builtins.str:
         '''ARN of the source Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_arn OdbAutonomousDatabase#source_autonomous_database_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_arn OdbAutonomousDatabase#source_autonomous_database_arn}
         '''
         result = self._values.get("source_autonomous_database_arn")
         assert result is not None, "Required property 'source_autonomous_database_arn' is missing"
@@ -4894,7 +4894,7 @@ class OdbAutonomousDatabaseSourceConfigurationCrossRegionDisasterRecovery:
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether automatic backups are replicated to the disaster recovery database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#is_replicate_automatic_backups OdbAutonomousDatabase#is_replicate_automatic_backups}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#is_replicate_automatic_backups OdbAutonomousDatabase#is_replicate_automatic_backups}
         '''
         result = self._values.get("is_replicate_automatic_backups")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -5087,8 +5087,8 @@ class OdbAutonomousDatabaseSourceConfigurationDatabaseClone:
         source_autonomous_database_id: builtins.str,
     ) -> None:
         '''
-        :param clone_type: Type of clone to create. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
-        :param source_autonomous_database_id: ID of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
+        :param clone_type: Type of clone to create. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
+        :param source_autonomous_database_id: ID of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__694f56a797b9507b72adb44f1cd1e2cc4ad6575f926b96a11f11796a99e1e4a9)
@@ -5103,7 +5103,7 @@ class OdbAutonomousDatabaseSourceConfigurationDatabaseClone:
     def clone_type(self) -> builtins.str:
         '''Type of clone to create.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
         '''
         result = self._values.get("clone_type")
         assert result is not None, "Required property 'clone_type' is missing"
@@ -5113,7 +5113,7 @@ class OdbAutonomousDatabaseSourceConfigurationDatabaseClone:
     def source_autonomous_database_id(self) -> builtins.str:
         '''ID of the source Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
         '''
         result = self._values.get("source_autonomous_database_id")
         assert result is not None, "Required property 'source_autonomous_database_id' is missing"
@@ -5569,11 +5569,11 @@ class OdbAutonomousDatabaseSourceConfigurationPointInTimeRestore:
         use_latest_available_backup_timestamp: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param clone_type: Type of clone to create. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
-        :param source_autonomous_database_id: ID of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
-        :param clone_table_space_list: Tablespace IDs to clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_table_space_list OdbAutonomousDatabase#clone_table_space_list}
-        :param timestamp: Date and time to which the database is restored. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#timestamp OdbAutonomousDatabase#timestamp}
-        :param use_latest_available_backup_timestamp: Whether to use the latest available backup timestamp. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#use_latest_available_backup_timestamp OdbAutonomousDatabase#use_latest_available_backup_timestamp}
+        :param clone_type: Type of clone to create. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
+        :param source_autonomous_database_id: ID of the source Autonomous Database. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
+        :param clone_table_space_list: Tablespace IDs to clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_table_space_list OdbAutonomousDatabase#clone_table_space_list}
+        :param timestamp: Date and time to which the database is restored. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#timestamp OdbAutonomousDatabase#timestamp}
+        :param use_latest_available_backup_timestamp: Whether to use the latest available backup timestamp. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#use_latest_available_backup_timestamp OdbAutonomousDatabase#use_latest_available_backup_timestamp}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ee63069541da4769a9c76da3eb26cb61efa50d4e727b880036983b6f962a69cf)
@@ -5597,7 +5597,7 @@ class OdbAutonomousDatabaseSourceConfigurationPointInTimeRestore:
     def clone_type(self) -> builtins.str:
         '''Type of clone to create.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
         '''
         result = self._values.get("clone_type")
         assert result is not None, "Required property 'clone_type' is missing"
@@ -5607,7 +5607,7 @@ class OdbAutonomousDatabaseSourceConfigurationPointInTimeRestore:
     def source_autonomous_database_id(self) -> builtins.str:
         '''ID of the source Autonomous Database.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#source_autonomous_database_id OdbAutonomousDatabase#source_autonomous_database_id}
         '''
         result = self._values.get("source_autonomous_database_id")
         assert result is not None, "Required property 'source_autonomous_database_id' is missing"
@@ -5617,7 +5617,7 @@ class OdbAutonomousDatabaseSourceConfigurationPointInTimeRestore:
     def clone_table_space_list(self) -> typing.Optional[typing.List[jsii.Number]]:
         '''Tablespace IDs to clone.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_table_space_list OdbAutonomousDatabase#clone_table_space_list}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_table_space_list OdbAutonomousDatabase#clone_table_space_list}
         '''
         result = self._values.get("clone_table_space_list")
         return typing.cast(typing.Optional[typing.List[jsii.Number]], result)
@@ -5626,7 +5626,7 @@ class OdbAutonomousDatabaseSourceConfigurationPointInTimeRestore:
     def timestamp(self) -> typing.Optional[builtins.str]:
         '''Date and time to which the database is restored.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#timestamp OdbAutonomousDatabase#timestamp}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#timestamp OdbAutonomousDatabase#timestamp}
         '''
         result = self._values.get("timestamp")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -5637,7 +5637,7 @@ class OdbAutonomousDatabaseSourceConfigurationPointInTimeRestore:
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether to use the latest available backup timestamp.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#use_latest_available_backup_timestamp OdbAutonomousDatabase#use_latest_available_backup_timestamp}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#use_latest_available_backup_timestamp OdbAutonomousDatabase#use_latest_available_backup_timestamp}
         '''
         result = self._values.get("use_latest_available_backup_timestamp")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -5874,9 +5874,9 @@ class OdbAutonomousDatabaseSourceConfigurationRestoreFromBackup:
         clone_table_space_list: typing.Optional[typing.Sequence[jsii.Number]] = None,
     ) -> None:
         '''
-        :param autonomous_database_backup_id: ID of the Autonomous Database backup. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#autonomous_database_backup_id OdbAutonomousDatabase#autonomous_database_backup_id}
-        :param clone_type: Type of clone to create from the backup. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
-        :param clone_table_space_list: Tablespace IDs to clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_table_space_list OdbAutonomousDatabase#clone_table_space_list}
+        :param autonomous_database_backup_id: ID of the Autonomous Database backup. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#autonomous_database_backup_id OdbAutonomousDatabase#autonomous_database_backup_id}
+        :param clone_type: Type of clone to create from the backup. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
+        :param clone_table_space_list: Tablespace IDs to clone. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_table_space_list OdbAutonomousDatabase#clone_table_space_list}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f0ebf3e5737a9d82ccc95c881cb096c3e0f29b0ce13a568fb4a1d5186e34c3c3)
@@ -5894,7 +5894,7 @@ class OdbAutonomousDatabaseSourceConfigurationRestoreFromBackup:
     def autonomous_database_backup_id(self) -> builtins.str:
         '''ID of the Autonomous Database backup.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#autonomous_database_backup_id OdbAutonomousDatabase#autonomous_database_backup_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#autonomous_database_backup_id OdbAutonomousDatabase#autonomous_database_backup_id}
         '''
         result = self._values.get("autonomous_database_backup_id")
         assert result is not None, "Required property 'autonomous_database_backup_id' is missing"
@@ -5904,7 +5904,7 @@ class OdbAutonomousDatabaseSourceConfigurationRestoreFromBackup:
     def clone_type(self) -> builtins.str:
         '''Type of clone to create from the backup.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_type OdbAutonomousDatabase#clone_type}
         '''
         result = self._values.get("clone_type")
         assert result is not None, "Required property 'clone_type' is missing"
@@ -5914,7 +5914,7 @@ class OdbAutonomousDatabaseSourceConfigurationRestoreFromBackup:
     def clone_table_space_list(self) -> typing.Optional[typing.List[jsii.Number]]:
         '''Tablespace IDs to clone.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#clone_table_space_list OdbAutonomousDatabase#clone_table_space_list}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#clone_table_space_list OdbAutonomousDatabase#clone_table_space_list}
         '''
         result = self._values.get("clone_table_space_list")
         return typing.cast(typing.Optional[typing.List[jsii.Number]], result)
@@ -6098,9 +6098,9 @@ class OdbAutonomousDatabaseTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#create OdbAutonomousDatabase#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#delete OdbAutonomousDatabase#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#update OdbAutonomousDatabase#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#create OdbAutonomousDatabase#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#delete OdbAutonomousDatabase#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#update OdbAutonomousDatabase#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4346103de47a86f02415db2a52494f917e68f92dbfe26dde26a714de8dfa3fc5)
@@ -6119,7 +6119,7 @@ class OdbAutonomousDatabaseTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#create OdbAutonomousDatabase#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#create OdbAutonomousDatabase#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -6128,7 +6128,7 @@ class OdbAutonomousDatabaseTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#delete OdbAutonomousDatabase#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#delete OdbAutonomousDatabase#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -6137,7 +6137,7 @@ class OdbAutonomousDatabaseTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#update OdbAutonomousDatabase#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#update OdbAutonomousDatabase#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -6263,7 +6263,7 @@ class OdbAutonomousDatabaseTimeoutsOutputReference(
 class OdbAutonomousDatabaseTransportableTablespace:
     def __init__(self, *, tts_bundle_url: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param tts_bundle_url: URL of the transportable tablespace bundle. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#tts_bundle_url OdbAutonomousDatabase#tts_bundle_url}
+        :param tts_bundle_url: URL of the transportable tablespace bundle. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#tts_bundle_url OdbAutonomousDatabase#tts_bundle_url}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__83f76358d5e282da2a41d158092ffc54588de9c4978fc033a2df00eff5518579)
@@ -6276,7 +6276,7 @@ class OdbAutonomousDatabaseTransportableTablespace:
     def tts_bundle_url(self) -> typing.Optional[builtins.str]:
         '''URL of the transportable tablespace bundle.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_autonomous_database#tts_bundle_url OdbAutonomousDatabase#tts_bundle_url}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_autonomous_database#tts_bundle_url OdbAutonomousDatabase#tts_bundle_url}
         '''
         result = self._values.get("tts_bundle_url")
         return typing.cast(typing.Optional[builtins.str], result)

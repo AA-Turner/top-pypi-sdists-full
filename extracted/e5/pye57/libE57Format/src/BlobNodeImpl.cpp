@@ -68,8 +68,7 @@ namespace e57
    }
 
    BlobNodeImpl::BlobNodeImpl( ImageFileImplWeakPtr destImageFile, int64_t fileOffset,
-                               int64_t length ) :
-      NodeImpl( destImageFile )
+                               int64_t length ) : NodeImpl( destImageFile )
    {
       // Init blob object that already exists in E57 file currently reading.
 
@@ -90,22 +89,15 @@ namespace e57
       // Same node type?
       if ( ni->type() != TypeBlob )
       {
-         return ( false );
+         return false;
       }
 
       // Downcast to shared_ptr<BlobNodeImpl>
       std::shared_ptr<BlobNodeImpl> bi( std::static_pointer_cast<BlobNodeImpl>( ni ) );
 
-      // blob lengths must match
-      if ( blobLogicalLength_ != bi->blobLogicalLength_ )
-      {
-         return ( false );
-      }
-
       // ignore blob contents, doesn't have to match
 
-      // Types match
-      return ( true );
+      return blobLogicalLength_ == bi->blobLogicalLength_;
    }
 
    bool BlobNodeImpl::isDefined( const ustring &pathName )
@@ -119,7 +111,7 @@ namespace e57
    int64_t BlobNodeImpl::byteCount()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( blobLogicalLength_ );
+      return blobLogicalLength_;
    }
 
    void BlobNodeImpl::read( uint8_t *buf, int64_t start, size_t count )
@@ -137,8 +129,7 @@ namespace e57
 
       ImageFileImplSharedPtr imf( destImageFile_ );
       imf->file_->seek( binarySectionLogicalStart_ + sizeof( BlobSectionHeader ) + start );
-      imf->file_->read( reinterpret_cast<char *>( buf ),
-                        static_cast<size_t>( count ) ); //??? arg1 void* ?
+      imf->file_->read( reinterpret_cast<char *>( buf ), count ); //??? arg1 void* ?
    }
 
    void BlobNodeImpl::write( uint8_t *buf, int64_t start, size_t count )
@@ -167,8 +158,7 @@ namespace e57
 
       ImageFileImplSharedPtr imf( destImageFile_ );
       imf->file_->seek( binarySectionLogicalStart_ + sizeof( BlobSectionHeader ) + start );
-      imf->file_->write( reinterpret_cast<char *>( buf ),
-                         static_cast<size_t>( count ) ); //??? arg1 void* ?
+      imf->file_->write( reinterpret_cast<char *>( buf ), count ); //??? arg1 void* ?
    }
 
    void BlobNodeImpl::checkLeavesInSet( const StringSet &pathNames, NodeImplSharedPtr origin )
@@ -210,8 +200,7 @@ namespace e57
    void BlobNodeImpl::dump( int indent, std::ostream &os ) const
    {
       // don't checkImageFileOpen
-      os << space( indent ) << "type:        Blob"
-         << " (" << type() << ")" << std::endl;
+      os << space( indent ) << "type:        Blob" << " (" << type() << ")" << std::endl;
       NodeImpl::dump( indent, os );
       os << space( indent ) << "blobLogicalLength_:           " << blobLogicalLength_ << std::endl;
       os << space( indent ) << "binarySectionLogicalStart:    " << binarySectionLogicalStart_

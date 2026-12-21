@@ -68,7 +68,7 @@ from .workspace import (
 if TYPE_CHECKING:
     from .processes.windows import ProcessTreeJob
 
-BUNDLE_DIGEST = "sha256:08eb6f57fddcae5f58ee7ff9f6712052c5fee8113ab30e5d2d27e94f700afe68"
+BUNDLE_DIGEST = "sha256:5ab4a288e7cc1381017e898f5279d9de662e70c5b7aa1a4d5bcff0e5481e4626"
 FILE_DIFF_PREVIEW_BLOCKS_ANNOTATION_KEY = "mistralai.vibe.harness.file_diff_preview_blocks"
 # The exact text a write or an edit replaced, so a reader can restore the file.
 # Not exact on hosts that redact secrets from tool output: the mask replaces them.
@@ -76,6 +76,8 @@ FILE_PREVIOUS_CONTENT_ANNOTATION_KEY = "mistralai.vibe.harness.file_previous_con
 
 MAX_FILE_BYTES = 64_000
 MAX_PROCESS_OUTPUT_BYTES = 16_000
+# How much of a bash command's stdout and stderr the helper keeps when the request names no
+# `max_output_bytes`: the Host states its own through `SandboxTransportSettings`.
 MAX_BASH_OUTPUT_BYTES = 64_000
 MAX_BASH_CAPTURED_OUTPUT_BYTES = 64 * 1024 * 1024
 _OUTPUT_CHECK_INTERVAL_SECONDS = 0.01
@@ -111,6 +113,9 @@ class WriteFileRequest(SandboxHelperRequest, total=False):
 class BashRequest(SandboxHelperRequest, total=False):
     command: Required[str]
     timeout_seconds: int
+    # How much of each of stdout and stderr to keep, in bytes, around the omission marker. The
+    # Host states it; a request without one keeps `MAX_BASH_OUTPUT_BYTES`.
+    max_output_bytes: int
     # Show the result so far while the command runs, as frames on the helper's stderr.
     partial_results: bool
     # The Session's command environment, which Core describes to the model: on Windows,
@@ -214,6 +219,24 @@ class CommandNotStartedError(OSError):
     """The sandbox ran out of a resource before a `bash` command started: it did not run."""
 
 
+OUTPUT_FILES_NOT_CREATED_EXIT_CODE = 5
+"""How a `bash` run exits when the helper could not create the files that hold the command's
+output in a missing, unwritable or read-only temporary directory: the command did not run. The
+host's helper commands exit the same way when they find none. Its last stderr line is
+`OUTPUT_FILES_NOT_CREATED_MESSAGE`, which the helper follows with the system's message."""
+
+OUTPUT_FILES_NOT_CREATED_MESSAGE = "sandbox has no usable temporary directory"
+
+
+class OutputFilesNotCreatedError(OSError):
+    """The helper could not create a `bash` command's output files: the command did not run."""
+
+
+_UNUSABLE_TEMPORARY_DIRECTORY_ERRNOS = frozenset(
+    {errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EPERM, errno.EROFS}
+)
+
+
 PROCESS_OPERATIONS = (
     "process_start",
     "process_output",
@@ -276,6 +299,9 @@ def main(argv: list[str] | None = None) -> int:
         except CommandNotStartedError as error:
             sys.stderr.write(f"{COMMAND_NOT_STARTED_MESSAGE}: {_not_started_reason(error)}\n")
             return COMMAND_NOT_STARTED_EXIT_CODE
+        except OutputFilesNotCreatedError as error:
+            sys.stderr.write(f"{OUTPUT_FILES_NOT_CREATED_MESSAGE}: {error.strerror}\n")
+            return OUTPUT_FILES_NOT_CREATED_EXIT_CODE
         response["duration_ms"] = round((time.monotonic() - started_at) * 1000)
     print(json.dumps(response, ensure_ascii=False, separators=(",", ":")))
     # A helper told to stop still answers, and exits as on SIGTERM: only a host that stopped it at
@@ -589,6 +615,7 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
     timeout_seconds = _positive_int(
         request, "timeout_seconds", default=DEFAULT_BASH_TIMEOUT_SECONDS
     )
+    max_output_bytes = _positive_int(request, "max_output_bytes", default=MAX_BASH_OUTPUT_BYTES)
     call_key = _optional_str(request, "call_key")
     timed_out = False
     stopped = False
@@ -614,8 +641,7 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
         )
     with contextlib.ExitStack() as files:
         with _starting_command():
-            stdout_file = files.enter_context(tempfile.TemporaryFile())
-            stderr_file = files.enter_context(tempfile.TemporaryFile())
+            stdout_file, stderr_file = _output_files(files)
             pipes = None if os.name == "nt" else (os.pipe(), os.pipe())
             process = subprocess.Popen(  # noqa: S602
                 command,
@@ -688,8 +714,8 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
                     job.close()
         writers_left = _discard_leftover_output(readers, write_errors)
 
-        stdout, stdout_truncated = _read_start_and_end(stdout_file)
-        stderr, stderr_truncated = _read_start_and_end(stderr_file)
+        stdout, stdout_truncated = _read_start_and_end(stdout_file, max_output_bytes)
+        stderr, stderr_truncated = _read_start_and_end(stderr_file, max_output_bytes)
     if output_limit_reached:
         note = (
             "The command was stopped: its output passed "
@@ -721,6 +747,17 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
         timed_out=timed_out or stopped,
         timeout_seconds=timeout_seconds,
     )
+
+
+def _output_files(files: contextlib.ExitStack) -> tuple[BinaryIO, BinaryIO]:
+    try:
+        return files.enter_context(tempfile.TemporaryFile()), files.enter_context(
+            tempfile.TemporaryFile()
+        )
+    except OSError as error:
+        if error.errno not in _UNUSABLE_TEMPORARY_DIRECTORY_ERRNOS:
+            raise
+        raise OutputFilesNotCreatedError(error.errno, error.strerror, error.filename) from error
 
 
 @contextlib.contextmanager
@@ -860,20 +897,23 @@ def _in_command_shell(command: str, windows_shell: WindowsCommandShell | None) -
     return f"exec {shlex.quote(resolve_command_shell())} -c {shlex.quote(command)}"
 
 
-def _read_start_and_end(handle: BinaryIO) -> tuple[str, bool]:
-    """Read ``handle`` whole, or, past ``MAX_BASH_OUTPUT_BYTES``, its start and end around a marker.
+def _read_start_and_end(handle: BinaryIO, limit: int) -> tuple[str, bool]:
+    """Read ``handle`` whole, or, past ``limit`` bytes, its start and end around a marker.
 
     Returns the text and whether its middle was left out.
     """
 
     size = os.fstat(handle.fileno()).st_size
     handle.seek(0)
-    if size <= MAX_BASH_OUTPUT_BYTES:
+    if size <= limit:
         return handle.read(size).decode("utf-8", errors="replace"), False
-    kept = MAX_BASH_OUTPUT_BYTES // 2
-    start = handle.read(kept)
-    handle.seek(size - kept)
-    end = handle.read(kept)
+    # An odd limit keeps the extra byte at the end, so every limit keeps exactly `limit` bytes:
+    # halving both ends would drop one, and a limit of 1 would keep nothing at all.
+    head = limit // 2
+    tail = limit - head
+    start = handle.read(head)
+    handle.seek(size - tail)
+    end = handle.read(tail)
     marker = f"\n[... {size - len(start) - len(end)} bytes omitted ...]\n"
     return (start + marker.encode() + end).decode("utf-8", errors="replace"), True
 

@@ -1,7 +1,7 @@
 r'''
 # `aws_s3files_access_point`
 
-Refer to the Terraform Registry for docs: [`aws_s3files_access_point`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point).
+Refer to the Terraform Registry for docs: [`aws_s3files_access_point`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class S3FilesAccessPoint(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.s3FilesAccessPoint.S3FilesAccessPoint",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point aws_s3files_access_point}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point aws_s3files_access_point}.'''
 
     def __init__(
         self,
@@ -69,16 +69,16 @@ class S3FilesAccessPoint(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point aws_s3files_access_point} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point aws_s3files_access_point} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param file_system_id: File system ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#file_system_id S3FilesAccessPoint#file_system_id}
-        :param posix_user: posix_user block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#posix_user S3FilesAccessPoint#posix_user}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#region S3FilesAccessPoint#region}
-        :param root_directory: root_directory block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#root_directory S3FilesAccessPoint#root_directory}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#tags S3FilesAccessPoint#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#timeouts S3FilesAccessPoint#timeouts}
+        :param file_system_id: File system ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#file_system_id S3FilesAccessPoint#file_system_id}
+        :param posix_user: posix_user block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#posix_user S3FilesAccessPoint#posix_user}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#region S3FilesAccessPoint#region}
+        :param root_directory: root_directory block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#root_directory S3FilesAccessPoint#root_directory}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#tags S3FilesAccessPoint#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#timeouts S3FilesAccessPoint#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -122,7 +122,7 @@ class S3FilesAccessPoint(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the S3FilesAccessPoint to import.
-        :param import_from_id: The id of the existing S3FilesAccessPoint that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing S3FilesAccessPoint that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the S3FilesAccessPoint to import is found.
         '''
         if __debug__:
@@ -167,8 +167,8 @@ class S3FilesAccessPoint(
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#create S3FilesAccessPoint#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#delete S3FilesAccessPoint#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#create S3FilesAccessPoint#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#delete S3FilesAccessPoint#delete}
         '''
         value = S3FilesAccessPointTimeouts(create=create, delete=delete)
 
@@ -371,12 +371,12 @@ class S3FilesAccessPointConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param file_system_id: File system ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#file_system_id S3FilesAccessPoint#file_system_id}
-        :param posix_user: posix_user block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#posix_user S3FilesAccessPoint#posix_user}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#region S3FilesAccessPoint#region}
-        :param root_directory: root_directory block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#root_directory S3FilesAccessPoint#root_directory}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#tags S3FilesAccessPoint#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#timeouts S3FilesAccessPoint#timeouts}
+        :param file_system_id: File system ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#file_system_id S3FilesAccessPoint#file_system_id}
+        :param posix_user: posix_user block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#posix_user S3FilesAccessPoint#posix_user}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#region S3FilesAccessPoint#region}
+        :param root_directory: root_directory block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#root_directory S3FilesAccessPoint#root_directory}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#tags S3FilesAccessPoint#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#timeouts S3FilesAccessPoint#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -495,7 +495,7 @@ class S3FilesAccessPointConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def file_system_id(self) -> builtins.str:
         '''File system ID.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#file_system_id S3FilesAccessPoint#file_system_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#file_system_id S3FilesAccessPoint#file_system_id}
         '''
         result = self._values.get("file_system_id")
         assert result is not None, "Required property 'file_system_id' is missing"
@@ -507,7 +507,7 @@ class S3FilesAccessPointConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3FilesAccessPointPosixUser"]]]:
         '''posix_user block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#posix_user S3FilesAccessPoint#posix_user}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#posix_user S3FilesAccessPoint#posix_user}
         '''
         result = self._values.get("posix_user")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3FilesAccessPointPosixUser"]]], result)
@@ -516,7 +516,7 @@ class S3FilesAccessPointConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#region S3FilesAccessPoint#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#region S3FilesAccessPoint#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -527,14 +527,14 @@ class S3FilesAccessPointConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3FilesAccessPointRootDirectory"]]]:
         '''root_directory block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#root_directory S3FilesAccessPoint#root_directory}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#root_directory S3FilesAccessPoint#root_directory}
         '''
         result = self._values.get("root_directory")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3FilesAccessPointRootDirectory"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#tags S3FilesAccessPoint#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#tags S3FilesAccessPoint#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -542,7 +542,7 @@ class S3FilesAccessPointConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["S3FilesAccessPointTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#timeouts S3FilesAccessPoint#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#timeouts S3FilesAccessPoint#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["S3FilesAccessPointTimeouts"], result)
@@ -573,9 +573,9 @@ class S3FilesAccessPointPosixUser:
         secondary_gids: typing.Optional[typing.Sequence[jsii.Number]] = None,
     ) -> None:
         '''
-        :param gid: POSIX group ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#gid S3FilesAccessPoint#gid}
-        :param uid: POSIX user ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#uid S3FilesAccessPoint#uid}
-        :param secondary_gids: Secondary POSIX group IDs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#secondary_gids S3FilesAccessPoint#secondary_gids}
+        :param gid: POSIX group ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#gid S3FilesAccessPoint#gid}
+        :param uid: POSIX user ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#uid S3FilesAccessPoint#uid}
+        :param secondary_gids: Secondary POSIX group IDs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#secondary_gids S3FilesAccessPoint#secondary_gids}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__821c91fa77a82358351e7d672fdaba004bec8c7c29f70568c249b89c1a00aab0)
@@ -593,7 +593,7 @@ class S3FilesAccessPointPosixUser:
     def gid(self) -> jsii.Number:
         '''POSIX group ID.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#gid S3FilesAccessPoint#gid}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#gid S3FilesAccessPoint#gid}
         '''
         result = self._values.get("gid")
         assert result is not None, "Required property 'gid' is missing"
@@ -603,7 +603,7 @@ class S3FilesAccessPointPosixUser:
     def uid(self) -> jsii.Number:
         '''POSIX user ID.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#uid S3FilesAccessPoint#uid}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#uid S3FilesAccessPoint#uid}
         '''
         result = self._values.get("uid")
         assert result is not None, "Required property 'uid' is missing"
@@ -613,7 +613,7 @@ class S3FilesAccessPointPosixUser:
     def secondary_gids(self) -> typing.Optional[typing.List[jsii.Number]]:
         '''Secondary POSIX group IDs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#secondary_gids S3FilesAccessPoint#secondary_gids}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#secondary_gids S3FilesAccessPoint#secondary_gids}
         '''
         result = self._values.get("secondary_gids")
         return typing.cast(typing.Optional[typing.List[jsii.Number]], result)
@@ -793,8 +793,8 @@ class S3FilesAccessPointRootDirectory:
         path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param creation_permissions: creation_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#creation_permissions S3FilesAccessPoint#creation_permissions}
-        :param path: Root directory path. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#path S3FilesAccessPoint#path}
+        :param creation_permissions: creation_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#creation_permissions S3FilesAccessPoint#creation_permissions}
+        :param path: Root directory path. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#path S3FilesAccessPoint#path}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__59b63beecc5bbc255d2800340767fba9125f66df2aa54239e942f37fe9364205)
@@ -812,7 +812,7 @@ class S3FilesAccessPointRootDirectory:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3FilesAccessPointRootDirectoryCreationPermissions"]]]:
         '''creation_permissions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#creation_permissions S3FilesAccessPoint#creation_permissions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#creation_permissions S3FilesAccessPoint#creation_permissions}
         '''
         result = self._values.get("creation_permissions")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3FilesAccessPointRootDirectoryCreationPermissions"]]], result)
@@ -821,7 +821,7 @@ class S3FilesAccessPointRootDirectory:
     def path(self) -> typing.Optional[builtins.str]:
         '''Root directory path.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#path S3FilesAccessPoint#path}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#path S3FilesAccessPoint#path}
         '''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -856,9 +856,9 @@ class S3FilesAccessPointRootDirectoryCreationPermissions:
         permissions: builtins.str,
     ) -> None:
         '''
-        :param owner_gid: Owner group ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#owner_gid S3FilesAccessPoint#owner_gid}
-        :param owner_uid: Owner user ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#owner_uid S3FilesAccessPoint#owner_uid}
-        :param permissions: POSIX permissions. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#permissions S3FilesAccessPoint#permissions}
+        :param owner_gid: Owner group ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#owner_gid S3FilesAccessPoint#owner_gid}
+        :param owner_uid: Owner user ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#owner_uid S3FilesAccessPoint#owner_uid}
+        :param permissions: POSIX permissions. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#permissions S3FilesAccessPoint#permissions}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5535084a4b96955e0b575ca7056124cdc393a39302315f57d09547bbc20ff073)
@@ -875,7 +875,7 @@ class S3FilesAccessPointRootDirectoryCreationPermissions:
     def owner_gid(self) -> jsii.Number:
         '''Owner group ID.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#owner_gid S3FilesAccessPoint#owner_gid}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#owner_gid S3FilesAccessPoint#owner_gid}
         '''
         result = self._values.get("owner_gid")
         assert result is not None, "Required property 'owner_gid' is missing"
@@ -885,7 +885,7 @@ class S3FilesAccessPointRootDirectoryCreationPermissions:
     def owner_uid(self) -> jsii.Number:
         '''Owner user ID.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#owner_uid S3FilesAccessPoint#owner_uid}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#owner_uid S3FilesAccessPoint#owner_uid}
         '''
         result = self._values.get("owner_uid")
         assert result is not None, "Required property 'owner_uid' is missing"
@@ -895,7 +895,7 @@ class S3FilesAccessPointRootDirectoryCreationPermissions:
     def permissions(self) -> builtins.str:
         '''POSIX permissions.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#permissions S3FilesAccessPoint#permissions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#permissions S3FilesAccessPoint#permissions}
         '''
         result = self._values.get("permissions")
         assert result is not None, "Required property 'permissions' is missing"
@@ -1225,8 +1225,8 @@ class S3FilesAccessPointTimeouts:
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#create S3FilesAccessPoint#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#delete S3FilesAccessPoint#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#create S3FilesAccessPoint#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#delete S3FilesAccessPoint#delete}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ad7b81f03209affa36654226fac939e2ec337192093f42150ff4e656caca3ac7)
@@ -1242,7 +1242,7 @@ class S3FilesAccessPointTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#create S3FilesAccessPoint#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#create S3FilesAccessPoint#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1251,7 +1251,7 @@ class S3FilesAccessPointTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_access_point#delete S3FilesAccessPoint#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_access_point#delete S3FilesAccessPoint#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)

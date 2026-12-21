@@ -1,7 +1,7 @@
 r'''
 # `data_aws_connect_user_hierarchy_structure`
 
-Refer to the Terraform Registry for docs: [`data_aws_connect_user_hierarchy_structure`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure).
+Refer to the Terraform Registry for docs: [`data_aws_connect_user_hierarchy_structure`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsConnectUserHierarchyStructure(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructure",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure aws_connect_user_hierarchy_structure}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure aws_connect_user_hierarchy_structure}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class DataAwsConnectUserHierarchyStructure(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure aws_connect_user_hierarchy_structure} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure aws_connect_user_hierarchy_structure} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#instance_id DataAwsConnectUserHierarchyStructure#instance_id}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#id DataAwsConnectUserHierarchyStructure#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#region DataAwsConnectUserHierarchyStructure#region}
+        :param instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#instance_id DataAwsConnectUserHierarchyStructure#instance_id}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#id DataAwsConnectUserHierarchyStructure#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#region DataAwsConnectUserHierarchyStructure#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class DataAwsConnectUserHierarchyStructure(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsConnectUserHierarchyStructure to import.
-        :param import_from_id: The id of the existing DataAwsConnectUserHierarchyStructure that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsConnectUserHierarchyStructure that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsConnectUserHierarchyStructure to import is found.
         '''
         if __debug__:
@@ -246,9 +246,9 @@ class DataAwsConnectUserHierarchyStructureConfig(
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#instance_id DataAwsConnectUserHierarchyStructure#instance_id}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#id DataAwsConnectUserHierarchyStructure#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#region DataAwsConnectUserHierarchyStructure#region}
+        :param instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#instance_id DataAwsConnectUserHierarchyStructure#instance_id}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#id DataAwsConnectUserHierarchyStructure#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#region DataAwsConnectUserHierarchyStructure#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -354,14 +354,14 @@ class DataAwsConnectUserHierarchyStructureConfig(
 
     @builtins.property
     def instance_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#instance_id DataAwsConnectUserHierarchyStructure#instance_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#instance_id DataAwsConnectUserHierarchyStructure#instance_id}.'''
         result = self._values.get("instance_id")
         assert result is not None, "Required property 'instance_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#id DataAwsConnectUserHierarchyStructure#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#id DataAwsConnectUserHierarchyStructure#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -373,7 +373,7 @@ class DataAwsConnectUserHierarchyStructureConfig(
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/connect_user_hierarchy_structure#region DataAwsConnectUserHierarchyStructure#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/connect_user_hierarchy_structure#region DataAwsConnectUserHierarchyStructure#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -432,102 +432,6 @@ class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFive:
         )
 
 
-class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e8594b06e9c00c512d94396d993cc17c0f1362081c92bdcb580884d9a583191d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7f2b05c8e6a29b22ed9c2ce1802a3a93a8fdf67622da57c4224a55593c9b666f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2ce5495b3d445695d7f49038edb74d072c571e25e048c2ec4ef1a1f82fa5cb35)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="arn")
-    def arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "arn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="id")
-    def id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "id"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFive"]:
-        return typing.cast(typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFive"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFive"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8f7f11a04ca6896e4797ebbf8907142ac7cd9b0e41b0a759c1a8ea20a3bab2c8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFour",
     jsii_struct_bases=[],
@@ -547,102 +451,6 @@ class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFour:
         return "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFour(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7e9a698b4c54bfa4b7defb12429d46204894c6435a62d5022f333c2fda951a11)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd0fac6400b9119989c775f8cacbf0f32c45ff1062d802aa2b607ae7d36d0276)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b61f511952c1edcbb33a0ac3861e582ea265d5b1ff6bc84bc3e286422fb5483b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="arn")
-    def arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "arn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="id")
-    def id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "id"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFour"]:
-        return typing.cast(typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFour"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFour"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a98a7f530d398673e52bc1605e67c1a9e382b1e528319e2648c34fc5aa5fdd01)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -783,102 +591,6 @@ class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThree:
         )
 
 
-class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c4b5c663eeb0d3898736be90dd8a5becc9040be34de6c6af2691f244ce176b88)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ca851cef1a7eb2ebbfb42beffdb0909fd42b80381741dc28f788fe606009614e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__444e34c6ea248b45f416355d19a7c1727e848109c2c268e0d79a3e44836a6568)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="arn")
-    def arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "arn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="id")
-    def id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "id"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThree"]:
-        return typing.cast(typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThree"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThree"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bec8b07bedf5d52020e2d30341d0c78b649f6d3d30008b0152f683d22d60905c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwo",
     jsii_struct_bases=[],
@@ -898,102 +610,6 @@ class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwo:
         return "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwo(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__45c08c3a60926b2b123449ad23104288840ee6be110c5199fbe554121080bd71)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d2876786cee8a7fb44aa703337b0d0f6208075bff9892142e3462eb18a5aed6c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsConnectUserHierarchyStructure.DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__83c7f842248822f2d0c1cf4e58a32164d5db7f46c2a06f3b897a415d081e3719)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="arn")
-    def arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "arn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="id")
-    def id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "id"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwo"]:
-        return typing.cast(typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwo"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwo"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9425da7b5df865961fc49f624491fdb9eea3b43663bb8651907a4c55b65e0ce1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DataAwsConnectUserHierarchyStructureHierarchyStructureList(
@@ -1063,15 +679,15 @@ class DataAwsConnectUserHierarchyStructureHierarchyStructureOutputReference(
     @jsii.member(jsii_name="levelFive")
     def level_five(
         self,
-    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveList":
-        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveList", jsii.get(self, "levelFive"))
+    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneList":
+        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneList", jsii.get(self, "levelFive"))
 
     @builtins.property
     @jsii.member(jsii_name="levelFour")
     def level_four(
         self,
-    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourList":
-        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourList", jsii.get(self, "levelFour"))
+    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneList":
+        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneList", jsii.get(self, "levelFour"))
 
     @builtins.property
     @jsii.member(jsii_name="levelOne")
@@ -1084,15 +700,15 @@ class DataAwsConnectUserHierarchyStructureHierarchyStructureOutputReference(
     @jsii.member(jsii_name="levelThree")
     def level_three(
         self,
-    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeList":
-        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeList", jsii.get(self, "levelThree"))
+    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneList":
+        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneList", jsii.get(self, "levelThree"))
 
     @builtins.property
     @jsii.member(jsii_name="levelTwo")
     def level_two(
         self,
-    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoList":
-        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoList", jsii.get(self, "levelTwo"))
+    ) -> "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneList":
+        return typing.cast("DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneList", jsii.get(self, "levelTwo"))
 
     @builtins.property
     @jsii.member(jsii_name="internalValue")
@@ -1117,20 +733,12 @@ __all__ = [
     "DataAwsConnectUserHierarchyStructureConfig",
     "DataAwsConnectUserHierarchyStructureHierarchyStructure",
     "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFive",
-    "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveList",
-    "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference",
     "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFour",
-    "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourList",
-    "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference",
     "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOne",
     "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneList",
     "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference",
     "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThree",
-    "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeList",
-    "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference",
     "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwo",
-    "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoList",
-    "DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference",
     "DataAwsConnectUserHierarchyStructureHierarchyStructureList",
     "DataAwsConnectUserHierarchyStructureHierarchyStructureOutputReference",
 ]
@@ -1198,64 +806,6 @@ def _typecheckingstub__1cbef86faed0dbf176a07897531829f72f56f409d1044e5c1f8f56118
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__e8594b06e9c00c512d94396d993cc17c0f1362081c92bdcb580884d9a583191d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7f2b05c8e6a29b22ed9c2ce1802a3a93a8fdf67622da57c4224a55593c9b666f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2ce5495b3d445695d7f49038edb74d072c571e25e048c2ec4ef1a1f82fa5cb35(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8f7f11a04ca6896e4797ebbf8907142ac7cd9b0e41b0a759c1a8ea20a3bab2c8(
-    value: typing.Optional[DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFive],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7e9a698b4c54bfa4b7defb12429d46204894c6435a62d5022f333c2fda951a11(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cd0fac6400b9119989c775f8cacbf0f32c45ff1062d802aa2b607ae7d36d0276(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b61f511952c1edcbb33a0ac3861e582ea265d5b1ff6bc84bc3e286422fb5483b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a98a7f530d398673e52bc1605e67c1a9e382b1e528319e2648c34fc5aa5fdd01(
-    value: typing.Optional[DataAwsConnectUserHierarchyStructureHierarchyStructureLevelFour],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__a94849344079ca0dcc089fbe18cae33d9eb8320a30996b5937e19ea0b6a17cac(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -1281,64 +831,6 @@ def _typecheckingstub__a14e7fb1a5e1574828543272c18ddaf2c4bab7f907d9590a51b4b5739
 
 def _typecheckingstub__7611bec8b9e39aeb9ed3710cfe0962f8b5a0005726ce70de91cc4500afd6abc8(
     value: typing.Optional[DataAwsConnectUserHierarchyStructureHierarchyStructureLevelOne],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c4b5c663eeb0d3898736be90dd8a5becc9040be34de6c6af2691f244ce176b88(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ca851cef1a7eb2ebbfb42beffdb0909fd42b80381741dc28f788fe606009614e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__444e34c6ea248b45f416355d19a7c1727e848109c2c268e0d79a3e44836a6568(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bec8b07bedf5d52020e2d30341d0c78b649f6d3d30008b0152f683d22d60905c(
-    value: typing.Optional[DataAwsConnectUserHierarchyStructureHierarchyStructureLevelThree],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__45c08c3a60926b2b123449ad23104288840ee6be110c5199fbe554121080bd71(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d2876786cee8a7fb44aa703337b0d0f6208075bff9892142e3462eb18a5aed6c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__83c7f842248822f2d0c1cf4e58a32164d5db7f46c2a06f3b897a415d081e3719(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9425da7b5df865961fc49f624491fdb9eea3b43663bb8651907a4c55b65e0ce1(
-    value: typing.Optional[DataAwsConnectUserHierarchyStructureHierarchyStructureLevelTwo],
 ) -> None:
     """Type checking stubs"""
     pass

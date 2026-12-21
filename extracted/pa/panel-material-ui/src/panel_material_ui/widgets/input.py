@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import html
 import inspect
+import math
+import threading
 import typing as t
+from collections import deque
 from collections.abc import Iterable
+from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from datetime import time as dt_time
 from logging import getLogger
@@ -12,8 +16,15 @@ import numpy as np
 import panel as pn
 import param
 from bokeh.models.formatters import NumeralTickFormatter, TickFormatter
+from panel import reactive as _pn_reactive
+from panel.custom import apply_changes_without_dispatch
+from panel.io.state import set_curdoc, state
 from panel.models.reactive_html import DOMEvent
-from panel.util import try_datetime64_to_datetime, value_as_date, value_as_datetime
+from panel.util import (
+    try_datetime64_to_datetime,
+    value_as_date,
+    value_as_datetime,
+)
 from panel.widgets.input import ArrayInput as _PnArrayInput
 from panel.widgets.input import DatetimeInput as _PnDatetimeInput
 from panel.widgets.input import DatetimeRangeInput as _PnDatetimeRangeInput
@@ -24,16 +35,21 @@ from .._param import Date, DateList, Datetime
 from .._utils import edit_readonly_params
 from ..base import COLORS, ColorType, LoadingTransform, ThemedTransform, TooltipTransform
 from ._mime import MIME_TYPES, NoConverter
-from .base import MaterialWidget
+from .base import MaterialWidget, _NotchedLabelMixin
 from .button import _ButtonBase
 
 if t.TYPE_CHECKING:
     from bokeh.document import Document
+    from bokeh.events import Event
+    from bokeh.model import Model
+    from pyviz_comms import Comm
 
 logger = getLogger(__name__)
 
+_EVENTS_LOCK = getattr(_pn_reactive, '_EVENTS_LOCK', nullcontext())
 
-class MaterialInputWidget(MaterialWidget):
+
+class MaterialInputWidget(_NotchedLabelMixin, MaterialWidget):
 
     color: ColorType = param.Selector(
         objects=COLORS, default="primary", doc="The color variant of the input."
@@ -55,7 +71,20 @@ class MaterialInputWidget(MaterialWidget):
     __abstract = True
 
 
-class _TextInputBase(MaterialInputWidget):
+class _EnterKeyHintMixin(param.Parameterized):
+
+    enter_key_hint: t.Literal['enter', 'done', 'go', 'next', 'previous', 'search', 'send'] | None = param.Selector(
+        default=None,
+        objects=[None, "enter", "done", "go", "next", "previous", "search", "send"],
+        doc="""
+        Label or icon of the Enter key on on-screen keyboards (the HTML
+        `enterkeyhint` attribute). None leaves the choice to the browser.""",
+    )  # type: ignore[assignment]
+
+    __abstract = True
+
+
+class _TextInputBase(_EnterKeyHintMixin, MaterialInputWidget):
 
     max_length = param.Integer(
         default=5000,
@@ -85,12 +114,181 @@ class _TextInputBase(MaterialInputWidget):
 
     _constants = {"multiline": False, "loading_inset": -6}
 
+    _commit_id = param.Integer(default=0, doc="""
+        Identifies the client commit responsible for a value_input update.""")
+
+    _TRANSIENT_INPUT_ATTRS = ('_op_lock', '_op_queue', '_draining', '_pending_events', '_commit')
+
     __abstract = True
+
+    def _init_input_state(self) -> None:
+        self._commit = threading.local()
+        self._op_lock = threading.Lock()
+        self._op_queue: deque[tuple[str, Document, t.Any]] = deque()
+        self._draining = False
+        self._pending_events: set[Event] = set()
+
+    def __init__(self, **params):
+        self._init_input_state()
+        super().__init__(**params)
+
+    def __getstate__(self):
+        obj_state = super().__getstate__()
+        for attr in self._TRANSIENT_INPUT_ATTRS:
+            obj_state.pop(attr, None)
+        return obj_state
+
+    def __setstate__(self, obj_state):
+        self._init_input_state()
+        super().__setstate__(obj_state)
 
     @param.depends('value', watch=True, on_init=True)
     def _sync_value_input(self):
         with edit_readonly_params(self, 'value_input'):
             self.value_input = self.value
+
+    def _enqueue_change(self, doc: Document, attr: str, new: t.Any) -> None:
+        with self._op_lock:
+            # Coalesce consecutive property changes on the same document, but
+            # never across an intervening event so Enter and blur stay ordered.
+            if self._op_queue and self._op_queue[-1][0] == 'change' and self._op_queue[-1][1] is doc:
+                self._op_queue[-1][2][attr] = new
+            else:
+                self._op_queue.append(('change', doc, {attr: new}))
+
+    def _enqueue_event(self, doc: Document, event: Event) -> None:
+        with self._op_lock:
+            self._pending_events.add(event)
+            self._op_queue.append(('event', doc, event))
+
+    def _drain_ops(self) -> None:
+        with self._op_lock:
+            if self._draining:
+                return
+            self._draining = True
+        try:
+            while True:
+                with self._op_lock:
+                    if not self._op_queue:
+                        self._draining = False
+                        return
+                    kind, doc, payload = self._op_queue[0]
+                    # Panel flushes debounced changes on the event loop before
+                    # dispatching the event on a worker. Never run it early.
+                    if kind == 'event' and payload in self._pending_events:
+                        self._draining = False
+                        return
+                    self._op_queue.popleft()
+                if kind == 'change':
+                    with set_curdoc(doc):
+                        self._process_events(payload)
+                else:
+                    super()._process_bokeh_event(doc, payload)
+        except BaseException:
+            with self._op_lock:
+                self._draining = False
+                more = bool(self._op_queue)
+            if more and state._thread_pool:
+                state._thread_pool.submit(self._drain_ops)
+            raise
+
+    def _server_change(
+        self, doc: Document, ref: str, subpath: str | None, attr: str,
+        old: t.Any, new: t.Any
+    ) -> None:
+        full_attr = f'{subpath}.{attr}' if subpath else attr
+        if full_attr not in self._changing.get(ref, []):
+            self._enqueue_change(doc, full_attr, new)
+        super()._server_change(doc, ref, subpath, attr, old, new)
+
+    def _comm_change(
+        self, doc: Document, ref: str, comm: Comm | None, subpath: str | None,
+        attr: str, old: t.Any, new: t.Any
+    ) -> None:
+        full_attr = f'{subpath}.{attr}' if subpath else attr
+        if full_attr not in self._changing.get(ref, []):
+            self._enqueue_change(doc, full_attr, new)
+        super()._comm_change(doc, ref, comm, subpath, attr, old, new)
+
+    def _server_event(self, doc: Document, event: Event) -> None:
+        self._enqueue_event(doc, event)
+        super()._server_event(doc, event)
+
+    def _change_event(self, doc: Document) -> None:
+        with _EVENTS_LOCK:
+            if isinstance(self._events, dict):
+                self._events = {}
+            else:
+                self._events.pop(doc, None)
+        self._drain_ops()
+
+    def _process_bokeh_event(self, doc: Document, event: Event) -> None:
+        with self._op_lock:
+            if event in self._pending_events:
+                self._pending_events.remove(event)
+            else:
+                self._op_queue.append(('event', doc, event))
+        self._drain_ops()
+
+    def _update_properties(self, *events: param.parameterized.Event, doc: Document) -> dict[str, t.Any]:
+        props = super()._update_properties(*events, doc=doc)
+        # Capture the originating commit before Panel schedules the model
+        # update on a different thread. Unrelated Python edits have no id.
+        if 'value_input' in props:
+            props = {'_commit_id': getattr(self._commit, 'id', 0), **props}
+        return props
+
+    def _update_model(
+        self, events: dict[str, param.parameterized.Event], msg: dict[str, t.Any],
+        root: Model, model: Model, doc: Document, comm: Comm | None
+    ) -> None:
+        # Enter and blur update client model.data.value without a server patch,
+        # so keep the server data model aligned without echoing back to the client.
+        curdoc_events = self._in_process__events.get(doc, {})
+        silent: dict[str, t.Any] = {}
+        for prop in ('value', 'value_input'):
+            incoming = curdoc_events.get(prop)
+            value = msg.get(prop)
+            if not isinstance(incoming, str) or not isinstance(value, str) or value != incoming:
+                continue
+            if prop == 'value_input':
+                # A suppressed echo must not retag an earlier watcher response.
+                msg.pop('_commit_id', None)
+            current = getattr(model.data, prop)
+            if not isinstance(current, str) or current != value:
+                silent[prop] = value
+        super()._update_model(events, msg, root, model, doc, comm)
+        if silent:
+            ref = root.ref['id']
+            prev_changing = self._changing.get(ref, [])
+            self._changing[ref] = [*prev_changing, *silent]
+            try:
+                apply_changes_without_dispatch(doc, model.data, silent)
+            finally:
+                if prev_changing:
+                    self._changing[ref] = prev_changing
+                elif ref in self._changing:
+                    del self._changing[ref]
+
+    def _handle_commit(self, event: DOMEvent) -> None:
+        data = event.data if isinstance(event.data, dict) else {}
+        detail = data.get('detail')
+        commit_id = detail.get('id') if isinstance(detail, dict) else None
+        committed = detail.get('value') if isinstance(detail, dict) else None
+        if not isinstance(committed, str) and isinstance(data.get('target'), dict):
+            committed = data['target'].get('value')
+        self._commit.id = commit_id if isinstance(commit_id, int) else 0
+        try:
+            if isinstance(committed, str):
+                if isinstance(self.param.value, param.String) and self.value_input != committed:
+                    self._process_events({'value_input': committed})
+                self._process_events({'value': committed})
+            if event.node == 'enter':
+                self.param.trigger('enter_pressed')
+        finally:
+            self._commit.id = 0
+
+    _handle_enter = _handle_commit
 
 
 class TextInput(_TextInputBase):
@@ -113,9 +311,6 @@ class TextInput(_TextInputBase):
 
     _esm_base = "TextField.jsx"
 
-    def _handle_enter(self, event: DOMEvent):
-        self.param.trigger('enter_pressed')
-
 
 class PasswordInput(_TextInputBase):
     """
@@ -137,8 +332,8 @@ class PasswordInput(_TextInputBase):
 
     _esm_base = "PasswordField.jsx"
 
-    def _handle_enter(self, event: DOMEvent):
-        self.param.trigger('enter_pressed')
+    # Read by Panel versions that redact these parameters from log messages.
+    _log_redacted: t.ClassVar[tuple[str, ...]] = ("value", "value_input")
 
 
 class TextAreaInput(_TextInputBase):
@@ -200,8 +395,14 @@ class TextAreaInput(_TextInputBase):
 
     _esm_base = "TextArea.jsx"
 
-    def _handle_enter(self, event: DOMEvent):
-        self.param.trigger('enter_pressed')
+
+def _is_int(value: t.Any) -> t.TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _encoded_size(value: str) -> int:
+    # JSON may carry lone surrogates, which strict UTF-8 cannot encode
+    return len(value.encode("utf-8", "surrogatepass"))
 
 
 class MissingFileChunkError(RuntimeError):
@@ -220,11 +421,13 @@ class _FileUploadArea(param.Parameterized):
 
     max_file_size = param.Integer(default=None, bounds=(1, None), doc="""
         Maximum size (in bytes) for individual files. If specified, files
-        larger than this limit will be rejected on the frontend before upload.""")
+        larger than this limit are rejected by the frontend before upload
+        and by the server if a client sends them anyway.""")
 
     max_total_file_size = param.Integer(default=None, bounds=(1, None), doc="""
         Maximum total size (in bytes) for all files combined. If specified,
-        uploads will be rejected if the total size exceeds this limit.""")
+        uploads exceeding this limit are rejected by the frontend before
+        upload and by the server if a client sends them anyway.""")
 
     uploaded_label = param.String(default=None, doc="""
         Label to display on the button after a file has been uploaded. Supports
@@ -233,11 +436,30 @@ class _FileUploadArea(param.Parameterized):
 
     _mime_types = MIME_TYPES
 
+    # The upload policy the server enforces; changes the client syncs
+    # back are ignored so only Python can relax it.
+    _client_readonly: t.ClassVar[tuple[str, ...]] = (
+        "chunk_size", "directory", "max_file_size", "max_total_file_size", "multiple",
+    )
+
+    # Bounds on what an upload retains besides file contents, which empty
+    # files or chunks do not count towards. Metadata is counted in UTF-8
+    # bytes of the file names and MIME types.
+    _max_upload_files: t.ClassVar[int] = 10_000
+    _max_upload_metadata: t.ClassVar[int] = 1_048_576
+
     def __init__(self, **params):
         super().__init__(**params)
         self._buffer = []
         self._file_buffer = {}  # Buffer for chunked file uploads
+        self._upload_size = 0
+        self._upload_metadata = 0
+        self._upload_rejected = False
         self._object = None
+
+    def _process_property_change(self, props):
+        props = {k: v for k, v in props.items() if k not in self._client_readonly}
+        return super()._process_property_change(props)
 
     @classmethod
     def _single_object(cls, value: bytes, filename: str, mime_type: str):
@@ -319,62 +541,151 @@ class _FileUploadArea(param.Parameterized):
     def _handle_msg(self, msg: t.Any) -> None:
         status = msg["status"]
         if status == "upload_event":
-            self._process_chunk(msg)
+            if not self._upload_rejected:
+                self._process_chunk(msg)
             return
         elif status == "initializing":
-            self._buffer.clear()
-            self._file_buffer.clear()
+            self._reset_upload()
+            self._upload_rejected = False
             return
         elif status == "error":
             # The frontend aborted the upload (e.g. size validation failed),
             # discard any partially received files.
-            self._buffer.clear()
-            self._file_buffer.clear()
+            self._reset_upload()
             return
         elif status == "finished":
+            if self._upload_rejected:
+                return
+            if self._file_buffer:
+                self._reject_upload("Upload rejected: not all chunks of the files were received.")
+                return
             try:
                 self._flush_buffer()
                 self._send_msg({"status": "finished"})
             except Exception as e:
                 logger.exception(str(e))
                 self._send_msg({"status": "error", "error": str(e)})
+            finally:
+                self._reset_upload()
         else:
             raise ValueError(f"Unknown status: {status}")
 
+    def _reset_upload(self) -> None:
+        self._buffer.clear()
+        self._file_buffer.clear()
+        self._upload_size = 0
+        self._upload_metadata = 0
+
+    def _reject_upload(self, error: str) -> None:
+        """
+        Drop everything received for the current upload and ignore its
+        remaining chunks until the client starts a new upload.
+        """
+        self._reset_upload()
+        self._upload_rejected = True
+        self._send_msg({"status": "error", "error": error})
+
+    def _max_chunks(self) -> int | None:
+        limits = [
+            limit for limit in (self.max_file_size, self.max_total_file_size)
+            if limit is not None
+        ]
+        if not limits:
+            return None
+        return max(1, math.ceil(min(limits) / self.chunk_size))
+
     def _process_chunk(self, msg: dict) -> None:
         """Process a single chunk of a chunked file upload."""
-        name = msg["name"]
-        chunk = msg["chunk"]
-        total_chunks = msg["total_chunks"]
-        mime_type = msg["mime_type"]
+        # The size limits are also checked by the frontend, but the
+        # messages come from the client and cannot be trusted.
+        name = msg.get("name")
+        chunk = msg.get("chunk")
+        total_chunks = msg.get("total_chunks")
+        mime_type = msg.get("mime_type")
+        data = msg.get("data")
         # Files in a directory upload may share a basename, so key by
         # the position in the upload batch when the frontend provides it.
         index = msg.get("index")
+        if (
+            not isinstance(name, str)
+            or not isinstance(mime_type, str)
+            or not isinstance(data, (bytes, bytearray, memoryview))
+            or not _is_int(total_chunks)
+            or not _is_int(chunk)
+            or not (index is None or _is_int(index))
+        ):
+            self._reject_upload("Upload rejected: malformed file chunk.")
+            return
         key = name if index is None else (index, name)
 
-        data = msg["data"]
-        data = bytes(data)
+        max_chunks = self._max_chunks()
+        entry = self._file_buffer.get(key)
+        if entry is not None and total_chunks != entry["total_chunks"]:
+            self._reject_upload(f"Upload of {name!r} rejected: inconsistent chunk count.")
+            return
+        if entry is not None and mime_type != entry["mime_type"]:
+            self._reject_upload(f"Upload of {name!r} rejected: inconsistent MIME type.")
+            return
+        if total_chunks < 1 or (max_chunks is not None and total_chunks > max_chunks):
+            self._reject_upload(f"Upload of {name!r} rejected: invalid chunk count {total_chunks}.")
+            return
+        if not 1 <= chunk <= total_chunks:
+            self._reject_upload(f"Upload of {name!r} rejected: chunk {chunk} is out of range.")
+            return
 
-        if key not in self._file_buffer:
-            self._file_buffer[key] = {
+        upload_metadata = self._upload_metadata
+        if entry is None:
+            multiple = (
+                'multiple' not in self.param or self.multiple
+                or getattr(self, 'directory', False)
+            )
+            max_files = self._max_upload_files if multiple else 1
+            if len(self._buffer) + len(self._file_buffer) >= max_files:
+                self._reject_upload(f"Upload rejected: at most {max_files} file(s) can be uploaded at once.")
+                return
+            upload_metadata += _encoded_size(name) + _encoded_size(mime_type)
+            if upload_metadata > self._max_upload_metadata:
+                self._reject_upload("Upload rejected: the file names and types are too long.")
+                return
+
+        data = bytes(data)
+        previous = len(entry["chunks"].get(chunk, b"")) if entry else 0
+        file_size = (entry["size"] if entry else 0) - previous + len(data)
+        upload_size = self._upload_size - previous + len(data)
+        if self.max_file_size is not None and file_size > self.max_file_size:
+            self._reject_upload(
+                f"File {name!r} exceeds the maximum file size of {self.max_file_size} bytes."
+            )
+            return
+        if self.max_total_file_size is not None and upload_size > self.max_total_file_size:
+            self._reject_upload(
+                f"Upload exceeds the maximum total size of {self.max_total_file_size} bytes."
+            )
+            return
+
+        if entry is None:
+            entry = self._file_buffer[key] = {
                 "chunks": {},
+                "size": 0,
                 "total_chunks": total_chunks,
                 "mime_type": mime_type,
                 "filename": name
             }
-
-        self._file_buffer[key]["chunks"][chunk] = data
+        entry["chunks"][chunk] = data
+        entry["size"] = file_size
+        self._upload_size = upload_size
+        self._upload_metadata = upload_metadata
 
         # Check if all chunks are received for this file
-        chunks = self._file_buffer[key]["chunks"]
+        chunks = entry["chunks"]
         if len(chunks) == total_chunks:
             # Chunks are 1-indexed
             file_data = b"".join(chunks[i] for i in range(1, total_chunks + 1))
 
             self._buffer.append({
                 "value": file_data,
-                "filename": name,
-                "mime_type": mime_type
+                "filename": entry["filename"],
+                "mime_type": entry["mime_type"]
             })
 
             del self._file_buffer[key]
@@ -391,7 +702,6 @@ class _FileUploadArea(param.Parameterized):
         else:
             value, filename, mime_type = None, None, None
         self._update_file(filename, mime_type, value)
-        self._buffer.clear()
 
     def _update_file(self, filename: str | list[str], mime_type: str | list[str], value: bytes | list[bytes]):
         """
@@ -426,6 +736,10 @@ class FileInput(_FileUploadArea, _ButtonBase, _PnFileInput):
     """
 
     width = param.Integer(default=None)
+
+    # File contents and metadata only arrive through the validated upload
+    # messages, never as synced properties.
+    _client_readonly = _FileUploadArea._client_readonly + ("filename", "mime_type", "value")
 
     _esm_base = "FileInput.jsx"
     _esm_transforms = [TooltipTransform, ThemedTransform]
@@ -649,7 +963,7 @@ class _FloatInputBase(_NumericInputBase):
     __abstract = True
 
 
-class _SpinnerBase(_NumericInputBase):
+class _SpinnerBase(_EnterKeyHintMixin, _NumericInputBase):
 
     page_step_multiplier = param.Integer(default=10, bounds=(0, None), doc="""
         Defines the multiplication factor applied to step when the page up
@@ -1350,7 +1664,7 @@ class _TimeCommon(MaterialWidget):
     __abstract = True
 
 
-class TimePicker(_TimeCommon):
+class TimePicker(_NotchedLabelMixin, _TimeCommon):
     """
     The `TimePicker` allows selecting a `time` value using a text box
     and a time-picking utility.
@@ -1579,7 +1893,7 @@ class Switch(MaterialWidget):
     _esm_transforms = [LoadingTransform, ThemedTransform]
 
 
-class ColorPicker(MaterialWidget):
+class ColorPicker(_NotchedLabelMixin, MaterialWidget):
     """
     The `ColorPicker` allows selecting a color value using a color picker utility.
 

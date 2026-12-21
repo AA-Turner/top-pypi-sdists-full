@@ -9,8 +9,14 @@ from scipy.optimize import brentq
 from scipy.signal import convolve, convolve2d
 from scipy.signal.windows import gaussian
 from scipy.sparse import coo_array
-from scipy.special import betainc, ive  # pylint: disable=no-name-in-module
-from scipy.stats import binom, hypergeom
+from scipy.special import (  # pylint: disable=no-name-in-module
+    betainc,
+    gammaln,
+    ive,
+    ndtr,
+    ndtri,
+)
+from scipy.stats import binom
 
 from arviz_stats.base.core import _CoreBase
 
@@ -36,7 +42,7 @@ class _DensityBase(_CoreBase):
         x_len = len(x)
 
         even_increasing = np.arange(0, x_len, 2)
-        odd_decreasing = np.arange(x_len - 1, 0, -2)
+        odd_decreasing = np.arange(1, x_len, 2)[::-1]
 
         x = np.concatenate((x[even_increasing], x[odd_decreasing]))
 
@@ -193,7 +199,7 @@ class _DensityBase(_CoreBase):
                 "Expected a positive numeric or one of the following strings:\n"
                 f"{self.bw_methods_linear}."
             )
-        if isinstance(bw, int | float):
+        if isinstance(bw, int | float | np.integer | np.floating):
             if bw < 0:
                 raise ValueError(f"Numeric `bw` must be positive.\nInput: {bw:.4f}.")
         elif isinstance(bw, str):
@@ -206,7 +212,7 @@ class _DensityBase(_CoreBase):
                     f"Expected one of: {self.bw_methods_linear}."
                 )
 
-            bw_fun = getattr(self, f"bw_{bw}")
+            bw_fun = getattr(self, f"bw_{bw_lower}")
             bw = bw_fun(x, grid_counts=grid_counts, x_std=x_std, grid_range=grid_range)
         else:
             raise ValueError(
@@ -639,7 +645,7 @@ class _DensityBase(_CoreBase):
             raise ValueError(
                 "`bw` can't be of type `bool`.\nExpected a positive numeric or 'taylor'"
             )
-        if isinstance(bw, int | float) and bw < 0:
+        if isinstance(bw, int | float | np.integer | np.floating) and bw < 0:
             raise ValueError(f"Numeric `bw` must be positive.\nInput: {bw:.4f}.")
         if isinstance(bw, str):
             if bw == "taylor":
@@ -664,7 +670,9 @@ class _DensityBase(_CoreBase):
         grid = 0.5 * (bin_edges[1:] + bin_edges[:-1])
 
         kern = self._vonmises_pdf(x=grid, mu=0, kappa=bw)
-        pdf = np.fft.fftshift(np.fft.irfft(np.fft.rfft(kern) * np.fft.rfft(bin_counts)))
+        pdf = np.fft.ifftshift(
+            np.fft.irfft(np.fft.rfft(kern) * np.fft.rfft(bin_counts), n=grid_len)
+        )
         pdf /= len(x)
 
         if cumulative:
@@ -741,12 +749,13 @@ class _DensityBase(_CoreBase):
 
         x_x = np.arange(kern_nx) - kern_nx / 2
         y_y = np.arange(kern_ny) - kern_ny / 2
-        x_x, y_y = np.meshgrid(x_x, y_y)
+        # "ij" indexing so the kernel is laid out like the grid: x along rows, y along columns
+        x_x, y_y = np.meshgrid(x_x, y_y, indexing="ij")
 
         kernel = np.vstack((x_x.flatten(), y_y.flatten()))
         kernel = np.dot(inv_cov, kernel) * kernel
         kernel = np.exp(-kernel.sum(axis=0) / 2)
-        kernel = kernel.reshape((int(kern_ny), int(kern_nx)))
+        kernel = kernel.reshape((int(kern_nx), int(kern_ny)))
 
         boundary = "wrap" if circular else "symm"
 
@@ -796,7 +805,8 @@ class _DensityBase(_CoreBase):
         x = x[np.isfinite(x)]
         qvalues, binwidth = self._compute_quantiles_and_binwidth(x, nquantiles, binwidth)
 
-        if np.isnan(binwidth):
+        # also catches a zero width (e.g. constant data), for which stacking never ends
+        if not binwidth > 0:
             return np.full(nquantiles, np.nan), np.full(nquantiles, np.nan), np.nan
 
         stack_locs, stack_counts = self._wilkinson_algorithm(qvalues, binwidth)
@@ -839,15 +849,15 @@ class _DensityBase(_CoreBase):
 
     @staticmethod
     def _shapley_mean(values):
-        """Compute closed-form Shapley contributions for mean-aggregation."""
-        n = len(values)
+        """Compute closed-form Shapley contributions along the last axis."""
+        n = values.shape[-1]
         if n == 0:
             return values.copy()
         if n == 1:
-            return np.zeros(1)
+            return np.zeros(values.shape)
 
         harmonic_n = np.sum(1.0 / np.arange(1, n + 1))
-        sum_values = np.sum(values)
+        sum_values = np.sum(values, axis=-1, keepdims=True)
         mean_others = (sum_values - values) / (n - 1)
 
         return (values / n) + ((harmonic_n - 1) / n) * (values - mean_others)
@@ -870,7 +880,7 @@ class _DensityBase(_CoreBase):
         cauchy_vals = np.tan((0.5 - ps) * np.pi)
         p_value = self._cauchy_combination(ps, cauchy_vals, truncate=True)
 
-        shapley_vals = self._shapley_mean(cauchy_vals)
+        shapley_vals = self._shapley_mean(np.where(ps < 0.5, cauchy_vals, 0.0))
 
         shapley_unsorted = np.empty_like(shapley_vals)
         shapley_unsorted[sort_idx] = shapley_vals
@@ -891,13 +901,13 @@ class _DensityBase(_CoreBase):
 
         ranks = np.searchsorted(x, x, side="right")
 
-        probs1 = binom.cdf(ranks, N, x)
-        probs2 = binom.cdf(ranks - 1, N, x)
-        ps = 2 * np.minimum(probs1, 1 - probs2)
+        p_exact = binom.pmf(ranks, N, x)
+        probs1 = binom.cdf(ranks, N, x) - 0.5 * p_exact
+        ps = 2 * np.minimum(probs1, 1 - probs1)
 
         cauchy_vals = np.tan((0.5 - ps) * np.pi)
         p_value = self._cauchy_combination(ps, cauchy_vals, truncate=True)
-        shapley_vals = self._shapley_mean(cauchy_vals)
+        shapley_vals = self._shapley_mean(np.where(ps < 0.5, cauchy_vals, 0.0))
 
         shapley_unsorted = np.empty_like(shapley_vals)
         shapley_unsorted[sort_idx] = shapley_vals
@@ -961,37 +971,122 @@ class _DensityBase(_CoreBase):
         if n_chains < 2:
             raise ValueError("_mtc_c requires at least 2 chains for a multi-chain test.")
 
+        max_lag = min(100, n_draws - 1)
         z = np.arange(1, n_draws + 1) / (n_draws + 1)
         samples = n_chains * n_draws
-        m = n_draws
         k = np.floor(z * samples).astype(int)
+        tau = np.stack([self._geyer_taus(chain, z, max_lag) for chain in ary])
+        tau_pooled = np.maximum(np.median(tau, axis=0), 1)
 
         sorted_ary = np.sort(ary, axis=1)
-        ecdfs = np.empty((n_draws, n_chains), dtype=int)
-        for j in range(n_chains):
-            ecdfs[:, j] = np.searchsorted(sorted_ary[j], z, side="right")
+        ecdfs = np.stack(
+            [np.searchsorted(sorted_ary[j], z, side="right") for j in range(n_chains)], axis=1
+        )
+        eps = np.finfo(float).eps
+        tiny = np.finfo(float).tiny
+        mean = n_draws * k / samples
+        pointwise = np.empty((n_draws, n_chains))
+        for idx in range(n_draws):
+            # The hypergeometric null is shared by all chains for a given threshold
+            pmf = self._hypergeom_pmf_row(samples, k[idx], n_draws)
+            lower = np.cumsum(pmf)
+            upper = np.cumsum(pmf[::-1])[::-1]
+            x = ecdfs[idx]
+            above = x > mean[idx]
+            # Mid-p tail nearest to the observed count. Use the lower or upper tail directly
+            # instead of mirroring the distribution, so no precision is lost in the far tails.
+            tail = np.where(above, upper[x], lower[x]) - 0.5 * pmf[x]
+            p_mid = np.clip(2 * tail, tiny, 1)
+            # Convert the mid-p value to a z-score for the pointwise test
+            score = ndtri(p_mid / 2) / np.sqrt(tau_pooled[idx])
+            # Two-sided p-value for the pointwise test
+            pointwise[idx] = np.clip(2 * ndtr(score), eps, 1 - eps)
 
-        gamma_chains = np.empty((n_draws, n_chains))
-        for j in range(n_chains):
-            # Calculate the exact probability mass at the observed point
-            p_exact = hypergeom.pmf(ecdfs[:, j], samples, m, k)
-            # Mid-p lower tail
-            probs1 = hypergeom.cdf(ecdfs[:, j], samples, m, k) - 0.5 * p_exact
-            # Mid-p upper tail.
-            probs2 = 1.0 - probs1
+        valid = n_draws * np.minimum(z, 1 - z) >= 10
+        if not valid.any():
+            return np.nan, np.zeros((n_draws, n_chains)), np.zeros(n_draws)
 
-            gamma_chains[:, j] = 2 * np.minimum(probs1, probs2)
+        b_cauchy_vals = np.zeros((n_draws, n_chains))
+        w_cauchy_vals = np.zeros(n_draws)
+        b_cauchy_vals[valid] = np.tan((0.5 - pointwise[valid]) * np.pi)
+        combined = np.clip(0.5 - np.arctan(b_cauchy_vals[valid].mean(axis=1)) / np.pi, eps, 1 - eps)
+        w_cauchy_vals[valid] = np.tan((0.5 - combined) * np.pi)
+        p_value = 0.5 - np.arctan(w_cauchy_vals[valid].mean()) / np.pi
 
-        b_cauchy_vals = np.tan((0.5 - gamma_chains) * np.pi)
-        ps = 0.5 - np.arctan(b_cauchy_vals.mean(axis=1)) / np.pi
-
-        w_cauchy_vals = np.tan((0.5 - ps) * np.pi)
-        p_value = 0.5 - np.arctan(w_cauchy_vals.mean()) / np.pi
-
-        b_shapley_vals = np.apply_along_axis(self._shapley_mean, 1, b_cauchy_vals)
-        w_shapley_vals = self._shapley_mean(w_cauchy_vals)
-
+        b_shapley_vals = self._shapley_mean(b_cauchy_vals)
+        w_shapley_vals = np.zeros(n_draws)
+        w_shapley_vals[valid] = self._shapley_mean(w_cauchy_vals[valid])
         return p_value, b_shapley_vals, w_shapley_vals
+
+    @staticmethod
+    def _hypergeom_pmf_row(pop_size, successes, n_draws):
+        """Exact hypergeometric PMF for ``t = 0, ..., n_draws``.
+
+        The recurrence is started at the mode (computed in log-space to stay finite) and
+        extended outwards in both directions. This avoids the underflow of a forward
+        recurrence from ``t = 0`` and is shared across all chains for a given threshold.
+        """
+        support_low = max(0, n_draws - (pop_size - successes))
+        support_high = min(n_draws, successes)
+        pmf = np.zeros(n_draws + 1)
+
+        mode = int(np.floor((n_draws + 1) * (successes + 1) / (pop_size + 2)))
+        mode = min(max(mode, support_low), support_high)
+        log_pmf = (
+            gammaln(successes + 1)
+            - gammaln(mode + 1)
+            - gammaln(successes - mode + 1)
+            + gammaln(pop_size - successes + 1)
+            - gammaln(n_draws - mode + 1)
+            - gammaln(pop_size - successes - n_draws + mode + 1)
+            - gammaln(pop_size + 1)
+            + gammaln(n_draws + 1)
+            + gammaln(pop_size - n_draws + 1)
+        )
+        pmf[mode] = np.exp(log_pmf)
+
+        if mode > support_low:
+            t = np.arange(mode - 1, support_low - 1, -1)
+            ratio = ((t + 1) * (pop_size - successes - n_draws + t + 1)) / (
+                (successes - t) * (n_draws - t)
+            )
+            pmf[support_low:mode] = (pmf[mode] * np.cumprod(ratio))[::-1]
+        if mode < support_high:
+            t = np.arange(mode + 1, support_high + 1)
+            ratio = (
+                (successes - t + 1) * (n_draws - t + 1) / (t * (pop_size - successes - n_draws + t))
+            )
+            pmf[mode + 1 : support_high + 1] = pmf[mode] * np.cumprod(ratio)
+        return pmf
+
+    def _geyer_taus(self, chain, z, max_lag):
+        """Estimate Geyer autocorrelation times for each threshold indicator."""
+        n = len(chain)
+        counts = np.searchsorted(np.sort(chain), z, side="right")
+        unique_counts, first, inverse = np.unique(counts, return_index=True, return_inverse=True)
+        constant = (unique_counts == 0) | (unique_counts == n)
+        tau = np.ones(len(unique_counts))
+        active = ~constant
+        if active.any():
+            thresholds = z[first[active]]
+            k = unique_counts[active]
+            p = k / n
+            q = (n - k) / n
+            pair_count = (max_lag + 1) // 2
+            rho = np.empty((len(k), 2 * pair_count))
+            if pair_count:
+                rho[:, 0] = 1
+            for lag in range(1, 2 * pair_count):
+                maxima = np.sort(np.maximum(chain[:-lag], chain[lag:]))
+                joint = np.searchsorted(maxima, thresholds, side="right")
+                left = k - np.searchsorted(np.sort(chain[-lag:]), thresholds, side="right")
+                right = k - np.searchsorted(np.sort(chain[:lag]), thresholds, side="right")
+                neither = n - lag - left - right + joint
+                covariance = joint * q**2 - (left + right - 2 * joint) * p * q + neither * p**2
+                rho[:, lag] = covariance / (k * q)
+            pairs = rho[:, ::2] + rho[:, 1::2]
+            tau[active] = -1 + 2 * self._geyer_initial_sequences(pairs)
+        return tau[inverse]
 
     def _cauchy_combination(self, ps, cauchy_vals, truncate):
         """Combine p-values using the Cauchy combination method.
@@ -1041,7 +1136,7 @@ class _DensityBase(_CoreBase):
             return np.array([]), np.nan
 
         qlist = np.linspace(1 / (2 * nquantiles), 1 - 1 / (2 * nquantiles), nquantiles)
-        qvalues = np.quantile(values, qlist)
+        qvalues = self.quantile(values, qlist)
 
         if binwidth is None:
             binwidth = ((qvalues[-1] - qvalues[0]) ** 2 / (2 * nquantiles * np.pi)) ** 0.5

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: igittigitt
-Version: 2.8.0
+Version: 2.8.2
 Summary: A spec-compliant .gitignore parser and path filter, 100% git-compatible, with an include/whitelist mode and a streaming, memory-bounded CLI
 Project-URL: Homepage, https://github.com/bitranox/igittigitt
 Project-URL: Repository, https://github.com/bitranox/igittigitt.git
@@ -25,7 +25,7 @@ Classifier: Typing :: Typed
 Requires-Python: >=3.10
 Requires-Dist: click>=8.5.1
 Requires-Dist: lib-cli-exit-tools>=2.5.0
-Requires-Dist: lib-layered-config>=9.2.0
+Requires-Dist: lib-layered-config>=9.2.1
 Requires-Dist: lib-log-rich>=8.3.1
 Requires-Dist: pydantic-core
 Requires-Dist: pydantic>=2.14.4
@@ -45,10 +45,10 @@ Requires-Dist: jaraco-context>=6.1.2; extra == 'dev'
 Requires-Dist: pip-audit>=2.10.1; extra == 'dev'
 Requires-Dist: pyright[nodejs]>=1.1.414; extra == 'dev'
 Requires-Dist: pytest-cov>=7.1.0; extra == 'dev'
-Requires-Dist: pytest-xdist>=3.8.0; extra == 'dev'
+Requires-Dist: pytest-xdist>=3.9.0; extra == 'dev'
 Requires-Dist: pytest>=9.2.0; extra == 'dev'
 Requires-Dist: rtoml>=0.14.0; extra == 'dev'
-Requires-Dist: ruff>=0.17.6; extra == 'dev'
+Requires-Dist: ruff>=0.17.7; extra == 'dev'
 Requires-Dist: textual>=8.2.8; extra == 'dev'
 Requires-Dist: twine>=7.0.0; extra == 'dev'
 Requires-Dist: urllib3>=2.8.0; extra == 'dev'
@@ -107,14 +107,17 @@ whether a path is ignored, or use it directly as the `ignore=` callback of
 
 How igittigitt compares with the two other Python libraries for `.gitignore` matching,
 [`pathspec`](https://pypi.org/project/pathspec/) and
-[`gitignore_parser`](https://pypi.org/project/gitignore-parser/). The features and speed were
-measured in November 2026 with igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13; git
-compatibility in December 2026 with igittigitt 2.7.7 and the same pathspec and gitignore_parser
-versions.
+[`gitignore_parser`](https://pypi.org/project/gitignore-parser/). Speed was measured in November
+2026 with igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13. The features were checked
+again in December 2026, against pathspec master as well. Git compatibility was measured in
+December 2026 with igittigitt 2.8.2, pathspec 1.1.1 (the latest release on PyPI), pathspec master
+at commit
+[`2652cc4`](https://github.com/cpburnz/python-pathspec/commit/2652cc449c08370a395764594b46a78d5b4ad139)
+(unreleased, after 1.1.1) and gitignore_parser 0.1.13.
 
 ### Features
 
-|                                               | igittigitt                     | pathspec                                                                                                                    | gitignore_parser        |
+|                                               | igittigitt                     | pathspec 1.1.1 and master                                                                                                   | gitignore_parser 0.1.13 |
 |-----------------------------------------------|--------------------------------|-----------------------------------------------------------------------------------------------------------------------------|-------------------------|
 | Reads nested per-directory `.gitignore` files | yes (`parse_rule_files`)       | **no**: it reads no files, so you find every `.gitignore`, rebase its patterns onto its directory and combine them yourself | no: one file per parser |
 | Directory-aware include / whitelist mode      | yes (`IncludeParser`)          | no: `match_files` keeps the matches (`negate=True` drops them), but parent directories are not kept                         | no                      |
@@ -124,38 +127,98 @@ versions.
 
 ### Git compatibility
 
-Checked against `git check-ignore --no-index` on Linux, on 34 cases (67 paths) chosen to
-probe known differences: excluded parent directories, `***`, a plain directory name, whether a path
-counts as a directory (git takes a path as a directory when it ends in `/` or is a directory on
-disk, never a symlink to one), bracket expressions (`[...]`) that list a `/`, hold a reversed
-range or a character class, or are never closed, lines ending in `\/`, and lines with an empty path
-segment (`//`). igittigitt matched git on every path. The table shows a selection of the cases where
-another library differs, with each answer that differs from git in red;
+Checked against `git check-ignore --no-index` on Linux, Windows and macOS, each with git as
+`git init` sets it up there, on 40 cases (73 paths) chosen to probe known differences: excluded
+parent directories, `***`, a plain directory name, whether a path counts as a directory (git takes
+a path as a directory when it ends in `/` or is a directory on disk, never a symlink to one),
+bracket expressions (`[...]`) that list a `/`, hold a reversed range or a character class, or are
+never closed, lines ending in `\/`, lines with an empty path segment (`//`), and upper and lower
+case. igittigitt matched git on every path on all three systems. The table shows a selection of
+the cases where another library differs, and the case rows, one row per system, with each answer
+that differs from git in red;
 [`scripts/compare_git_compat.py`](https://github.com/bitranox/igittigitt/blob/master/scripts/compare_git_compat.py)
-holds all of them and measures them again:
+holds all of them and measures them again on the system it runs on:
 
-| Rules                           | Path                                 | git         | igittigitt  | pathspec                            | gitignore_parser                    |
-|---------------------------------|--------------------------------------|-------------|-------------|-------------------------------------|-------------------------------------|
-| `.venv`                         | `.venv/Lib/site-packages/m.py`       | ignored     | ignored     | ignored                             | **not ignored** |
-| `x/***/y`                       | `x/y`, `x/a/b/y`                     | ignored     | ignored     | **not ignored** | ignored                             |
-| `build/` then `!build/keep.txt` | `build/keep.txt`                     | ignored     | ignored     | **not ignored** | **not ignored** |
-| `/a/` then `!/a/b/`             | `a/b/c.txt`                          | ignored     | ignored     | **not ignored** | ignored                             |
-| `build/`                        | `build`, a directory on disk         | ignored     | ignored     | **not ignored** | ignored                             |
-| `logs/`                         | `logs`, a file on disk               | not ignored | not ignored | not ignored                         | **ignored**     |
-| `gone/`                         | `gone`, not on disk                  | not ignored | not ignored | not ignored                         | **ignored**     |
-| `link/`                         | `link`, a symlink to a directory     | not ignored | not ignored | not ignored                         | **ignored**     |
-| `[d/]`                          | `d/f`                                | ignored     | ignored     | **not ignored** | **not ignored** |
-| `src/[!/]`                      | `src/a`                              | ignored     | ignored     | **not ignored** | **error**       |
-| `lib/[a-c/]x`                   | `lib/bx`                             | ignored     | ignored     | **not ignored** | ignored                             |
-| `[/]`                           | `[/]`, a file `]` in a directory `[` | not ignored | not ignored | not ignored                         | **error**       |
-| `[-c-a]`                        | `c`                                  | ignored     | ignored     | **error**       | **error**       |
-| `foo\/`                         | `foo`, a directory on disk           | not ignored | not ignored | **error**       | not ignored                         |
-| `[[:alpha:]]x`                  | `ax`                                 | ignored     | ignored     | **not ignored** | **not ignored** |
-| `[[:foo:]]`                     | `f]`                                 | not ignored | not ignored | **ignored**     | **ignored**     |
-| `a[b`                           | `a[b`                                | not ignored | not ignored | not ignored                         | **ignored**     |
-| `[c\]`                          | `c`                                  | not ignored | not ignored | **ignored**     | **ignored**     |
-| `g*` then `!g[h`                | `g[h`                                | ignored     | ignored     | ignored                             | **not ignored** |
-| `//a`                           | `a`                                  | not ignored | not ignored | not ignored                         | **ignored**     |
+| Rules                           | Path                                 | OS      | git         | igittigitt  | pathspec 1.1.1                      | pathspec master                     | gitignore_parser 0.1.13             |
+|---------------------------------|--------------------------------------|---------|-------------|-------------|-------------------------------------|-------------------------------------|-------------------------------------|
+| `.venv`                         | `.venv/Lib/site-packages/m.py`       | Linux   | ignored     | ignored     | ignored                             | ignored                             | **not ignored** |
+|                                 |                                      | Windows | ignored     | ignored     | ignored                             | ignored                             | **not ignored** |
+|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | ignored                             | **not ignored** |
+| `x/***/y`                       | `x/y`, `x/a/b/y`                     | Linux   | ignored     | ignored     | **not ignored** | ignored                             | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | **not ignored** | ignored                             | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | **not ignored** | ignored                             | ignored                             |
+| `build/` then `!build/keep.txt` | `build/keep.txt`                     | Linux   | ignored     | ignored     | **not ignored** | ignored                             | **not ignored** |
+|                                 |                                      | Windows | ignored     | ignored     | **not ignored** | ignored                             | **not ignored** |
+|                                 |                                      | macOS   | ignored     | ignored     | **not ignored** | ignored                             | **not ignored** |
+| `/a/` then `!/a/b/`             | `a/b/c.txt`                          | Linux   | ignored     | ignored     | **not ignored** | ignored                             | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | **not ignored** | ignored                             | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | **not ignored** | ignored                             | ignored                             |
+| `build/`                        | `build`, a directory on disk         | Linux   | ignored     | ignored     | **not ignored** | **not ignored** | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | **not ignored** | **not ignored** | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | **not ignored** | **not ignored** | ignored                             |
+| `logs/`                         | `logs`, a file on disk               | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+| `gone/`                         | `gone`, not on disk                  | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+| `link/`                         | `link`, a symlink to a directory     | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+| `[d/]`                          | `d/f`                                | Linux   | ignored     | ignored     | **not ignored** | ignored                             | **not ignored** |
+|                                 |                                      | Windows | ignored     | ignored     | **not ignored** | ignored                             | **not ignored** |
+|                                 |                                      | macOS   | ignored     | ignored     | **not ignored** | ignored                             | **not ignored** |
+| `src/[!/]`                      | `src/a`                              | Linux   | ignored     | ignored     | **not ignored** | ignored                             | **error**       |
+|                                 |                                      | Windows | ignored     | ignored     | **not ignored** | ignored                             | **error**       |
+|                                 |                                      | macOS   | ignored     | ignored     | **not ignored** | ignored                             | **error**       |
+| `lib/[a-c/]x`                   | `lib/bx`                             | Linux   | ignored     | ignored     | **not ignored** | ignored                             | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | **not ignored** | ignored                             | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | **not ignored** | ignored                             | ignored                             |
+| `[/]`                           | `[/]`, a file `]` in a directory `[` | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | **error**       |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | **error**       |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | **error**       |
+| `[-c-a]`                        | `c`                                  | Linux   | ignored     | ignored     | **error**       | ignored                             | **error**       |
+|                                 |                                      | Windows | ignored     | ignored     | **error**       | ignored                             | **error**       |
+|                                 |                                      | macOS   | ignored     | ignored     | **error**       | ignored                             | **error**       |
+| `foo\/`                         | `foo`, a directory on disk           | Linux   | not ignored | not ignored | **error**       | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | **error**       | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | **error**       | not ignored                         | not ignored                         |
+| `[[:alpha:]]x`                  | `ax`                                 | Linux   | ignored     | ignored     | **not ignored** | ignored                             | **not ignored** |
+|                                 |                                      | Windows | ignored     | ignored     | **not ignored** | ignored                             | **not ignored** |
+|                                 |                                      | macOS   | ignored     | ignored     | **not ignored** | ignored                             | **not ignored** |
+| `[[:foo:]]`                     | `f]`                                 | Linux   | not ignored | not ignored | **ignored**     | not ignored                         | **ignored**     |
+|                                 |                                      | Windows | not ignored | not ignored | **ignored**     | not ignored                         | **ignored**     |
+|                                 |                                      | macOS   | not ignored | not ignored | **ignored**     | not ignored                         | **ignored**     |
+| `a[b`                           | `a[b`                                | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+| `[c\]`                          | `c`                                  | Linux   | not ignored | not ignored | **ignored**     | not ignored                         | **ignored**     |
+|                                 |                                      | Windows | not ignored | not ignored | **ignored**     | not ignored                         | **ignored**     |
+|                                 |                                      | macOS   | not ignored | not ignored | **ignored**     | not ignored                         | **ignored**     |
+| `g*` then `!g[h`                | `g[h`                                | Linux   | ignored     | ignored     | ignored                             | ignored                             | **not ignored** |
+|                                 |                                      | Windows | ignored     | ignored     | ignored                             | ignored                             | **not ignored** |
+|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | ignored                             | **not ignored** |
+| `//a`                           | `a`                                  | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | **ignored**     |
+| `*.log`                         | `A.LOG`                              | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | ignored     | ignored     | **not ignored** | **not ignored** | **not ignored** |
+|                                 |                                      | macOS   | ignored     | ignored     | **not ignored** | **not ignored** | **not ignored** |
+| `[A]x`                          | `ax`                                 | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+| `[AB]x`                         | `bx`                                 | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+| `x[!A]`                         | `xa`                                 | Linux   | ignored     | ignored     | ignored                             | ignored                             | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | ignored                             | ignored                             | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | ignored                             | ignored                             |
+| `\Ax`                           | `ax`                                 | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+| `Ä.txt`                         | `ä.txt`                              | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
 
 The `build/keep.txt` and `a/b/c.txt` rows are git's rule that a file cannot be re-included when
 a parent directory is excluded. A bracket expression never matches `/` in git, but its other
@@ -167,7 +230,20 @@ path. git gives up on the whole pattern when a `[` is never closed (an escaped `
 it) or when it does not know the character class, so `a[b`, `[c\]`, `!g[h` and `[[:foo:]]` match
 no path. It takes only one leading `/` off `//a`, and no path starts with the `/` that is left.
 
-*error* means the library raises an exception: pathspec when it reads the rules `[-c-a]` and
+pathspec master answers like git on every path of the comparison but one on Linux, and but two on
+Windows and macOS. The one on every system is `build/` against `build`, a directory on disk:
+pathspec matches strings and never looks at the disk, so it cannot know that `build` is a
+directory; asked about `build/`, with the trailing slash, it gives git's answer. The second is the
+`*.log` case row.
+
+Only the case rows differ between the systems: `git init` turns `core.ignorecase` on for Windows
+and macOS, so there git ignores case, and pathspec 1.1.1, pathspec master and gitignore_parser,
+which compare case everywhere, do not. Where git ignores case it still does not fold a capital
+letter inside a bracket or after a backslash, and it folds only the letters `A` to `Z`: `[A]x`,
+`[AB]x` and `\Ax` do not match their lower-case names, `x[!A]` matches `xa`, and `Ä.txt` does not
+match `ä.txt`. pathspec and gitignore_parser answer those rows the same on every system.
+
+*error* means the library raises an exception: pathspec 1.1.1 when it reads the rules `[-c-a]` and
 `foo\/`, gitignore_parser when it reads `[/]` and when it matches a path against `src/[!/]` or
 `[-c-a]`.
 
@@ -322,10 +398,10 @@ git, where `git init` sets `core.ignorecase` to true if the file system ignores 
 matches `A.LOG` and `Build/` matches a directory `build`. The directory a rule file lies in is
 compared the same way.
 
-On macOS the result is git's in the details too. Only the letters `A` to `Z` have another case, so a
-rule with an umlaut matches only the case it is written in. A single upper-case letter in a bracket
-(`[A]`) or behind a backslash (`\A`) matches nothing, while a range (`[A-C]`) and `[[:upper:]]` match
-letters of either case.
+On macOS and Windows the result is git's in the details too. Only the letters `A` to `Z` have
+another case, so a rule with an umlaut matches only the case it is written in. A single upper-case
+letter in a bracket (`[A]`) or behind a backslash (`\A`) matches nothing, while a range (`[A-C]`)
+and `[[:upper:]]` match letters of either case.
 
 igittigitt reads no git configuration, so the operating system decides, not the repository. For a
 repository whose `core.ignorecase` differs from that default (on a case-sensitive APFS volume, or
@@ -336,8 +412,7 @@ parser = igittigitt.IgnoreParser(fold_case=False)  # as git with core.ignorecase
 parser = igittigitt.IgnoreParser(fold_case=True)  # as git with core.ignorecase=true
 ```
 
-On Windows `fold_case=False` changes nothing: case is always ignored there. The command line has no
-such option and always uses the default of the operating system.
+The command line has no such option and always uses the default of the operating system.
 
 ### Spaces, backslashes and comments in rule lines
 

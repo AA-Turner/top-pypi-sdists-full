@@ -1,7 +1,7 @@
 r'''
 # `aws_codebuild_project`
 
-Refer to the Terraform Registry for docs: [`aws_codebuild_project`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project).
+Refer to the Terraform Registry for docs: [`aws_codebuild_project`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class CodebuildProject(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.codebuildProject.CodebuildProject",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project aws_codebuild_project}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project aws_codebuild_project}.'''
 
     def __init__(
         self,
@@ -90,37 +90,37 @@ class CodebuildProject(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project aws_codebuild_project} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project aws_codebuild_project} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param artifacts: artifacts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#artifacts CodebuildProject#artifacts}
-        :param environment: environment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#environment CodebuildProject#environment}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.
-        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.
-        :param source: source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source CodebuildProject#source}
-        :param auto_retry_limit: Maximum number of additional automatic retries after a failed build. The default value is 0. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#auto_retry_limit CodebuildProject#auto_retry_limit}
-        :param badge_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#badge_enabled CodebuildProject#badge_enabled}.
-        :param build_batch_config: build_batch_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_batch_config CodebuildProject#build_batch_config}
-        :param build_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_timeout CodebuildProject#build_timeout}.
-        :param cache: cache block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#cache CodebuildProject#cache}
-        :param concurrent_build_limit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#concurrent_build_limit CodebuildProject#concurrent_build_limit}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#description CodebuildProject#description}.
-        :param encryption_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_key CodebuildProject#encryption_key}.
-        :param file_system_locations: file_system_locations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#file_system_locations CodebuildProject#file_system_locations}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#id CodebuildProject#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param logs_config: logs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#logs_config CodebuildProject#logs_config}
-        :param project_visibility: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#project_visibility CodebuildProject#project_visibility}.
-        :param queued_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#queued_timeout CodebuildProject#queued_timeout}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#region CodebuildProject#region}
-        :param resource_access_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#resource_access_role CodebuildProject#resource_access_role}.
-        :param secondary_artifacts: secondary_artifacts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#secondary_artifacts CodebuildProject#secondary_artifacts}
-        :param secondary_sources: secondary_sources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#secondary_sources CodebuildProject#secondary_sources}
-        :param secondary_source_version: secondary_source_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#secondary_source_version CodebuildProject#secondary_source_version}
-        :param source_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#tags CodebuildProject#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#tags_all CodebuildProject#tags_all}.
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#vpc_config CodebuildProject#vpc_config}
+        :param artifacts: artifacts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#artifacts CodebuildProject#artifacts}
+        :param environment: environment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#environment CodebuildProject#environment}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.
+        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.
+        :param source: source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source CodebuildProject#source}
+        :param auto_retry_limit: Maximum number of additional automatic retries after a failed build. The default value is 0. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#auto_retry_limit CodebuildProject#auto_retry_limit}
+        :param badge_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#badge_enabled CodebuildProject#badge_enabled}.
+        :param build_batch_config: build_batch_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_batch_config CodebuildProject#build_batch_config}
+        :param build_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_timeout CodebuildProject#build_timeout}.
+        :param cache: cache block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#cache CodebuildProject#cache}
+        :param concurrent_build_limit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#concurrent_build_limit CodebuildProject#concurrent_build_limit}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#description CodebuildProject#description}.
+        :param encryption_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_key CodebuildProject#encryption_key}.
+        :param file_system_locations: file_system_locations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#file_system_locations CodebuildProject#file_system_locations}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#id CodebuildProject#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param logs_config: logs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#logs_config CodebuildProject#logs_config}
+        :param project_visibility: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#project_visibility CodebuildProject#project_visibility}.
+        :param queued_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#queued_timeout CodebuildProject#queued_timeout}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#region CodebuildProject#region}
+        :param resource_access_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#resource_access_role CodebuildProject#resource_access_role}.
+        :param secondary_artifacts: secondary_artifacts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#secondary_artifacts CodebuildProject#secondary_artifacts}
+        :param secondary_sources: secondary_sources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#secondary_sources CodebuildProject#secondary_sources}
+        :param secondary_source_version: secondary_source_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#secondary_source_version CodebuildProject#secondary_source_version}
+        :param source_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#tags CodebuildProject#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#tags_all CodebuildProject#tags_all}.
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#vpc_config CodebuildProject#vpc_config}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -185,7 +185,7 @@ class CodebuildProject(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the CodebuildProject to import.
-        :param import_from_id: The id of the existing CodebuildProject that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing CodebuildProject that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the CodebuildProject to import is found.
         '''
         if __debug__:
@@ -212,16 +212,16 @@ class CodebuildProject(
         path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
-        :param artifact_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.
-        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
-        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.
-        :param namespace_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.
-        :param override_artifact_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.
-        :param packaging: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#path CodebuildProject#path}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param artifact_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.
+        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
+        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.
+        :param namespace_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.
+        :param override_artifact_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.
+        :param packaging: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#path CodebuildProject#path}.
         '''
         value = CodebuildProjectArtifacts(
             type=type,
@@ -248,10 +248,10 @@ class CodebuildProject(
         timeout_in_mins: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.
-        :param combine_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#combine_artifacts CodebuildProject#combine_artifacts}.
-        :param restrictions: restrictions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#restrictions CodebuildProject#restrictions}
-        :param timeout_in_mins: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#timeout_in_mins CodebuildProject#timeout_in_mins}.
+        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.
+        :param combine_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#combine_artifacts CodebuildProject#combine_artifacts}.
+        :param restrictions: restrictions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#restrictions CodebuildProject#restrictions}
+        :param timeout_in_mins: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#timeout_in_mins CodebuildProject#timeout_in_mins}.
         '''
         value = CodebuildProjectBuildBatchConfig(
             service_role=service_role,
@@ -272,10 +272,10 @@ class CodebuildProject(
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cache_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#cache_namespace CodebuildProject#cache_namespace}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param modes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#modes CodebuildProject#modes}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param cache_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#cache_namespace CodebuildProject#cache_namespace}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param modes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#modes CodebuildProject#modes}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
         '''
         value = CodebuildProjectCache(
             cache_namespace=cache_namespace, location=location, modes=modes, type=type
@@ -300,17 +300,17 @@ class CodebuildProject(
         registry_credential: typing.Optional[typing.Union["CodebuildProjectEnvironmentRegistryCredential", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param compute_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.
-        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#image CodebuildProject#image}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
-        :param certificate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#certificate CodebuildProject#certificate}.
-        :param docker_server: docker_server block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#docker_server CodebuildProject#docker_server}
-        :param environment_variable: environment_variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#environment_variable CodebuildProject#environment_variable}
-        :param fleet: fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fleet CodebuildProject#fleet}
-        :param host_kernel: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#host_kernel CodebuildProject#host_kernel}.
-        :param image_pull_credentials_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#image_pull_credentials_type CodebuildProject#image_pull_credentials_type}.
-        :param privileged_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#privileged_mode CodebuildProject#privileged_mode}.
-        :param registry_credential: registry_credential block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#registry_credential CodebuildProject#registry_credential}
+        :param compute_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.
+        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#image CodebuildProject#image}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param certificate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#certificate CodebuildProject#certificate}.
+        :param docker_server: docker_server block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#docker_server CodebuildProject#docker_server}
+        :param environment_variable: environment_variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#environment_variable CodebuildProject#environment_variable}
+        :param fleet: fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fleet CodebuildProject#fleet}
+        :param host_kernel: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#host_kernel CodebuildProject#host_kernel}.
+        :param image_pull_credentials_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#image_pull_credentials_type CodebuildProject#image_pull_credentials_type}.
+        :param privileged_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#privileged_mode CodebuildProject#privileged_mode}.
+        :param registry_credential: registry_credential block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#registry_credential CodebuildProject#registry_credential}
         '''
         value = CodebuildProjectEnvironment(
             compute_type=compute_type,
@@ -349,8 +349,8 @@ class CodebuildProject(
         s3_logs: typing.Optional[typing.Union["CodebuildProjectLogsConfigS3Logs", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#cloudwatch_logs CodebuildProject#cloudwatch_logs}
-        :param s3_logs: s3_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#s3_logs CodebuildProject#s3_logs}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#cloudwatch_logs CodebuildProject#cloudwatch_logs}
+        :param s3_logs: s3_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#s3_logs CodebuildProject#s3_logs}
         '''
         value = CodebuildProjectLogsConfig(
             cloudwatch_logs=cloudwatch_logs, s3_logs=s3_logs
@@ -412,15 +412,15 @@ class CodebuildProject(
         report_build_status: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
-        :param auth: auth block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
-        :param buildspec: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.
-        :param build_status_config: build_status_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
-        :param git_clone_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.
-        :param git_submodules_config: git_submodules_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
-        :param insecure_ssl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param report_build_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param auth: auth block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
+        :param buildspec: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.
+        :param build_status_config: build_status_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
+        :param git_clone_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.
+        :param git_submodules_config: git_submodules_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
+        :param insecure_ssl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param report_build_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.
         '''
         value = CodebuildProjectSource(
             type=type,
@@ -445,9 +445,9 @@ class CodebuildProject(
         vpc_id: builtins.str,
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.
-        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#subnets CodebuildProject#subnets}.
-        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#vpc_id CodebuildProject#vpc_id}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.
+        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#subnets CodebuildProject#subnets}.
+        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#vpc_id CodebuildProject#vpc_id}.
         '''
         value = CodebuildProjectVpcConfig(
             security_group_ids=security_group_ids, subnets=subnets, vpc_id=vpc_id
@@ -1006,16 +1006,16 @@ class CodebuildProjectArtifacts:
         path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
-        :param artifact_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.
-        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
-        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.
-        :param namespace_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.
-        :param override_artifact_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.
-        :param packaging: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#path CodebuildProject#path}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param artifact_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.
+        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
+        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.
+        :param namespace_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.
+        :param override_artifact_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.
+        :param packaging: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#path CodebuildProject#path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__367c68db7701463b58dbd741bf2047d160603865f81ed6437e94655a53b9ef0a)
@@ -1053,20 +1053,20 @@ class CodebuildProjectArtifacts:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def artifact_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.'''
         result = self._values.get("artifact_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def bucket_owner_access(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.'''
         result = self._values.get("bucket_owner_access")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1074,25 +1074,25 @@ class CodebuildProjectArtifacts:
     def encryption_disabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.'''
         result = self._values.get("encryption_disabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
         result = self._values.get("location")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def namespace_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.'''
         result = self._values.get("namespace_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1100,19 +1100,19 @@ class CodebuildProjectArtifacts:
     def override_artifact_name(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.'''
         result = self._values.get("override_artifact_name")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def packaging(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.'''
         result = self._values.get("packaging")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#path CodebuildProject#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#path CodebuildProject#path}.'''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1404,10 +1404,10 @@ class CodebuildProjectBuildBatchConfig:
         timeout_in_mins: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.
-        :param combine_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#combine_artifacts CodebuildProject#combine_artifacts}.
-        :param restrictions: restrictions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#restrictions CodebuildProject#restrictions}
-        :param timeout_in_mins: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#timeout_in_mins CodebuildProject#timeout_in_mins}.
+        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.
+        :param combine_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#combine_artifacts CodebuildProject#combine_artifacts}.
+        :param restrictions: restrictions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#restrictions CodebuildProject#restrictions}
+        :param timeout_in_mins: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#timeout_in_mins CodebuildProject#timeout_in_mins}.
         '''
         if isinstance(restrictions, dict):
             restrictions = CodebuildProjectBuildBatchConfigRestrictions(**restrictions)
@@ -1429,7 +1429,7 @@ class CodebuildProjectBuildBatchConfig:
 
     @builtins.property
     def service_role(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.'''
         result = self._values.get("service_role")
         assert result is not None, "Required property 'service_role' is missing"
         return typing.cast(builtins.str, result)
@@ -1438,7 +1438,7 @@ class CodebuildProjectBuildBatchConfig:
     def combine_artifacts(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#combine_artifacts CodebuildProject#combine_artifacts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#combine_artifacts CodebuildProject#combine_artifacts}.'''
         result = self._values.get("combine_artifacts")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1448,14 +1448,14 @@ class CodebuildProjectBuildBatchConfig:
     ) -> typing.Optional["CodebuildProjectBuildBatchConfigRestrictions"]:
         '''restrictions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#restrictions CodebuildProject#restrictions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#restrictions CodebuildProject#restrictions}
         '''
         result = self._values.get("restrictions")
         return typing.cast(typing.Optional["CodebuildProjectBuildBatchConfigRestrictions"], result)
 
     @builtins.property
     def timeout_in_mins(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#timeout_in_mins CodebuildProject#timeout_in_mins}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#timeout_in_mins CodebuildProject#timeout_in_mins}.'''
         result = self._values.get("timeout_in_mins")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1499,8 +1499,8 @@ class CodebuildProjectBuildBatchConfigOutputReference(
         maximum_builds_allowed: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param compute_types_allowed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#compute_types_allowed CodebuildProject#compute_types_allowed}.
-        :param maximum_builds_allowed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#maximum_builds_allowed CodebuildProject#maximum_builds_allowed}.
+        :param compute_types_allowed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#compute_types_allowed CodebuildProject#compute_types_allowed}.
+        :param maximum_builds_allowed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#maximum_builds_allowed CodebuildProject#maximum_builds_allowed}.
         '''
         value = CodebuildProjectBuildBatchConfigRestrictions(
             compute_types_allowed=compute_types_allowed,
@@ -1625,8 +1625,8 @@ class CodebuildProjectBuildBatchConfigRestrictions:
         maximum_builds_allowed: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param compute_types_allowed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#compute_types_allowed CodebuildProject#compute_types_allowed}.
-        :param maximum_builds_allowed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#maximum_builds_allowed CodebuildProject#maximum_builds_allowed}.
+        :param compute_types_allowed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#compute_types_allowed CodebuildProject#compute_types_allowed}.
+        :param maximum_builds_allowed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#maximum_builds_allowed CodebuildProject#maximum_builds_allowed}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5803e660d212afaa9e9e7fe5ca1067bc9119b67c9779e25dfdb7404829da1b99)
@@ -1640,13 +1640,13 @@ class CodebuildProjectBuildBatchConfigRestrictions:
 
     @builtins.property
     def compute_types_allowed(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#compute_types_allowed CodebuildProject#compute_types_allowed}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#compute_types_allowed CodebuildProject#compute_types_allowed}.'''
         result = self._values.get("compute_types_allowed")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def maximum_builds_allowed(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#maximum_builds_allowed CodebuildProject#maximum_builds_allowed}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#maximum_builds_allowed CodebuildProject#maximum_builds_allowed}.'''
         result = self._values.get("maximum_builds_allowed")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1762,10 +1762,10 @@ class CodebuildProjectCache:
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cache_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#cache_namespace CodebuildProject#cache_namespace}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param modes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#modes CodebuildProject#modes}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param cache_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#cache_namespace CodebuildProject#cache_namespace}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param modes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#modes CodebuildProject#modes}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d2ed786da98726b28b45fd9644570ba5fbf776e60249d5518b4de8f3ff484710)
@@ -1785,25 +1785,25 @@ class CodebuildProjectCache:
 
     @builtins.property
     def cache_namespace(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#cache_namespace CodebuildProject#cache_namespace}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#cache_namespace CodebuildProject#cache_namespace}.'''
         result = self._values.get("cache_namespace")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
         result = self._values.get("location")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def modes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#modes CodebuildProject#modes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#modes CodebuildProject#modes}.'''
         result = self._values.get("modes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2023,33 +2023,33 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param artifacts: artifacts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#artifacts CodebuildProject#artifacts}
-        :param environment: environment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#environment CodebuildProject#environment}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.
-        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.
-        :param source: source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source CodebuildProject#source}
-        :param auto_retry_limit: Maximum number of additional automatic retries after a failed build. The default value is 0. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#auto_retry_limit CodebuildProject#auto_retry_limit}
-        :param badge_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#badge_enabled CodebuildProject#badge_enabled}.
-        :param build_batch_config: build_batch_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_batch_config CodebuildProject#build_batch_config}
-        :param build_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_timeout CodebuildProject#build_timeout}.
-        :param cache: cache block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#cache CodebuildProject#cache}
-        :param concurrent_build_limit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#concurrent_build_limit CodebuildProject#concurrent_build_limit}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#description CodebuildProject#description}.
-        :param encryption_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_key CodebuildProject#encryption_key}.
-        :param file_system_locations: file_system_locations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#file_system_locations CodebuildProject#file_system_locations}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#id CodebuildProject#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param logs_config: logs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#logs_config CodebuildProject#logs_config}
-        :param project_visibility: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#project_visibility CodebuildProject#project_visibility}.
-        :param queued_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#queued_timeout CodebuildProject#queued_timeout}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#region CodebuildProject#region}
-        :param resource_access_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#resource_access_role CodebuildProject#resource_access_role}.
-        :param secondary_artifacts: secondary_artifacts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#secondary_artifacts CodebuildProject#secondary_artifacts}
-        :param secondary_sources: secondary_sources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#secondary_sources CodebuildProject#secondary_sources}
-        :param secondary_source_version: secondary_source_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#secondary_source_version CodebuildProject#secondary_source_version}
-        :param source_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#tags CodebuildProject#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#tags_all CodebuildProject#tags_all}.
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#vpc_config CodebuildProject#vpc_config}
+        :param artifacts: artifacts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#artifacts CodebuildProject#artifacts}
+        :param environment: environment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#environment CodebuildProject#environment}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.
+        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.
+        :param source: source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source CodebuildProject#source}
+        :param auto_retry_limit: Maximum number of additional automatic retries after a failed build. The default value is 0. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#auto_retry_limit CodebuildProject#auto_retry_limit}
+        :param badge_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#badge_enabled CodebuildProject#badge_enabled}.
+        :param build_batch_config: build_batch_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_batch_config CodebuildProject#build_batch_config}
+        :param build_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_timeout CodebuildProject#build_timeout}.
+        :param cache: cache block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#cache CodebuildProject#cache}
+        :param concurrent_build_limit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#concurrent_build_limit CodebuildProject#concurrent_build_limit}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#description CodebuildProject#description}.
+        :param encryption_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_key CodebuildProject#encryption_key}.
+        :param file_system_locations: file_system_locations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#file_system_locations CodebuildProject#file_system_locations}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#id CodebuildProject#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param logs_config: logs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#logs_config CodebuildProject#logs_config}
+        :param project_visibility: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#project_visibility CodebuildProject#project_visibility}.
+        :param queued_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#queued_timeout CodebuildProject#queued_timeout}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#region CodebuildProject#region}
+        :param resource_access_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#resource_access_role CodebuildProject#resource_access_role}.
+        :param secondary_artifacts: secondary_artifacts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#secondary_artifacts CodebuildProject#secondary_artifacts}
+        :param secondary_sources: secondary_sources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#secondary_sources CodebuildProject#secondary_sources}
+        :param secondary_source_version: secondary_source_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#secondary_source_version CodebuildProject#secondary_source_version}
+        :param source_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#tags CodebuildProject#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#tags_all CodebuildProject#tags_all}.
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#vpc_config CodebuildProject#vpc_config}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -2239,7 +2239,7 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def artifacts(self) -> "CodebuildProjectArtifacts":
         '''artifacts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#artifacts CodebuildProject#artifacts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#artifacts CodebuildProject#artifacts}
         '''
         result = self._values.get("artifacts")
         assert result is not None, "Required property 'artifacts' is missing"
@@ -2249,7 +2249,7 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def environment(self) -> "CodebuildProjectEnvironment":
         '''environment block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#environment CodebuildProject#environment}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#environment CodebuildProject#environment}
         '''
         result = self._values.get("environment")
         assert result is not None, "Required property 'environment' is missing"
@@ -2257,14 +2257,14 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def service_role(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#service_role CodebuildProject#service_role}.'''
         result = self._values.get("service_role")
         assert result is not None, "Required property 'service_role' is missing"
         return typing.cast(builtins.str, result)
@@ -2273,7 +2273,7 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def source(self) -> "CodebuildProjectSource":
         '''source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source CodebuildProject#source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source CodebuildProject#source}
         '''
         result = self._values.get("source")
         assert result is not None, "Required property 'source' is missing"
@@ -2283,7 +2283,7 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def auto_retry_limit(self) -> typing.Optional[jsii.Number]:
         '''Maximum number of additional automatic retries after a failed build. The default value is 0.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#auto_retry_limit CodebuildProject#auto_retry_limit}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#auto_retry_limit CodebuildProject#auto_retry_limit}
         '''
         result = self._values.get("auto_retry_limit")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2292,7 +2292,7 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def badge_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#badge_enabled CodebuildProject#badge_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#badge_enabled CodebuildProject#badge_enabled}.'''
         result = self._values.get("badge_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2300,14 +2300,14 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def build_batch_config(self) -> typing.Optional["CodebuildProjectBuildBatchConfig"]:
         '''build_batch_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_batch_config CodebuildProject#build_batch_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_batch_config CodebuildProject#build_batch_config}
         '''
         result = self._values.get("build_batch_config")
         return typing.cast(typing.Optional["CodebuildProjectBuildBatchConfig"], result)
 
     @builtins.property
     def build_timeout(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_timeout CodebuildProject#build_timeout}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_timeout CodebuildProject#build_timeout}.'''
         result = self._values.get("build_timeout")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2315,26 +2315,26 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def cache(self) -> typing.Optional["CodebuildProjectCache"]:
         '''cache block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#cache CodebuildProject#cache}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#cache CodebuildProject#cache}
         '''
         result = self._values.get("cache")
         return typing.cast(typing.Optional["CodebuildProjectCache"], result)
 
     @builtins.property
     def concurrent_build_limit(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#concurrent_build_limit CodebuildProject#concurrent_build_limit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#concurrent_build_limit CodebuildProject#concurrent_build_limit}.'''
         result = self._values.get("concurrent_build_limit")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#description CodebuildProject#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#description CodebuildProject#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def encryption_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_key CodebuildProject#encryption_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_key CodebuildProject#encryption_key}.'''
         result = self._values.get("encryption_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2344,14 +2344,14 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectFileSystemLocations"]]]:
         '''file_system_locations block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#file_system_locations CodebuildProject#file_system_locations}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#file_system_locations CodebuildProject#file_system_locations}
         '''
         result = self._values.get("file_system_locations")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectFileSystemLocations"]]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#id CodebuildProject#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#id CodebuildProject#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -2363,20 +2363,20 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def logs_config(self) -> typing.Optional["CodebuildProjectLogsConfig"]:
         '''logs_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#logs_config CodebuildProject#logs_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#logs_config CodebuildProject#logs_config}
         '''
         result = self._values.get("logs_config")
         return typing.cast(typing.Optional["CodebuildProjectLogsConfig"], result)
 
     @builtins.property
     def project_visibility(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#project_visibility CodebuildProject#project_visibility}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#project_visibility CodebuildProject#project_visibility}.'''
         result = self._values.get("project_visibility")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def queued_timeout(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#queued_timeout CodebuildProject#queued_timeout}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#queued_timeout CodebuildProject#queued_timeout}.'''
         result = self._values.get("queued_timeout")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2384,14 +2384,14 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#region CodebuildProject#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#region CodebuildProject#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def resource_access_role(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#resource_access_role CodebuildProject#resource_access_role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#resource_access_role CodebuildProject#resource_access_role}.'''
         result = self._values.get("resource_access_role")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2401,7 +2401,7 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectSecondaryArtifacts"]]]:
         '''secondary_artifacts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#secondary_artifacts CodebuildProject#secondary_artifacts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#secondary_artifacts CodebuildProject#secondary_artifacts}
         '''
         result = self._values.get("secondary_artifacts")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectSecondaryArtifacts"]]], result)
@@ -2412,7 +2412,7 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectSecondarySources"]]]:
         '''secondary_sources block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#secondary_sources CodebuildProject#secondary_sources}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#secondary_sources CodebuildProject#secondary_sources}
         '''
         result = self._values.get("secondary_sources")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectSecondarySources"]]], result)
@@ -2423,26 +2423,26 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectSecondarySourceVersion"]]]:
         '''secondary_source_version block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#secondary_source_version CodebuildProject#secondary_source_version}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#secondary_source_version CodebuildProject#secondary_source_version}
         '''
         result = self._values.get("secondary_source_version")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectSecondarySourceVersion"]]], result)
 
     @builtins.property
     def source_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.'''
         result = self._values.get("source_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#tags CodebuildProject#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#tags CodebuildProject#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#tags_all CodebuildProject#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#tags_all CodebuildProject#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2450,7 +2450,7 @@ class CodebuildProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def vpc_config(self) -> typing.Optional["CodebuildProjectVpcConfig"]:
         '''vpc_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#vpc_config CodebuildProject#vpc_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#vpc_config CodebuildProject#vpc_config}
         '''
         result = self._values.get("vpc_config")
         return typing.cast(typing.Optional["CodebuildProjectVpcConfig"], result)
@@ -2501,17 +2501,17 @@ class CodebuildProjectEnvironment:
         registry_credential: typing.Optional[typing.Union["CodebuildProjectEnvironmentRegistryCredential", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param compute_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.
-        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#image CodebuildProject#image}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
-        :param certificate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#certificate CodebuildProject#certificate}.
-        :param docker_server: docker_server block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#docker_server CodebuildProject#docker_server}
-        :param environment_variable: environment_variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#environment_variable CodebuildProject#environment_variable}
-        :param fleet: fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fleet CodebuildProject#fleet}
-        :param host_kernel: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#host_kernel CodebuildProject#host_kernel}.
-        :param image_pull_credentials_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#image_pull_credentials_type CodebuildProject#image_pull_credentials_type}.
-        :param privileged_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#privileged_mode CodebuildProject#privileged_mode}.
-        :param registry_credential: registry_credential block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#registry_credential CodebuildProject#registry_credential}
+        :param compute_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.
+        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#image CodebuildProject#image}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param certificate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#certificate CodebuildProject#certificate}.
+        :param docker_server: docker_server block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#docker_server CodebuildProject#docker_server}
+        :param environment_variable: environment_variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#environment_variable CodebuildProject#environment_variable}
+        :param fleet: fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fleet CodebuildProject#fleet}
+        :param host_kernel: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#host_kernel CodebuildProject#host_kernel}.
+        :param image_pull_credentials_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#image_pull_credentials_type CodebuildProject#image_pull_credentials_type}.
+        :param privileged_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#privileged_mode CodebuildProject#privileged_mode}.
+        :param registry_credential: registry_credential block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#registry_credential CodebuildProject#registry_credential}
         '''
         if isinstance(docker_server, dict):
             docker_server = CodebuildProjectEnvironmentDockerServer(**docker_server)
@@ -2556,28 +2556,28 @@ class CodebuildProjectEnvironment:
 
     @builtins.property
     def compute_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.'''
         result = self._values.get("compute_type")
         assert result is not None, "Required property 'compute_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def image(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#image CodebuildProject#image}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#image CodebuildProject#image}.'''
         result = self._values.get("image")
         assert result is not None, "Required property 'image' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def certificate(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#certificate CodebuildProject#certificate}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#certificate CodebuildProject#certificate}.'''
         result = self._values.get("certificate")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2587,7 +2587,7 @@ class CodebuildProjectEnvironment:
     ) -> typing.Optional["CodebuildProjectEnvironmentDockerServer"]:
         '''docker_server block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#docker_server CodebuildProject#docker_server}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#docker_server CodebuildProject#docker_server}
         '''
         result = self._values.get("docker_server")
         return typing.cast(typing.Optional["CodebuildProjectEnvironmentDockerServer"], result)
@@ -2598,7 +2598,7 @@ class CodebuildProjectEnvironment:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectEnvironmentEnvironmentVariable"]]]:
         '''environment_variable block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#environment_variable CodebuildProject#environment_variable}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#environment_variable CodebuildProject#environment_variable}
         '''
         result = self._values.get("environment_variable")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodebuildProjectEnvironmentEnvironmentVariable"]]], result)
@@ -2607,20 +2607,20 @@ class CodebuildProjectEnvironment:
     def fleet(self) -> typing.Optional["CodebuildProjectEnvironmentFleet"]:
         '''fleet block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fleet CodebuildProject#fleet}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fleet CodebuildProject#fleet}
         '''
         result = self._values.get("fleet")
         return typing.cast(typing.Optional["CodebuildProjectEnvironmentFleet"], result)
 
     @builtins.property
     def host_kernel(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#host_kernel CodebuildProject#host_kernel}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#host_kernel CodebuildProject#host_kernel}.'''
         result = self._values.get("host_kernel")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def image_pull_credentials_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#image_pull_credentials_type CodebuildProject#image_pull_credentials_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#image_pull_credentials_type CodebuildProject#image_pull_credentials_type}.'''
         result = self._values.get("image_pull_credentials_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2628,7 +2628,7 @@ class CodebuildProjectEnvironment:
     def privileged_mode(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#privileged_mode CodebuildProject#privileged_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#privileged_mode CodebuildProject#privileged_mode}.'''
         result = self._values.get("privileged_mode")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2638,7 +2638,7 @@ class CodebuildProjectEnvironment:
     ) -> typing.Optional["CodebuildProjectEnvironmentRegistryCredential"]:
         '''registry_credential block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#registry_credential CodebuildProject#registry_credential}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#registry_credential CodebuildProject#registry_credential}
         '''
         result = self._values.get("registry_credential")
         return typing.cast(typing.Optional["CodebuildProjectEnvironmentRegistryCredential"], result)
@@ -2671,8 +2671,8 @@ class CodebuildProjectEnvironmentDockerServer:
         security_group_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param compute_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.
+        :param compute_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d1adee899118d3b1836a8dd3ed3577416bcbdbac4dc2bc058931a05b8df39655)
@@ -2686,14 +2686,14 @@ class CodebuildProjectEnvironmentDockerServer:
 
     @builtins.property
     def compute_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.'''
         result = self._values.get("compute_type")
         assert result is not None, "Required property 'compute_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def security_group_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2799,9 +2799,9 @@ class CodebuildProjectEnvironmentEnvironmentVariable:
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#value CodebuildProject#value}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#value CodebuildProject#value}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6c43517826bd4a8e0305a9ddd654e8182c1da8079d67aa2408a3ff1783ccb39b)
@@ -2817,21 +2817,21 @@ class CodebuildProjectEnvironmentEnvironmentVariable:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#value CodebuildProject#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#value CodebuildProject#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3008,7 +3008,7 @@ class CodebuildProjectEnvironmentEnvironmentVariableOutputReference(
 class CodebuildProjectEnvironmentFleet:
     def __init__(self, *, fleet_arn: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param fleet_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fleet_arn CodebuildProject#fleet_arn}.
+        :param fleet_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fleet_arn CodebuildProject#fleet_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c18bf4cc9cb059de67accb3f6c9f3ca411f90daf0cef2f9c75f9c22e56edc86b)
@@ -3019,7 +3019,7 @@ class CodebuildProjectEnvironmentFleet:
 
     @builtins.property
     def fleet_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fleet_arn CodebuildProject#fleet_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fleet_arn CodebuildProject#fleet_arn}.'''
         result = self._values.get("fleet_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3120,8 +3120,8 @@ class CodebuildProjectEnvironmentOutputReference(
         security_group_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param compute_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.
+        :param compute_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#compute_type CodebuildProject#compute_type}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.
         '''
         value = CodebuildProjectEnvironmentDockerServer(
             compute_type=compute_type, security_group_ids=security_group_ids
@@ -3145,7 +3145,7 @@ class CodebuildProjectEnvironmentOutputReference(
     @jsii.member(jsii_name="putFleet")
     def put_fleet(self, *, fleet_arn: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param fleet_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fleet_arn CodebuildProject#fleet_arn}.
+        :param fleet_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fleet_arn CodebuildProject#fleet_arn}.
         '''
         value = CodebuildProjectEnvironmentFleet(fleet_arn=fleet_arn)
 
@@ -3159,8 +3159,8 @@ class CodebuildProjectEnvironmentOutputReference(
         credential_provider: builtins.str,
     ) -> None:
         '''
-        :param credential: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#credential CodebuildProject#credential}.
-        :param credential_provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#credential_provider CodebuildProject#credential_provider}.
+        :param credential: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#credential CodebuildProject#credential}.
+        :param credential_provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#credential_provider CodebuildProject#credential_provider}.
         '''
         value = CodebuildProjectEnvironmentRegistryCredential(
             credential=credential, credential_provider=credential_provider
@@ -3408,8 +3408,8 @@ class CodebuildProjectEnvironmentRegistryCredential:
         credential_provider: builtins.str,
     ) -> None:
         '''
-        :param credential: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#credential CodebuildProject#credential}.
-        :param credential_provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#credential_provider CodebuildProject#credential_provider}.
+        :param credential: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#credential CodebuildProject#credential}.
+        :param credential_provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#credential_provider CodebuildProject#credential_provider}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f6deec6f18e65734f0767d81dc837537ca6431a5adf20d53c19080089b33c7e2)
@@ -3422,14 +3422,14 @@ class CodebuildProjectEnvironmentRegistryCredential:
 
     @builtins.property
     def credential(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#credential CodebuildProject#credential}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#credential CodebuildProject#credential}.'''
         result = self._values.get("credential")
         assert result is not None, "Required property 'credential' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def credential_provider(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#credential_provider CodebuildProject#credential_provider}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#credential_provider CodebuildProject#credential_provider}.'''
         result = self._values.get("credential_provider")
         assert result is not None, "Required property 'credential_provider' is missing"
         return typing.cast(builtins.str, result)
@@ -3540,11 +3540,11 @@ class CodebuildProjectFileSystemLocations:
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#identifier CodebuildProject#identifier}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param mount_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#mount_options CodebuildProject#mount_options}.
-        :param mount_point: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#mount_point CodebuildProject#mount_point}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#identifier CodebuildProject#identifier}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param mount_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#mount_options CodebuildProject#mount_options}.
+        :param mount_point: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#mount_point CodebuildProject#mount_point}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d445b44cf48bf0c774f8d26ca66eef0d5af059484995e733296c071e0f22eccd)
@@ -3567,31 +3567,31 @@ class CodebuildProjectFileSystemLocations:
 
     @builtins.property
     def identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#identifier CodebuildProject#identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#identifier CodebuildProject#identifier}.'''
         result = self._values.get("identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
         result = self._values.get("location")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def mount_options(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#mount_options CodebuildProject#mount_options}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#mount_options CodebuildProject#mount_options}.'''
         result = self._values.get("mount_options")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def mount_point(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#mount_point CodebuildProject#mount_point}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#mount_point CodebuildProject#mount_point}.'''
         result = self._values.get("mount_point")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3823,8 +3823,8 @@ class CodebuildProjectLogsConfig:
         s3_logs: typing.Optional[typing.Union["CodebuildProjectLogsConfigS3Logs", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#cloudwatch_logs CodebuildProject#cloudwatch_logs}
-        :param s3_logs: s3_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#s3_logs CodebuildProject#s3_logs}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#cloudwatch_logs CodebuildProject#cloudwatch_logs}
+        :param s3_logs: s3_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#s3_logs CodebuildProject#s3_logs}
         '''
         if isinstance(cloudwatch_logs, dict):
             cloudwatch_logs = CodebuildProjectLogsConfigCloudwatchLogs(**cloudwatch_logs)
@@ -3846,7 +3846,7 @@ class CodebuildProjectLogsConfig:
     ) -> typing.Optional["CodebuildProjectLogsConfigCloudwatchLogs"]:
         '''cloudwatch_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#cloudwatch_logs CodebuildProject#cloudwatch_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#cloudwatch_logs CodebuildProject#cloudwatch_logs}
         '''
         result = self._values.get("cloudwatch_logs")
         return typing.cast(typing.Optional["CodebuildProjectLogsConfigCloudwatchLogs"], result)
@@ -3855,7 +3855,7 @@ class CodebuildProjectLogsConfig:
     def s3_logs(self) -> typing.Optional["CodebuildProjectLogsConfigS3Logs"]:
         '''s3_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#s3_logs CodebuildProject#s3_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#s3_logs CodebuildProject#s3_logs}
         '''
         result = self._values.get("s3_logs")
         return typing.cast(typing.Optional["CodebuildProjectLogsConfigS3Logs"], result)
@@ -3890,9 +3890,9 @@ class CodebuildProjectLogsConfigCloudwatchLogs:
         stream_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#group_name CodebuildProject#group_name}.
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#status CodebuildProject#status}.
-        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#stream_name CodebuildProject#stream_name}.
+        :param group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#group_name CodebuildProject#group_name}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#status CodebuildProject#status}.
+        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#stream_name CodebuildProject#stream_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__50ce9a8cacb5b15fc2921c1c6f38eabe183a4405c786b5b41a5cb7ac83013a87)
@@ -3909,19 +3909,19 @@ class CodebuildProjectLogsConfigCloudwatchLogs:
 
     @builtins.property
     def group_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#group_name CodebuildProject#group_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#group_name CodebuildProject#group_name}.'''
         result = self._values.get("group_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#status CodebuildProject#status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#status CodebuildProject#status}.'''
         result = self._values.get("status")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def stream_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#stream_name CodebuildProject#stream_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#stream_name CodebuildProject#stream_name}.'''
         result = self._values.get("stream_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4067,9 +4067,9 @@ class CodebuildProjectLogsConfigOutputReference(
         stream_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#group_name CodebuildProject#group_name}.
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#status CodebuildProject#status}.
-        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#stream_name CodebuildProject#stream_name}.
+        :param group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#group_name CodebuildProject#group_name}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#status CodebuildProject#status}.
+        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#stream_name CodebuildProject#stream_name}.
         '''
         value = CodebuildProjectLogsConfigCloudwatchLogs(
             group_name=group_name, status=status, stream_name=stream_name
@@ -4087,10 +4087,10 @@ class CodebuildProjectLogsConfigOutputReference(
         status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
-        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#status CodebuildProject#status}.
+        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
+        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#status CodebuildProject#status}.
         '''
         value = CodebuildProjectLogsConfigS3Logs(
             bucket_owner_access=bucket_owner_access,
@@ -4169,10 +4169,10 @@ class CodebuildProjectLogsConfigS3Logs:
         status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
-        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#status CodebuildProject#status}.
+        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
+        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#status CodebuildProject#status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d5ecb150279926621f0a3c1cb804c98b559aaa735bd9d68a923a2925938c078f)
@@ -4192,7 +4192,7 @@ class CodebuildProjectLogsConfigS3Logs:
 
     @builtins.property
     def bucket_owner_access(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.'''
         result = self._values.get("bucket_owner_access")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4200,19 +4200,19 @@ class CodebuildProjectLogsConfigS3Logs:
     def encryption_disabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.'''
         result = self._values.get("encryption_disabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
         result = self._values.get("location")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#status CodebuildProject#status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#status CodebuildProject#status}.'''
         result = self._values.get("status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4387,16 +4387,16 @@ class CodebuildProjectSecondaryArtifacts:
         path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param artifact_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
-        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
-        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.
-        :param namespace_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.
-        :param override_artifact_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.
-        :param packaging: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#path CodebuildProject#path}.
+        :param artifact_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param bucket_owner_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.
+        :param encryption_disabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.
+        :param namespace_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.
+        :param override_artifact_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.
+        :param packaging: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#path CodebuildProject#path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e948569a1479a8aca3b95b2ddd1f42cf365db9a2aa82e7cba65715dc45a83af7)
@@ -4433,21 +4433,21 @@ class CodebuildProjectSecondaryArtifacts:
 
     @builtins.property
     def artifact_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#artifact_identifier CodebuildProject#artifact_identifier}.'''
         result = self._values.get("artifact_identifier")
         assert result is not None, "Required property 'artifact_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def bucket_owner_access(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#bucket_owner_access CodebuildProject#bucket_owner_access}.'''
         result = self._values.get("bucket_owner_access")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4455,25 +4455,25 @@ class CodebuildProjectSecondaryArtifacts:
     def encryption_disabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#encryption_disabled CodebuildProject#encryption_disabled}.'''
         result = self._values.get("encryption_disabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
         result = self._values.get("location")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#name CodebuildProject#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#name CodebuildProject#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def namespace_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#namespace_type CodebuildProject#namespace_type}.'''
         result = self._values.get("namespace_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4481,19 +4481,19 @@ class CodebuildProjectSecondaryArtifacts:
     def override_artifact_name(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#override_artifact_name CodebuildProject#override_artifact_name}.'''
         result = self._values.get("override_artifact_name")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def packaging(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#packaging CodebuildProject#packaging}.'''
         result = self._values.get("packaging")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#path CodebuildProject#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#path CodebuildProject#path}.'''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4839,8 +4839,8 @@ class CodebuildProjectSecondarySourceVersion:
         source_version: builtins.str,
     ) -> None:
         '''
-        :param source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source_identifier CodebuildProject#source_identifier}.
-        :param source_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.
+        :param source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source_identifier CodebuildProject#source_identifier}.
+        :param source_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__414193f01d464365535e1fb562af95f517845115f22519c56efcffb81405da7e)
@@ -4853,14 +4853,14 @@ class CodebuildProjectSecondarySourceVersion:
 
     @builtins.property
     def source_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source_identifier CodebuildProject#source_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source_identifier CodebuildProject#source_identifier}.'''
         result = self._values.get("source_identifier")
         assert result is not None, "Required property 'source_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def source_version(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source_version CodebuildProject#source_version}.'''
         result = self._values.get("source_version")
         assert result is not None, "Required property 'source_version' is missing"
         return typing.cast(builtins.str, result)
@@ -5041,16 +5041,16 @@ class CodebuildProjectSecondarySources:
         report_build_status: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source_identifier CodebuildProject#source_identifier}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
-        :param auth: auth block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
-        :param buildspec: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.
-        :param build_status_config: build_status_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
-        :param git_clone_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.
-        :param git_submodules_config: git_submodules_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
-        :param insecure_ssl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param report_build_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.
+        :param source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source_identifier CodebuildProject#source_identifier}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param auth: auth block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
+        :param buildspec: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.
+        :param build_status_config: build_status_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
+        :param git_clone_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.
+        :param git_submodules_config: git_submodules_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
+        :param insecure_ssl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param report_build_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.
         '''
         if isinstance(auth, dict):
             auth = CodebuildProjectSecondarySourcesAuth(**auth)
@@ -5093,14 +5093,14 @@ class CodebuildProjectSecondarySources:
 
     @builtins.property
     def source_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#source_identifier CodebuildProject#source_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#source_identifier CodebuildProject#source_identifier}.'''
         result = self._values.get("source_identifier")
         assert result is not None, "Required property 'source_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -5109,14 +5109,14 @@ class CodebuildProjectSecondarySources:
     def auth(self) -> typing.Optional["CodebuildProjectSecondarySourcesAuth"]:
         '''auth block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
         '''
         result = self._values.get("auth")
         return typing.cast(typing.Optional["CodebuildProjectSecondarySourcesAuth"], result)
 
     @builtins.property
     def buildspec(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.'''
         result = self._values.get("buildspec")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5126,14 +5126,14 @@ class CodebuildProjectSecondarySources:
     ) -> typing.Optional["CodebuildProjectSecondarySourcesBuildStatusConfig"]:
         '''build_status_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
         '''
         result = self._values.get("build_status_config")
         return typing.cast(typing.Optional["CodebuildProjectSecondarySourcesBuildStatusConfig"], result)
 
     @builtins.property
     def git_clone_depth(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.'''
         result = self._values.get("git_clone_depth")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5143,7 +5143,7 @@ class CodebuildProjectSecondarySources:
     ) -> typing.Optional["CodebuildProjectSecondarySourcesGitSubmodulesConfig"]:
         '''git_submodules_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
         '''
         result = self._values.get("git_submodules_config")
         return typing.cast(typing.Optional["CodebuildProjectSecondarySourcesGitSubmodulesConfig"], result)
@@ -5152,13 +5152,13 @@ class CodebuildProjectSecondarySources:
     def insecure_ssl(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.'''
         result = self._values.get("insecure_ssl")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
         result = self._values.get("location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5166,7 +5166,7 @@ class CodebuildProjectSecondarySources:
     def report_build_status(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.'''
         result = self._values.get("report_build_status")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -5190,8 +5190,8 @@ class CodebuildProjectSecondarySources:
 class CodebuildProjectSecondarySourcesAuth:
     def __init__(self, *, resource: builtins.str, type: builtins.str) -> None:
         '''
-        :param resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0446230067839efc8c9d36fb7ba2f149c4c5d9801ee024bc6ace3660ef685f03)
@@ -5204,14 +5204,14 @@ class CodebuildProjectSecondarySourcesAuth:
 
     @builtins.property
     def resource(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.'''
         result = self._values.get("resource")
         assert result is not None, "Required property 'resource' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -5228,76 +5228,6 @@ class CodebuildProjectSecondarySourcesAuth:
         )
 
 
-class CodebuildProjectSecondarySourcesAuthOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codebuildProject.CodebuildProjectSecondarySourcesAuthOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__800170204b762563a971f6c953d46e1eb8bd1c3214e3d2697524488049b68dea)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceInput")
-    def resource_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resource")
-    def resource(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resource"))
-
-    @resource.setter
-    def resource(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3369a24ebf3f79b8000388703c9b3e2ac313f0ad69fccb4a64ddfa5bbb0747f5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resource", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f2ac8fb2dd505ca826407b5abbe1700ff4b356b2212cfe266320af4a3aa437f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["CodebuildProjectSecondarySourcesAuth"]:
-        return typing.cast(typing.Optional["CodebuildProjectSecondarySourcesAuth"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodebuildProjectSecondarySourcesAuth"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e7f5d90a4ced4212e7b29f70be1dc17dca94177e0e0de4198e81676d18686d7e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.codebuildProject.CodebuildProjectSecondarySourcesBuildStatusConfig",
     jsii_struct_bases=[],
@@ -5311,8 +5241,8 @@ class CodebuildProjectSecondarySourcesBuildStatusConfig:
         target_url: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#context CodebuildProject#context}.
-        :param target_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.
+        :param context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#context CodebuildProject#context}.
+        :param target_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6a48b394b69179de3d7f5510175f12b3e76bf944db640af8a4549fceb06a65d7)
@@ -5326,13 +5256,13 @@ class CodebuildProjectSecondarySourcesBuildStatusConfig:
 
     @builtins.property
     def context(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#context CodebuildProject#context}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#context CodebuildProject#context}.'''
         result = self._values.get("context")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.'''
         result = self._values.get("target_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5348,86 +5278,6 @@ class CodebuildProjectSecondarySourcesBuildStatusConfig:
         )
 
 
-class CodebuildProjectSecondarySourcesBuildStatusConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codebuildProject.CodebuildProjectSecondarySourcesBuildStatusConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c686f390d536847e200e850676a7b9e78e309026f23407c852dca8390734993d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetContext")
-    def reset_context(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContext", []))
-
-    @jsii.member(jsii_name="resetTargetUrl")
-    def reset_target_url(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTargetUrl", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="contextInput")
-    def context_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contextInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="targetUrlInput")
-    def target_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "targetUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="context")
-    def context(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "context"))
-
-    @context.setter
-    def context(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c22fa002302ddb997c0163ec182ba3cc42be3c1f792cfdbf8453d9b4762b5d80)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "context", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="targetUrl")
-    def target_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "targetUrl"))
-
-    @target_url.setter
-    def target_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b37e0b440a77b45483d877c858ce030ff4e5ade1d4802916b5b4668668c5f0f9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "targetUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodebuildProjectSecondarySourcesBuildStatusConfig"]:
-        return typing.cast(typing.Optional["CodebuildProjectSecondarySourcesBuildStatusConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodebuildProjectSecondarySourcesBuildStatusConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__60cd5d41d32de5878216619a461a4b495bad3a1f90f3791bf682f379a0693c60)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.codebuildProject.CodebuildProjectSecondarySourcesGitSubmodulesConfig",
     jsii_struct_bases=[],
@@ -5440,7 +5290,7 @@ class CodebuildProjectSecondarySourcesGitSubmodulesConfig:
         fetch_submodules: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param fetch_submodules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.
+        :param fetch_submodules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f3832849a463c1cedc830a0047a47c5835ea368bf7bb308d544fc9c4844f6f31)
@@ -5453,7 +5303,7 @@ class CodebuildProjectSecondarySourcesGitSubmodulesConfig:
     def fetch_submodules(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.'''
         result = self._values.get("fetch_submodules")
         assert result is not None, "Required property 'fetch_submodules' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -5468,68 +5318,6 @@ class CodebuildProjectSecondarySourcesGitSubmodulesConfig:
         return "CodebuildProjectSecondarySourcesGitSubmodulesConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodebuildProjectSecondarySourcesGitSubmodulesConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codebuildProject.CodebuildProjectSecondarySourcesGitSubmodulesConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__65af3654ef5e7fbaf06fb174625316f42373e72eb2e5b6d4927e33922a6736a8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="fetchSubmodulesInput")
-    def fetch_submodules_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "fetchSubmodulesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fetchSubmodules")
-    def fetch_submodules(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "fetchSubmodules"))
-
-    @fetch_submodules.setter
-    def fetch_submodules(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b79fb6ffb5be8974010bd7d7c467e099f5f78ffa1443a44e7b50168c9825d449)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fetchSubmodules", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodebuildProjectSecondarySourcesGitSubmodulesConfig"]:
-        return typing.cast(typing.Optional["CodebuildProjectSecondarySourcesGitSubmodulesConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodebuildProjectSecondarySourcesGitSubmodulesConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9c6fca07118de6c8e5c323655b10584132ceb54787e13221fc3f54145e064a01)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class CodebuildProjectSecondarySourcesList(
@@ -5615,8 +5403,8 @@ class CodebuildProjectSecondarySourcesOutputReference(
     @jsii.member(jsii_name="putAuth")
     def put_auth(self, *, resource: builtins.str, type: builtins.str) -> None:
         '''
-        :param resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
         '''
         value = CodebuildProjectSecondarySourcesAuth(resource=resource, type=type)
 
@@ -5630,8 +5418,8 @@ class CodebuildProjectSecondarySourcesOutputReference(
         target_url: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#context CodebuildProject#context}.
-        :param target_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.
+        :param context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#context CodebuildProject#context}.
+        :param target_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.
         '''
         value = CodebuildProjectSecondarySourcesBuildStatusConfig(
             context=context, target_url=target_url
@@ -5646,7 +5434,7 @@ class CodebuildProjectSecondarySourcesOutputReference(
         fetch_submodules: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param fetch_submodules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.
+        :param fetch_submodules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.
         '''
         value = CodebuildProjectSecondarySourcesGitSubmodulesConfig(
             fetch_submodules=fetch_submodules
@@ -5688,22 +5476,22 @@ class CodebuildProjectSecondarySourcesOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="auth")
-    def auth(self) -> "CodebuildProjectSecondarySourcesAuthOutputReference":
-        return typing.cast("CodebuildProjectSecondarySourcesAuthOutputReference", jsii.get(self, "auth"))
+    def auth(self) -> "CodebuildProjectSourceAuthOutputReference":
+        return typing.cast("CodebuildProjectSourceAuthOutputReference", jsii.get(self, "auth"))
 
     @builtins.property
     @jsii.member(jsii_name="buildStatusConfig")
     def build_status_config(
         self,
-    ) -> "CodebuildProjectSecondarySourcesBuildStatusConfigOutputReference":
-        return typing.cast("CodebuildProjectSecondarySourcesBuildStatusConfigOutputReference", jsii.get(self, "buildStatusConfig"))
+    ) -> "CodebuildProjectSourceBuildStatusConfigOutputReference":
+        return typing.cast("CodebuildProjectSourceBuildStatusConfigOutputReference", jsii.get(self, "buildStatusConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="gitSubmodulesConfig")
     def git_submodules_config(
         self,
-    ) -> "CodebuildProjectSecondarySourcesGitSubmodulesConfigOutputReference":
-        return typing.cast("CodebuildProjectSecondarySourcesGitSubmodulesConfigOutputReference", jsii.get(self, "gitSubmodulesConfig"))
+    ) -> "CodebuildProjectSourceGitSubmodulesConfigOutputReference":
+        return typing.cast("CodebuildProjectSourceGitSubmodulesConfigOutputReference", jsii.get(self, "gitSubmodulesConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="authInput")
@@ -5905,15 +5693,15 @@ class CodebuildProjectSource:
         report_build_status: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
-        :param auth: auth block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
-        :param buildspec: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.
-        :param build_status_config: build_status_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
-        :param git_clone_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.
-        :param git_submodules_config: git_submodules_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
-        :param insecure_ssl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.
-        :param report_build_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param auth: auth block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
+        :param buildspec: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.
+        :param build_status_config: build_status_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
+        :param git_clone_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.
+        :param git_submodules_config: git_submodules_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
+        :param insecure_ssl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.
+        :param report_build_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.
         '''
         if isinstance(auth, dict):
             auth = CodebuildProjectSourceAuth(**auth)
@@ -5954,7 +5742,7 @@ class CodebuildProjectSource:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -5963,14 +5751,14 @@ class CodebuildProjectSource:
     def auth(self) -> typing.Optional["CodebuildProjectSourceAuth"]:
         '''auth block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#auth CodebuildProject#auth}
         '''
         result = self._values.get("auth")
         return typing.cast(typing.Optional["CodebuildProjectSourceAuth"], result)
 
     @builtins.property
     def buildspec(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#buildspec CodebuildProject#buildspec}.'''
         result = self._values.get("buildspec")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5980,14 +5768,14 @@ class CodebuildProjectSource:
     ) -> typing.Optional["CodebuildProjectSourceBuildStatusConfig"]:
         '''build_status_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#build_status_config CodebuildProject#build_status_config}
         '''
         result = self._values.get("build_status_config")
         return typing.cast(typing.Optional["CodebuildProjectSourceBuildStatusConfig"], result)
 
     @builtins.property
     def git_clone_depth(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_clone_depth CodebuildProject#git_clone_depth}.'''
         result = self._values.get("git_clone_depth")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5997,7 +5785,7 @@ class CodebuildProjectSource:
     ) -> typing.Optional["CodebuildProjectSourceGitSubmodulesConfig"]:
         '''git_submodules_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#git_submodules_config CodebuildProject#git_submodules_config}
         '''
         result = self._values.get("git_submodules_config")
         return typing.cast(typing.Optional["CodebuildProjectSourceGitSubmodulesConfig"], result)
@@ -6006,13 +5794,13 @@ class CodebuildProjectSource:
     def insecure_ssl(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#insecure_ssl CodebuildProject#insecure_ssl}.'''
         result = self._values.get("insecure_ssl")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#location CodebuildProject#location}.'''
         result = self._values.get("location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6020,7 +5808,7 @@ class CodebuildProjectSource:
     def report_build_status(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#report_build_status CodebuildProject#report_build_status}.'''
         result = self._values.get("report_build_status")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -6044,8 +5832,8 @@ class CodebuildProjectSource:
 class CodebuildProjectSourceAuth:
     def __init__(self, *, resource: builtins.str, type: builtins.str) -> None:
         '''
-        :param resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1441f442f65aaa20cfe939b709958255762f051c5e5f49b8d12cdfb3b4c38b49)
@@ -6058,14 +5846,14 @@ class CodebuildProjectSourceAuth:
 
     @builtins.property
     def resource(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.'''
         result = self._values.get("resource")
         assert result is not None, "Required property 'resource' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -6165,8 +5953,8 @@ class CodebuildProjectSourceBuildStatusConfig:
         target_url: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#context CodebuildProject#context}.
-        :param target_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.
+        :param context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#context CodebuildProject#context}.
+        :param target_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__59dc0128327ba9c292ca3a3b04d325b852d6f715dd77c8fdf7ea75edbbad327f)
@@ -6180,13 +5968,13 @@ class CodebuildProjectSourceBuildStatusConfig:
 
     @builtins.property
     def context(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#context CodebuildProject#context}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#context CodebuildProject#context}.'''
         result = self._values.get("context")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.'''
         result = self._values.get("target_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6294,7 +6082,7 @@ class CodebuildProjectSourceGitSubmodulesConfig:
         fetch_submodules: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param fetch_submodules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.
+        :param fetch_submodules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__656f95a20c176def450d1ca184469d3a9a16836593bf42e5641b8c22428d2677)
@@ -6307,7 +6095,7 @@ class CodebuildProjectSourceGitSubmodulesConfig:
     def fetch_submodules(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.'''
         result = self._values.get("fetch_submodules")
         assert result is not None, "Required property 'fetch_submodules' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -6409,8 +6197,8 @@ class CodebuildProjectSourceOutputReference(
     @jsii.member(jsii_name="putAuth")
     def put_auth(self, *, resource: builtins.str, type: builtins.str) -> None:
         '''
-        :param resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#type CodebuildProject#type}.
+        :param resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#resource CodebuildProject#resource}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#type CodebuildProject#type}.
         '''
         value = CodebuildProjectSourceAuth(resource=resource, type=type)
 
@@ -6424,8 +6212,8 @@ class CodebuildProjectSourceOutputReference(
         target_url: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#context CodebuildProject#context}.
-        :param target_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.
+        :param context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#context CodebuildProject#context}.
+        :param target_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#target_url CodebuildProject#target_url}.
         '''
         value = CodebuildProjectSourceBuildStatusConfig(
             context=context, target_url=target_url
@@ -6440,7 +6228,7 @@ class CodebuildProjectSourceOutputReference(
         fetch_submodules: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param fetch_submodules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.
+        :param fetch_submodules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#fetch_submodules CodebuildProject#fetch_submodules}.
         '''
         value = CodebuildProjectSourceGitSubmodulesConfig(
             fetch_submodules=fetch_submodules
@@ -6665,9 +6453,9 @@ class CodebuildProjectVpcConfig:
         vpc_id: builtins.str,
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.
-        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#subnets CodebuildProject#subnets}.
-        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#vpc_id CodebuildProject#vpc_id}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.
+        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#subnets CodebuildProject#subnets}.
+        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#vpc_id CodebuildProject#vpc_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__caefb8b2a10a2e75f077907f23034e1510e157f33f156cb61cf93b2ae51bb5ca)
@@ -6682,21 +6470,21 @@ class CodebuildProjectVpcConfig:
 
     @builtins.property
     def security_group_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#security_group_ids CodebuildProject#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         assert result is not None, "Required property 'security_group_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def subnets(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#subnets CodebuildProject#subnets}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#subnets CodebuildProject#subnets}.'''
         result = self._values.get("subnets")
         assert result is not None, "Required property 'subnets' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def vpc_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codebuild_project#vpc_id CodebuildProject#vpc_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codebuild_project#vpc_id CodebuildProject#vpc_id}.'''
         result = self._values.get("vpc_id")
         assert result is not None, "Required property 'vpc_id' is missing"
         return typing.cast(builtins.str, result)
@@ -6839,11 +6627,8 @@ __all__ = [
     "CodebuildProjectSecondarySourceVersionOutputReference",
     "CodebuildProjectSecondarySources",
     "CodebuildProjectSecondarySourcesAuth",
-    "CodebuildProjectSecondarySourcesAuthOutputReference",
     "CodebuildProjectSecondarySourcesBuildStatusConfig",
-    "CodebuildProjectSecondarySourcesBuildStatusConfigOutputReference",
     "CodebuildProjectSecondarySourcesGitSubmodulesConfig",
-    "CodebuildProjectSecondarySourcesGitSubmodulesConfigOutputReference",
     "CodebuildProjectSecondarySourcesList",
     "CodebuildProjectSecondarySourcesOutputReference",
     "CodebuildProjectSource",
@@ -7887,31 +7672,6 @@ def _typecheckingstub__0446230067839efc8c9d36fb7ba2f149c4c5d9801ee024bc6ace3660e
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__800170204b762563a971f6c953d46e1eb8bd1c3214e3d2697524488049b68dea(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3369a24ebf3f79b8000388703c9b3e2ac313f0ad69fccb4a64ddfa5bbb0747f5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f2ac8fb2dd505ca826407b5abbe1700ff4b356b2212cfe266320af4a3aa437f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e7f5d90a4ced4212e7b29f70be1dc17dca94177e0e0de4198e81676d18686d7e(
-    value: typing.Optional[CodebuildProjectSecondarySourcesAuth],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__6a48b394b69179de3d7f5510175f12b3e76bf944db640af8a4549fceb06a65d7(
     *,
     context: typing.Optional[builtins.str] = None,
@@ -7920,53 +7680,9 @@ def _typecheckingstub__6a48b394b69179de3d7f5510175f12b3e76bf944db640af8a4549fceb
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__c686f390d536847e200e850676a7b9e78e309026f23407c852dca8390734993d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c22fa002302ddb997c0163ec182ba3cc42be3c1f792cfdbf8453d9b4762b5d80(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b37e0b440a77b45483d877c858ce030ff4e5ade1d4802916b5b4668668c5f0f9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__60cd5d41d32de5878216619a461a4b495bad3a1f90f3791bf682f379a0693c60(
-    value: typing.Optional[CodebuildProjectSecondarySourcesBuildStatusConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f3832849a463c1cedc830a0047a47c5835ea368bf7bb308d544fc9c4844f6f31(
     *,
     fetch_submodules: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__65af3654ef5e7fbaf06fb174625316f42373e72eb2e5b6d4927e33922a6736a8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b79fb6ffb5be8974010bd7d7c467e099f5f78ffa1443a44e7b50168c9825d449(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9c6fca07118de6c8e5c323655b10584132ceb54787e13221fc3f54145e064a01(
-    value: typing.Optional[CodebuildProjectSecondarySourcesGitSubmodulesConfig],
 ) -> None:
     """Type checking stubs"""
     pass

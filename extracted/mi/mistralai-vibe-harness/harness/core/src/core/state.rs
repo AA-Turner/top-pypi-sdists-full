@@ -269,14 +269,20 @@ impl HarnessState {
     pub(crate) fn active(&self) -> Option<&ActiveTurn> {
         match &self.turn {
             TurnState::Active(active) => Some(active),
-            TurnState::Idle | TurnState::Compacting { .. } | TurnState::Terminal { .. } => None,
+            TurnState::Idle
+            | TurnState::PostCompaction(_)
+            | TurnState::Compacting { .. }
+            | TurnState::Terminal { .. } => None,
         }
     }
 
     pub(crate) fn active_mut(&mut self) -> Option<&mut ActiveTurn> {
         match &mut self.turn {
             TurnState::Active(active) => Some(active),
-            TurnState::Idle | TurnState::Compacting { .. } | TurnState::Terminal { .. } => None,
+            TurnState::Idle
+            | TurnState::PostCompaction(_)
+            | TurnState::Compacting { .. }
+            | TurnState::Terminal { .. } => None,
         }
     }
 
@@ -301,7 +307,7 @@ impl HarnessState {
     pub(crate) fn command_state(&self) -> CommandState {
         match self.turn {
             TurnState::Idle | TurnState::Terminal { .. } => CommandState::Idle,
-            TurnState::Compacting { .. } => CommandState::Compacting,
+            TurnState::PostCompaction(_) | TurnState::Compacting { .. } => CommandState::Compacting,
             TurnState::Active(_) => CommandState::Running,
         }
     }
@@ -316,6 +322,7 @@ impl HarnessState {
     pub(crate) fn pending_actions(&self) -> Vec<Action> {
         match &self.turn {
             TurnState::Idle | TurnState::Terminal { .. } => Vec::new(),
+            TurnState::PostCompaction(hook) => vec![hook.action(None)],
             TurnState::Compacting { pending } => vec![completion_action(
                 self,
                 pending.action_id().to_string(),
@@ -325,6 +332,7 @@ impl HarnessState {
                 None,
             )],
             TurnState::Active(active) => match &active.phase {
+                ActivePhase::PostCompaction(hook) => vec![hook.action(Some(&active.turn_id))],
                 ActivePhase::AwaitingCompletion { action_id } => vec![completion_action(
                     self,
                     action_id.clone(),
@@ -359,7 +367,10 @@ impl HarnessState {
                 phase: ActivePhase::AwaitingCompaction { pending },
                 ..
             }) => Some(pending),
-            TurnState::Idle | TurnState::Active(_) | TurnState::Terminal { .. } => None,
+            TurnState::PostCompaction(_)
+            | TurnState::Idle
+            | TurnState::Active(_)
+            | TurnState::Terminal { .. } => None,
         }
     }
 
@@ -437,7 +448,9 @@ impl HarnessState {
     pub(crate) fn inspection(&self) -> StateInspection {
         let status = match &self.turn {
             TurnState::Idle => SessionStatus::Idle,
-            TurnState::Compacting { .. } => SessionStatus::Compacting,
+            TurnState::PostCompaction(_) | TurnState::Compacting { .. } => {
+                SessionStatus::Compacting
+            }
             TurnState::Active(_) => SessionStatus::Running,
             TurnState::Terminal { outcome, .. } => match outcome {
                 TurnOutcome::Failed { .. } => SessionStatus::Failed,
@@ -533,6 +546,9 @@ impl HarnessState {
                 TurnState::Active(active) => Ok(Turn::Running {
                     turn_id: active.turn_id.clone(),
                 }),
+                TurnState::PostCompaction(hook) => Ok(Turn::Compacting {
+                    trigger: hook.input.trigger,
+                }),
                 TurnState::Compacting { pending } => Ok(Turn::Compacting {
                     trigger: pending.trigger(),
                 }),
@@ -543,6 +559,9 @@ impl HarnessState {
         }
         Ok(match &self.turn {
             TurnState::Idle => Turn::Idle,
+            TurnState::PostCompaction(hook) => Turn::Compacting {
+                trigger: hook.input.trigger,
+            },
             TurnState::Compacting { pending } => Turn::Compacting {
                 trigger: pending.trigger(),
             },
@@ -648,6 +667,7 @@ fn completion_action(
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)] // One state per Session; boxing would only add indirection.
 pub(crate) enum TurnState {
+    PostCompaction(Box<crate::core::hooks::PendingPostCompaction>),
     Idle,
     Compacting {
         pending: PendingCompaction,
@@ -709,6 +729,7 @@ pub(crate) struct ActiveTurn {
 #[allow(clippy::enum_variant_names)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ActivePhase {
+    PostCompaction(Box<crate::core::hooks::PendingPostCompaction>),
     AwaitingCompletion { action_id: String },
     AwaitingCompaction { pending: PendingCompaction },
     AwaitingToolBatch { batch: ToolBatch },
@@ -717,6 +738,7 @@ pub(crate) enum ActivePhase {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum InterruptionResolution {
+    Compacted(Box<crate::core::features::compaction::AcceptedCompaction>),
     Quiet,
     DiscardCompletion { action_id: String },
     CommitToolMessages { messages: Vec<Message> },
@@ -762,6 +784,9 @@ impl ActivePhase {
                 Ok(InterruptionResolution::DiscardCompletion {
                     action_id: action_id.clone(),
                 })
+            }
+            Self::PostCompaction(hook) => {
+                Ok(InterruptionResolution::Compacted(Box::new(hook.accepted())))
             }
             Self::AwaitingCompaction { .. } => Ok(InterruptionResolution::Quiet),
             Self::AwaitingToolBatch { batch, .. } => {

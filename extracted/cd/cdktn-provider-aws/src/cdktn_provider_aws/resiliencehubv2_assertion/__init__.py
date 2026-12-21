@@ -1,7 +1,7 @@
 r'''
 # `aws_resiliencehubv2_assertion`
 
-Refer to the Terraform Registry for docs: [`aws_resiliencehubv2_assertion`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion).
+Refer to the Terraform Registry for docs: [`aws_resiliencehubv2_assertion`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class Resiliencehubv2Assertion(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.resiliencehubv2Assertion.Resiliencehubv2Assertion",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion aws_resiliencehubv2_assertion}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion aws_resiliencehubv2_assertion}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class Resiliencehubv2Assertion(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion aws_resiliencehubv2_assertion} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion aws_resiliencehubv2_assertion} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param service_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#service_arn Resiliencehubv2Assertion#service_arn}.
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#text Resiliencehubv2Assertion#text}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#region Resiliencehubv2Assertion#region}
+        :param service_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#service_arn Resiliencehubv2Assertion#service_arn}.
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#text Resiliencehubv2Assertion#text}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#region Resiliencehubv2Assertion#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class Resiliencehubv2Assertion(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the Resiliencehubv2Assertion to import.
-        :param import_from_id: The id of the existing Resiliencehubv2Assertion that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing Resiliencehubv2Assertion that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the Resiliencehubv2Assertion to import is found.
         '''
         if __debug__:
@@ -238,9 +238,9 @@ class Resiliencehubv2AssertionConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param service_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#service_arn Resiliencehubv2Assertion#service_arn}.
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#text Resiliencehubv2Assertion#text}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#region Resiliencehubv2Assertion#region}
+        :param service_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#service_arn Resiliencehubv2Assertion#service_arn}.
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#text Resiliencehubv2Assertion#text}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#region Resiliencehubv2Assertion#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -345,14 +345,14 @@ class Resiliencehubv2AssertionConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def service_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#service_arn Resiliencehubv2Assertion#service_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#service_arn Resiliencehubv2Assertion#service_arn}.'''
         result = self._values.get("service_arn")
         assert result is not None, "Required property 'service_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def text(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#text Resiliencehubv2Assertion#text}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#text Resiliencehubv2Assertion#text}.'''
         result = self._values.get("text")
         assert result is not None, "Required property 'text' is missing"
         return typing.cast(builtins.str, result)
@@ -361,7 +361,7 @@ class Resiliencehubv2AssertionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/resiliencehubv2_assertion#region Resiliencehubv2Assertion#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/resiliencehubv2_assertion#region Resiliencehubv2Assertion#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)

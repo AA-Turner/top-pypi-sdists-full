@@ -1,6 +1,12 @@
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    TypeVar,
+    Union,
+    cast,
+)
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -37,6 +43,7 @@ class SandboxDetail:
             the sandbox. Null means it was not explicitly set.
         domain (Union[None, Unset, str]): Base domain where the sandbox traffic is accessible
         envd_access_token (Union[Unset, str]): Access token used for envd communication
+        last_active_at (Union[None, Unset, datetime.datetime]): Time when the sandbox was last active
         lifecycle (Union[Unset, SandboxLifecycle]): Sandbox lifecycle policy returned by sandbox info.
         metadata (Union[Unset, Any]):
         network (Union[Unset, SandboxNetworkConfig]):
@@ -57,6 +64,7 @@ class SandboxDetail:
     allow_internet_access: Union[None, Unset, bool] = UNSET
     domain: Union[None, Unset, str] = UNSET
     envd_access_token: Union[Unset, str] = UNSET
+    last_active_at: Union[None, Unset, datetime.datetime] = UNSET
     lifecycle: Union[Unset, "SandboxLifecycle"] = UNSET
     metadata: Union[Unset, Any] = UNSET
     network: Union[Unset, "SandboxNetworkConfig"] = UNSET
@@ -100,6 +108,14 @@ class SandboxDetail:
 
         envd_access_token = self.envd_access_token
 
+        last_active_at: Union[None, Unset, str]
+        if isinstance(self.last_active_at, Unset):
+            last_active_at = UNSET
+        elif isinstance(self.last_active_at, datetime.datetime):
+            last_active_at = self.last_active_at.isoformat()
+        else:
+            last_active_at = self.last_active_at
+
         lifecycle: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.lifecycle, Unset):
             lifecycle = self.lifecycle.to_dict()
@@ -141,6 +157,8 @@ class SandboxDetail:
             field_dict["domain"] = domain
         if envd_access_token is not UNSET:
             field_dict["envdAccessToken"] = envd_access_token
+        if last_active_at is not UNSET:
+            field_dict["lastActiveAt"] = last_active_at
         if lifecycle is not UNSET:
             field_dict["lifecycle"] = lifecycle
         if metadata is not UNSET:
@@ -203,6 +221,25 @@ class SandboxDetail:
 
         envd_access_token = d.pop("envdAccessToken", UNSET)
 
+        def _parse_last_active_at(
+            data: object,
+        ) -> Union[None, Unset, datetime.datetime]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_active_at_type_0 = isoparse(data)
+
+                return last_active_at_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, datetime.datetime], data)
+
+        last_active_at = _parse_last_active_at(d.pop("lastActiveAt", UNSET))
+
         _lifecycle = d.pop("lifecycle", UNSET)
         lifecycle: Union[Unset, SandboxLifecycle]
         if isinstance(_lifecycle, Unset):
@@ -241,6 +278,7 @@ class SandboxDetail:
             allow_internet_access=allow_internet_access,
             domain=domain,
             envd_access_token=envd_access_token,
+            last_active_at=last_active_at,
             lifecycle=lifecycle,
             metadata=metadata,
             network=network,

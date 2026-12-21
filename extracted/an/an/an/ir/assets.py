@@ -47,6 +47,7 @@ what keeps `an` from shipping unattributed work in the meantime.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Set
 from typing import Any, Literal
 
@@ -206,11 +207,12 @@ def provider_terms_restriction(source: AssetSource) -> str | None:
 #:   sold or distributed "on a Standalone basis" (unchanged), used as a trade
 #:   mark, or used in an immoral or illegal way, above all one showing a
 #:   recognisable person. So ``free``, with those restrictions named. No
-#:   version is needed: the earlier Pixabay terms granted at least as much.
+#:   version is recorded: earlier terms were not read; classed on the 2026-10-20 text.
 #: - ``procedural-free``: the statement, foley's or the user's (it is one of
 #:   foley's assertable codes), that a procedural generator (pyfxr,
 #:   ``foley/sources/pyfxr``) made the sound and attaches no licence: ``free``
-#:   on that word. Unlike legacy ``user-owned``, it is only ever asserted.
+#:   on that word. Unlike legacy ``user-owned``, it is never stamped by default on
+#:   a download (foley#55).
 #: - ``research-only``: material for research only may not ship in a video:
 #:   ``private``.
 NAMED_LICENSES: dict[str, LicenseClass] = {
@@ -241,11 +243,11 @@ UNCLASSED_LICENSES: dict[str, str] = {
     "when it was downloaded, and only version 2.0 (2026-08-27) was read; foley "
     "does not yet record the version (reeleehq/foley#346): record the source "
     "outside foley as sonniss-gdc-2.0 for a bundle downloaded under it",
-    "cc-sampling-plus-1-0": "CC Sampling Plus 1.0 (retired 2011): mere "
-    "synchronisation with a moving image is not a substantial transformation, "
-    "so a film may use a part transformed into something substantially "
-    "different, or a whole sound only as an insubstantial portion: that depends "
-    "on the use, which a class cannot say",
+    "cc-sampling-plus-1-0": "CC Sampling Plus 1.0 (retired 2011): a film may use "
+    "part of a sound, or the whole only as an insubstantial portion or transformed "
+    "into something substantially different (mere synchronisation with a moving "
+    "image does not count), always highly transformative and never in advertising: "
+    "that depends on the use, which a class cannot say",
     "owned-pack": "a purchased pack's own licence (EULA) decides, and packs differ; "
     "record the pack's licence instead",
     "elevenlabs-sfx": "ElevenLabs output is commercial only on a paid plan "
@@ -275,7 +277,7 @@ def _code_key(raw: str) -> str:
 
 #: What may follow a licence code and still be that code: a version, as
 #: normalised (``-4-0`` for ``4.0``). Any other word is an added reservation.
-_VERSION_TAIL_RE = re.compile(r"(?:-\d+)*")
+_VERSION_TAIL_RE = re.compile(r"(?:-(?:0|[1-9]\d*))*")
 
 
 def _is_whole_code(code: str, term: str) -> bool:
@@ -331,6 +333,7 @@ _NOTICE_CODES: tuple[str, ...] = (
     "bsd-2-clause-simplified",
     "bsd-2-clause-freebsd",
     "apache",
+    "apache-software",  # the PyPI classifier "Apache Software License"
     "mit-x11",
     "x11",
 )
@@ -348,7 +351,7 @@ _LOOSENING_EXCEPTIONS: tuple[str, ...] = (
     "autoconf-exception",
     "swift-exception",
 )
-_NOTICE_FRAME_RE = re.compile(r"^the-|-licen[cs]e(?=-|$)")
+_NOTICE_FRAME_RE = re.compile(r"^the-|-licen[cs]e(?=-|$)|-version(?=-\d)")
 
 
 def _owes_notice(code: str) -> bool:
@@ -361,6 +364,12 @@ def _owes_notice(code: str) -> bool:
     (True, True)
     >>> _owes_notice("mit-license"), _owes_notice("mit-not-for-commercial-use")
     (True, False)
+
+    The licence's own title often repeats its code, and a version may be spelled out
+    (an#908):
+
+    >>> _owes_notice("the-mit-license-mit"), _owes_notice("apache-license-version-2-0")
+    (True, True)
     """
     code = _NOTICE_FRAME_RE.sub("", code)
     if code in _NOTICE_EXCEPTIONS:
@@ -370,6 +379,10 @@ def _owes_notice(code: str) -> bool:
     head, with_, tail = code.partition("-with-")
     if with_ and any(_is_whole_code(tail, e) for e in _LOOSENING_EXCEPTIONS):
         return _owes_notice(head)
+    words = code.split("-")
+    half, odd = divmod(len(words), 2)
+    if not odd and half and words[:half] == words[half:]:
+        return _owes_notice("-".join(words[:half]))
     parts = code.split("-or-")
     return len(parts) > 1 and all(_owes_notice(part) for part in parts)
 
@@ -515,8 +528,19 @@ def normalise_license(code: str) -> str:
     'all-rights-reserved-private-study-only-never-publish'
     >>> normalise_license(" CC-BY-4.0 ")
     'cc-by-4-0'
+
+    Full-width letters fold to ASCII (NFKC), and a run of letters in another script
+    stays a word, so a reservation written in Russian does not vanish and the code
+    fails closed (an#908):
+
+    >>> normalise_license("ＣＣ０ только некоммерческое")
+    'cc0-только-некоммерческое'
     """
-    return "-".join(re.findall(r"[a-z0-9]+", code.lower()))
+    return "-".join(
+        re.findall(
+            r"[^\W_]+", unicodedata.normalize("NFKC", re.sub("[™℠]", "", code)).lower()
+        )
+    )
 
 
 def license_class(source: AssetSource) -> LicenseClass:
@@ -544,7 +568,11 @@ def license_class(source: AssetSource) -> LicenseClass:
     """
     if not source.license:
         return "unknown"
-    raw = source.license.strip().lower()
+    raw = (
+        unicodedata.normalize("NFKC", re.sub("[™℠]", "", source.license))
+        .strip()
+        .lower()
+    )
     if (
         raw in NONCOMMERCIAL_LICENSES
         or _LICENSE_VERSION_RE.sub("", raw) in NONCOMMERCIAL_LICENSES

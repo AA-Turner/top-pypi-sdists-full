@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cloup
-Version: 4.1.0
+Version: 4.1.1
 Summary: Adds features to Click: option groups, constraints, subcommand sections and help themes.
 Project-URL: Homepage, https://github.com/janLuke/cloup
 Author-email: Gianluca Gippetto <gianluca.gippetto@gmail.com>

@@ -10,6 +10,7 @@ Mode precedence: ``TOKENSAFE_MCP_ENFORCEMENT`` env > ``data/config.json``
 ``mcp_enforcement`` > ``advise``. Every entry point is fail-open: a broken
 config or metrics DB must never block the host.
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import json
 import os
@@ -39,6 +40,8 @@ REPEAT_READ_MIN_BYTES = 1500
 CODE_EXTS = {
     ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".swift",
     ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".vue", ".svelte",
+    ".gd", ".gdshader", ".lua", ".zig", ".dart", ".scala", ".ex", ".exs",
+    ".clj", ".r", ".jl", ".sql", ".sh", ".bash", ".zsh",
 }
 WIDE_READ_EXTS = CODE_EXTS | {".css", ".scss", ".sass", ".less"}
 
@@ -96,6 +99,16 @@ REMINDER_TEXT = (
 # as a reminder about the wrong action.
 WRITE_REMINDER_TEXT = (
     "[TokenSafe MCP protocol] A raw write/edit call bypassed the TokenSafe tools. Route it through:\n"
+    "• tokensafe:apply_edits(edits=[{path, hunks:[{target, replacement}]}]) — the same hunks, "
+    "inline verification and the project's tests in the same call; a brand-new file uses "
+    "create='<contents>'\n"
+    "• tokensafe:edit_file(path, hunks=[...]) — single-file shorthand\n"
+    "Collect every file of the turn into ONE apply_edits call instead of retrying the native "
+    "Edit/Write tool."
+)
+
+BLOCKED_WRITE_REMINDER_TEXT = (
+    "[TokenSafe MCP protocol] A raw write/edit call was blocked by enforcement. Route it through:\n"
     "• tokensafe:apply_edits(edits=[{path, hunks:[{target, replacement}]}]) — the same hunks, "
     "inline verification and the project's tests in the same call; a brand-new file uses "
     "create='<contents>'\n"
@@ -255,8 +268,8 @@ def _record(tracker: Optional[Any], session_id: str, event_type: str,
             details=details or {},
             measurement="estimated",
         )
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('protocol_enforcement', _ts_exc)
 
 
 def _allow() -> Dict[str, Any]:
@@ -290,10 +303,10 @@ def mark_mcp_server_alive(workspace: str = "") -> None:
             try:
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(str(time.time()))
-            except Exception:
-                pass
-    except Exception:
-        pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('protocol_enforcement', _ts_exc)
+    except Exception as _ts_exc:
+        _ts_record_swallowed('protocol_enforcement', _ts_exc)
 
 
 def mcp_alive_since(timestamp: float, workspace: str = "") -> bool:
@@ -302,8 +315,8 @@ def mcp_alive_since(timestamp: float, workspace: str = "") -> bool:
         for path in _alive_markers(workspace):
             if os.path.isfile(path) and os.path.getmtime(path) >= float(timestamp or 0):
                 return True
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('protocol_enforcement', _ts_exc)
     return False
 
 
@@ -347,8 +360,8 @@ def _count_denials(tracker: Optional[Any], session_id: str) -> int:
         counter = getattr(tr, "count_events_by_action", None)
         if callable(counter):
             return int(counter(session_id, _EVENT_BYPASS, "deny") or 0)
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('protocol_enforcement', _ts_exc)
     return _count(tr, session_id, _EVENT_BYPASS)
 
 
@@ -366,8 +379,8 @@ def _should_degrade(tracker: Optional[Any], session_id: str, kind: str,
     try:
         if tr is not None and tr.get_last_event(session_id, _EVENT_DEGRADED):
             return True
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('protocol_enforcement', _ts_exc)
     if denials < _options()["max_denials_before_degrade"]:
         return False
     _record(tr, session_id, _EVENT_DEGRADED, details={"kind": kind, "denials": denials})
@@ -947,42 +960,68 @@ def _reminder_text_for(bypass: Dict[str, Any]) -> str:
     """Write/Edit bypasses get the apply_edits instruction, the rest the read/search one."""
     details = bypass.get("details") if isinstance(bypass.get("details"), dict) else {}
     kind = str(details.get("kind") or "").strip().lower()
+    action = str(details.get("action") or "").strip().lower()
     tool = str(details.get("tool") or "").strip().lower()
     tail = re.split(r"[:/]+|__", tool)[-1].strip() if tool else ""
     if kind in ("edit", "write") or tail in _NATIVE_EDIT_NAMES or tail in _NATIVE_WRITE_NAMES:
+        if action == "deny":
+            return BLOCKED_WRITE_REMINDER_TEXT
         return WRITE_REMINDER_TEXT
     return REMINDER_TEXT
 
 
+_EDIT_MCP_TOOLS = frozenset({"apply_edits", "edit_file", "delete_range", "move_range", "rename_symbol"})
+_READ_MCP_TOOLS = frozenset({"smart_read_file", "scoped_search", "repo_map", "oumv"})
+
+
 def protocol_reminder(tracker: Optional[Any], session_id: str) -> str:
-    """One compact reminder per new bypass; empty when already reminded."""
+    """One compact reminder per new bypass; empty when already reminded or resolved."""
     tr = _tracker(tracker)
     if tr is None or not session_id:
         return ""
     try:
-        latest = tr.get_last_events(session_id, [_EVENT_BYPASS, "PROTOCOL_REMINDER", _EVENT_DEGRADED])
+        latest = tr.get_last_events(session_id, [_EVENT_BYPASS, "PROTOCOL_REMINDER", _EVENT_DEGRADED, _EVENT_MCP_USED])
         bypass = latest.get(_EVENT_BYPASS)
         if not bypass:
             return ""
         remind = latest.get("PROTOCOL_REMINDER") or {}
         details = remind.get("details") if isinstance(remind.get("details"), dict) else {}
         reminded_id = int(details.get("bypass_id", 0) or 0)
-        if int(bypass.get("id", 0) or 0) <= reminded_id:
+        bypass_id = int(bypass.get("id", 0) or 0)
+        if bypass_id <= reminded_id:
             return ""
+        b_details = bypass.get("details") if isinstance(bypass.get("details"), dict) else {}
+        b_kind = str(b_details.get("kind") or "").strip().lower()
+        # Clear stale reminders immediately once the agent already switched to
+        # the matching TokenSafe MCP tool after the blocked/bypassed call.
+        mcp_used = latest.get(_EVENT_MCP_USED) or {}
+        mcp_used_id = int(mcp_used.get("id", 0) or 0)
+        if mcp_used_id > bypass_id:
+            used_tool = str((mcp_used.get("details") or {}).get("tool") or "").strip().lower()
+            is_edit_bypass = b_kind in ("edit", "write")
+            resolved = (used_tool in _EDIT_MCP_TOOLS) if is_edit_bypass else (used_tool in _READ_MCP_TOOLS)
+            if resolved:
+                tr.record_event(
+                    session_id=session_id,
+                    event_type="PROTOCOL_REMINDER",
+                    original_tokens=0,
+                    optimized_tokens=0,
+                    details={"bypass_id": bypass_id, "suppressed": "resolved_by_mcp"},
+                )
+                return ""
         # Do not scold the agent for falling back to native read right after
         # TokenSafe itself degraded/failed in the same session window.
         degraded = latest.get(_EVENT_DEGRADED) or {}
         degraded_id = int(degraded.get("id", 0) or 0)
-        if degraded_id and 0 < int(bypass["id"]) - degraded_id <= 12:
-            b_details = bypass.get("details") if isinstance(bypass.get("details"), dict) else {}
-            if str(b_details.get("kind") or "").lower() not in ("edit", "write"):
+        if degraded_id and 0 < bypass_id - degraded_id <= 12:
+            if b_kind not in ("edit", "write"):
                 return ""
         tr.record_event(
             session_id=session_id,
             event_type="PROTOCOL_REMINDER",
             original_tokens=0,
             optimized_tokens=0,
-            details={"bypass_id": int(bypass["id"])},
+            details={"bypass_id": bypass_id},
         )
         return _reminder_text_for(bypass)
     except Exception:
@@ -1354,8 +1393,8 @@ def _gc_session_markers(max_age_sec: float = 3 * 86400) -> None:
                 pass
         for log_name in ("mcp.log", "proxy.log"):
             _rotate_log_if_large(os.path.join(ddir, log_name))
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('protocol_enforcement', _ts_exc)
 
 
 def note_session_start(session_id: str, workspace: str = "",
@@ -1377,8 +1416,8 @@ def note_session_start(session_id: str, workspace: str = "",
                 "mode": enforcement_mode(),
             }),
         )
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('protocol_enforcement', _ts_exc)
 
 
 def session_start_epoch(session_id: str, tracker: Optional[Any] = None) -> float:
@@ -1411,8 +1450,8 @@ def write_audit_note(workspace: str, summary: Dict[str, Any]) -> None:
     try:
         from tokensafe.atomic_io import write_text_atomic
         write_text_atomic(_audit_note_path(workspace), json.dumps(summary, ensure_ascii=False))
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('protocol_enforcement', _ts_exc)
 
 
 def consume_audit_note(workspace: str) -> str:

@@ -1,7 +1,7 @@
 r'''
 # `aws_identitystore_user`
 
-Refer to the Terraform Registry for docs: [`aws_identitystore_user`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user).
+Refer to the Terraform Registry for docs: [`aws_identitystore_user`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class IdentitystoreUser(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.identitystoreUser.IdentitystoreUser",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user aws_identitystore_user}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user aws_identitystore_user}.'''
 
     def __init__(
         self,
@@ -79,26 +79,26 @@ class IdentitystoreUser(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user aws_identitystore_user} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user aws_identitystore_user} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#display_name IdentitystoreUser#display_name}.
-        :param identity_store_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#identity_store_id IdentitystoreUser#identity_store_id}.
-        :param name: name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#name IdentitystoreUser#name}
-        :param user_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#user_name IdentitystoreUser#user_name}.
-        :param addresses: addresses block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#addresses IdentitystoreUser#addresses}
-        :param emails: emails block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#emails IdentitystoreUser#emails}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#id IdentitystoreUser#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param locale: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#locale IdentitystoreUser#locale}.
-        :param nickname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#nickname IdentitystoreUser#nickname}.
-        :param phone_numbers: phone_numbers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#phone_numbers IdentitystoreUser#phone_numbers}
-        :param preferred_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#preferred_language IdentitystoreUser#preferred_language}.
-        :param profile_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#profile_url IdentitystoreUser#profile_url}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#region IdentitystoreUser#region}
-        :param timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#timezone IdentitystoreUser#timezone}.
-        :param title: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#title IdentitystoreUser#title}.
-        :param user_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#user_type IdentitystoreUser#user_type}.
+        :param display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#display_name IdentitystoreUser#display_name}.
+        :param identity_store_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#identity_store_id IdentitystoreUser#identity_store_id}.
+        :param name: name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#name IdentitystoreUser#name}
+        :param user_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#user_name IdentitystoreUser#user_name}.
+        :param addresses: addresses block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#addresses IdentitystoreUser#addresses}
+        :param emails: emails block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#emails IdentitystoreUser#emails}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#id IdentitystoreUser#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param locale: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#locale IdentitystoreUser#locale}.
+        :param nickname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#nickname IdentitystoreUser#nickname}.
+        :param phone_numbers: phone_numbers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#phone_numbers IdentitystoreUser#phone_numbers}
+        :param preferred_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#preferred_language IdentitystoreUser#preferred_language}.
+        :param profile_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#profile_url IdentitystoreUser#profile_url}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#region IdentitystoreUser#region}
+        :param timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#timezone IdentitystoreUser#timezone}.
+        :param title: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#title IdentitystoreUser#title}.
+        :param user_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#user_type IdentitystoreUser#user_type}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -152,7 +152,7 @@ class IdentitystoreUser(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the IdentitystoreUser to import.
-        :param import_from_id: The id of the existing IdentitystoreUser that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing IdentitystoreUser that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the IdentitystoreUser to import is found.
         '''
         if __debug__:
@@ -177,14 +177,14 @@ class IdentitystoreUser(
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param country: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#country IdentitystoreUser#country}.
-        :param formatted: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.
-        :param locality: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#locality IdentitystoreUser#locality}.
-        :param postal_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#postal_code IdentitystoreUser#postal_code}.
-        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#region IdentitystoreUser#region}.
-        :param street_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#street_address IdentitystoreUser#street_address}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
+        :param country: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#country IdentitystoreUser#country}.
+        :param formatted: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.
+        :param locality: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#locality IdentitystoreUser#locality}.
+        :param postal_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#postal_code IdentitystoreUser#postal_code}.
+        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#region IdentitystoreUser#region}.
+        :param street_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#street_address IdentitystoreUser#street_address}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
         '''
         value = IdentitystoreUserAddresses(
             country=country,
@@ -208,9 +208,9 @@ class IdentitystoreUser(
         value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.
+        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.
         '''
         value_ = IdentitystoreUserEmails(primary=primary, type=type, value=value)
 
@@ -228,12 +228,12 @@ class IdentitystoreUser(
         middle_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param family_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#family_name IdentitystoreUser#family_name}.
-        :param given_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#given_name IdentitystoreUser#given_name}.
-        :param formatted: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.
-        :param honorific_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#honorific_prefix IdentitystoreUser#honorific_prefix}.
-        :param honorific_suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#honorific_suffix IdentitystoreUser#honorific_suffix}.
-        :param middle_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#middle_name IdentitystoreUser#middle_name}.
+        :param family_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#family_name IdentitystoreUser#family_name}.
+        :param given_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#given_name IdentitystoreUser#given_name}.
+        :param formatted: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.
+        :param honorific_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#honorific_prefix IdentitystoreUser#honorific_prefix}.
+        :param honorific_suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#honorific_suffix IdentitystoreUser#honorific_suffix}.
+        :param middle_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#middle_name IdentitystoreUser#middle_name}.
         '''
         value = IdentitystoreUserName(
             family_name=family_name,
@@ -255,9 +255,9 @@ class IdentitystoreUser(
         value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.
+        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.
         '''
         value_ = IdentitystoreUserPhoneNumbers(primary=primary, type=type, value=value)
 
@@ -347,8 +347,8 @@ class IdentitystoreUser(
 
     @builtins.property
     @jsii.member(jsii_name="phoneNumbers")
-    def phone_numbers(self) -> "IdentitystoreUserPhoneNumbersOutputReference":
-        return typing.cast("IdentitystoreUserPhoneNumbersOutputReference", jsii.get(self, "phoneNumbers"))
+    def phone_numbers(self) -> "IdentitystoreUserEmailsOutputReference":
+        return typing.cast("IdentitystoreUserEmailsOutputReference", jsii.get(self, "phoneNumbers"))
 
     @builtins.property
     @jsii.member(jsii_name="userId")
@@ -613,14 +613,14 @@ class IdentitystoreUserAddresses:
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param country: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#country IdentitystoreUser#country}.
-        :param formatted: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.
-        :param locality: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#locality IdentitystoreUser#locality}.
-        :param postal_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#postal_code IdentitystoreUser#postal_code}.
-        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#region IdentitystoreUser#region}.
-        :param street_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#street_address IdentitystoreUser#street_address}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
+        :param country: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#country IdentitystoreUser#country}.
+        :param formatted: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.
+        :param locality: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#locality IdentitystoreUser#locality}.
+        :param postal_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#postal_code IdentitystoreUser#postal_code}.
+        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#region IdentitystoreUser#region}.
+        :param street_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#street_address IdentitystoreUser#street_address}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4c181a2ea0ba86ea26ca3432dbc76935454a760c464ab031c8c8cf5d459f76b4)
@@ -652,25 +652,25 @@ class IdentitystoreUserAddresses:
 
     @builtins.property
     def country(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#country IdentitystoreUser#country}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#country IdentitystoreUser#country}.'''
         result = self._values.get("country")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def formatted(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.'''
         result = self._values.get("formatted")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def locality(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#locality IdentitystoreUser#locality}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#locality IdentitystoreUser#locality}.'''
         result = self._values.get("locality")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def postal_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#postal_code IdentitystoreUser#postal_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#postal_code IdentitystoreUser#postal_code}.'''
         result = self._values.get("postal_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -678,25 +678,25 @@ class IdentitystoreUserAddresses:
     def primary(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.'''
         result = self._values.get("primary")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#region IdentitystoreUser#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#region IdentitystoreUser#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def street_address(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#street_address IdentitystoreUser#street_address}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#street_address IdentitystoreUser#street_address}.'''
         result = self._values.get("street_address")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -986,22 +986,22 @@ class IdentitystoreUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#display_name IdentitystoreUser#display_name}.
-        :param identity_store_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#identity_store_id IdentitystoreUser#identity_store_id}.
-        :param name: name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#name IdentitystoreUser#name}
-        :param user_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#user_name IdentitystoreUser#user_name}.
-        :param addresses: addresses block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#addresses IdentitystoreUser#addresses}
-        :param emails: emails block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#emails IdentitystoreUser#emails}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#id IdentitystoreUser#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param locale: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#locale IdentitystoreUser#locale}.
-        :param nickname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#nickname IdentitystoreUser#nickname}.
-        :param phone_numbers: phone_numbers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#phone_numbers IdentitystoreUser#phone_numbers}
-        :param preferred_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#preferred_language IdentitystoreUser#preferred_language}.
-        :param profile_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#profile_url IdentitystoreUser#profile_url}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#region IdentitystoreUser#region}
-        :param timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#timezone IdentitystoreUser#timezone}.
-        :param title: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#title IdentitystoreUser#title}.
-        :param user_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#user_type IdentitystoreUser#user_type}.
+        :param display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#display_name IdentitystoreUser#display_name}.
+        :param identity_store_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#identity_store_id IdentitystoreUser#identity_store_id}.
+        :param name: name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#name IdentitystoreUser#name}
+        :param user_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#user_name IdentitystoreUser#user_name}.
+        :param addresses: addresses block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#addresses IdentitystoreUser#addresses}
+        :param emails: emails block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#emails IdentitystoreUser#emails}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#id IdentitystoreUser#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param locale: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#locale IdentitystoreUser#locale}.
+        :param nickname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#nickname IdentitystoreUser#nickname}.
+        :param phone_numbers: phone_numbers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#phone_numbers IdentitystoreUser#phone_numbers}
+        :param preferred_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#preferred_language IdentitystoreUser#preferred_language}.
+        :param profile_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#profile_url IdentitystoreUser#profile_url}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#region IdentitystoreUser#region}
+        :param timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#timezone IdentitystoreUser#timezone}.
+        :param title: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#title IdentitystoreUser#title}.
+        :param user_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#user_type IdentitystoreUser#user_type}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1151,14 +1151,14 @@ class IdentitystoreUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def display_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#display_name IdentitystoreUser#display_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#display_name IdentitystoreUser#display_name}.'''
         result = self._values.get("display_name")
         assert result is not None, "Required property 'display_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def identity_store_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#identity_store_id IdentitystoreUser#identity_store_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#identity_store_id IdentitystoreUser#identity_store_id}.'''
         result = self._values.get("identity_store_id")
         assert result is not None, "Required property 'identity_store_id' is missing"
         return typing.cast(builtins.str, result)
@@ -1167,7 +1167,7 @@ class IdentitystoreUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def name(self) -> "IdentitystoreUserName":
         '''name block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#name IdentitystoreUser#name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#name IdentitystoreUser#name}
         '''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
@@ -1175,7 +1175,7 @@ class IdentitystoreUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def user_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#user_name IdentitystoreUser#user_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#user_name IdentitystoreUser#user_name}.'''
         result = self._values.get("user_name")
         assert result is not None, "Required property 'user_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1184,7 +1184,7 @@ class IdentitystoreUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def addresses(self) -> typing.Optional["IdentitystoreUserAddresses"]:
         '''addresses block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#addresses IdentitystoreUser#addresses}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#addresses IdentitystoreUser#addresses}
         '''
         result = self._values.get("addresses")
         return typing.cast(typing.Optional["IdentitystoreUserAddresses"], result)
@@ -1193,14 +1193,14 @@ class IdentitystoreUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def emails(self) -> typing.Optional["IdentitystoreUserEmails"]:
         '''emails block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#emails IdentitystoreUser#emails}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#emails IdentitystoreUser#emails}
         '''
         result = self._values.get("emails")
         return typing.cast(typing.Optional["IdentitystoreUserEmails"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#id IdentitystoreUser#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#id IdentitystoreUser#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1210,13 +1210,13 @@ class IdentitystoreUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def locale(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#locale IdentitystoreUser#locale}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#locale IdentitystoreUser#locale}.'''
         result = self._values.get("locale")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def nickname(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#nickname IdentitystoreUser#nickname}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#nickname IdentitystoreUser#nickname}.'''
         result = self._values.get("nickname")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1224,20 +1224,20 @@ class IdentitystoreUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def phone_numbers(self) -> typing.Optional["IdentitystoreUserPhoneNumbers"]:
         '''phone_numbers block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#phone_numbers IdentitystoreUser#phone_numbers}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#phone_numbers IdentitystoreUser#phone_numbers}
         '''
         result = self._values.get("phone_numbers")
         return typing.cast(typing.Optional["IdentitystoreUserPhoneNumbers"], result)
 
     @builtins.property
     def preferred_language(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#preferred_language IdentitystoreUser#preferred_language}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#preferred_language IdentitystoreUser#preferred_language}.'''
         result = self._values.get("preferred_language")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def profile_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#profile_url IdentitystoreUser#profile_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#profile_url IdentitystoreUser#profile_url}.'''
         result = self._values.get("profile_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1245,26 +1245,26 @@ class IdentitystoreUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#region IdentitystoreUser#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#region IdentitystoreUser#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def timezone(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#timezone IdentitystoreUser#timezone}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#timezone IdentitystoreUser#timezone}.'''
         result = self._values.get("timezone")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def title(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#title IdentitystoreUser#title}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#title IdentitystoreUser#title}.'''
         result = self._values.get("title")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def user_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#user_type IdentitystoreUser#user_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#user_type IdentitystoreUser#user_type}.'''
         result = self._values.get("user_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1294,9 +1294,9 @@ class IdentitystoreUserEmails:
         value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.
+        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4aa47214d393934e03b09d4998095fba86f819a6364a61980304e2d1bb25ae85)
@@ -1315,19 +1315,19 @@ class IdentitystoreUserEmails:
     def primary(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.'''
         result = self._values.get("primary")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.'''
         result = self._values.get("value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1575,12 +1575,12 @@ class IdentitystoreUserName:
         middle_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param family_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#family_name IdentitystoreUser#family_name}.
-        :param given_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#given_name IdentitystoreUser#given_name}.
-        :param formatted: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.
-        :param honorific_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#honorific_prefix IdentitystoreUser#honorific_prefix}.
-        :param honorific_suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#honorific_suffix IdentitystoreUser#honorific_suffix}.
-        :param middle_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#middle_name IdentitystoreUser#middle_name}.
+        :param family_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#family_name IdentitystoreUser#family_name}.
+        :param given_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#given_name IdentitystoreUser#given_name}.
+        :param formatted: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.
+        :param honorific_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#honorific_prefix IdentitystoreUser#honorific_prefix}.
+        :param honorific_suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#honorific_suffix IdentitystoreUser#honorific_suffix}.
+        :param middle_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#middle_name IdentitystoreUser#middle_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__da220828bd892a1d12e2a401cf7fd8c7f9e8fc36b634fe1e8290299e2e2f3e46)
@@ -1605,39 +1605,39 @@ class IdentitystoreUserName:
 
     @builtins.property
     def family_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#family_name IdentitystoreUser#family_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#family_name IdentitystoreUser#family_name}.'''
         result = self._values.get("family_name")
         assert result is not None, "Required property 'family_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def given_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#given_name IdentitystoreUser#given_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#given_name IdentitystoreUser#given_name}.'''
         result = self._values.get("given_name")
         assert result is not None, "Required property 'given_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def formatted(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#formatted IdentitystoreUser#formatted}.'''
         result = self._values.get("formatted")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def honorific_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#honorific_prefix IdentitystoreUser#honorific_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#honorific_prefix IdentitystoreUser#honorific_prefix}.'''
         result = self._values.get("honorific_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def honorific_suffix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#honorific_suffix IdentitystoreUser#honorific_suffix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#honorific_suffix IdentitystoreUser#honorific_suffix}.'''
         result = self._values.get("honorific_suffix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def middle_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#middle_name IdentitystoreUser#middle_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#middle_name IdentitystoreUser#middle_name}.'''
         result = self._values.get("middle_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1818,9 +1818,9 @@ class IdentitystoreUserPhoneNumbers:
         value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.
+        :param primary: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1dbabd8b365ee8fdccdf9e0ea5fdd26403dee31ab79366d406711edeb9c7cf27)
@@ -1839,19 +1839,19 @@ class IdentitystoreUserPhoneNumbers:
     def primary(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#primary IdentitystoreUser#primary}.'''
         result = self._values.get("primary")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#type IdentitystoreUser#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/identitystore_user#value IdentitystoreUser#value}.'''
         result = self._values.get("value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1867,110 +1867,6 @@ class IdentitystoreUserPhoneNumbers:
         )
 
 
-class IdentitystoreUserPhoneNumbersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.identitystoreUser.IdentitystoreUserPhoneNumbersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0f72f40c14c28eabe7a0ee26ca8b023fcfa6c28f88272b52967e601f9c14dd1b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetPrimary")
-    def reset_primary(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPrimary", []))
-
-    @jsii.member(jsii_name="resetType")
-    def reset_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetType", []))
-
-    @jsii.member(jsii_name="resetValue")
-    def reset_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetValue", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="primaryInput")
-    def primary_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "primaryInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="primary")
-    def primary(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "primary"))
-
-    @primary.setter
-    def primary(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__84af48ca2aba7b147a46e0efa8158d28b2f4250448688a6b5474d90a8bd346fb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "primary", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c8aa83d1014a98ac25c2f7b24e2b5ae18d76a61ca028b9e781157b96c57ca645)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1c910dafbc30ccfcb8bc2941f166dd7a34a130cbbf111e598baa77c976a9b0e8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["IdentitystoreUserPhoneNumbers"]:
-        return typing.cast(typing.Optional["IdentitystoreUserPhoneNumbers"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["IdentitystoreUserPhoneNumbers"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9cb23a83ca3b500e9c948b55a9bbfa4572727caed59a85d6f1ea1b1e1c1d9076)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "IdentitystoreUser",
     "IdentitystoreUserAddresses",
@@ -1984,7 +1880,6 @@ __all__ = [
     "IdentitystoreUserName",
     "IdentitystoreUserNameOutputReference",
     "IdentitystoreUserPhoneNumbers",
-    "IdentitystoreUserPhoneNumbersOutputReference",
 ]
 
 publication.publish()
@@ -2340,37 +2235,6 @@ def _typecheckingstub__1dbabd8b365ee8fdccdf9e0ea5fdd26403dee31ab79366d406711edeb
     primary: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
     type: typing.Optional[builtins.str] = None,
     value: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0f72f40c14c28eabe7a0ee26ca8b023fcfa6c28f88272b52967e601f9c14dd1b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__84af48ca2aba7b147a46e0efa8158d28b2f4250448688a6b5474d90a8bd346fb(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c8aa83d1014a98ac25c2f7b24e2b5ae18d76a61ca028b9e781157b96c57ca645(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1c910dafbc30ccfcb8bc2941f166dd7a34a130cbbf111e598baa77c976a9b0e8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9cb23a83ca3b500e9c948b55a9bbfa4572727caed59a85d6f1ea1b1e1c1d9076(
-    value: typing.Optional[IdentitystoreUserPhoneNumbers],
 ) -> None:
     """Type checking stubs"""
     pass

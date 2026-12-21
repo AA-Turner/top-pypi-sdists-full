@@ -37,6 +37,7 @@ from ..models import (
     CommandResult,
     EgressHttpRule,
     ExposedPort,
+    CreateContainerImage,
     Image,
     SandboxInfo,
     SecretsRefresh,
@@ -436,6 +437,7 @@ class AsyncSandbox:
         ssh_authorized_keys: list[str] | None = None,
         snapshot_id: str | None = None,
         image: str | Image | None = None,
+        container_image: str | CreateContainerImage | None = None,
         from_template_spec: str | Template | None = None,
         direct_runtime: TemplateSpec | None = None,
         secret_files: list[RuntimeSecretFile] | None = None,
@@ -501,6 +503,7 @@ class AsyncSandbox:
                 ssh_authorized_keys=ssh_authorized_keys,
                 snapshot_id=snapshot_id,
                 image=image,
+                container_image=container_image,
                 from_template_spec=from_template_spec,
                 direct_runtime=direct_runtime,
                 secret_overrides=secret_overrides,
@@ -552,6 +555,10 @@ class AsyncSandbox:
     @property
     def guest_control_denied(self) -> bool:
         return self._info.guest_control_denied
+
+    @property
+    def zero_data_retention(self) -> bool:
+        return self._info.zero_data_retention
 
     @property
     def has_runtime_secrets(self) -> bool:

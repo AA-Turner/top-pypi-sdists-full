@@ -96,10 +96,12 @@ class SandboxRecoverySettings(RuntimeModel):
     """How long a process has to exit after SIGTERM before it gets SIGKILL."""
     reported_processes: Annotated[int, Field(ge=0, le=20)] = 5
     """How many processes, those with the most open files, the diagnostics name."""
-    replace_after_unstartable_resets: Annotated[int, Field(ge=1, le=10)] = 2
-    """After how many recoveries in a row whose reset could not start, for the same reason as the
-    call, the sandbox is replaced: once may be a passing peak, as a build that briefly fills the
-    process limit, and a replacement loses anything the last checkpoint does not hold."""
+    replace_after_fruitless_recoveries: Annotated[int, Field(ge=1, le=10)] = 2
+    """After how many recoveries in a row that could not free the sandbox, for the same reason as
+    the call, the sandbox is replaced: their reset could not start, or stopped none of the tools'
+    processes and the call failed the same way again. Once may be a passing peak, as a build that
+    briefly fills the process limit, and a replacement loses anything the last checkpoint does not
+    hold."""
 
 
 class ProcessCount(RuntimeModel):
@@ -158,6 +160,16 @@ def sandbox_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | None:
         return "eagain" if text == _RUNNER_COULD_NOT_START else None
     if exit_code not in _SHELL_COULD_NOT_RUN_EXIT_CODES:
         return None
+    exhaustion = _named_exhaustion(text)
+    if exhaustion is not None:
+        return exhaustion
+    loader = _LOADER_COULD_NOT_OPEN.search(text)
+    return _EXHAUSTION_BY_LINUX_ERRNO.get(int(loader["errno"])) if loader is not None else None
+
+
+def _named_exhaustion(text: str) -> SandboxExhaustion | None:
+    """What the sandbox ran out of, as the C library words the error anywhere in ``text``."""
+
     # Before the per-process limit: its message starts the same.
     if "Too many open files in system" in text:
         return "enfile"
@@ -167,8 +179,54 @@ def sandbox_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | None:
         return "enomem"
     if "Resource temporarily unavailable" in text:
         return "eagain"
-    loader = _LOADER_COULD_NOT_OPEN.search(text)
-    return _EXHAUSTION_BY_LINUX_ERRNO.get(int(loader["errno"])) if loader is not None else None
+    return None
+
+
+def helper_run_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | None:
+    """What the sandbox ran out of before a helper run could start its operation, or None.
+
+    Besides what ``sandbox_exhaustion`` reads, the helper's interpreter can start and then die
+    while it loads, before any code of the helper runs: its traceback ends in the ``OSError`` that
+    stopped it, such as ``[Errno 23] Too many open files in system`` on a module of its own
+    library. Nothing of the model's is in it then: the request is not read yet. A traceback with a
+    frame of the helper's own code is not one: the operation may have run, so it is no exhaustion,
+    and the call is never run again.
+    """
+
+    exhaustion = sandbox_exhaustion(exit_code, stderr)
+    if exhaustion is not None or exit_code != _INTERPRETER_FAILED_EXIT_CODE:
+        return exhaustion
+    text = remove_frames(stderr)
+    if _TRACEBACK_START not in text or _HELPER_FRAME.search(text):
+        return None
+    errors = list(_OS_ERROR.finditer(text))
+    if not errors:
+        return None
+    # Only the exception the interpreter died on: nothing raised after it.
+    rest = text[errors[-1].end() :]
+    if _TRACEBACK_START in rest:
+        return None
+    return _EXHAUSTION_BY_LINUX_ERRNO.get(int(errors[-1]["errno"]))
+
+
+def host_script_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | None:
+    """What the sandbox ran out of when a script of the platform's own failed, or None.
+
+    A script such as the Sandbox Proxy renewal holds no text the model chose, and runs shell
+    commands as well as interpreters, so besides what ``host_command_exhaustion`` reads, the error
+    any of its commands names in the C library's words counts. Beyond what ``sandbox_exhaustion``
+    reads, only a failed fork names one that is temporarily unavailable: a network read, in an
+    interpreter or a shell command, can say the same.
+    """
+
+    exhaustion = sandbox_exhaustion(exit_code, stderr)
+    if exhaustion is not None or exit_code == 0:
+        return exhaustion
+    text = remove_frames(stderr)
+    for read in (host_command_exhaustion(exit_code, stderr), _named_exhaustion(text)):
+        if read is not None and (read != "eagain" or "fork" in text):
+            return read
+    return None
 
 
 def host_command_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | None:
@@ -239,6 +297,9 @@ _ERRNO_BY_EXHAUSTION: dict[SandboxExhaustion, str] = {
 }
 # Not anchored to lines: Koyeb may join a command's stderr lines with nothing between them.
 _OS_ERROR = re.compile(r"OSError: \[Errno (?P<errno>\d+)\] ")
+_TRACEBACK_START = "Traceback (most recent call last):"
+# A frame of the helper's own code: once one runs, its operation may have run.
+_HELPER_FRAME = re.compile(r"[\\/]sandbox_helpers[\\/]")
 _INTERPRETER_FAILED_EXIT_CODE = 1
 # All that Koyeb's command runner says when it could not start a command.
 _RUNNER_COULD_NOT_START = "Failed to start command"
@@ -387,7 +448,9 @@ __all__ = [
     "SandboxExhaustion",
     "SandboxRecoveryOutcome",
     "SandboxRecoverySettings",
+    "helper_run_exhaustion",
     "host_command_exhaustion",
+    "host_script_exhaustion",
     "kept_notice",
     "not_started_stderr",
     "open_file_limit",

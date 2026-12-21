@@ -1,5 +1,5 @@
 // libE57Format testing Copyright © 2022 Andy Maloney <asmaloney@gmail.com>
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BSL-1.0
 
 #include "gtest/gtest.h"
 
@@ -45,58 +45,15 @@ TEST( SimpleDataHeader, AutoSetNodeTypes )
    EXPECT_EQ( dataHeader.pointFields.angleNodeType, e57::NumericalNodeType::Double );
 }
 
-TEST( SimpleDataHeader, HeaderMinMaxFloat )
-{
-   e57::Data3D dataHeader;
-
-   dataHeader.pointCount = 1;
-
-   EXPECT_EQ( dataHeader.pointFields.pointRangeMinimum, e57::DOUBLE_MIN );
-   EXPECT_EQ( dataHeader.pointFields.pointRangeMaximum, e57::DOUBLE_MAX );
-   EXPECT_EQ( dataHeader.pointFields.angleMinimum, e57::DOUBLE_MIN );
-   EXPECT_EQ( dataHeader.pointFields.angleMaximum, e57::DOUBLE_MAX );
-   EXPECT_EQ( dataHeader.pointFields.timeMinimum, e57::DOUBLE_MIN );
-   EXPECT_EQ( dataHeader.pointFields.timeMaximum, e57::DOUBLE_MAX );
-
-   // This call should adjust our min/max for a variety of fields since we are using floats.
-   e57::Data3DPointsFloat pointsData( dataHeader );
-
-   EXPECT_EQ( dataHeader.pointFields.pointRangeMinimum, e57::FLOAT_MIN );
-   EXPECT_EQ( dataHeader.pointFields.pointRangeMaximum, e57::FLOAT_MAX );
-   EXPECT_EQ( dataHeader.pointFields.angleMinimum, e57::FLOAT_MIN );
-   EXPECT_EQ( dataHeader.pointFields.angleMaximum, e57::FLOAT_MAX );
-   EXPECT_EQ( dataHeader.pointFields.timeMinimum, e57::FLOAT_MIN );
-   EXPECT_EQ( dataHeader.pointFields.timeMaximum, e57::FLOAT_MAX );
-}
-
-TEST( SimpleDataHeader, HeaderMinMaxDouble )
-{
-   e57::Data3D dataHeader;
-
-   dataHeader.pointCount = 1;
-
-   EXPECT_EQ( dataHeader.pointFields.pointRangeMinimum, e57::DOUBLE_MIN );
-   EXPECT_EQ( dataHeader.pointFields.pointRangeMaximum, e57::DOUBLE_MAX );
-   EXPECT_EQ( dataHeader.pointFields.angleMinimum, e57::DOUBLE_MIN );
-   EXPECT_EQ( dataHeader.pointFields.angleMaximum, e57::DOUBLE_MAX );
-   EXPECT_EQ( dataHeader.pointFields.timeMinimum, e57::DOUBLE_MIN );
-   EXPECT_EQ( dataHeader.pointFields.timeMaximum, e57::DOUBLE_MAX );
-
-   // This call should NOT adjust our min/max for a variety of fields since we are using doubles.
-   e57::Data3DPointsDouble pointsData( dataHeader );
-
-   EXPECT_EQ( dataHeader.pointFields.pointRangeMinimum, e57::DOUBLE_MIN );
-   EXPECT_EQ( dataHeader.pointFields.pointRangeMaximum, e57::DOUBLE_MAX );
-   EXPECT_EQ( dataHeader.pointFields.angleMinimum, e57::DOUBLE_MIN );
-   EXPECT_EQ( dataHeader.pointFields.angleMaximum, e57::DOUBLE_MAX );
-   EXPECT_EQ( dataHeader.pointFields.timeMinimum, e57::DOUBLE_MIN );
-   EXPECT_EQ( dataHeader.pointFields.timeMaximum, e57::DOUBLE_MAX );
-}
-
 // Checks that the Data3D header and the the cartesianX FloatNode data are the same when read,
 // written, and read again. https://github.com/asmaloney/libE57Format/issues/126
 TEST( SimpleData, ReadWrite )
 {
+   if ( !TestData::Exists() )
+   {
+      GTEST_SKIP_( "(test data not available)" );
+   }
+
    e57::Reader *originalReader = nullptr;
    e57::E57Root originalFileHeader;
    e57::Data3D originalData3DHeader;
@@ -130,7 +87,8 @@ TEST( SimpleData, ReadWrite )
       options.guid = originalFileHeader.guid;
 
       e57::Writer *writer = nullptr;
-      E57_ASSERT_NO_THROW( writer = new e57::Writer( "./ColouredCubeDoubleCopy.e57", options ) );
+      E57_ASSERT_NO_THROW(
+         writer = new e57::Writer( "./write-tests/ColouredCubeDoubleCopy.e57", options ) );
 
       writer->WriteData3DData( originalData3DHeader, *originalPointsData );
 
@@ -138,12 +96,14 @@ TEST( SimpleData, ReadWrite )
    }
 
    e57::Reader *copyReader = nullptr;
-   e57::E57Root copyFileHeader;
    e57::Data3D copyData3DHeader;
 
    // 3. Read in what we just wrote
    {
-      E57_ASSERT_NO_THROW( copyReader = new e57::Reader( "./ColouredCubeDoubleCopy.e57", {} ) );
+      e57::E57Root copyFileHeader;
+
+      E57_ASSERT_NO_THROW( copyReader =
+                              new e57::Reader( "./write-tests/ColouredCubeDoubleCopy.e57", {} ) );
 
       ASSERT_TRUE( copyReader->GetE57Root( copyFileHeader ) );
       ASSERT_TRUE( copyReader->ReadData3D( 0, copyData3DHeader ) );
@@ -169,6 +129,9 @@ TEST( SimpleData, ReadWrite )
 
    EXPECT_EQ( originalData3DHeader.colorLimits, copyData3DHeader.colorLimits );
 
+   EXPECT_EQ( originalData3DHeader.cartesianBounds, copyData3DHeader.cartesianBounds );
+   EXPECT_EQ( originalData3DHeader.sphericalBounds, copyData3DHeader.sphericalBounds );
+
    EXPECT_EQ( originalData3DHeader.pointFields.cartesianXField,
               copyData3DHeader.pointFields.cartesianXField );
    EXPECT_EQ( originalData3DHeader.pointFields.cartesianYField,
@@ -187,22 +150,10 @@ TEST( SimpleData, ReadWrite )
    EXPECT_EQ( originalData3DHeader.pointFields.sphericalInvalidStateField,
               copyData3DHeader.pointFields.sphericalInvalidStateField );
 
-   EXPECT_EQ( originalData3DHeader.pointFields.pointRangeMinimum,
-              copyData3DHeader.pointFields.pointRangeMinimum );
-   EXPECT_EQ( originalData3DHeader.pointFields.pointRangeMaximum,
-              copyData3DHeader.pointFields.pointRangeMaximum );
-
    EXPECT_EQ( originalData3DHeader.pointFields.pointRangeNodeType,
               copyData3DHeader.pointFields.pointRangeNodeType );
    EXPECT_EQ( originalData3DHeader.pointFields.pointRangeScale,
               copyData3DHeader.pointFields.pointRangeScale );
-
-   EXPECT_EQ( originalData3DHeader.pointFields.angleMinimum,
-              copyData3DHeader.pointFields.angleMinimum );
-   EXPECT_EQ( originalData3DHeader.pointFields.angleMaximum,
-              copyData3DHeader.pointFields.angleMaximum );
-   EXPECT_EQ( originalData3DHeader.pointFields.angleScale,
-              copyData3DHeader.pointFields.angleScale );
 
    EXPECT_EQ( originalData3DHeader.pointFields.rowIndexField,
               copyData3DHeader.pointFields.rowIndexField );

@@ -30,6 +30,7 @@ from uuid import UUID, uuid4, uuid5
 from pydantic import JsonValue
 
 from ...app_server.session.models.events import HistoryRewoundEvent
+from ...app_server.session.models.state import BackgroundProcess
 from ...core import protocol as core_protocol
 from ...core import provided_tool_hook_arguments_rejection, provided_tool_permission_decision
 from ...session_values import (
@@ -43,10 +44,9 @@ from ...session_values import (
 )
 from ..agents.admission import (
     CHILD_HOLD_TURN_PREFIX,
-    admit_agent_command,
+    AgentInputAdmitter,
     agent_input_can_start_turn,
     agent_input_refused_at_stop,
-    process_end_entry,
     stale_stop_holds_idle_starts,
 )
 from ..agents.child_operations.controller import ChildSessionController
@@ -68,9 +68,14 @@ from ..agents.models import (
 from ..agents.results import AgentResultDelivery, ChildHoldDelivery
 from ..backoff import capped_backoff_seconds
 from ..capabilities.app_tool_calls import (
+    DEFAULT_APP_TOOL_CALL_POLICY,
     AppToolCallNotRecordedError,
+    AppToolCallPolicy,
+    AppToolCallRan,
     AppToolCallRefusedError,
+    LimitedAppToolCall,
     check_app_tool,
+    run_app_pre_tool_call_hooks,
     run_app_tool_call,
 )
 from ..capabilities.callbacks import (
@@ -85,6 +90,8 @@ from ..capabilities.execution import (
     build_refreshed_tool_finished,
     with_hook_reason,
 )
+from ..capabilities.hooks import HookRunLog
+from ..capabilities.listing_reuse import ListingReuse
 from ..capabilities.manager import (
     CapabilityManager,
     CapabilityRefreshOutcome,
@@ -114,15 +121,14 @@ from ..capabilities.partial_results import ActionResultPublisher
 from ..capabilities.plugins.mcp import (
     McpSourceListing,
     known_mcp_listings,
-    unchanged_mcp_listings,
     without_mcp_tools_not_taking_objects,
 )
 from ..capabilities.plugins.mistral_connectors import (
-    MistralConnectorCatalog,
     MistralConnectorHostListing,
     MistralConnectorListing,
-    MistralConnectorsStillUnavailableError,
+    connector_snapshot,
     has_unavailable_connectors,
+    saved_connector_listing,
 )
 from ..capabilities.tool_input_schemas import with_stored_tools_taking_objects
 from ..completion.config import CompletionConfig, completion_config_type
@@ -200,7 +206,7 @@ from .active_turn import (
     resolve_context_only_entry,
     resolve_send_message_command,
 )
-from .background_processes import BackgroundProcessControl
+from .background_processes import BackgroundProcessControl, public_background_processes
 from .bash_maximum import BashMaximumActionExecutor
 from .commands import (
     SESSION_STOPPING_CODE,
@@ -245,6 +251,7 @@ from .events.state import (
     PublicUserMessage,
 )
 from .held_backlog import HeldBacklog
+from .hook_runs import HookRun
 from .intake import (
     DEFAULT_SESSION_INTAKE_LIMITS,
     PendingCommandIndex,
@@ -278,7 +285,7 @@ from .processes import (
     ProcessWatcherPolicy,
 )
 from .programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
-from .rewind import RewindPlan
+from .rewind import RewindPlan, locate_cut
 from .scheduler import SessionActionScheduler
 from .state import (
     CompletedRuntimeTurn,
@@ -296,6 +303,7 @@ from .state import (
 from .transaction import (
     CommandReceiptCommit,
     CommandReceiptRetention,
+    IdleStartHold,
     IdleStartKind,
     SessionTransaction,
     moved_checkpoint,
@@ -545,6 +553,7 @@ class SessionRuntime(SessionCommandHandler):
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
         process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
+        app_tool_call_policy: AppToolCallPolicy = DEFAULT_APP_TOOL_CALL_POLICY,
         sink: ObservabilitySink | None = None,
         turn_times: TurnTimes,
         background_process_handler: BackgroundProcessToolHandler | None = None,
@@ -579,6 +588,7 @@ class SessionRuntime(SessionCommandHandler):
         self._turn_policy = turn_policy
         self._notification_policy = notification_policy
         self._process_watcher_policy = process_watcher_policy
+        self._app_tool_call_policy = app_tool_call_policy
         self._command_observer: SessionCommandObserver | None = None
         self._sandbox_coordinator: SandboxCoordinator | None = None
         self._turn_scope: Callable[[str], AbstractAsyncContextManager[None]] | None = None
@@ -714,6 +724,14 @@ class SessionRuntime(SessionCommandHandler):
         # The live state of each model call this Runtime streams, until a commit ends the
         # call: an interrupt closes its entries with the text they were shown with.
         self._live_completions: dict[str, CompletionEventState] = {}
+        self._admission = AgentInputAdmitter(
+            binding=agents,
+            transaction=transaction,
+            determinism=determinism,
+            live_completions=self._live_completions,
+            wakes_idle=wake_idle_on_commands,
+            max_automatic_turns=turn_policy.max_automatic_turns,
+        )
         self._compaction = ManualCompactionCoordinator(
             compacting=lambda: self._compacting,
             commit_start=self._commit_compaction_start,
@@ -732,6 +750,17 @@ class SessionRuntime(SessionCommandHandler):
         # for the idle stop of plugin servers, and its revision must outlive it, since the call
         # resolves its tool and its post_tool_call Hooks against it after the tool has run.
         self._app_calls_in_flight: Counter[int] = Counter()
+        # The stdio sources a refresh replaced that the revision a running app's call pins still
+        # runs, once per process: the stop an app's call starts as it ends takes them.
+        self._stdio_sources_to_stop_after_app_calls: list[McpStdioSourceConfiguration] = []
+        # App's calls that answered and still run, after a cancel, or whose stop of the servers
+        # they held has not ended: still the Session's work.
+        self._app_calls_ending = 0
+        self._held_stdio_stops: set[asyncio.Task[None]] = set()
+        # App's calls past their limit that answered while their clean-up still ran: each counts
+        # in `_app_calls_ending` until it ends, and the Runtime's close waits for them.
+        self._app_calls_unfinished: set[asyncio.Future[AppToolCallRan]] = set()
+        self._rewinding = False
         self._closing = False
         self._closed = False
         # In memory only: a Host that restores a stopping Session closes the intake again.
@@ -774,6 +803,7 @@ class SessionRuntime(SessionCommandHandler):
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
         process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
+        app_tool_call_policy: AppToolCallPolicy = DEFAULT_APP_TOOL_CALL_POLICY,
         sink: ObservabilitySink | None = None,
         turn_times: TurnTimes,
         start_new_actions: bool = True,
@@ -1140,6 +1170,7 @@ class SessionRuntime(SessionCommandHandler):
             turn_policy=turn_policy,
             notification_policy=notification_policy,
             process_watcher_policy=process_watcher_policy,
+            app_tool_call_policy=app_tool_call_policy,
             sink=sink,
             turn_times=turn_times,
             background_process_handler=background_process_handler,
@@ -1296,7 +1327,7 @@ class SessionRuntime(SessionCommandHandler):
         Host that asks whether anything needs the sandbox reads this too.
         """
 
-        return bool(self._app_calls_in_flight)
+        return bool(self._app_calls_in_flight) or self._app_calls_ending > 0
 
     @property
     def unfinished_action_ids(self) -> frozenset[str]:
@@ -1314,14 +1345,15 @@ class SessionRuntime(SessionCommandHandler):
 
         Hosts must serialize owner selection and cleanup with their command
         ingress. Retained history, settled receipts, and child identities are
-        not live work; pending model input, process supervision and an app's
-        tool call are. Held context is not: the saved state keeps it until the
-        next Turn takes it.
+        not live work; pending model input, process supervision, held subagent
+        notices and an app's tool call are. Held context and finished
+        background-process notices are not: the saved state keeps them until
+        the next Turn takes them.
         """
         # An app's call runs outside any Turn and stages no pending Action, so nothing else here
         # counts it.
         return (
-            self._is_safely_idle(capability_context_is_work=True) and not self._app_calls_in_flight
+            self._is_safely_idle(capability_context_is_work=True) and not self.app_calls_in_flight
         )
 
     @property
@@ -1332,14 +1364,47 @@ class SessionRuntime(SessionCommandHandler):
         A rewind leaves the notices waiting, as it can queue one again itself. A working
         sub-agent's result would reach a conversation that no longer holds its spawn.
         """
-        return self._is_safely_idle(capability_context_is_work=False) and not self.children_working
+        return self._is_rewindable()
 
-    def _is_safely_idle(self, *, capability_context_is_work: bool) -> bool:
+    def _is_rewindable(
+        self,
+        *,
+        ignore_running_processes: bool = False,
+        inside_rewind: bool = False,
+    ) -> bool:
         return (
-            self._awaits_command(capability_context_is_work=capability_context_is_work)
+            self._is_safely_idle(
+                capability_context_is_work=False,
+                ignore_running_processes=ignore_running_processes,
+                inside_rewind=inside_rewind,
+            )
+            # Also an app's call that answered while its clean-up still runs, or whose stop of
+            # the servers it held has not ended: a local Hook's clean-up can still send to the
+            # Session, which must not happen under a rewind.
+            and not self.app_calls_in_flight
+            and not self.children_working
+        )
+
+    def _is_safely_idle(
+        self,
+        *,
+        capability_context_is_work: bool,
+        ignore_running_processes: bool = False,
+        inside_rewind: bool = False,
+    ) -> bool:
+        return (
+            self._awaits_command(
+                capability_context_is_work=capability_context_is_work,
+                ignore_running_processes=ignore_running_processes,
+                inside_rewind=inside_rewind,
+            )
             and not self._transaction.has_pending_model_input
             and not any(
                 isinstance(pending, PendingNotificationInput)
+                and not isinstance(
+                    pending.notification.source,
+                    core_protocol.BackgroundProcessNotificationSource,
+                )
                 for pending in self._transaction.committed_state.pending_inputs
             )
         )
@@ -1380,12 +1445,19 @@ class SessionRuntime(SessionCommandHandler):
         """
         return self._awaits_command(capability_context_is_work=True)
 
-    def _awaits_command(self, *, capability_context_is_work: bool) -> bool:
+    def _awaits_command(
+        self,
+        *,
+        capability_context_is_work: bool,
+        ignore_running_processes: bool = False,
+        inside_rewind: bool = False,
+    ) -> bool:
         state = self._transaction.committed_state
         return not (
             self._closing
-            or self._command_receivers
-            or self._input_lock.locked()
+            or (not inside_rewind and self._rewinding)
+            or (not inside_rewind and bool(self._command_receivers))
+            or (not inside_rewind and self._input_lock.locked())
             or self._advance_lock.locked()
             or self._refresh_lock.locked()
             or self._failed_sources_retry_lock.locked()
@@ -1393,7 +1465,7 @@ class SessionRuntime(SessionCommandHandler):
             or self._scheduler.has_live_work
             or state.event_producer.active_turn is not None
             or state.turns_to_drive
-            or state.pending_session_commands
+            or (not inside_rewind and bool(state.pending_session_commands))
             or state.pending_source_receipt_keys
             or state.pending_actions
             or state.pending_command is not None
@@ -1403,8 +1475,12 @@ class SessionRuntime(SessionCommandHandler):
             or state.pending_result_turns
             or state.idle_starts.children_to_hold
             or has_pending_child_operations(state)
-            or BackgroundProcessSupervisor.needs_polling(
-                state.process_records, state.abandoned_process_starts
+            or (
+                bool(state.abandoned_process_starts)
+                if ignore_running_processes
+                else BackgroundProcessSupervisor.needs_polling(
+                    state.process_records, state.abandoned_process_starts
+                )
             )
             or any(
                 notification.id not in self._given_up_notifications
@@ -1435,8 +1511,14 @@ class SessionRuntime(SessionCommandHandler):
         tool run around it, as for a model's call, with no Turn. The result is what they leave,
         and the call's history entry carries it. Raises `AppToolCallRefusedError` for a tool that
         is not a plugin's or that its `_meta.ui.visibility` hides from apps. Experimental.
+
+        A call, Hooks included, that has not ended within the Runtime's `AppToolCallPolicy` limit
+        is cancelled and returns a `tool_timeout` failure, which its history entry carries too: it
+        does not raise. A call that ended before the limit returns its own result.
         """
 
+        if self._rewinding:
+            raise AppToolCallRefusedError("The Session is rewinding")
         revision = self.state.active_capability_revision
         materialization = self._capability_installation.materialization(revision)
         if materialization is None:
@@ -1455,6 +1537,9 @@ class SessionRuntime(SessionCommandHandler):
         ran_with = arguments
 
         app_arguments_json = json.dumps(arguments, sort_keys=True)
+        # Every Hook of the call that has ended, as it ends: what an entry written before the call
+        # ended, past its limit or at its caller's cancel, keeps.
+        hook_run_log = HookRunLog()
 
         def schema_rejection(candidate: dict[str, JsonValue]) -> tuple[str, str] | None:
             """Core's code and sentence for how ``candidate`` misses the tool's schema.
@@ -1505,8 +1590,6 @@ class SessionRuntime(SessionCommandHandler):
             return None
 
         async def invoke(effective_arguments: dict[str, JsonValue]) -> CapabilityInvocationResult:
-            nonlocal invoked
-            invoked = True
             return await handler.invoke(
                 ProvidedToolInvocation(
                     action_id=action_id,
@@ -1516,6 +1599,13 @@ class SessionRuntime(SessionCommandHandler):
                     arguments=effective_arguments,
                 )
             )
+
+        limited = LimitedAppToolCall(
+            self._app_tool_call_policy,
+            tool=f"{group_name}.{tool_name}",
+            call_id=call_id,
+            session_id=self._session_id_for_logs(),
+        )
 
         # The call is the Session's activity, which its idle sandbox release reads. Counted here,
         # after the refusals above, which take no await: a call the Session will not run must not
@@ -1527,8 +1617,8 @@ class SessionRuntime(SessionCommandHandler):
         self._app_calls_in_flight[materialization.revision] += 1
         self._condition_waiter.notify_changed()
         result: core_protocol.ToolResult | None = None
-        invoked = False
         in_flight = True
+        stops_held_servers = False
 
         def end_in_flight() -> None:
             """Stop counting the call as in flight, once: when its entry is in the Session's
@@ -1539,30 +1629,59 @@ class SessionRuntime(SessionCommandHandler):
             does not read as safely idle until that work is done: it holds the Session's input,
             and the entry waits in the outbox until it is published.
             """
-            nonlocal in_flight
+            nonlocal in_flight, stops_held_servers
             if not in_flight:
                 return
             in_flight = False
             self._app_calls_in_flight[materialization.revision] -= 1
             self._app_calls_in_flight += Counter()  # Drops the revisions no call holds now.
+            if self._stdio_sources_to_stop_after_app_calls:
+                # The Session stays busy until the stop the `finally` below starts has ended: an
+                # idle limit or sandbox release must not run under it.
+                stops_held_servers = True
+                self._app_calls_ending += 1
             self._condition_waiter.notify_changed()
 
         try:
-            result = await run_app_tool_call(
-                materialization,
-                core_protocol.HookToolCall(
-                    action_id=action_id,
-                    call_id=call_id,
-                    call=core_protocol.ProvidedToolCall(
-                        group_name=group_name, tool_name=tool_name, arguments=arguments
-                    ),
+            app_call = core_protocol.HookToolCall(
+                action_id=action_id,
+                call_id=call_id,
+                call=core_protocol.ProvidedToolCall(
+                    group_name=group_name, tool_name=tool_name, arguments=arguments
                 ),
-                admit=admit,
-                invoke=invoke,
-                hooks=self._capability_installation,
-                session_inputs=self._transaction.committed_state.session_inputs,
-                time_unix_ms=self._determinism.time_unix_ms,
             )
+
+            async def hooks_and_tool() -> AppToolCallRan:
+                pre_hooks_ran = await run_app_pre_tool_call_hooks(
+                    materialization,
+                    app_call,
+                    hooks=self._capability_installation,
+                    session_inputs=self._transaction.committed_state.session_inputs,
+                    time_unix_ms=self._determinism.time_unix_ms,
+                    run_log=hook_run_log,
+                )
+                return await run_app_tool_call(
+                    materialization,
+                    pre_hooks_ran,
+                    admit=admit,
+                    invoke=limited.tracked(invoke),
+                    hooks=self._capability_installation,
+                    session_inputs=self._transaction.committed_state.session_inputs,
+                    time_unix_ms=self._determinism.time_unix_ms,
+                    run_log=hook_run_log,
+                )
+
+            try:
+                ran = await limited.run(hooks_and_tool())
+            finally:
+                # With no await before it, so the Session never reads as idle while it runs.
+                self._track_unfinished_app_call(limited)
+            if isinstance(ran, AppToolCallRan):
+                result, hook_runs = ran.result, ran.hook_runs
+            else:
+                # Past the limit: the entry keeps every Hook that has ended, also those of an
+                # Action whose Hook still holds the cancel after the grace.
+                result, hook_runs = ran, hook_run_log.runs
             # Written while the call still counts as in flight, so the Session is not safely idle
             # until the call's entry is in its history.
             await self._record_app_tool_call(
@@ -1571,18 +1690,20 @@ class SessionRuntime(SessionCommandHandler):
                 call_id=call_id,
                 arguments=ran_with,
                 result=result,
+                hook_runs=hook_runs,
                 on_written=end_in_flight,
             )
             return result
         except AppToolCallRefusedError as refusal:
             # The permission re-check in `admit` refused the arguments a `pre_tool_call` Hook
-            # left. Those Hooks have run and the tool has not, so without the entry and this line
-            # the call would end with nothing anywhere to say that it stopped here, or why.
-            logger.warning(
-                "app_tool_call_refused_after_pre_hooks",
-                tool=f"{group_name}.{tool_name}",
-                call_id=call_id,
-                reason=str(refusal),
+            # left. Those Hooks have run and the tool has not, so without the entry the call would
+            # end with nothing in the history to say that it stopped here, or why.
+            # The entry keeps the app's own arguments, which the Session did not refuse, so its
+            # message says that a Hook changed them: a reader would otherwise see arguments that
+            # replay successfully next to a refusal. Only a Hook's arguments reach this re-check.
+            message = (
+                f"{refusal}: a pre_tool_call hook changed the arguments the app sent, and the "
+                "Session refused the ones it left."
             )
             # A Session that closes under this entry must not answer in the refusal's place. The
             # tool never ran, since the re-check refuses before `handler.invoke`, so "could not
@@ -1595,10 +1716,11 @@ class SessionRuntime(SessionCommandHandler):
                     # The app's own arguments: the ones the Hooks left are what the Session
                     # refused. `ran_with` takes them only once the re-check has passed.
                     arguments=arguments,
+                    hook_runs=hook_run_log.runs,
                     result=core_protocol.ToolFailureResult(
-                        content=[core_protocol.TextContentBlock(text=str(refusal))],
+                        content=[core_protocol.TextContentBlock(text=message)],
                         error=core_protocol.ProtocolError(
-                            code="app_tool_call_refused", message=str(refusal), retryable=False
+                            code="app_tool_call_refused", message=message, retryable=False
                         ),
                     ),
                     on_written=end_in_flight,
@@ -1608,17 +1730,13 @@ class SessionRuntime(SessionCommandHandler):
             # The caller went away before the call's entry was written. The entry is still
             # written, as for a refused call: with the call's result when it had ended, else as a
             # failure that says whether the tool may have run, and its side effects happened.
+            if result is None and (ended := limited.ended_result()) is not None:
+                # The call ended on its own just before the caller's cancel reached its wait: its
+                # result is known.
+                result = ended.result
             if in_flight:
-                if invoked:
-                    message = (
-                        f"The app's call of {group_name}.{tool_name} was cancelled before it "
-                        "ended: the tool may have run, and its result is not known."
-                    )
-                else:
-                    message = (
-                        f"The app's call of {group_name}.{tool_name} was cancelled before the "
-                        "tool ran."
-                    )
+                # Told as a call past its limit is: from where the call was when it was cancelled.
+                stop = limited.stop
                 try:
                     await self._record_app_tool_call(
                         group_name,
@@ -1627,12 +1745,12 @@ class SessionRuntime(SessionCommandHandler):
                         arguments=ran_with,
                         result=result
                         if result is not None
-                        else core_protocol.ToolFailureResult(
-                            content=[core_protocol.TextContentBlock(text=message)],
-                            error=core_protocol.ProtocolError(
-                                code=TOOL_CALL_CANCELLED_CODE, message=message, retryable=False
-                            ),
+                        else stop.failure(
+                            TOOL_CALL_CANCELLED_CODE,
+                            f"The app's call of {group_name}.{tool_name} was cancelled"
+                            f"{stop.message_tail}",
                         ),
+                        hook_runs=hook_run_log.runs,
                         on_written=end_in_flight,
                     )
                 except Exception as error:
@@ -1643,6 +1761,10 @@ class SessionRuntime(SessionCommandHandler):
             raise
         finally:
             end_in_flight()
+            if stops_held_servers:
+                # Beside the call, which answers without waiting for it, and out of reach of the
+                # caller's cancel.
+                self._start_held_stdio_stop()
 
     async def _record_app_tool_call(
         self,
@@ -1652,6 +1774,7 @@ class SessionRuntime(SessionCommandHandler):
         call_id: str,
         arguments: dict[str, JsonValue],
         result: core_protocol.ToolResult,
+        hook_runs: Sequence[HookRun] = (),
         on_written: Callable[[], None] | None = None,
     ) -> None:
         """Write the `app_tool_call` history entry of one app's call, whatever ended it.
@@ -1679,6 +1802,7 @@ class SessionRuntime(SessionCommandHandler):
                     call_id=call_id,
                     arguments=arguments,
                     result=result,
+                    hook_runs=hook_runs,
                     emitted_at=self._determinism.time_unix_ms(),
                 )
                 if on_written is not None:
@@ -1717,9 +1841,14 @@ class SessionRuntime(SessionCommandHandler):
                 "and an app's call cannot be approved"
             )
 
-    async def wait_until_rewindable(self) -> None:
+    async def wait_until_rewindable(self, *, ignore_running_processes: bool = False) -> None:
         """Wait until a rewind can run, or until the Runtime closes."""
-        await self._condition_waiter.wait_for_condition(lambda: self.rewindable or self._closing)
+        await self._condition_waiter.wait_for_condition(
+            lambda: (
+                self._is_rewindable(ignore_running_processes=ignore_running_processes)
+                or self._closing
+            )
+        )
 
     async def wait_until_awaiting_command(self) -> None:
         """Wait until nothing runs before the next command, or until the Runtime closes."""
@@ -2197,8 +2326,11 @@ class SessionRuntime(SessionCommandHandler):
         )
 
     async def _admit_pending_commands(self, *, retry_failed_sources: bool = True) -> None:
-        # Core starts no Turn during a manual compaction: buffered input waits for its end.
-        if self._transaction.committed_state.pending_session_commands and self._compacting:
+        # Core starts no Turn during a manual compaction or rewind: buffered input waits for
+        # its end.
+        if self._transaction.committed_state.pending_session_commands and (
+            self._compacting or self._rewinding
+        ):
             return
         # Each command binds its own Turn's ids; a caller's ids, such as a parent Session's
         # Action, are not this Session's.
@@ -2219,7 +2351,9 @@ class SessionRuntime(SessionCommandHandler):
         if retry_failed_sources and starting is not None:
             await self._retry_failed_capability_sources(starting, start_new_actions=False)
         async with self._input_lock:
-            if self._transaction.committed_state.pending_session_commands and self._compacting:
+            if self._transaction.committed_state.pending_session_commands and (
+                self._compacting or self._rewinding
+            ):
                 return
             # Consecutive refusals are answered together, so a stop that refuses a full
             # intake commits twice rather than twice per command. A command whose answer is
@@ -2423,6 +2557,11 @@ class SessionRuntime(SessionCommandHandler):
             if self._compacting:
                 # A compaction restored mid-way has no driver yet; join the one that runs.
                 await asyncio.shield(self._compaction.ensure_driver())
+                continue
+            if self._rewinding:
+                await self._condition_waiter.wait_for_condition(
+                    lambda: not self._rewinding or self._closing or stop_requested()
+                )
                 continue
             pending = self._transaction.committed_state.turns_to_drive
             if pending:
@@ -3264,6 +3403,9 @@ class SessionRuntime(SessionCommandHandler):
                 return _build_replayed_command_result(recorded_result)
         if self._intake_closed and _is_refused_at_stop(command, self._agents):
             return _session_stopping_rejection(command)
+        if self._rewinding:
+            # Not recorded: the command succeeds once the rewind ends.
+            return SessionCommandBusy(turn_id=_started_turn_id(command) or "")
 
         if apply_staged:
             await self._apply_staged_action_result(start_new_actions=start_new_actions)
@@ -3299,15 +3441,10 @@ class SessionRuntime(SessionCommandHandler):
         if isinstance(command, AgentMessageCommand) or (
             isinstance(command, InterruptTurnCommand) and command.parent_session_id is not None
         ):
-            result, transitions = await admit_agent_command(
+            result, transitions = await self._admission.admit_command(
                 command,
-                binding=self._agents,
-                transaction=self._transaction,
-                determinism=self._determinism,
                 receipt_key=receipt_key,
                 receipt_retention=receipt_retention,
-                live_completions=self._live_completions,
-                wakes_idle=self._wake_idle_on_commands,
                 intake_closed=self._intake_closed,
             )
             if not isinstance(result, SessionCommandRejected):
@@ -3624,28 +3761,184 @@ class SessionRuntime(SessionCommandHandler):
         self._ensure_open()
         return result
 
-    async def rewind(self, plan: RewindPlan) -> bool:
+    async def _stop_running_background_processes(
+        self, *, request_key_prefix: str
+    ) -> list[BackgroundProcess]:
+        """Stop every running background process oldest-start first, outside `_input_lock`."""
+        self._ensure_open()
+        running_ids = [
+            process.process_id
+            for process in public_background_processes(self._transaction.committed_state)
+            if process.status == "running"
+        ]
+        stopped: list[BackgroundProcess] = []
+        for process_id in running_ids:
+            record = self._transaction.committed_state.process_records.get(process_id)
+            if record is None or record.is_terminal:
+                continue
+            stopped.append(
+                await self.background_processes.stop(
+                    process_id, request_key=f"{request_key_prefix}:{process_id}"
+                )
+            )
+        return stopped
+
+    async def stop_background_processes(
+        self,
+        *,
+        request_key_prefix: str | None = None,
+    ) -> list[BackgroundProcess] | None:
+        """Stop running background processes outside `_input_lock` and hold their notices.
+
+        Returns None, and changes nothing, while the Session has other work in progress (such
+        as a running Turn, compaction, open callback, queued commands, or an active rewind).
+        Otherwise holds the rewind guard while stopping every running process oldest-start first,
+        then holds finished process notices for the next Turn without starting a Turn or emitting
+        public notice entries: processes stopped by this call receive a typed `:stopped`
+        notification explaining why they were stopped, and other newly finished processes receive
+        their `:terminal` notification. Raises `ProcessControlError` if stopping a process fails;
+        any process already stopped remains stopped and its notice is released to normal
+        supervision.
+        """
+
+        self._ensure_open()
+        if not self._is_rewindable(ignore_running_processes=True):
+            return None
+        stopped: list[BackgroundProcess] = []
+        reconciled = False
+        self._rewinding = True
+        try:
+            has_running = any(
+                record.status == "running"
+                for record in self._transaction.committed_state.process_records.values()
+            )
+            if has_running:
+                prefix = (
+                    request_key_prefix
+                    if request_key_prefix is not None
+                    else f"stop-processes:{uuid4()}"
+                )
+                stopped = await self._stop_running_background_processes(request_key_prefix=prefix)
+            stopped_process_ids = frozenset(
+                process.process_id for process in stopped if process.status == "stopped"
+            )
+            async with self._input_lock:
+                self._ensure_open()
+                await self._after_state_commit(start_new_actions=False)
+                self._ensure_open()
+                await self._transaction.reconcile_background_processes(
+                    stopped_process_ids=stopped_process_ids,
+                )
+                reconciled = True
+                self._rewinding = False
+                self._condition_waiter.notify_changed()
+                await self._after_state_commit(start_new_actions=True)
+                await self._save_published_outbox()
+        finally:
+            if self._rewinding:
+                self._rewinding = False
+                self._condition_waiter.notify_changed()
+                if not reconciled:
+                    self._schedule_background_process_tasks()
+        return stopped
+
+    async def rewind(
+        self,
+        plan: RewindPlan,
+        *,
+        running_processes: Literal["refuse", "stop"] = "refuse",
+        stop_request_key: str | None = None,
+    ) -> bool:
         """Rewind the idle Session in place to just before the plan's anchor message.
 
         Returns False, and changes nothing, while the Session has work in progress: a running
         Turn or compaction, an open callback, queued commands, model input that waits for the
-        next Turn or a working sub-agent. Raises `RewindRefusedError` when the model context
-        does not hold the anchor where the plan says. Returns True once the rewind and its
-        events are committed.
+        next Turn, a working sub-agent, or (under ``running_processes="refuse"``) a running
+        background process. Under ``running_processes="stop"``, validates the cut first, stops
+        running background processes while deferring their end notices, then commits the rewind
+        and kept-start notifications together. Raises `RewindRefusedError` when the model context
+        does not hold the anchor where the plan says, and `ProcessControlError` if stopping a
+        process fails before commit. Returns True once the rewind and its events are committed.
         """
 
         self._ensure_open()
+        stop_processes = running_processes == "stop"
         # Checked before the lock, which `rewindable` counts as work: taking a free lock does
         # not yield, so nothing starts in between.
-        if not self.rewindable:
+        if not (
+            self._is_rewindable(ignore_running_processes=True)
+            if stop_processes
+            else self.rewindable
+        ):
             return False
-        async with self._input_lock:
-            cancelled = await self._transaction.rewind_context(
-                plan, emitted_at=self._determinism.time_unix_ms()
-            )
-            self._large_session_log.forget()
-            await self._after_state_commit(start_new_actions=True)
-            await self._save_published_outbox()
+        has_running = stop_processes and any(
+            record.status == "running"
+            for record in self._transaction.committed_state.process_records.values()
+        )
+        stopped_process_ids: frozenset[str] = frozenset()
+        cut = None
+        pre_stop_checkpoint: str | None = None
+        committed = False
+        cancelled = False
+        if has_running:
+            self._rewinding = True
+        try:
+            if has_running:
+                async with self._input_lock:
+                    pre_stop_checkpoint = self._transaction.committed_state.core_checkpoint
+                    seed = self._transaction.export_conversation(
+                        ForkedContext(mode="forked", turns="all")
+                    )
+                # Validate the anchor against Core's conversation before stopping any process.
+                cut = await asyncio.to_thread(locate_cut, seed, plan)
+                request_key_prefix = (
+                    f"rewind:{stop_request_key}"
+                    if stop_request_key is not None
+                    else f"rewind:{uuid4()}"
+                )
+                stopped = await self._stop_running_background_processes(
+                    request_key_prefix=request_key_prefix
+                )
+                stopped_process_ids = frozenset(
+                    process.process_id for process in stopped if process.status == "stopped"
+                )
+
+            async with self._input_lock:
+                if has_running:
+                    self._ensure_open()
+                    await self._after_state_commit(start_new_actions=False)
+                    self._ensure_open()
+                    if not self._is_rewindable(inside_rewind=True):
+                        return False
+                emitted_at = self._determinism.time_unix_ms()
+                valid_cut = (
+                    cut
+                    if cut is not None
+                    and self._transaction.committed_state.core_checkpoint == pre_stop_checkpoint
+                    else None
+                )
+                if stopped_process_ids or valid_cut is not None:
+                    cancelled = await self._transaction.rewind_context(
+                        plan,
+                        emitted_at=emitted_at,
+                        stopped_process_ids=stopped_process_ids,
+                        cut=valid_cut,
+                    )
+                else:
+                    cancelled = await self._transaction.rewind_context(plan, emitted_at=emitted_at)
+                committed = True
+                self._large_session_log.forget()
+                if self._rewinding:
+                    self._rewinding = False
+                    self._condition_waiter.notify_changed()
+                await self._after_state_commit(start_new_actions=True)
+                await self._save_published_outbox()
+        finally:
+            if self._rewinding:
+                self._rewinding = False
+                self._condition_waiter.notify_changed()
+                if not committed:
+                    self._schedule_background_process_tasks()
         if cancelled:
             # The rewind committed and is published: only then does the cancellation go on.
             raise asyncio.CancelledError
@@ -3701,6 +3994,14 @@ class SessionRuntime(SessionCommandHandler):
         """
         async with self._input_lock:
             self._ensure_open()
+            if self._rewinding:
+                return SessionCommandRejected(
+                    turn_id=None,
+                    rejection=core_protocol.InvalidStateRejection(
+                        command_type="compact",
+                        state="running",
+                    ),
+                )
             self._compaction.raise_if_stuck()
             await self._apply_staged_action_result(start_new_actions=True)
             try:
@@ -3737,8 +4038,8 @@ class SessionRuntime(SessionCommandHandler):
         only_from_revision: int | None = None,
         skip_unchanged: bool = False,
         known_mcp_listings: Mapping[str, McpSourceListing] | None = None,
-        reuse_unchanged_mcp_listings: bool = False,
         known_connector_listing: MistralConnectorListing | None = None,
+        reuse_listings: ListingReuse | None = None,
         relocation: SessionRelocation | None = None,
         on_install: Callable[[], None] | None = None,
         context_messages: Sequence[ContextMessage] = (),
@@ -3754,7 +4055,8 @@ class SessionRuntime(SessionCommandHandler):
 
         The caller stops their processes with `_stop_stdio_mcp_sources` once its own
         post-commit work is done, out of the refresh lock: a slow stop never holds the next
-        refresh or the result of the refresh tool.
+        refresh or the result of the refresh tool. The stop of servers held for app's calls
+        does hold it (`_stop_held_stdio_sources`), so a refresh waits for it.
 
         History changes only when the new completion route resolves to another model: a
         `model_change` checkpoint naming it is added with the install. A `relocation` adds
@@ -3770,10 +4072,10 @@ class SessionRuntime(SessionCommandHandler):
         catalogue or warning, relocation, agents or context message comes with it. A new
         revision would then only break the model's cached prompt. MCP sources in
         `known_mcp_listings`, and the connectors when `known_connector_listing` is given, are
-        prepared from those listings instead of listed again. When `known_mcp_listings` is
-        omitted and `reuse_unchanged_mcp_listings` is set, healthy `http` and `stdio` MCP
-        sources whose `_listing_inputs_key` matches the active revision reuse their saved
-        listings instead of listing again; `host` and failed sources still list live.
+        prepared from those listings instead of listed again. Otherwise, with `reuse_listings`,
+        the sources the active revision listed keep their saved listings as `ListingReuse`
+        says. With `unchanged`, the new revision also keeps the active one's failed-source
+        probe backoff, so its next Turn start probes no sooner.
 
         A new completion route switches with the catalog: Core first checks that
         the Session's context fits the new model's facts, and the executor moves
@@ -3812,8 +4114,7 @@ class SessionRuntime(SessionCommandHandler):
         )
         refresh = _CatalogRefresh(outcome="superseded")
         try:
-            async with self._refresh_lock:
-                self._ensure_open()
+            async with self._acquire_refresh_lock():
                 # Against the route the last refresh committed: refreshes run one at a time.
                 switch_route = self._prepare_completion_route(
                     completion_config, completion_catalogue, compaction_route
@@ -3857,22 +4158,14 @@ class SessionRuntime(SessionCommandHandler):
                     or configuration.sandbox_access != previous.configuration.sandbox_access
                 ):
                     raise ValueError("refresh cannot change AgentConfig builtins or sandbox_access")
-                effective_known_mcp_listings = known_mcp_listings
-                if (
-                    effective_known_mcp_listings is None
-                    and reuse_unchanged_mcp_listings
-                    and previous is not None
-                ):
-                    effective_known_mcp_listings = unchanged_mcp_listings(
-                        previous, configuration.mcps
-                    )
                 candidate = await capability_manager.prepare(
                     configuration=configuration,
                     base_config=prepared_base_config,
                     revision=revision,
                     previous=previous,
-                    known_mcp_listings=effective_known_mcp_listings,
+                    known_mcp_listings=known_mcp_listings,
                     known_connector_listing=known_connector_listing,
+                    reuse_listings=reuse_listings,
                 )
                 if (
                     skip_unchanged
@@ -3918,6 +4211,9 @@ class SessionRuntime(SessionCommandHandler):
                             model_change=self._model_change(completion_config, switch_route),
                             relocation=relocation,
                             non_quiescent_action_ids=self._scheduler.non_quiescent_action_ids,
+                            # A replay that adopts where its run did not must not probe failed
+                            # sources sooner than the run did.
+                            keeps_failed_source_probe_backoff=reuse_listings == "unchanged",
                         )
                         self._capability_installation.install(candidate)
                         self._capability_manager = capability_manager
@@ -3955,6 +4251,21 @@ class SessionRuntime(SessionCommandHandler):
             self._condition_waiter.notify_changed()
         return refresh
 
+    @contextlib.asynccontextmanager
+    async def _acquire_refresh_lock(self) -> AsyncIterator[None]:
+        while True:
+            while self._rewinding and not self._closing:
+                await self._condition_waiter.wait_for_condition(
+                    lambda: not self._rewinding or self._closing
+                )
+            self._ensure_open()
+            async with self._refresh_lock:
+                self._ensure_open()
+                if self._rewinding:
+                    continue
+                yield
+                return
+
     def _build_child_controller(self, agents: AgentRuntimeBinding) -> ChildSessionController:
         return ChildSessionController(
             agents,
@@ -3969,6 +4280,7 @@ class SessionRuntime(SessionCommandHandler):
 
     def _bind_agents(self, agents: AgentRuntimeBinding) -> None:
         self._agents = agents
+        self._admission.bind_agents(agents)
         self._agent_executor.bind_children(self._build_child_controller(agents))
         self._child_hold_delivery = ChildHoldDelivery(
             agents.control_plane,
@@ -4351,27 +4663,132 @@ class SessionRuntime(SessionCommandHandler):
     async def _stop_stdio_mcp_sources(self, sources: list[McpStdioSourceConfiguration]) -> None:
         """Stop the processes of the stdio sources a committed refresh replaced.
 
-        Best effort: a failure is logged, and the Session's end stops what is left. A call
-        still running on one of them loses its server and fails; the model sees the failure
-        and calls the tool again on the new catalog.
+        Best effort: a failure is logged, and the Session's end stops what is left. A model's
+        call still running on one of them loses its server and fails; the model sees the
+        failure and calls the tool again on the new catalog. An app's call has no model to
+        try again, so a server that the revision a running app's call pins still runs is held
+        instead, and stopped once no such call runs (`_stop_held_stdio_sources`). The refresh
+        does not wait for those calls, since a Hook on the call may wait for work queued behind
+        the refresh.
         """
         releaser = self._capability_manager.mcp_process_releaser
+        if releaser is None:
+            return
         # A refresh that committed since may have brought a source back with the same process:
         # keep what the active revision runs.
         state = self._transaction.committed_state
         active = state.capability_materializations.get(state.active_capability_revision)
         sources = _replaced_stdio_sources_of(sources, active)
-        if releaser is None or not sources:
+        unpinned = sources
+        for revision in self._app_calls_in_flight:
+            unpinned = _replaced_stdio_sources_of(
+                unpinned, state.capability_materializations.get(revision)
+            )
+        unpinned_keys = {(source.id, source.process_key) for source in unpinned}
+        held = [
+            source for source in sources if (source.id, source.process_key) not in unpinned_keys
+        ]
+        if held:
+            with suppress(Exception):
+                logger.info(
+                    "stdio_sources_held_for_app_calls",
+                    session_id=self._session_id_for_logs(),
+                    source_ids=[source.id for source in held],
+                    pinned_revisions=sorted(self._app_calls_in_flight),
+                )
+            # Once per process, however many refreshes replace it while a call holds it.
+            self._stdio_sources_to_stop_after_app_calls = list(
+                {
+                    (source.id, source.process_key): source
+                    for source in (*self._stdio_sources_to_stop_after_app_calls, *held)
+                }.values()
+            )
+        if not unpinned:
             return
         try:
             # The Host's activity timeout and retry policy bound it.
-            await releaser.stop_sources(sources)
+            await releaser.stop_sources(unpinned)
         except Exception as error:  # noqa: BLE001
             logger.warning(
                 "Failed to stop the processes of replaced stdio MCP sources",
-                source_ids=[source.id for source in sources],
+                source_ids=[source.id for source in unpinned],
                 error_type=type(error).__name__,
             )
+
+    def _track_unfinished_app_call(self, limited: LimitedAppToolCall) -> None:
+        """Count an app's call that answered while it still runs, as its clean-up after a cancel
+        does, as the Session's work until it ends."""
+        task = limited.unfinished
+        if task is None:
+            return
+        self._app_calls_unfinished.add(task)
+        self._app_calls_ending += 1
+        task.add_done_callback(self._unfinished_app_call_ended)
+        if self._closing:
+            # The close may have passed its wait for such calls already: nothing would wait for
+            # this one, so it is cancelled again, as disposing of the Session does.
+            task.cancel()
+
+    async def _wait_for_unfinished_app_calls(self) -> None:
+        """Wait for the clean-up of app's calls past their limit, for at most the call limit: one
+        that ignores its cancel must not hold the close for ever."""
+        if not self._app_calls_unfinished:
+            return
+        _, pending = await asyncio.wait(
+            set(self._app_calls_unfinished), timeout=self._app_tool_call_policy.timeout_seconds
+        )
+        if pending:
+            with suppress(Exception):
+                logger.warning(
+                    "app_tool_call_cleanup_pending",
+                    session_id=self._session_id_for_logs(),
+                    count=len(pending),
+                )
+
+    def _unfinished_app_call_ended(self, task: "asyncio.Future[AppToolCallRan]") -> None:
+        self._app_calls_unfinished.discard(task)
+        self._app_calls_ending -= 1
+        self._condition_waiter.notify_changed()
+        # Its answer is given already: what it ended with has no one to read it.
+        if not task.cancelled():
+            task.exception()
+
+    def _start_held_stdio_stop(self) -> None:
+        """Start the stop of the held servers that an app's call that ended let go of."""
+        task = asyncio.create_task(self._stop_held_stdio_sources(), name="held-stdio-sources-stop")
+        self._held_stdio_stops.add(task)
+        task.add_done_callback(self._held_stdio_stop_finished)
+
+    async def _stop_held_stdio_sources(self) -> None:
+        """Stop the held servers that no running app's call holds now; keep the others held.
+
+        Only this stop takes the held servers, and under the refresh lock: no refresh may bring
+        one back while it is stopped, as a call could then start on the process being stopped.
+        The call that started it has run all its Hooks, so no Hook waits on a refresh queued
+        behind the lock.
+        """
+        async with self._refresh_lock:
+            held = self._stdio_sources_to_stop_after_app_calls
+            self._stdio_sources_to_stop_after_app_calls = []
+            await self._stop_stdio_mcp_sources(held)
+
+    def _held_stdio_stop_finished(self, task: asyncio.Task[None]) -> None:
+        self._held_stdio_stops.discard(task)
+        self._app_calls_ending -= 1
+        # Also when the stop was cancelled: idle waiters must see the call has ended.
+        self._condition_waiter.notify_changed()
+        if task.cancelled():
+            return
+        # The stop logs its own failures; anything else escaped it.
+        error = task.exception()
+        if error is not None:
+            with suppress(Exception):
+                logger.error(
+                    "held_stdio_sources_stop_crashed",
+                    session_id=self._session_id_for_logs(),
+                    error_type=type(error).__name__,
+                    error_stack=error_stack(error),
+                )
 
     async def _dispose_stdio_mcp_processes(self) -> None:
         """Dispose of the Session's process server for its stdio MCP servers.
@@ -4554,6 +4971,7 @@ class SessionRuntime(SessionCommandHandler):
         if (
             self.inspection.active_turn_id is not None
             or self._compacting
+            or self._rewinding
             or self._catalog_with_failed_source() is None
         ):
             return
@@ -5234,6 +5652,7 @@ class SessionRuntime(SessionCommandHandler):
         if sink is None:
             return
         ended_turn_times = self._transaction.ended_turn_times
+        ended_turn_lineages = self._transaction.ended_turn_lineages
         state_bytes = self.held_state_bytes
         for transition in transitions:
             for observation in transition.observations:
@@ -5250,6 +5669,7 @@ class SessionRuntime(SessionCommandHandler):
                 if times is None:
                     continue
                 outcome, cause = classify_turn_result(observation)
+                lineage = ended_turn_lineages.get(observation.turn_id)
                 sink.emit(
                     TurnFinished(
                         turn_id=observation.turn_id,
@@ -5263,6 +5683,8 @@ class SessionRuntime(SessionCommandHandler):
                             else None
                         ),
                         time_split=self._take_time_split(observation.turn_id, outcome, times),
+                        root_turn_id=None if lineage is None else lineage.root_turn_id,
+                        parent_turn_id=None if lineage is None else lineage.parent_turn_id,
                         state_bytes=state_bytes,
                     )
                 )
@@ -5298,6 +5720,7 @@ class SessionRuntime(SessionCommandHandler):
                 error=error,
             )
         started_at_unix_ms = self._transaction.committed_state.turn_started_at_unix_ms.get(turn_id)
+        lineage = self._transaction.committed_state.turn_lineages.get(turn_id)
         self._turn_times.forget(turn_id)
         state_bytes = self.held_state_bytes
         self._large_session_log.turn_ended(state_bytes)
@@ -5316,6 +5739,8 @@ class SessionRuntime(SessionCommandHandler):
                 duration_seconds=_elapsed_seconds(
                     started_at_unix_ms, self._determinism.time_unix_ms()
                 ),
+                root_turn_id=None if lineage is None else lineage.root_turn_id,
+                parent_turn_id=None if lineage is None else lineage.parent_turn_id,
                 state_bytes=state_bytes,
             )
         )
@@ -5448,6 +5873,11 @@ class SessionRuntime(SessionCommandHandler):
         self._given_up_notifications.intersection_update(
             notification.id for notification in pending_notifications
         )
+        if self._rewinding:
+            self._deferred_notifications.update(
+                notification.id for notification in pending_notifications
+            )
+            return
         # Each state commit gives a deferred notification a new round of attempts.
         self._deferred_notifications.clear()
         for notification in pending_notifications:
@@ -5665,18 +6095,18 @@ class SessionRuntime(SessionCommandHandler):
                 return SessionCommandAccepted(turn_id=None, replayed=True)
 
             await self._apply_staged_action_result(start_new_actions=False)
-            entry = process_end_entry(
-                self._agents,
-                self.inspection.active_turn_id,
-                self._transaction.committed_state.idle_starts,
-                wakes_idle=self._wake_idle_on_commands,
+            entry = self._admission.process_end_entry(
                 # A Session that stops, closes or ends keeps the end for a Turn it never runs.
                 idle_starts_closed=self._intake_closed or self._closing or self._disposing,
             )
-            if (entry == "start" and self._compacting) or (
-                entry == "steer"
-                and determine_active_turn_command_admission(self.inspection)
-                == ActiveTurnCommandAdmission.INTERRUPT_ONLY
+            if (
+                (self._rewinding and not (self._closing or self._disposing))
+                or (entry == "start" and self._compacting)
+                or (
+                    entry == "steer"
+                    and determine_active_turn_command_admission(self.inspection)
+                    == ActiveTurnCommandAdmission.INTERRUPT_ONLY
+                )
             ):
                 # Core starts no Turn during a manual compaction, and the Turn whose first
                 # `pre_agent_turn` Hook runs has not started in public history, so a steer
@@ -5691,7 +6121,7 @@ class SessionRuntime(SessionCommandHandler):
                 return await self._start_turn_on_process_end_locked(notification)
             if entry != "steer":
                 return await self._hold_process_end_locked(
-                    notification, held_after_stop=entry == "held"
+                    notification, idle_start_hold=None if entry == "pending" else entry
                 )
             # The transaction commits the notification and marks it submitted together.
             return await self._commit_command_locked(
@@ -5767,18 +6197,22 @@ class SessionRuntime(SessionCommandHandler):
         task.add_done_callback(self._own_turn_announcements.discard)
 
     async def _hold_process_end_locked(
-        self, notification: core_protocol.HarnessNotification, *, held_after_stop: bool
+        self,
+        notification: core_protocol.HarnessNotification,
+        *,
+        idle_start_hold: IdleStartHold | None,
     ) -> SessionCommandResult:
         """Keep a process's end for this idle agent's next Turn; Core gets it with that start.
 
-        `held_after_stop` says that a stop holds the Turn the flag would start on it.
+        `idle_start_hold` says why the Turn the flag would start on it waits: a stop, or a
+        spent budget of automatic Turns.
         """
 
         try:
             await self._transaction.hold_pending_inputs(
                 [PendingNotificationInput(notification=notification)],
                 emitted_at=self._determinism.time_unix_ms(),
-                held_after_stop=held_after_stop,
+                idle_start_hold=idle_start_hold,
             )
         except HarnessCommandRejectedError as error:
             return SessionCommandRejected(turn_id=None, rejection=error.rejection)
@@ -5879,6 +6313,16 @@ class SessionRuntime(SessionCommandHandler):
             for announcement in list(self._own_turn_announcements):
                 announcement.cancel()
         await asyncio.gather(*self._own_turn_announcements, return_exceptions=True)
+        # App's calls past their limit whose clean-up still runs end before the Runtime closes
+        # under them. Disposing ends the Session, so it cancels them again.
+        if self._disposing:
+            for unfinished in list(self._app_calls_unfinished):
+                unfinished.cancel()
+        await self._wait_for_unfinished_app_calls()
+        # The stops of servers held for app's calls end first, as the next run does not know
+        # what was held. Not cancelled, even when disposing: a Workflow would cancel a stop
+        # activity that may have ended already. The Host's stop timeout bounds the wait.
+        await asyncio.gather(*self._held_stdio_stops, return_exceptions=True)
         # The next run probes again: what a probe still listing hears back is not saved.
         await self._cancel_failed_source_probe()
         await self._cancel_background_process_tasks()
@@ -6803,15 +7247,8 @@ def _known_connector_listing(
 
     if recovered is not None:
         return recovered
-    for snapshot in materialization.source_snapshots:
-        if isinstance(snapshot, MistralConnectorSourceSnapshot):
-            return MistralConnectorCatalog(
-                connectors=snapshot.connectors,
-                mcp_catalog_status="unavailable" if snapshot.catalog_unavailable else "available",
-            )
-        if isinstance(snapshot, FailedMistralConnectorSourceSnapshot):
-            return MistralConnectorsStillUnavailableError()
-    return None
+    snapshot = connector_snapshot(materialization)
+    return None if snapshot is None else saved_connector_listing(snapshot)
 
 
 @dataclass(frozen=True, slots=True)

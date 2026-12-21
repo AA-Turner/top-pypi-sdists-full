@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fasttransform"
-dynamic = ["version"]
 description = "Transform is the main building block of data pipelines in fastai. And elsewhere if you want."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,28 +12,32 @@ authors = [{name = "Jeremy Howard and Rens Dimmendaal and Alexis Gallagher", ema
 keywords = ['nbdev', 'jupyter', 'notebook', 'python']
 classifiers = ["Natural Language :: English", "Intended Audience :: Developers", "Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only"]
 dependencies = ['fastcore>=2.2.22', 'plum-dispatch']
+version = "0.0.7"
 
 [project.urls]
 Repository = "https://github.com/AnswerDotAI/fasttransform"
 Documentation = "https://AnswerDotAI.github.io/fasttransform"
 
-[project.entry-points.nbdev]
-fasttransform = "fasttransform._modidx:d"
 
+[project.entry-points.fastship]
+fasttransform = "fasttransform._modidx:d"
 [project.optional-dependencies]
 dev = ['matplotlib', 'numpy', 'pandas']
-
-[tool.setuptools.dynamic]
-version = {attr = "fasttransform.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["fasttransform"]
 
-[tool.nbdev]
-to_meta = ["export"]
-allowed_metadata_keys = ['solveit']
-allowed_cell_metadata_keys = ['solveit_ai']
-custom_sidebar = false
-
 [tool.chkstyle]
 skip_paths = ["_modidx.py"]
+
+[tool.fastship]
+to-meta = ["export"]
+allowed-metadata-keys = ['solveit']
+allowed-cell-metadata-keys = ['solveit_ai']
+math = "dollars"
+title = "fasttransform"
+site-url = "https://AnswerDotAI.github.io/fasttransform"
+description = "Transform is the main building block of data pipelines in fastai. And elsewhere if you want."
+open-graph = true
+twitter-card = true
+toc = true

@@ -54,6 +54,9 @@ class AdsPlan:
         subscription_id (None | Unset | UUID): The subscription that names the tier, when this org holds it itself.
             Moving to another Zinn® Ads plan CHANGES this subscription pro rata (`changeSubscriptionPlan`); it is never
             bought again beside it. Null for a staff plan, a plan held by a parent organisation, or no plan.
+        ai_allowance_monthly_micros (int | Unset): The AI the plan states it includes every month, in USD micros (the
+            Zinn® Ads AppSumo lifetime tiers); 0 when the plan states none. Honoured by the included daily AI allowance
+            every account has; AI past it is paid from Zinn® credits.
     """
 
     org_id: UUID
@@ -73,6 +76,7 @@ class AdsPlan:
     trial_ended: bool | Unset = UNSET
     trial_end_reason: AdsPlanTrialEndReason | Unset = UNSET
     subscription_id: None | Unset | UUID = UNSET
+    ai_allowance_monthly_micros: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -130,6 +134,8 @@ class AdsPlan:
         else:
             subscription_id = self.subscription_id
 
+        ai_allowance_monthly_micros = self.ai_allowance_monthly_micros
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -157,6 +163,8 @@ class AdsPlan:
             field_dict["trial_end_reason"] = trial_end_reason
         if subscription_id is not UNSET:
             field_dict["subscription_id"] = subscription_id
+        if ai_allowance_monthly_micros is not UNSET:
+            field_dict["ai_allowance_monthly_micros"] = ai_allowance_monthly_micros
 
         return field_dict
 
@@ -259,6 +267,8 @@ class AdsPlan:
 
         subscription_id = _parse_subscription_id(d.pop("subscription_id", UNSET))
 
+        ai_allowance_monthly_micros = d.pop("ai_allowance_monthly_micros", UNSET)
+
         ads_plan = cls(
             org_id=org_id,
             source=source,
@@ -277,6 +287,7 @@ class AdsPlan:
             trial_ended=trial_ended,
             trial_end_reason=trial_end_reason,
             subscription_id=subscription_id,
+            ai_allowance_monthly_micros=ai_allowance_monthly_micros,
         )
 
         ads_plan.additional_properties = d

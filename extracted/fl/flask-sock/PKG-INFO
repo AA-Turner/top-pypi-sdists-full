@@ -1,26 +1,33 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: flask-sock
-Version: 0.7.0
+Version: 1.0.0
 Summary: WebSocket support for Flask
-Home-page: https://github.com/miguelgrinberg/flask-sock
-Author: Miguel Grinberg
-Author-email: miguel.grinberg@gmail.com
-Project-URL: Bug Tracker, https://github.com/miguelgrinberg/flask-sock/issues
+Author-email: Miguel Grinberg <miguel.grinberg@gmail.com>
+License-Expression: MIT
+Project-URL: Homepage, https://code.miguelgrinberg.com/miguelgrinberg/flask-sock
+Project-URL: Documentation, https://flask-sock-py.readthedocs.io/
+Project-URL: Source Code, https://code.miguelgrinberg.com/miguelgrinberg/flask-sock
+Project-URL: Issue Tracker, https://code.miguelgrinberg.com/miguelgrinberg/flask-sock/issues
+Project-URL: Changelog, https://code.miguelgrinberg.com/miguelgrinberg/flask-sock/src/branch/main/CHANGES.md
+Project-URL: Funding, https://code.miguelgrinberg.com/miguelgrinberg/flask-sock#sponsor-this-project
 Classifier: Environment :: Web Environment
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python :: 3
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Requires-Python: >=3.6
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: flask>=2
-Requires-Dist: simple-websocket>=0.5.1
+Requires-Dist: simple-websocket>=1.2.1
 Provides-Extra: docs
 Requires-Dist: sphinx; extra == "docs"
+Provides-Extra: dev
+Requires-Dist: tox; extra == "dev"
+Dynamic: license-file
 
-# flask-sock
-[![Build status](https://github.com/miguelgrinberg/flask-sock/workflows/build/badge.svg)](https://github.com/miguelgrinberg/flask-sock/actions) [![codecov](https://codecov.io/gh/miguelgrinberg/flask-sock/branch/main/graph/badge.svg)](https://codecov.io/gh/miguelgrinberg/flask-sock)
+# Flask-Sock
+
+[![tests](https://code.miguelgrinberg.com/miguelgrinberg/flask-sock/badges/workflows/tests.yml/badge.svg)](https://code.miguelgrinberg.com/miguelgrinberg/flask-sock/actions)
 
 WebSocket support for Flask. What makes this extension different than others
 is that it does not require a greenlet based server (gevent, eventlet) to work.
@@ -31,6 +38,22 @@ Gevent.
 
 ## Resources
 
-- [Documentation](http://flask-sock.readthedocs.io/en/latest/)
+- [git](https://code.miguelgrinberg.com/miguelgrinberg/flask-sock)
+- [Change Log](https://code.miguelgrinberg.com/miguelgrinberg/flask-sock/src/branch/main/CHANGES.md)
+- [Documentation](https://flask-sock.readthedocs.io/)
 - [PyPI](https://pypi.python.org/pypi/flask-sock)
-- [Change Log](https://github.com/miguelgrinberg/flask-sock/blob/main/CHANGES.md)
+- [Contributor's guide](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+
+Sponsor this project
+--------------------
+
+This project relies on contributions from its users. If you benefit from it please consider making a single or ongoing monetary contribution in one of the following platforms:
+
+- [Github Sponsors](https://github.com/sponsors/miguelgrinberg)
+- [Patreon](https://patreon.com/miguelgrinberg)
+- [Buy me a Coffee](https://buymeacoffee.com/miguelgrinberg)
+- [thanks.dev](https://thanks.dev/u/gh/miguelgrinberg)
+- [PayPal](https://paypal.me/miguelgrinberg)
+
+Thank you!

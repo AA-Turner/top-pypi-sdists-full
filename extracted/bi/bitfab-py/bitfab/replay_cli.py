@@ -14,6 +14,7 @@ import requests
 
 from bitfab.cloud_replay_cli import HINT as CLOUD_HINT
 from bitfab.cloud_replay_cli import is_cloud_command, run_cloud_command
+from bitfab.exit_status import exit_status
 from bitfab.http import server_error_reason
 from bitfab.replay import ReplayResult
 from bitfab.replay_registry import (
@@ -139,7 +140,7 @@ def run_replay_main(
         else:
             run_replay_command(argv, stdout=stdout, stderr=stderr)
     except SystemExit as error:
-        return int(error.code or 0)
+        return exit_status(error, stderr)
     except KeyboardInterrupt:
         return SIGINT_EXIT_CODE
     except Exception as error:
@@ -163,7 +164,7 @@ def _check_arguments(argv: Sequence[str], stderr: TextIO) -> int:
         _, replay_args = _parse_command_args(argv)
         check_replay_arguments(replay_args)
     except SystemExit as error:
-        return int(error.code or 0)
+        return exit_status(error, stderr)
     except ValueError as error:
         print(str(error), file=stderr)
         return 1

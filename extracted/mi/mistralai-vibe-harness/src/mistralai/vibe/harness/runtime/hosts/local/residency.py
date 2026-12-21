@@ -20,10 +20,12 @@ class LocalSessionResidencyPolicy:
     in-flight transient deltas and partial results are dropped when their entry completes,
     when their Turn ends, or if durable eviction passes them. ``resident_history_bytes``, when
     set, keeps in memory only the newest history entries of a reopened Session's saved read
-    model that fit in that many bytes; the older ones stay in the file and are read back when
-    asked for (``None`` reads the whole history). Without ``restore_runtime_on_reopen``, a
-    reopened root with no work to resume (``RuntimeSessionState.has_work_to_resume``) restores
-    its Runtime only at its first command, so a Session only read or listed never restores it.
+    model that fit in that many bytes, and the Turns from the first one that has not ended, lists
+    one of them, or is the newest; the older entries, and the oldest Turns before that one, stay
+    in the file and are read back when asked for (``None`` reads the whole history). Without
+    ``restore_runtime_on_reopen``, a reopened root with no work to resume
+    (``RuntimeSessionState.has_work_to_resume``) restores its Runtime only at its first command, so
+    a Session only read or listed never restores it.
     ``max_retained_sessions``, when set, caps how many unheld ended root Session Trees stay in
     memory, forgetting the oldest first (``None`` keeps them until manager close).
     """

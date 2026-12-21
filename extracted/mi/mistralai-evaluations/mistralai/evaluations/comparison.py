@@ -195,7 +195,7 @@ class EvaluationRunNotInEvaluationError(ObservabilityAPIError):
 
 
 class ComparisonWorkLimitExceededError(ObservabilityAPIError):
-    """The comparison would read too many scores in one request; compare fewer candidates at once."""
+    """The record pairs of older runs hold too many scores to read in one request; run the evaluation again."""
 
 
 class ComparedRecordSide(_ComparisonModel):

@@ -4,7 +4,6 @@ import os
 import platform
 import shutil
 import stat
-import sys
 import tarfile
 import time
 
@@ -51,8 +50,8 @@ def remove_if_dirty(item):
     if is_dirty(item):
         if os.path.exists(item):
             # To avoid circular import in conan_server
-            from conan.api.output import ConanOutput
-            ConanOutput().warning(f"{item} is dirty, removing it")
+            from conan.api.output import ConanOutput, Color
+            ConanOutput().info(f"{item} is dirty, removing it", fg=Color.YELLOW)
             if os.path.isfile(item):
                 os.remove(item)
             else:
@@ -340,12 +339,3 @@ def human_size(size_bytes):
         formatted_size = str(round(num, ndigits=the_precision))
 
     return "%s%s" % (formatted_size, the_suffix)
-
-
-# FIXME: completely remove disutils once we don't support <3.8 any more
-def copytree_compat(source_folder, dest_folder):
-    if sys.version_info >= (3, 8):
-        shutil.copytree(source_folder, dest_folder, dirs_exist_ok=True)
-    else:
-        from distutils.dir_util import copy_tree
-        copy_tree(source_folder, dest_folder)

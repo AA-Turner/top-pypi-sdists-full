@@ -34,6 +34,7 @@ SaveFormat = Literal["hwpx", "hwp"]
 
 if TYPE_CHECKING:
     from hwpx.document import HwpxDocument
+    from ..hwp5.errors import Hwp5ConversionReport
     from ..quality import VisualCompleteReport
     from ..tools.package_validator import EditorOpenSafetyReport
     from ..tools.validator import ValidationReport
@@ -137,27 +138,47 @@ def _check_what_hancom_reads_differently(doc: "HwpxDocument") -> None:
     save_checks.warn_about_misplaced_definitions(doc, stacklevel=6)
 
 
-def _warn_about_tables_cut_at_page_end(doc: "HwpxDocument") -> None:
-    """Warn when an edited section holds a table Hancom will cut at a page end (``table-taller-than-page``):
-    it is not changed here; ``doc.tables.fix_page_overflow()`` lets it run across pages."""
+def _warn_about_tables_cut_at_page_end(doc: "HwpxDocument") -> tuple[str, ...]:
+    """Warn about each table of a section edited since the document was read or last saved that
+    Hancom will cut at a page end (``table-taller-than-page``). Nothing is changed: a library does not
+    rewrite a document it was not asked to. ``doc.tables.fix_page_overflow(scope="edited")``
+    lets the tables this session's edits made too tall run across pages, and leaves the ones the
+    document was read with already cut; ``doc.tables.fix_page_overflow()`` changes every one.
+
+    Hancom draws a table set as a character, or set not to split, on one page and does not draw the
+    rows that start past the paper's bottom edge (Hangul 2024). The edited sections are those with
+    pending edits and those a ``to_bytes()`` serialized since the last save, so a preview before saving
+    does not hide the warning.
+    """
 
     import warnings
 
     from . import layout as _layout
 
-    edited = [section for section in doc.sections if section.dirty]
+    edited = _layout.sections_edited_since_saved(doc)
     if not edited:
-        return
-    for table, finding in _layout.tables_cut_at_page_end(doc, edited):
+        return ()
+    notices: list[str] = []
+    by_edits, left = _layout.tables_cut_by_edits(doc, edited)
+    for element, finding, made_so in [*((e, f, True) for e, f in by_edits), *((e, f, False) for e, f in left)]:
         detail = finding.detail or {}
+        height, body = detail.get("min_height", 0), detail.get("page_body", 0)
+        how = (
+            "Call doc.tables.fix_page_overflow(scope=\"edited\") before saving to let it run across pages"
+            if made_so
+            else "The document was read with it so, and "
+            "doc.tables.fix_page_overflow(scope=\"edited\") leaves it; doc.tables.fix_page_overflow() changes it too"
+        )
+        notices.append(
+            f"table {element.get('id')!r} in {finding.part} (paragraph {finding.paragraph}) is at least "
+            f"{height / 7200 * 25.4:.0f} mm tall; Hancom does not split it across pages and cuts what does "
+            f"not fit the {body / 7200 * 25.4:.0f} mm page body. {how} (table-taller-than-page)"
+        )
         warnings.warn(
-            f"table {table.get('id')!r} in {finding.part} (paragraph {finding.paragraph}) is at least "
-            f"{detail.get('min_height', 0) / 7200 * 25.4:.0f} mm tall; Hancom does not split it across pages and "
-            f"cuts what does not fit the {detail.get('page_body', 0) / 7200 * 25.4:.0f} mm page body. "
-            "Call doc.tables.fix_page_overflow() before saving to let it run across pages (table-taller-than-page)",
-            UserWarning,
+            notices[-1], UserWarning,
             stacklevel=5,  # this, save, the archive-read wrapper, HwpxDocument.save
         )
+    return tuple(notices)
 
 
 def _summarize_validation_issues(issues: Sequence[Any], *, limit: int = 5) -> str:
@@ -526,7 +547,12 @@ def _resolve_grade(
     return "rebuild", False
 
 
-def _verification_summary(report: "VisualCompleteReport", *, hwp5: bool = False) -> VerificationSummary:
+def _verification_summary(
+    report: "VisualCompleteReport",
+    *,
+    hwp5: bool = False,
+    editor_open_safety: "EditorOpenSafetyReport | None" = None,
+) -> VerificationSummary:
     """Reflect what the pipeline actually ran; never fabricate a pass (§2).
 
     *hwp5* is a save that wrote HWP 5.0: the four words are about that file, not about the HWPX
@@ -541,11 +567,14 @@ def _verification_summary(report: "VisualCompleteReport", *, hwp5: bool = False)
         return VerificationSummary(
             package="passed", open_safety="not_performed", reopen="passed", visual="not_performed"
         )
-    package: VerificationValue = "passed" if report.ok else "failed"
-    open_safety: VerificationValue = "passed" if report.open_safety.ok else "failed"
-    # Open-safety validation (which includes the reopen probe) already ran during
-    # serialize and raised on failure, so reaching here means reopen passed.
-    reopen: VerificationValue = "passed"
+    # Non-refusing open-safety failures (e.g. picture-rect-missing, #938) allow the save to finish
+    # so callers can edit and repair, while still failing EditorOpenSafetyReport.ok; reflect that
+    # verdict here rather than letting the transparent quality gate fabricate a pass.
+    eos_ok = True if editor_open_safety is None else bool(editor_open_safety.ok)
+    eos_reopen_ok = True if editor_open_safety is None else bool(editor_open_safety.reopen_ok)
+    package: VerificationValue = "passed" if (report.ok and eos_ok) else "failed"
+    open_safety: VerificationValue = "passed" if (report.open_safety.ok and eos_ok) else "failed"
+    reopen: VerificationValue = "passed" if eos_reopen_ok else "failed"
     status = report.visual_complete_status
     visual: VerificationValue = (
         "passed"
@@ -571,6 +600,7 @@ def _compose_mutation_report(
     editor_open_safety: "EditorOpenSafetyReport | None" = None,
     hwp5: bool = False,
     notices: tuple[str, ...] = (),
+    conversion: "Hwp5ConversionReport | None" = None,
 ) -> MutationReport:
     return MutationReport(
         requested_mode=requested_mode,
@@ -578,11 +608,34 @@ def _compose_mutation_report(
         fallback_used=fallback_used,
         changed_parts=measurement.changed_parts,
         preservation=measurement.preservation,
-        verification=_verification_summary(report, hwp5=hwp5),
+        verification=_verification_summary(report, hwp5=hwp5, editor_open_safety=editor_open_safety),
         path=path,
         quality=quality,
         editor_open_safety=editor_open_safety,
-        notices=notices,
+        notices=notices + _conversion_notices(conversion),
+        conversion_report=conversion,
+    )
+
+
+def _conversion_notices(conversion: "Hwp5ConversionReport | None") -> tuple[str, ...]:
+    """The receipt notice for a document whose ``.hwp`` original was not carried over whole: the save
+    compares its output with the converted document, so nothing else on the receipt says so."""
+
+    if conversion is None or not conversion.has_loss:
+        return ()
+    groups = [
+        f"{label} " + ", ".join(f"{kind} x{count}" for kind, count in sorted(counts.items()))
+        for label, counts in (
+            ("not converted:", conversion.unconverted),
+            ("no HWPX form:", conversion.dropped),
+            ("damage read past:", conversion.damaged),
+        )
+        if counts
+    ]
+    return (
+        "hwp-conversion-loss: the .hwp file this document was opened from holds content that is "
+        "not in the document saved (" + "; ".join(groups) + "). The checks on this receipt compare the "
+        "output with the converted document, not with the .hwp file; see conversion_report.",
     )
 
 
@@ -684,12 +737,19 @@ def save(
     try:
         _mark_changed_parts(doc._root, doc._package)  # before the checks that look at changed parts only
         _run_pre_save_validation(doc)
-        _warn_about_tables_cut_at_page_end(doc)
+        table_notices = _warn_about_tables_cut_at_page_end(doc)
         _check_what_hancom_reads_differently(doc)
         archive_bytes, measurement, open_safety = _build_measured(doc, reset_dirty=False)
         actual_mode, fallback_used = _resolve_grade(mode, fallback, measurement)
         if path is not None:
             _warn_about_target_format(path, resolved, name_warnings)
+        if getattr(doc._package, "_opened_with_password", False):
+            import warnings
+
+            from ..opc.package import PASSWORD_DROPPED_NOTICE
+
+            # stacklevel: this, the archive-read wrapper, HwpxDocument.save
+            warnings.warn(PASSWORD_DROPPED_NOTICE, UserWarning, stacklevel=4)
         # HWP 5.0 is made from the validated HWPX parts the gate checks; it raises before
         # anything is written when the HWP 5.0 writer cannot express the document.
         hwp5 = _hwp5_bytes(archive_bytes) if resolved == "hwp" else None
@@ -760,7 +820,8 @@ def save(
         quality=report if quality is not None else None,
         editor_open_safety=open_safety,
         hwp5=hwp5 is not None,
-        notices=_later_section_settings_notices(doc),
+        notices=_later_section_settings_notices(doc) + table_notices,
+        conversion=getattr(doc, "_hwp5_report", None),
     )
 
 
@@ -781,6 +842,7 @@ def _judge_target(
         opened_from=getattr(doc, "_hwp5_source_path", None),
         conversion_report=getattr(doc, "_hwp5_report", None),
         stated=stated,
+        password_source=getattr(doc._package, "_password_source_path", None),
     )
 
 

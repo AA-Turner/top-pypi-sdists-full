@@ -64,6 +64,7 @@ async def serve(
     datastore: Datastore,
     scheduler_stopped: asyncio.Event,
     job_processes_exited: asyncio.Event,
+    scheduler_ready: asyncio.Event,
 ) -> None:
     server = grpc_aio.server()
 
@@ -137,7 +138,7 @@ async def serve(
         async def CheckHealth(
             self, request: CheckHealthRequest, context: grpc_aio.ServicerContext
         ) -> CheckHealthResult:
-            return CheckHealthResult(success=True)
+            return CheckHealthResult(success=scheduler_ready.is_set())
 
         @override
         async def ListQueuedJobs(

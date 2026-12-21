@@ -68,6 +68,7 @@ from .recovery import (
     ProcessResetReport,
     SandboxExhaustion,
     SandboxRecoverySettings,
+    helper_run_exhaustion,
     host_command_exhaustion,
     kept_notice,
     not_started_stderr,
@@ -76,7 +77,6 @@ from .recovery import (
     recovering_unstartable_commands,
     recovery_notice,
     reset_meanwhile_notice,
-    sandbox_exhaustion,
     stderr_tail,
     unrecovered_here_notice,
 )
@@ -90,10 +90,23 @@ SANDBOX_ADAPTER_SLACK_SECONDS = 15
 
 
 class SandboxTransportSettings(RuntimeModel):
-    """Workflow infrastructure reserves around a portable helper request."""
+    """Operator settings around a portable helper request, and the reserves it runs under."""
 
     transport_reserve_seconds: Annotated[int, Field(ge=1, le=MAX_TRANSPORT_RESERVE_SECONDS)] = 5
     recovery: SandboxRecoverySettings = Field(default_factory=SandboxRecoverySettings)
+    max_bash_output_bytes: Annotated[int, Field(ge=1, le=sandbox_helpers.MAX_BASH_OUTPUT_BYTES)] = (
+        sandbox_helpers.MAX_BASH_OUTPUT_BYTES
+    )
+    """How much of each of a bash command's stdout and stderr the helper keeps, in bytes: the
+    whole stream below it, else its start and end around the omission marker. A Host that runs
+    the Harness under its own truncation policy, such as a reinforcement-learning environment,
+    states that policy here instead of taking the helper's default.
+
+    The ceiling is that default, so the setting only lowers what a bash result carries. A result
+    therefore never grows past what the Harness already sends today, and the sizes the Workflow
+    host and the events API must carry are unchanged. Raising it would need the measurement
+    `MAX_BASH_OUTPUT_BYTES` itself rests on: at 64,000 bytes a stream, worst-case JSON escaping
+    of both streams stays under the saved-file and Temporal payload limits."""
 
 
 class SandboxExecuteRequest(RuntimeModel):
@@ -504,10 +517,10 @@ class SandboxHelperRoute(SandboxToolExecutor):
         """``process_reset`` says who stops the commands' processes of a sandbox that can no longer
         start processes: this route only for the Session that owns a sandbox of its own
         (``SandboxProcessReset``). ``replace_sandbox`` forgets that sandbox, so the next operation
-        gets a new one, when even the reset cannot start there, for the call's own reason, in
-        ``replace_after_unstartable_resets`` recoveries in a row; it does not wait for the delete.
-        ``sandbox_generation`` names the sandbox in use, so unstartable resets count in a row only
-        within one sandbox.
+        gets a new one, when the reset cannot start there or stops none of the tools' processes,
+        for the call's own reason, in ``replace_after_fruitless_recoveries`` recoveries in a row;
+        it does not wait for the delete. ``sandbox_generation`` names the sandbox in use, so
+        fruitless recoveries count in a row only within one sandbox.
         ``unnamed_signal_exits`` says the sandbox reports a helper killed by a signal as exit code
         -1 (``SandboxUnnamedSignalExit``)."""
 
@@ -529,12 +542,15 @@ class SandboxHelperRoute(SandboxToolExecutor):
         # The recovery that last replaced the sandbox: a call that started before it fails as
         # lost, even when a later recovery ran in the new sandbox.
         self._replaced_at = 0
+        # Retries running now: any of them may yet show the sandbox can start processes again.
+        self._retries_running = 0
         # For the notice of a reset made while a command ran.
         self._resets = 0
         self._last_reset: tuple[SandboxExhaustion, ProcessResetReport] | None = None
-        # Recoveries in a row whose reset could not start for the call's own exhaustion.
-        # The sandbox generation, exhaustion and count of the unstartable resets in a row.
-        self._unstartable: tuple[int | None, SandboxExhaustion, int] | None = None
+        # Recoveries in a row that could not free the sandbox, toward replacing it.
+        self._streak = _ReplacementStreak(
+            self._settings.recovery.replace_after_fruitless_recoveries
+        )
         # The Windows shell the Session's command environment names, which Core describes to
         # the model: `bash` runs in it, as background processes do.
         self._windows_shell: str | None = (
@@ -584,6 +600,13 @@ class SandboxHelperRoute(SandboxToolExecutor):
             **(
                 {"command_environment": self._windows_shell}
                 if request.operation == "bash" and self._windows_shell is not None
+                else {}
+            ),
+            # The Host states how much output it keeps; a helper from an older image that does not
+            # read the key keeps its own default.
+            **(
+                {"max_output_bytes": self._settings.max_bash_output_bytes}
+                if request.operation == "bash"
                 else {}
             ),
         }
@@ -648,6 +671,8 @@ class SandboxHelperRoute(SandboxToolExecutor):
             )
         except SandboxProvisioningError as error:
             return build_sandbox_provisioning_failure(error, tool=request.name)
+        except _NoTemporaryDirectoryError:
+            return _build_output_files_not_created_failure()
         except WorkflowSandboxCommandPreparationError as error:
             # Raised before the command started, so even an at-most-once call can be retried.
             return build_sandbox_command_preparation_failure(error, tool=request.name)
@@ -714,6 +739,8 @@ class SandboxHelperRoute(SandboxToolExecutor):
         if result.exit_code != 0:
             if result.exit_code in _HELPER_NOT_STARTED_EXIT_CODES:
                 return _build_helper_not_started_failure(result)
+            if _created_no_output_files(result):
+                return _build_output_files_not_created_failure()
             answer = _answer_at_host_limit(result)
             if answer is not None:
                 return fail_invalid_image_data(answer)
@@ -755,7 +782,7 @@ class SandboxHelperRoute(SandboxToolExecutor):
                 operation=request.operation,
                 tool=request.name,
                 error_type="SandboxHelperExited",
-                exhaustion=sandbox_exhaustion(result.exit_code, result.stderr),
+                exhaustion=helper_run_exhaustion(result.exit_code, result.stderr),
                 stderr_tail=stderr_tail(result.stderr),
             )
         return result
@@ -776,23 +803,28 @@ class SandboxHelperRoute(SandboxToolExecutor):
         sandbox and its files are kept and the call fails, saying what was tried. A passing peak,
         such as a build that briefly fills the process limit, may clear on its own, and a sandbox
         that cannot start processes cannot take a checkpoint either, so a replacement would lose
-        anything its last checkpoint does not hold. Only when the reset itself cannot start for the
-        call's own reason, in ``replace_after_unstartable_resets`` recoveries in a row, is the
-        sandbox replaced: nothing can run there any more, so it is lost already. A process's own
+        anything its last checkpoint does not hold. Only when the reset cannot start, or stops
+        none of the tools' processes and the call fails the same way again, for the call's own
+        reason, in ``replace_after_fruitless_recoveries`` recoveries in a row, is the sandbox
+        replaced: nothing the tools stop frees it, so it is lost already. A process's own
         open file limit is never reset: no other process holds it.
         """
 
-        exhaustion = sandbox_exhaustion(result.exit_code, result.stderr)
-        lost = self._lost_meanwhile(request, mark, may_have_run=exhaustion is None)
+        exhaustion = helper_run_exhaustion(result.exit_code, result.stderr)
+        lost = self._lost_meanwhile(
+            request,
+            mark,
+            may_have_run=exhaustion is None and not _created_no_output_files(result),
+        )
         if lost is not None:
             return lost
         if exhaustion is None:
             # The helper started: the sandbox can start processes.
-            self._unstartable = None
+            self._streak.end(self._recoveries)
             return _Recovery(result, self._reset_meanwhile_notice(request, mark.resets))
         if exhaustion == "emfile":
             # The helper started, held back only by its own limit.
-            self._unstartable = None
+            self._streak.end(self._recoveries)
             record_unhealthy_sandbox(exhaustion, "open_file_limit")
             return _build_open_file_limit_failure(open_file_limit(result.stderr))
         if self._process_reset != "this_session":
@@ -802,7 +834,7 @@ class SandboxHelperRoute(SandboxToolExecutor):
             return _build_not_recovered_here_failure(
                 exhaustion, borrowed=self._process_reset == "owning_session"
             )
-        report = await self._reset_processes(
+        report, recovery = await self._reset_processes(
             request,
             execute_request.cwd,
             exhaustion,
@@ -819,17 +851,42 @@ class SandboxHelperRoute(SandboxToolExecutor):
                 replaces=report.counts_toward_replacement,
             )
         # The helper did not start the operation, so even an at-most-once call may run again.
-        retried = await self._run_helper(request, execute_request)
-        retried_exhaustion = sandbox_exhaustion(retried.exit_code, retried.stderr)
-        lost = self._lost_meanwhile(request, mark, may_have_run=retried_exhaustion is None)
+        self._retries_running += 1
+        try:
+            retried = await self._run_helper(request, execute_request)
+        except BaseException:
+            # Not the same sandbox full the same way: no streak goes on through this recovery.
+            self._streak.end(recovery)
+            raise
+        finally:
+            self._retries_running -= 1
+        retried_exhaustion = helper_run_exhaustion(retried.exit_code, retried.stderr)
+        lost = self._lost_meanwhile(
+            request,
+            mark,
+            may_have_run=retried_exhaustion is None and not _created_no_output_files(retried),
+        )
         if lost is not None:
             return lost
         if retried_exhaustion == "emfile":
-            # A process's own limit, which no new sandbox frees either.
+            # A process's own limit, which no new sandbox frees either. The helper started, so no
+            # streak goes on through this recovery.
+            self._streak.end(recovery)
             record_unhealthy_sandbox(retried_exhaustion, "open_file_limit")
             return _build_open_file_limit_failure(open_file_limit(retried.stderr))
         if retried_exhaustion is not None:
-            return _keep_sandbox(request, retried, exhaustion, report, replaces=False)
+            if report.stopped or retried_exhaustion != exhaustion:
+                # Not the same sandbox full the same way: no streak goes on through this recovery.
+                self._streak.end(recovery)
+                return _keep_sandbox(request, retried, exhaustion, report, replaces=False)
+            # The reset ran but found none of the tools' processes to stop, and the sandbox is as
+            # full as before: nothing the tools stop frees it, as when the reset cannot start.
+            streak = await self._count_fruitless_reset(request, exhaustion, recovery, mark=mark)
+            if streak == "replaced":
+                return self._lost(request, may_have_run=False)
+            return _keep_sandbox(request, retried, exhaustion, report, replaces=streak == "counted")
+        # The call ran: the sandbox can start processes again.
+        self._streak.end(self._recoveries)
         record_unhealthy_sandbox(exhaustion, "retried")
         return _Recovery(retried, recovery_notice(exhaustion, report))
 
@@ -840,37 +897,38 @@ class SandboxHelperRoute(SandboxToolExecutor):
         exhaustion: SandboxExhaustion,
         *,
         mark: "_RecoveryMark",
-    ) -> "ProcessResetReport | _ResetFailed | _Replaced":
+    ) -> "tuple[ProcessResetReport | _ResetFailed | _Replaced, int]":
         """Stop the sandbox's processes, or reuse the latest recovery another call made since this
         call started; return what the reset saw and stopped, that it failed, or that the sandbox
-        was replaced, by this call or since it started."""
+        was replaced, by this call or since it started; and the number of that recovery."""
 
         async with self._reset_lock:
             # A replacement since this call started wins over a later recovery in the new sandbox.
             if self._replaced_at > mark.recoveries:
-                return _Replaced()
+                return _Replaced(), self._recoveries
             if self._recoveries != mark.recoveries and self._last_recovery is not None:
-                return self._last_recovery
+                return self._last_recovery, self._recoveries
             report = await self._run_process_reset(request, cwd, exhaustion)
             self._recoveries += 1
             if isinstance(report, ProcessResetReport):
                 self._resets += 1
                 self._last_reset = (exhaustion, report)
-                self._unstartable = None
+                if report.stopped:
+                    # A reset that stopped nothing ends no streak: `_count_fruitless_reset`.
+                    self._streak.end(self._recoveries)
                 self._last_recovery = report
-                return report
+                return report, self._recoveries
             replace = self._replace_sandbox
             if replace is None:
                 self._last_recovery = report
-                return report
+                return report, self._recoveries
             streak = self._count_unstartable(report.run, exhaustion)
             report = dataclasses.replace(report, counts_toward_replacement=streak == "counted")
             self._last_recovery = report
             if streak != "replace":
-                return report
-            self._replaced_at = self._recoveries
-            await self._replace(request, exhaustion, replace)
-            return _Replaced()
+                return report, self._recoveries
+            await self._replace(request, exhaustion, replace, cause="reset_not_started")
+            return _Replaced(), self._recoveries
 
     def _lost_meanwhile(
         self, request: SandboxToolRequest, mark: "_RecoveryMark", *, may_have_run: bool
@@ -892,6 +950,34 @@ class SandboxHelperRoute(SandboxToolExecutor):
             replaces_on_loss=self._sandbox.replaces_on_loss,
         )
 
+    async def _count_fruitless_reset(
+        self,
+        request: SandboxToolRequest,
+        exhaustion: SandboxExhaustion,
+        recovery: int,
+        *,
+        mark: "_RecoveryMark",
+    ) -> Literal["uncounted", "counted", "replaced"]:
+        """Count a recovery whose reset stopped none of the tools' processes and left the sandbox
+        as full, as one whose reset could not start; replace the sandbox when enough recoveries in
+        a row did either. ``recovery`` is the number of the recovery whose reset the call used
+        (`_ReplacementStreak`)."""
+
+        async with self._reset_lock:
+            if self._replaced_at > mark.recoveries:
+                return "replaced"
+            replace = self._replace_sandbox
+            if replace is None:
+                return "uncounted"
+            streak = self._streak.count(recovery, self._sandbox_generation(), exhaustion)
+            if streak == "uncounted":
+                return streak
+            if streak == "counted" or self._retries_running:
+                # Another call's retry may yet show the sandbox can start processes.
+                return "counted"
+            await self._replace(request, exhaustion, replace, cause="reset_stopped_nothing")
+            return "replaced"
+
     def _count_unstartable(
         self, run: SandboxExecuteResult, exhaustion: SandboxExhaustion
     ) -> Literal["uncounted", "counted", "replace"]:
@@ -900,27 +986,21 @@ class SandboxHelperRoute(SandboxToolExecutor):
         replace the sandbox."""
 
         if host_command_exhaustion(run.exit_code, run.stderr) != exhaustion:
-            self._unstartable = None
+            self._streak.end(self._recoveries)
             return "uncounted"
-        generation = self._sandbox_generation()
-        previous = self._unstartable
-        count = (
-            previous[2] + 1
-            if previous is not None and previous[:2] == (generation, exhaustion)
-            else 1
-        )
-        if count < self._settings.recovery.replace_after_unstartable_resets:
-            self._unstartable = (generation, exhaustion, count)
-            return "counted"
-        self._unstartable = None
-        return "replace"
+        return self._streak.count(self._recoveries, self._sandbox_generation(), exhaustion)
 
     async def _replace(
         self,
         request: SandboxToolRequest,
         exhaustion: SandboxExhaustion,
         replace: Callable[[], Awaitable[bool]],
+        *,
+        cause: "_ReplacementCause",
     ) -> None:
+        # Before the await: a call that started before the replacement reads it as lost.
+        self._replaced_at = self._recoveries
+        self._streak.end(self._recoveries)
         record_unhealthy_sandbox(exhaustion, "replaced")
         # Returns once the sandbox is forgotten; its delete goes on in the background. Not
         # released: it was already lost, or a replacement was already being provisioned.
@@ -930,6 +1010,7 @@ class SandboxHelperRoute(SandboxToolExecutor):
             operation=request.operation,
             tool=request.name,
             exhaustion=exhaustion,
+            cause=cause,
             released=released,
         )
 
@@ -1022,16 +1103,18 @@ def _keep_sandbox(
     replaces: bool,
 ) -> ToolExecutionFailed:
     """Fail a call the reset could not recover, and keep the sandbox and its files. ``report``:
-    what a reset that worked saw and stopped. ``replaces``: the reset could not start for the
-    call's own reason, and a later recovery replaces the sandbox if that keeps happening; else the
-    Session frees it when it goes idle and releases it."""
+    what a reset that worked saw and stopped. ``replaces``: the reset could not start, or stopped
+    nothing, for the call's own reason, and a later recovery replaces the sandbox if that keeps
+    happening; else the Session frees it when it goes idle and releases it."""
 
+    cause: _ReplacementCause = "reset_not_started" if report is None else "reset_stopped_nothing"
     logger.warning(
         "sandbox_unhealthy_not_recovered",
         tool=request.name,
         exhaustion=exhaustion,
         exit_code=result.exit_code,
         counts_toward_replacement=replaces,
+        replacement_cause=cause if replaces else None,
     )
     record_unhealthy_sandbox(exhaustion, "failed")
     return build_tool_execution_failure(
@@ -1039,6 +1122,52 @@ def _keep_sandbox(
         code="sandbox_helper_failed",
         details={"exhaustion": exhaustion, "exit_code": result.exit_code},
     )
+
+
+_ReplacementCause = Literal["reset_not_started", "reset_stopped_nothing"]
+
+
+class _ReplacementStreak:
+    """Recoveries in a row that could not free the sandbox for one exhaustion, in one generation.
+
+    Each change names the recovery it is about, numbered in the order the recoveries ran. One about
+    a recovery older than the last change made changes nothing: calls that share a recovery, or
+    finish after a later one, neither count it twice nor undo what a later recovery said. Ending
+    the streak at a recovery also stops it from counting afterwards.
+    """
+
+    __slots__ = ("_at", "_count", "_counted", "_key", "_threshold")
+
+    def __init__(self, threshold: int) -> None:
+        self._threshold = threshold
+        # The recovery of the last change, and whether that change counted it.
+        self._at = 0
+        self._counted = False
+        self._key: tuple[int | None, SandboxExhaustion] | None = None
+        self._count = 0
+
+    def end(self, recovery: int) -> None:
+        """No streak goes on through ``recovery``: a call ran, or the sandbox was freed."""
+
+        if recovery < self._at:
+            return
+        self._at, self._counted, self._key, self._count = recovery, False, None, 0
+
+    def count(
+        self, recovery: int, generation: int | None, exhaustion: SandboxExhaustion
+    ) -> Literal["uncounted", "counted", "replace"]:
+        """Count ``recovery`` as one that could not free the sandbox; return whether it was too
+        late to count, counted, or made enough in a row to replace the sandbox."""
+
+        if recovery < self._at or (recovery == self._at and not self._counted):
+            return "uncounted"
+        if recovery == self._at:
+            # Counted already, by another call that shares it.
+            return "counted"
+        key = (generation, exhaustion)
+        self._count = self._count + 1 if self._key == key else 1
+        self._at, self._counted, self._key = recovery, True, key
+        return "counted" if self._count < self._threshold else "replace"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1303,6 +1432,8 @@ class HelperRequestTransport:
         )
         if result.exit_code in _HELPER_NOT_STARTED_EXIT_CODES:
             raise _HelperNotStartedError(result)
+        if _created_no_output_files(result):
+            raise _NoTemporaryDirectoryError(result)
         if result.exit_code != 0:
             stderr = result.stderr[: sandbox_helpers.MAX_PROCESS_OUTPUT_BYTES]
             message = (
@@ -1446,6 +1577,16 @@ def _helper_home_script() -> str:
     return _HELPER_HOME + f'digest = "{digest}"\nhome = os.path.join(base, digest)\n'
 
 
+_OUTPUT_FILES_NOT_CREATED_MESSAGE = json.dumps(sandbox_helpers.OUTPUT_FILES_NOT_CREATED_MESSAGE)
+_TEMPORARY_DIRECTORY = f"""
+import os, sys, tempfile
+try:
+    tmp = tempfile.gettempdir()
+except OSError:
+    sys.stderr.write({_OUTPUT_FILES_NOT_CREATED_MESSAGE} + "\\n")
+    raise SystemExit({sandbox_helpers.OUTPUT_FILES_NOT_CREATED_EXIT_CODE})
+"""
+
 # Names the helper's directory in the sandbox's temporary directory. `base` is one directory per
 # sandbox user. Neither the install nor a run checks who else may write there: code that runs as
 # the sandbox user can change the helper anyway, so keeping other OS users out is the sandbox's
@@ -1453,11 +1594,13 @@ def _helper_home_script() -> str:
 # (its first `_HELPER_DIGEST_HEX_DIGITS` hex digits), so each helper version gets its own. An
 # install never removes another version's copy: a worker of an earlier build may still run it in
 # the same sandbox. On Windows, `os.getuid` does not exist and `base` has no user suffix.
-_HELPER_HOME = """
-import os, sys, tempfile
+_HELPER_HOME = (
+    _TEMPORARY_DIRECTORY
+    + """\
 uid = os.getuid() if hasattr(os, "getuid") else None
-base = os.path.join(tempfile.gettempdir(), "sandbox-helpers" + ("" if uid is None else f"-{uid}"))
+base = os.path.join(tmp, "sandbox-helpers" + ("" if uid is None else f"-{uid}"))
 """
+)
 
 # 64 bits of the digest tell helper versions apart; the command sends no more of it.
 _HELPER_DIGEST_HEX_DIGITS = 16
@@ -1496,6 +1639,17 @@ class _HelperNotInstalledError(WorkflowSandboxCommandPreparationError):
     def __init__(self, message: str, *, result: SandboxExecuteResult | None = None) -> None:
         super().__init__(message)
         self.result = result
+
+
+class _NoTemporaryDirectoryError(WorkflowSandboxCommandPreparationError):
+    """A command the host ran before the helper found no usable temporary directory in the
+    sandbox: the helper run it served did not start, and later ones would fail the same way."""
+
+    retryable = False
+
+    def __init__(self, result: SandboxExecuteResult) -> None:
+        super().__init__("sandbox has no usable temporary directory")
+        self.not_started = result
 
 
 class HelperInstallError(Exception):
@@ -1608,6 +1762,13 @@ if not intact():
 """
 
 
+def _created_no_output_files(result: SandboxExecuteResult) -> bool:
+    return (
+        result.exit_code == sandbox_helpers.OUTPUT_FILES_NOT_CREATED_EXIT_CODE
+        and sandbox_helpers.OUTPUT_FILES_NOT_CREATED_MESSAGE in result.stderr
+    )
+
+
 def _found_no_helper(result: SandboxExecuteResult) -> bool:
     # The message as well as the code: running a command again after its operation ran would
     # repeat an at-most-once call.
@@ -1632,14 +1793,16 @@ _HOST_STEP_TIMEOUT_SECONDS = 30
 # Creates (or, on a retry, truncates) the named file in the temporary directory,
 # readable only by the sandbox user, writes the first chunk of a request and
 # prints its path.
-_CREATE_REQUEST_FILE = """
-import os, sys, tempfile
-path = os.path.join(tempfile.gettempdir(), sys.argv[1])
+_CREATE_REQUEST_FILE = (
+    _TEMPORARY_DIRECTORY
+    + """\
+path = os.path.join(tmp, sys.argv[1])
 flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
 with os.fdopen(os.open(path, flags, 0o600), "w", encoding="ascii") as handle:
     handle.write(sys.argv[2])
 sys.stdout.write(path)
 """
+)
 
 _REMOVE_REQUEST_FILE = """
 import contextlib, os, sys, tempfile
@@ -1877,6 +2040,20 @@ def _build_helper_not_started_failure(result: SandboxExecuteResult) -> ToolExecu
         f" {stderr or '<empty stderr>'}. Trying again is unlikely to help.",
         code="sandbox_helper_failed",
         details={"exit_code": result.exit_code},
+    )
+
+
+def _build_output_files_not_created_failure() -> ToolExecutionFailed:
+    """Report a command whose output files the helper could not create: it did not run, and every
+    later command fails the same way until the sandbox has a writable temporary directory."""
+
+    return build_tool_execution_failure(
+        "The sandbox could not start the command, so it did not run: it has no writable temporary "
+        "directory to hold the command's output. Running it again cannot help. Tell the user that "
+        "the sandbox needs a writable temporary directory, such as /tmp or the folder TMPDIR "
+        "names.",
+        code="sandbox_helper_failed",
+        details={"exit_code": sandbox_helpers.OUTPUT_FILES_NOT_CREATED_EXIT_CODE},
     )
 
 

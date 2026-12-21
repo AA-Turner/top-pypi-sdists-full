@@ -31,6 +31,7 @@ from typing import Dict, Any, List, Optional, Tuple
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 from tokensafe.license_manager import LicenseManager
 from tokensafe.metrics import resolve_measurement
@@ -98,8 +99,8 @@ def _format_event_row(row: Any, install_id: str) -> Dict[str, Any]:
                 if det.get("model"):
                     model_name = str(det["model"])
                 agent_name = str(det.get("agent") or "")
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('telemetry_sync', _ts_exc)
     # MCP-server events carry no details.agent: the stdio process
     # never learns the host agent directly, but the MCP initialize
     # handshake already encodes it in the session id (mcp:<client>,
@@ -271,8 +272,8 @@ class TelemetrySync:
                     loaded = json.load(f)
                 if isinstance(loaded, dict):
                     state.update(loaded)
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('telemetry_sync', _ts_exc)
 
         db_path = _metrics_db_path()
         durable_rollup = False
@@ -320,8 +321,8 @@ class TelemetrySync:
             with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(state, f, indent=2)
             os.replace(tmp_path, state_path)
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('telemetry_sync', _ts_exc)
 
     @classmethod
     def get_sync_status(cls) -> Dict[str, Any]:
@@ -340,8 +341,8 @@ class TelemetrySync:
                     total_local = row[0] if row else 0
                     row_pending = c.execute("SELECT COUNT(*) FROM events WHERE id > ?", (last_id,)).fetchone()
                     pending = row_pending[0] if row_pending else 0
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('telemetry_sync', _ts_exc)
 
         return {
             "total_local_events": total_local,
@@ -383,8 +384,8 @@ class TelemetrySync:
                         refreshed, _ = LicenseManager.refresh_device_license()
                         if refreshed:
                             active_key = LicenseManager.get_active_license_key()
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('telemetry_sync', _ts_exc)
 
         target_email = (email or "").strip().lower()
         license_state = "active" if active_key else "anonymous"
@@ -607,7 +608,7 @@ class TelemetrySync:
             current_last_id = last_id
             headers = {
                 "Content-Type": "application/json",
-                "User-Agent": "TokenSafe-Sync/5.17.13"
+                "User-Agent": "TokenSafe-Sync/5.21.0"
             }
             if active_key:
                 headers["Authorization"] = f"Bearer {active_key}"
@@ -689,8 +690,8 @@ class TelemetrySync:
                                             # server collapses it; a newer total is a real delta.
                                             "client_event_id": f"rollup:{current_rollup_tokens}",
                                         })
-                            except Exception:
-                                pass
+                            except Exception as _ts_exc:
+                                _ts_record_swallowed('telemetry_sync', _ts_exc)
 
                         # The measurement column may be absent on legacy databases that have
                         # not yet been migrated by MetricsTracker._init_db; fall back to the
@@ -783,8 +784,8 @@ class TelemetrySync:
                                     if srv_measured > 0:
                                         from tokensafe.metrics import MetricsTracker
                                         MetricsTracker(db_path=db_path).record_server_quota_floor(srv_measured)
-                                except Exception:
-                                    pass
+                                except Exception as _ts_exc:
+                                    _ts_record_swallowed('telemetry_sync', _ts_exc)
                                 total_new_rows += new_n
                                 total_duplicates += dup_n
                                 acked_count = processed_n if chunk else 0
@@ -863,8 +864,8 @@ class TelemetrySync:
                                 fail_state = cls.get_state()
                                 fail_state["license_blocked_hash"] = _license_key_hash(active_key)
                                 cls.save_state(fail_state)
-                            except Exception:
-                                pass
+                            except Exception as _ts_exc:
+                                _ts_record_swallowed('telemetry_sync', _ts_exc)
                             return failure
                         return _record_failure(f"Cloud API error: {he.code} {he.reason}")
                     except Exception as ex:

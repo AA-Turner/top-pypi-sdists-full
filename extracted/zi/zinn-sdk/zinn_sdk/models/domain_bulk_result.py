@@ -7,6 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.domain_bulk_result_mail import DomainBulkResultMail
 from ..models.domain_bulk_result_outcome import DomainBulkResultOutcome
 from ..types import UNSET, Unset
 
@@ -28,6 +29,9 @@ class DomainBulkResult:
         ownership_mode (str | Unset):
         message (str | Unset):
         code (str | Unset):
+        deleted (int | Unset): For `dns_record_delete`, how many records were deleted in this zone.
+        mail (DomainBulkResultMail | Unset): For `mail_records`: `none` when the domain has no email with us, so there
+            are no mail records to publish (`no_change`).
         refusal (DomainBulkResultRefusal | Unset):
     """
 
@@ -38,6 +42,8 @@ class DomainBulkResult:
     ownership_mode: str | Unset = UNSET
     message: str | Unset = UNSET
     code: str | Unset = UNSET
+    deleted: int | Unset = UNSET
+    mail: DomainBulkResultMail | Unset = UNSET
     refusal: DomainBulkResultRefusal | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -55,6 +61,12 @@ class DomainBulkResult:
         message = self.message
 
         code = self.code
+
+        deleted = self.deleted
+
+        mail: str | Unset = UNSET
+        if not isinstance(self.mail, Unset):
+            mail = self.mail.value
 
         refusal: dict[str, Any] | Unset = UNSET
         if not isinstance(self.refusal, Unset):
@@ -77,6 +89,10 @@ class DomainBulkResult:
             field_dict["message"] = message
         if code is not UNSET:
             field_dict["code"] = code
+        if deleted is not UNSET:
+            field_dict["deleted"] = deleted
+        if mail is not UNSET:
+            field_dict["mail"] = mail
         if refusal is not UNSET:
             field_dict["refusal"] = refusal
 
@@ -101,6 +117,15 @@ class DomainBulkResult:
 
         code = d.pop("code", UNSET)
 
+        deleted = d.pop("deleted", UNSET)
+
+        _mail = d.pop("mail", UNSET)
+        mail: DomainBulkResultMail | Unset
+        if isinstance(_mail, Unset):
+            mail = UNSET
+        else:
+            mail = DomainBulkResultMail(_mail)
+
         _refusal = d.pop("refusal", UNSET)
         refusal: DomainBulkResultRefusal | Unset
         if isinstance(_refusal, Unset):
@@ -116,6 +141,8 @@ class DomainBulkResult:
             ownership_mode=ownership_mode,
             message=message,
             code=code,
+            deleted=deleted,
+            mail=mail,
             refusal=refusal,
         )
 

@@ -79,6 +79,14 @@ repeat with the same idempotency key creates it again. Not exported from the pac
 experimental route sends it.
 """
 
+SESSION_START_NOT_ACCEPTED = "session_start_not_accepted"
+"""The wire code of the Agents API's refusal to start a Session of an agent that takes no Session
+start.
+
+The Vibe Agents API sends it as the `detail.code` of a 409, before the start claims anything. Not
+exported from the package: only an experimental feature sends it.
+"""
+
 
 class ChildSessionProcedureRefusedError(UnsupportedSessionProcedureError):
     """A client asked a subagent's session for something only its parent agent may do.

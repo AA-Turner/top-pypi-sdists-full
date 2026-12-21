@@ -1,7 +1,7 @@
 r'''
 # `aws_msk_replicator`
 
-Refer to the Terraform Registry for docs: [`aws_msk_replicator`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator).
+Refer to the Terraform Registry for docs: [`aws_msk_replicator`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class MskReplicator(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.mskReplicator.MskReplicator",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator aws_msk_replicator}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator aws_msk_replicator}.'''
 
     def __init__(
         self,
@@ -74,21 +74,21 @@ class MskReplicator(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator aws_msk_replicator} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator aws_msk_replicator} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param kafka_cluster: kafka_cluster block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#kafka_cluster MskReplicator#kafka_cluster}
-        :param replication_info_list: replication_info_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#replication_info_list MskReplicator#replication_info_list}
-        :param replicator_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#replicator_name MskReplicator#replicator_name}.
-        :param service_execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#service_execution_role_arn MskReplicator#service_execution_role_arn}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#description MskReplicator#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#id MskReplicator#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param log_delivery: log_delivery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#log_delivery MskReplicator#log_delivery}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#region MskReplicator#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#tags MskReplicator#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#tags_all MskReplicator#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#timeouts MskReplicator#timeouts}
+        :param kafka_cluster: kafka_cluster block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#kafka_cluster MskReplicator#kafka_cluster}
+        :param replication_info_list: replication_info_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#replication_info_list MskReplicator#replication_info_list}
+        :param replicator_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#replicator_name MskReplicator#replicator_name}.
+        :param service_execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#service_execution_role_arn MskReplicator#service_execution_role_arn}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#description MskReplicator#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#id MskReplicator#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param log_delivery: log_delivery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#log_delivery MskReplicator#log_delivery}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#region MskReplicator#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#tags MskReplicator#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#tags_all MskReplicator#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#timeouts MskReplicator#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -137,7 +137,7 @@ class MskReplicator(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the MskReplicator to import.
-        :param import_from_id: The id of the existing MskReplicator that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing MskReplicator that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the MskReplicator to import is found.
         '''
         if __debug__:
@@ -168,7 +168,7 @@ class MskReplicator(
         replicator_log_delivery: typing.Optional[typing.Union["MskReplicatorLogDeliveryReplicatorLogDelivery", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param replicator_log_delivery: replicator_log_delivery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#replicator_log_delivery MskReplicator#replicator_log_delivery}
+        :param replicator_log_delivery: replicator_log_delivery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#replicator_log_delivery MskReplicator#replicator_log_delivery}
         '''
         value = MskReplicatorLogDelivery(
             replicator_log_delivery=replicator_log_delivery
@@ -189,13 +189,13 @@ class MskReplicator(
         target_kafka_cluster_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param consumer_group_replication: consumer_group_replication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#consumer_group_replication MskReplicator#consumer_group_replication}
-        :param target_compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#target_compression_type MskReplicator#target_compression_type}.
-        :param topic_replication: topic_replication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#topic_replication MskReplicator#topic_replication}
-        :param source_kafka_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#source_kafka_cluster_arn MskReplicator#source_kafka_cluster_arn}.
-        :param source_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#source_kafka_cluster_id MskReplicator#source_kafka_cluster_id}.
-        :param target_kafka_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#target_kafka_cluster_arn MskReplicator#target_kafka_cluster_arn}.
-        :param target_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#target_kafka_cluster_id MskReplicator#target_kafka_cluster_id}.
+        :param consumer_group_replication: consumer_group_replication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#consumer_group_replication MskReplicator#consumer_group_replication}
+        :param target_compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#target_compression_type MskReplicator#target_compression_type}.
+        :param topic_replication: topic_replication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#topic_replication MskReplicator#topic_replication}
+        :param source_kafka_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#source_kafka_cluster_arn MskReplicator#source_kafka_cluster_arn}.
+        :param source_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#source_kafka_cluster_id MskReplicator#source_kafka_cluster_id}.
+        :param target_kafka_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#target_kafka_cluster_arn MskReplicator#target_kafka_cluster_arn}.
+        :param target_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#target_kafka_cluster_id MskReplicator#target_kafka_cluster_id}.
         '''
         value = MskReplicatorReplicationInfoListStruct(
             consumer_group_replication=consumer_group_replication,
@@ -218,9 +218,9 @@ class MskReplicator(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#create MskReplicator#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#delete MskReplicator#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#update MskReplicator#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#create MskReplicator#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#delete MskReplicator#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#update MskReplicator#update}.
         '''
         value = MskReplicatorTimeouts(create=create, delete=delete, update=update)
 
@@ -503,17 +503,17 @@ class MskReplicatorConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param kafka_cluster: kafka_cluster block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#kafka_cluster MskReplicator#kafka_cluster}
-        :param replication_info_list: replication_info_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#replication_info_list MskReplicator#replication_info_list}
-        :param replicator_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#replicator_name MskReplicator#replicator_name}.
-        :param service_execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#service_execution_role_arn MskReplicator#service_execution_role_arn}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#description MskReplicator#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#id MskReplicator#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param log_delivery: log_delivery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#log_delivery MskReplicator#log_delivery}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#region MskReplicator#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#tags MskReplicator#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#tags_all MskReplicator#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#timeouts MskReplicator#timeouts}
+        :param kafka_cluster: kafka_cluster block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#kafka_cluster MskReplicator#kafka_cluster}
+        :param replication_info_list: replication_info_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#replication_info_list MskReplicator#replication_info_list}
+        :param replicator_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#replicator_name MskReplicator#replicator_name}.
+        :param service_execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#service_execution_role_arn MskReplicator#service_execution_role_arn}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#description MskReplicator#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#id MskReplicator#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param log_delivery: log_delivery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#log_delivery MskReplicator#log_delivery}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#region MskReplicator#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#tags MskReplicator#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#tags_all MskReplicator#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#timeouts MskReplicator#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -650,7 +650,7 @@ class MskReplicatorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskReplicatorKafkaCluster"]]:
         '''kafka_cluster block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#kafka_cluster MskReplicator#kafka_cluster}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#kafka_cluster MskReplicator#kafka_cluster}
         '''
         result = self._values.get("kafka_cluster")
         assert result is not None, "Required property 'kafka_cluster' is missing"
@@ -660,7 +660,7 @@ class MskReplicatorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def replication_info_list(self) -> "MskReplicatorReplicationInfoListStruct":
         '''replication_info_list block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#replication_info_list MskReplicator#replication_info_list}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#replication_info_list MskReplicator#replication_info_list}
         '''
         result = self._values.get("replication_info_list")
         assert result is not None, "Required property 'replication_info_list' is missing"
@@ -668,27 +668,27 @@ class MskReplicatorConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def replicator_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#replicator_name MskReplicator#replicator_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#replicator_name MskReplicator#replicator_name}.'''
         result = self._values.get("replicator_name")
         assert result is not None, "Required property 'replicator_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def service_execution_role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#service_execution_role_arn MskReplicator#service_execution_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#service_execution_role_arn MskReplicator#service_execution_role_arn}.'''
         result = self._values.get("service_execution_role_arn")
         assert result is not None, "Required property 'service_execution_role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#description MskReplicator#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#description MskReplicator#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#id MskReplicator#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#id MskReplicator#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -700,7 +700,7 @@ class MskReplicatorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def log_delivery(self) -> typing.Optional["MskReplicatorLogDelivery"]:
         '''log_delivery block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#log_delivery MskReplicator#log_delivery}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#log_delivery MskReplicator#log_delivery}
         '''
         result = self._values.get("log_delivery")
         return typing.cast(typing.Optional["MskReplicatorLogDelivery"], result)
@@ -709,20 +709,20 @@ class MskReplicatorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#region MskReplicator#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#region MskReplicator#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#tags MskReplicator#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#tags MskReplicator#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#tags_all MskReplicator#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#tags_all MskReplicator#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -730,7 +730,7 @@ class MskReplicatorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["MskReplicatorTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#timeouts MskReplicator#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#timeouts MskReplicator#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["MskReplicatorTimeouts"], result)
@@ -769,11 +769,11 @@ class MskReplicatorKafkaCluster:
         vpc_config: typing.Optional[typing.Union["MskReplicatorKafkaClusterVpcConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param amazon_msk_cluster: amazon_msk_cluster block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#amazon_msk_cluster MskReplicator#amazon_msk_cluster}
-        :param apache_kafka_cluster: apache_kafka_cluster block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#apache_kafka_cluster MskReplicator#apache_kafka_cluster}
-        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#client_authentication MskReplicator#client_authentication}
-        :param encryption_in_transit: encryption_in_transit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#encryption_in_transit MskReplicator#encryption_in_transit}
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#vpc_config MskReplicator#vpc_config}
+        :param amazon_msk_cluster: amazon_msk_cluster block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#amazon_msk_cluster MskReplicator#amazon_msk_cluster}
+        :param apache_kafka_cluster: apache_kafka_cluster block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#apache_kafka_cluster MskReplicator#apache_kafka_cluster}
+        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#client_authentication MskReplicator#client_authentication}
+        :param encryption_in_transit: encryption_in_transit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#encryption_in_transit MskReplicator#encryption_in_transit}
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#vpc_config MskReplicator#vpc_config}
         '''
         if isinstance(amazon_msk_cluster, dict):
             amazon_msk_cluster = MskReplicatorKafkaClusterAmazonMskCluster(**amazon_msk_cluster)
@@ -810,7 +810,7 @@ class MskReplicatorKafkaCluster:
     ) -> typing.Optional["MskReplicatorKafkaClusterAmazonMskCluster"]:
         '''amazon_msk_cluster block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#amazon_msk_cluster MskReplicator#amazon_msk_cluster}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#amazon_msk_cluster MskReplicator#amazon_msk_cluster}
         '''
         result = self._values.get("amazon_msk_cluster")
         return typing.cast(typing.Optional["MskReplicatorKafkaClusterAmazonMskCluster"], result)
@@ -821,7 +821,7 @@ class MskReplicatorKafkaCluster:
     ) -> typing.Optional["MskReplicatorKafkaClusterApacheKafkaCluster"]:
         '''apache_kafka_cluster block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#apache_kafka_cluster MskReplicator#apache_kafka_cluster}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#apache_kafka_cluster MskReplicator#apache_kafka_cluster}
         '''
         result = self._values.get("apache_kafka_cluster")
         return typing.cast(typing.Optional["MskReplicatorKafkaClusterApacheKafkaCluster"], result)
@@ -832,7 +832,7 @@ class MskReplicatorKafkaCluster:
     ) -> typing.Optional["MskReplicatorKafkaClusterClientAuthentication"]:
         '''client_authentication block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#client_authentication MskReplicator#client_authentication}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#client_authentication MskReplicator#client_authentication}
         '''
         result = self._values.get("client_authentication")
         return typing.cast(typing.Optional["MskReplicatorKafkaClusterClientAuthentication"], result)
@@ -843,7 +843,7 @@ class MskReplicatorKafkaCluster:
     ) -> typing.Optional["MskReplicatorKafkaClusterEncryptionInTransit"]:
         '''encryption_in_transit block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#encryption_in_transit MskReplicator#encryption_in_transit}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#encryption_in_transit MskReplicator#encryption_in_transit}
         '''
         result = self._values.get("encryption_in_transit")
         return typing.cast(typing.Optional["MskReplicatorKafkaClusterEncryptionInTransit"], result)
@@ -852,7 +852,7 @@ class MskReplicatorKafkaCluster:
     def vpc_config(self) -> typing.Optional["MskReplicatorKafkaClusterVpcConfig"]:
         '''vpc_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#vpc_config MskReplicator#vpc_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#vpc_config MskReplicator#vpc_config}
         '''
         result = self._values.get("vpc_config")
         return typing.cast(typing.Optional["MskReplicatorKafkaClusterVpcConfig"], result)
@@ -877,7 +877,7 @@ class MskReplicatorKafkaCluster:
 class MskReplicatorKafkaClusterAmazonMskCluster:
     def __init__(self, *, msk_cluster_arn: builtins.str) -> None:
         '''
-        :param msk_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#msk_cluster_arn MskReplicator#msk_cluster_arn}.
+        :param msk_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#msk_cluster_arn MskReplicator#msk_cluster_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7bf48a7b750de3f53869c3ca66c5da2085d098500c2ad47dda0f3e66d4f59ffa)
@@ -888,7 +888,7 @@ class MskReplicatorKafkaClusterAmazonMskCluster:
 
     @builtins.property
     def msk_cluster_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#msk_cluster_arn MskReplicator#msk_cluster_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#msk_cluster_arn MskReplicator#msk_cluster_arn}.'''
         result = self._values.get("msk_cluster_arn")
         assert result is not None, "Required property 'msk_cluster_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -976,8 +976,8 @@ class MskReplicatorKafkaClusterApacheKafkaCluster:
         bootstrap_broker_string: builtins.str,
     ) -> None:
         '''
-        :param apache_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#apache_kafka_cluster_id MskReplicator#apache_kafka_cluster_id}.
-        :param bootstrap_broker_string: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#bootstrap_broker_string MskReplicator#bootstrap_broker_string}.
+        :param apache_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#apache_kafka_cluster_id MskReplicator#apache_kafka_cluster_id}.
+        :param bootstrap_broker_string: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#bootstrap_broker_string MskReplicator#bootstrap_broker_string}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__df265f4fbc119c3a7f002b5315af53f862786330c97b7ad56d323df8f50f0f19)
@@ -990,14 +990,14 @@ class MskReplicatorKafkaClusterApacheKafkaCluster:
 
     @builtins.property
     def apache_kafka_cluster_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#apache_kafka_cluster_id MskReplicator#apache_kafka_cluster_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#apache_kafka_cluster_id MskReplicator#apache_kafka_cluster_id}.'''
         result = self._values.get("apache_kafka_cluster_id")
         assert result is not None, "Required property 'apache_kafka_cluster_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def bootstrap_broker_string(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#bootstrap_broker_string MskReplicator#bootstrap_broker_string}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#bootstrap_broker_string MskReplicator#bootstrap_broker_string}.'''
         result = self._values.get("bootstrap_broker_string")
         assert result is not None, "Required property 'bootstrap_broker_string' is missing"
         return typing.cast(builtins.str, result)
@@ -1099,8 +1099,8 @@ class MskReplicatorKafkaClusterClientAuthentication:
         sasl_scram: typing.Optional[typing.Union["MskReplicatorKafkaClusterClientAuthenticationSaslScram", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param mtls: mtls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#mtls MskReplicator#mtls}
-        :param sasl_scram: sasl_scram block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#sasl_scram MskReplicator#sasl_scram}
+        :param mtls: mtls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#mtls MskReplicator#mtls}
+        :param sasl_scram: sasl_scram block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#sasl_scram MskReplicator#sasl_scram}
         '''
         if isinstance(mtls, dict):
             mtls = MskReplicatorKafkaClusterClientAuthenticationMtls(**mtls)
@@ -1122,7 +1122,7 @@ class MskReplicatorKafkaClusterClientAuthentication:
     ) -> typing.Optional["MskReplicatorKafkaClusterClientAuthenticationMtls"]:
         '''mtls block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#mtls MskReplicator#mtls}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#mtls MskReplicator#mtls}
         '''
         result = self._values.get("mtls")
         return typing.cast(typing.Optional["MskReplicatorKafkaClusterClientAuthenticationMtls"], result)
@@ -1133,7 +1133,7 @@ class MskReplicatorKafkaClusterClientAuthentication:
     ) -> typing.Optional["MskReplicatorKafkaClusterClientAuthenticationSaslScram"]:
         '''sasl_scram block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#sasl_scram MskReplicator#sasl_scram}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#sasl_scram MskReplicator#sasl_scram}
         '''
         result = self._values.get("sasl_scram")
         return typing.cast(typing.Optional["MskReplicatorKafkaClusterClientAuthenticationSaslScram"], result)
@@ -1158,7 +1158,7 @@ class MskReplicatorKafkaClusterClientAuthentication:
 class MskReplicatorKafkaClusterClientAuthenticationMtls:
     def __init__(self, *, secret_arn: builtins.str) -> None:
         '''
-        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.
+        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b2b7ecee6664087e7e707e221cf455490206066800bcb30cd49eaf3e3d71e5d1)
@@ -1169,7 +1169,7 @@ class MskReplicatorKafkaClusterClientAuthenticationMtls:
 
     @builtins.property
     def secret_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.'''
         result = self._values.get("secret_arn")
         assert result is not None, "Required property 'secret_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1264,7 +1264,7 @@ class MskReplicatorKafkaClusterClientAuthenticationOutputReference(
     @jsii.member(jsii_name="putMtls")
     def put_mtls(self, *, secret_arn: builtins.str) -> None:
         '''
-        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.
+        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.
         '''
         value = MskReplicatorKafkaClusterClientAuthenticationMtls(
             secret_arn=secret_arn
@@ -1280,8 +1280,8 @@ class MskReplicatorKafkaClusterClientAuthenticationOutputReference(
         secret_arn: builtins.str,
     ) -> None:
         '''
-        :param mechanism: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#mechanism MskReplicator#mechanism}.
-        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.
+        :param mechanism: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#mechanism MskReplicator#mechanism}.
+        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.
         '''
         value = MskReplicatorKafkaClusterClientAuthenticationSaslScram(
             mechanism=mechanism, secret_arn=secret_arn
@@ -1351,8 +1351,8 @@ class MskReplicatorKafkaClusterClientAuthenticationOutputReference(
 class MskReplicatorKafkaClusterClientAuthenticationSaslScram:
     def __init__(self, *, mechanism: builtins.str, secret_arn: builtins.str) -> None:
         '''
-        :param mechanism: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#mechanism MskReplicator#mechanism}.
-        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.
+        :param mechanism: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#mechanism MskReplicator#mechanism}.
+        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e9f79bb0f0bcb2279876fcf15774372b65ac614ff8cc5c102d47982ea07ffc69)
@@ -1365,14 +1365,14 @@ class MskReplicatorKafkaClusterClientAuthenticationSaslScram:
 
     @builtins.property
     def mechanism(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#mechanism MskReplicator#mechanism}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#mechanism MskReplicator#mechanism}.'''
         result = self._values.get("mechanism")
         assert result is not None, "Required property 'mechanism' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def secret_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#secret_arn MskReplicator#secret_arn}.'''
         result = self._values.get("secret_arn")
         assert result is not None, "Required property 'secret_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1469,7 +1469,7 @@ class MskReplicatorKafkaClusterClientAuthenticationSaslScramOutputReference(
 class MskReplicatorKafkaClusterEncryptionInTransit:
     def __init__(self, *, root_ca_certificate: builtins.str) -> None:
         '''
-        :param root_ca_certificate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#root_ca_certificate MskReplicator#root_ca_certificate}.
+        :param root_ca_certificate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#root_ca_certificate MskReplicator#root_ca_certificate}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__063445a8411bc02953b03fc0ee293a50d7f72f63f424872e442a7be2b373c415)
@@ -1480,7 +1480,7 @@ class MskReplicatorKafkaClusterEncryptionInTransit:
 
     @builtins.property
     def root_ca_certificate(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#root_ca_certificate MskReplicator#root_ca_certificate}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#root_ca_certificate MskReplicator#root_ca_certificate}.'''
         result = self._values.get("root_ca_certificate")
         assert result is not None, "Required property 'root_ca_certificate' is missing"
         return typing.cast(builtins.str, result)
@@ -1632,7 +1632,7 @@ class MskReplicatorKafkaClusterOutputReference(
     @jsii.member(jsii_name="putAmazonMskCluster")
     def put_amazon_msk_cluster(self, *, msk_cluster_arn: builtins.str) -> None:
         '''
-        :param msk_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#msk_cluster_arn MskReplicator#msk_cluster_arn}.
+        :param msk_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#msk_cluster_arn MskReplicator#msk_cluster_arn}.
         '''
         value = MskReplicatorKafkaClusterAmazonMskCluster(
             msk_cluster_arn=msk_cluster_arn
@@ -1648,8 +1648,8 @@ class MskReplicatorKafkaClusterOutputReference(
         bootstrap_broker_string: builtins.str,
     ) -> None:
         '''
-        :param apache_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#apache_kafka_cluster_id MskReplicator#apache_kafka_cluster_id}.
-        :param bootstrap_broker_string: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#bootstrap_broker_string MskReplicator#bootstrap_broker_string}.
+        :param apache_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#apache_kafka_cluster_id MskReplicator#apache_kafka_cluster_id}.
+        :param bootstrap_broker_string: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#bootstrap_broker_string MskReplicator#bootstrap_broker_string}.
         '''
         value = MskReplicatorKafkaClusterApacheKafkaCluster(
             apache_kafka_cluster_id=apache_kafka_cluster_id,
@@ -1666,8 +1666,8 @@ class MskReplicatorKafkaClusterOutputReference(
         sasl_scram: typing.Optional[typing.Union["MskReplicatorKafkaClusterClientAuthenticationSaslScram", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param mtls: mtls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#mtls MskReplicator#mtls}
-        :param sasl_scram: sasl_scram block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#sasl_scram MskReplicator#sasl_scram}
+        :param mtls: mtls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#mtls MskReplicator#mtls}
+        :param sasl_scram: sasl_scram block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#sasl_scram MskReplicator#sasl_scram}
         '''
         value = MskReplicatorKafkaClusterClientAuthentication(
             mtls=mtls, sasl_scram=sasl_scram
@@ -1678,7 +1678,7 @@ class MskReplicatorKafkaClusterOutputReference(
     @jsii.member(jsii_name="putEncryptionInTransit")
     def put_encryption_in_transit(self, *, root_ca_certificate: builtins.str) -> None:
         '''
-        :param root_ca_certificate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#root_ca_certificate MskReplicator#root_ca_certificate}.
+        :param root_ca_certificate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#root_ca_certificate MskReplicator#root_ca_certificate}.
         '''
         value = MskReplicatorKafkaClusterEncryptionInTransit(
             root_ca_certificate=root_ca_certificate
@@ -1694,8 +1694,8 @@ class MskReplicatorKafkaClusterOutputReference(
         security_groups_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#subnet_ids MskReplicator#subnet_ids}.
-        :param security_groups_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#security_groups_ids MskReplicator#security_groups_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#subnet_ids MskReplicator#subnet_ids}.
+        :param security_groups_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#security_groups_ids MskReplicator#security_groups_ids}.
         '''
         value = MskReplicatorKafkaClusterVpcConfig(
             subnet_ids=subnet_ids, security_groups_ids=security_groups_ids
@@ -1823,8 +1823,8 @@ class MskReplicatorKafkaClusterVpcConfig:
         security_groups_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#subnet_ids MskReplicator#subnet_ids}.
-        :param security_groups_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#security_groups_ids MskReplicator#security_groups_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#subnet_ids MskReplicator#subnet_ids}.
+        :param security_groups_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#security_groups_ids MskReplicator#security_groups_ids}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__97b1fc2e60e47a02e23fdc84f0182dac78e80b09972d8987b67ed89ab0534b82)
@@ -1838,14 +1838,14 @@ class MskReplicatorKafkaClusterVpcConfig:
 
     @builtins.property
     def subnet_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#subnet_ids MskReplicator#subnet_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#subnet_ids MskReplicator#subnet_ids}.'''
         result = self._values.get("subnet_ids")
         assert result is not None, "Required property 'subnet_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def security_groups_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#security_groups_ids MskReplicator#security_groups_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#security_groups_ids MskReplicator#security_groups_ids}.'''
         result = self._values.get("security_groups_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1947,7 +1947,7 @@ class MskReplicatorLogDelivery:
         replicator_log_delivery: typing.Optional[typing.Union["MskReplicatorLogDeliveryReplicatorLogDelivery", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param replicator_log_delivery: replicator_log_delivery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#replicator_log_delivery MskReplicator#replicator_log_delivery}
+        :param replicator_log_delivery: replicator_log_delivery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#replicator_log_delivery MskReplicator#replicator_log_delivery}
         '''
         if isinstance(replicator_log_delivery, dict):
             replicator_log_delivery = MskReplicatorLogDeliveryReplicatorLogDelivery(**replicator_log_delivery)
@@ -1964,7 +1964,7 @@ class MskReplicatorLogDelivery:
     ) -> typing.Optional["MskReplicatorLogDeliveryReplicatorLogDelivery"]:
         '''replicator_log_delivery block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#replicator_log_delivery MskReplicator#replicator_log_delivery}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#replicator_log_delivery MskReplicator#replicator_log_delivery}
         '''
         result = self._values.get("replicator_log_delivery")
         return typing.cast(typing.Optional["MskReplicatorLogDeliveryReplicatorLogDelivery"], result)
@@ -2010,9 +2010,9 @@ class MskReplicatorLogDeliveryOutputReference(
         s3: typing.Optional[typing.Union["MskReplicatorLogDeliveryReplicatorLogDeliveryS3", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#cloudwatch_logs MskReplicator#cloudwatch_logs}
-        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#firehose MskReplicator#firehose}
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#s3 MskReplicator#s3}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#cloudwatch_logs MskReplicator#cloudwatch_logs}
+        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#firehose MskReplicator#firehose}
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#s3 MskReplicator#s3}
         '''
         value = MskReplicatorLogDeliveryReplicatorLogDelivery(
             cloudwatch_logs=cloudwatch_logs, firehose=firehose, s3=s3
@@ -2072,9 +2072,9 @@ class MskReplicatorLogDeliveryReplicatorLogDelivery:
         s3: typing.Optional[typing.Union["MskReplicatorLogDeliveryReplicatorLogDeliveryS3", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#cloudwatch_logs MskReplicator#cloudwatch_logs}
-        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#firehose MskReplicator#firehose}
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#s3 MskReplicator#s3}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#cloudwatch_logs MskReplicator#cloudwatch_logs}
+        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#firehose MskReplicator#firehose}
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#s3 MskReplicator#s3}
         '''
         if isinstance(cloudwatch_logs, dict):
             cloudwatch_logs = MskReplicatorLogDeliveryReplicatorLogDeliveryCloudwatchLogs(**cloudwatch_logs)
@@ -2101,7 +2101,7 @@ class MskReplicatorLogDeliveryReplicatorLogDelivery:
     ) -> typing.Optional["MskReplicatorLogDeliveryReplicatorLogDeliveryCloudwatchLogs"]:
         '''cloudwatch_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#cloudwatch_logs MskReplicator#cloudwatch_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#cloudwatch_logs MskReplicator#cloudwatch_logs}
         '''
         result = self._values.get("cloudwatch_logs")
         return typing.cast(typing.Optional["MskReplicatorLogDeliveryReplicatorLogDeliveryCloudwatchLogs"], result)
@@ -2112,7 +2112,7 @@ class MskReplicatorLogDeliveryReplicatorLogDelivery:
     ) -> typing.Optional["MskReplicatorLogDeliveryReplicatorLogDeliveryFirehose"]:
         '''firehose block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#firehose MskReplicator#firehose}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#firehose MskReplicator#firehose}
         '''
         result = self._values.get("firehose")
         return typing.cast(typing.Optional["MskReplicatorLogDeliveryReplicatorLogDeliveryFirehose"], result)
@@ -2121,7 +2121,7 @@ class MskReplicatorLogDeliveryReplicatorLogDelivery:
     def s3(self) -> typing.Optional["MskReplicatorLogDeliveryReplicatorLogDeliveryS3"]:
         '''s3 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#s3 MskReplicator#s3}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#s3 MskReplicator#s3}
         '''
         result = self._values.get("s3")
         return typing.cast(typing.Optional["MskReplicatorLogDeliveryReplicatorLogDeliveryS3"], result)
@@ -2151,8 +2151,8 @@ class MskReplicatorLogDeliveryReplicatorLogDeliveryCloudwatchLogs:
         log_group: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
-        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#log_group MskReplicator#log_group}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
+        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#log_group MskReplicator#log_group}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a3d1aa31873bf487cda706eb447fb9800c83caed77e1563ac477723952dd8b87)
@@ -2166,14 +2166,14 @@ class MskReplicatorLogDeliveryReplicatorLogDeliveryCloudwatchLogs:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def log_group(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#log_group MskReplicator#log_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#log_group MskReplicator#log_group}.'''
         result = self._values.get("log_group")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2283,8 +2283,8 @@ class MskReplicatorLogDeliveryReplicatorLogDeliveryFirehose:
         delivery_stream: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
-        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#delivery_stream MskReplicator#delivery_stream}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
+        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#delivery_stream MskReplicator#delivery_stream}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d8184c00fd5a7de4247d3a9da36b115a53267cb6b339b6e5b97ccc0546021ec3)
@@ -2298,14 +2298,14 @@ class MskReplicatorLogDeliveryReplicatorLogDeliveryFirehose:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def delivery_stream(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#delivery_stream MskReplicator#delivery_stream}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#delivery_stream MskReplicator#delivery_stream}.'''
         result = self._values.get("delivery_stream")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2430,8 +2430,8 @@ class MskReplicatorLogDeliveryReplicatorLogDeliveryOutputReference(
         log_group: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
-        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#log_group MskReplicator#log_group}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
+        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#log_group MskReplicator#log_group}.
         '''
         value = MskReplicatorLogDeliveryReplicatorLogDeliveryCloudwatchLogs(
             enabled=enabled, log_group=log_group
@@ -2447,8 +2447,8 @@ class MskReplicatorLogDeliveryReplicatorLogDeliveryOutputReference(
         delivery_stream: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
-        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#delivery_stream MskReplicator#delivery_stream}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
+        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#delivery_stream MskReplicator#delivery_stream}.
         '''
         value = MskReplicatorLogDeliveryReplicatorLogDeliveryFirehose(
             enabled=enabled, delivery_stream=delivery_stream
@@ -2465,9 +2465,9 @@ class MskReplicatorLogDeliveryReplicatorLogDeliveryOutputReference(
         prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#bucket MskReplicator#bucket}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#prefix MskReplicator#prefix}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#bucket MskReplicator#bucket}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#prefix MskReplicator#prefix}.
         '''
         value = MskReplicatorLogDeliveryReplicatorLogDeliveryS3(
             enabled=enabled, bucket=bucket, prefix=prefix
@@ -2559,9 +2559,9 @@ class MskReplicatorLogDeliveryReplicatorLogDeliveryS3:
         prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#bucket MskReplicator#bucket}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#prefix MskReplicator#prefix}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#bucket MskReplicator#bucket}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#prefix MskReplicator#prefix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7624fb1622bd675d91c7afb4c92f1b0975b9f0cecc64cd668aa578d87cfd94b8)
@@ -2578,20 +2578,20 @@ class MskReplicatorLogDeliveryReplicatorLogDeliveryS3:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#enabled MskReplicator#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def bucket(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#bucket MskReplicator#bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#bucket MskReplicator#bucket}.'''
         result = self._values.get("bucket")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#prefix MskReplicator#prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#prefix MskReplicator#prefix}.'''
         result = self._values.get("prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2731,11 +2731,11 @@ class MskReplicatorReplicationInfoListConsumerGroupReplication:
         synchronise_consumer_group_offsets: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param consumer_groups_to_replicate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#consumer_groups_to_replicate MskReplicator#consumer_groups_to_replicate}.
-        :param consumer_group_offset_sync_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#consumer_group_offset_sync_mode MskReplicator#consumer_group_offset_sync_mode}.
-        :param consumer_groups_to_exclude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#consumer_groups_to_exclude MskReplicator#consumer_groups_to_exclude}.
-        :param detect_and_copy_new_consumer_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#detect_and_copy_new_consumer_groups MskReplicator#detect_and_copy_new_consumer_groups}.
-        :param synchronise_consumer_group_offsets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#synchronise_consumer_group_offsets MskReplicator#synchronise_consumer_group_offsets}.
+        :param consumer_groups_to_replicate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#consumer_groups_to_replicate MskReplicator#consumer_groups_to_replicate}.
+        :param consumer_group_offset_sync_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#consumer_group_offset_sync_mode MskReplicator#consumer_group_offset_sync_mode}.
+        :param consumer_groups_to_exclude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#consumer_groups_to_exclude MskReplicator#consumer_groups_to_exclude}.
+        :param detect_and_copy_new_consumer_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#detect_and_copy_new_consumer_groups MskReplicator#detect_and_copy_new_consumer_groups}.
+        :param synchronise_consumer_group_offsets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#synchronise_consumer_group_offsets MskReplicator#synchronise_consumer_group_offsets}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9efe5d0491620e3829681917b7ed43bdf3283ad03f1a6cd87296d0108fee035c)
@@ -2758,20 +2758,20 @@ class MskReplicatorReplicationInfoListConsumerGroupReplication:
 
     @builtins.property
     def consumer_groups_to_replicate(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#consumer_groups_to_replicate MskReplicator#consumer_groups_to_replicate}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#consumer_groups_to_replicate MskReplicator#consumer_groups_to_replicate}.'''
         result = self._values.get("consumer_groups_to_replicate")
         assert result is not None, "Required property 'consumer_groups_to_replicate' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def consumer_group_offset_sync_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#consumer_group_offset_sync_mode MskReplicator#consumer_group_offset_sync_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#consumer_group_offset_sync_mode MskReplicator#consumer_group_offset_sync_mode}.'''
         result = self._values.get("consumer_group_offset_sync_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def consumer_groups_to_exclude(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#consumer_groups_to_exclude MskReplicator#consumer_groups_to_exclude}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#consumer_groups_to_exclude MskReplicator#consumer_groups_to_exclude}.'''
         result = self._values.get("consumer_groups_to_exclude")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2779,7 +2779,7 @@ class MskReplicatorReplicationInfoListConsumerGroupReplication:
     def detect_and_copy_new_consumer_groups(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#detect_and_copy_new_consumer_groups MskReplicator#detect_and_copy_new_consumer_groups}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#detect_and_copy_new_consumer_groups MskReplicator#detect_and_copy_new_consumer_groups}.'''
         result = self._values.get("detect_and_copy_new_consumer_groups")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2787,7 +2787,7 @@ class MskReplicatorReplicationInfoListConsumerGroupReplication:
     def synchronise_consumer_group_offsets(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#synchronise_consumer_group_offsets MskReplicator#synchronise_consumer_group_offsets}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#synchronise_consumer_group_offsets MskReplicator#synchronise_consumer_group_offsets}.'''
         result = self._values.get("synchronise_consumer_group_offsets")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3046,13 +3046,13 @@ class MskReplicatorReplicationInfoListStruct:
         target_kafka_cluster_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param consumer_group_replication: consumer_group_replication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#consumer_group_replication MskReplicator#consumer_group_replication}
-        :param target_compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#target_compression_type MskReplicator#target_compression_type}.
-        :param topic_replication: topic_replication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#topic_replication MskReplicator#topic_replication}
-        :param source_kafka_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#source_kafka_cluster_arn MskReplicator#source_kafka_cluster_arn}.
-        :param source_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#source_kafka_cluster_id MskReplicator#source_kafka_cluster_id}.
-        :param target_kafka_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#target_kafka_cluster_arn MskReplicator#target_kafka_cluster_arn}.
-        :param target_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#target_kafka_cluster_id MskReplicator#target_kafka_cluster_id}.
+        :param consumer_group_replication: consumer_group_replication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#consumer_group_replication MskReplicator#consumer_group_replication}
+        :param target_compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#target_compression_type MskReplicator#target_compression_type}.
+        :param topic_replication: topic_replication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#topic_replication MskReplicator#topic_replication}
+        :param source_kafka_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#source_kafka_cluster_arn MskReplicator#source_kafka_cluster_arn}.
+        :param source_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#source_kafka_cluster_id MskReplicator#source_kafka_cluster_id}.
+        :param target_kafka_cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#target_kafka_cluster_arn MskReplicator#target_kafka_cluster_arn}.
+        :param target_kafka_cluster_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#target_kafka_cluster_id MskReplicator#target_kafka_cluster_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1fe9f15c6483cd856931f651bdf20e4f4a888a97a80172e68b4479c7047ccc1c)
@@ -3083,7 +3083,7 @@ class MskReplicatorReplicationInfoListStruct:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskReplicatorReplicationInfoListConsumerGroupReplication"]]:
         '''consumer_group_replication block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#consumer_group_replication MskReplicator#consumer_group_replication}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#consumer_group_replication MskReplicator#consumer_group_replication}
         '''
         result = self._values.get("consumer_group_replication")
         assert result is not None, "Required property 'consumer_group_replication' is missing"
@@ -3091,7 +3091,7 @@ class MskReplicatorReplicationInfoListStruct:
 
     @builtins.property
     def target_compression_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#target_compression_type MskReplicator#target_compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#target_compression_type MskReplicator#target_compression_type}.'''
         result = self._values.get("target_compression_type")
         assert result is not None, "Required property 'target_compression_type' is missing"
         return typing.cast(builtins.str, result)
@@ -3102,7 +3102,7 @@ class MskReplicatorReplicationInfoListStruct:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskReplicatorReplicationInfoListTopicReplication"]]:
         '''topic_replication block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#topic_replication MskReplicator#topic_replication}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#topic_replication MskReplicator#topic_replication}
         '''
         result = self._values.get("topic_replication")
         assert result is not None, "Required property 'topic_replication' is missing"
@@ -3110,25 +3110,25 @@ class MskReplicatorReplicationInfoListStruct:
 
     @builtins.property
     def source_kafka_cluster_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#source_kafka_cluster_arn MskReplicator#source_kafka_cluster_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#source_kafka_cluster_arn MskReplicator#source_kafka_cluster_arn}.'''
         result = self._values.get("source_kafka_cluster_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_kafka_cluster_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#source_kafka_cluster_id MskReplicator#source_kafka_cluster_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#source_kafka_cluster_id MskReplicator#source_kafka_cluster_id}.'''
         result = self._values.get("source_kafka_cluster_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target_kafka_cluster_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#target_kafka_cluster_arn MskReplicator#target_kafka_cluster_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#target_kafka_cluster_arn MskReplicator#target_kafka_cluster_arn}.'''
         result = self._values.get("target_kafka_cluster_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target_kafka_cluster_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#target_kafka_cluster_id MskReplicator#target_kafka_cluster_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#target_kafka_cluster_id MskReplicator#target_kafka_cluster_id}.'''
         result = self._values.get("target_kafka_cluster_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3373,13 +3373,13 @@ class MskReplicatorReplicationInfoListTopicReplication:
         topics_to_exclude: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param topics_to_replicate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#topics_to_replicate MskReplicator#topics_to_replicate}.
-        :param copy_access_control_lists_for_topics: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#copy_access_control_lists_for_topics MskReplicator#copy_access_control_lists_for_topics}.
-        :param copy_topic_configurations: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#copy_topic_configurations MskReplicator#copy_topic_configurations}.
-        :param detect_and_copy_new_topics: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#detect_and_copy_new_topics MskReplicator#detect_and_copy_new_topics}.
-        :param starting_position: starting_position block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#starting_position MskReplicator#starting_position}
-        :param topic_name_configuration: topic_name_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#topic_name_configuration MskReplicator#topic_name_configuration}
-        :param topics_to_exclude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#topics_to_exclude MskReplicator#topics_to_exclude}.
+        :param topics_to_replicate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#topics_to_replicate MskReplicator#topics_to_replicate}.
+        :param copy_access_control_lists_for_topics: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#copy_access_control_lists_for_topics MskReplicator#copy_access_control_lists_for_topics}.
+        :param copy_topic_configurations: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#copy_topic_configurations MskReplicator#copy_topic_configurations}.
+        :param detect_and_copy_new_topics: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#detect_and_copy_new_topics MskReplicator#detect_and_copy_new_topics}.
+        :param starting_position: starting_position block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#starting_position MskReplicator#starting_position}
+        :param topic_name_configuration: topic_name_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#topic_name_configuration MskReplicator#topic_name_configuration}
+        :param topics_to_exclude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#topics_to_exclude MskReplicator#topics_to_exclude}.
         '''
         if isinstance(starting_position, dict):
             starting_position = MskReplicatorReplicationInfoListTopicReplicationStartingPosition(**starting_position)
@@ -3412,7 +3412,7 @@ class MskReplicatorReplicationInfoListTopicReplication:
 
     @builtins.property
     def topics_to_replicate(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#topics_to_replicate MskReplicator#topics_to_replicate}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#topics_to_replicate MskReplicator#topics_to_replicate}.'''
         result = self._values.get("topics_to_replicate")
         assert result is not None, "Required property 'topics_to_replicate' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -3421,7 +3421,7 @@ class MskReplicatorReplicationInfoListTopicReplication:
     def copy_access_control_lists_for_topics(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#copy_access_control_lists_for_topics MskReplicator#copy_access_control_lists_for_topics}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#copy_access_control_lists_for_topics MskReplicator#copy_access_control_lists_for_topics}.'''
         result = self._values.get("copy_access_control_lists_for_topics")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3429,7 +3429,7 @@ class MskReplicatorReplicationInfoListTopicReplication:
     def copy_topic_configurations(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#copy_topic_configurations MskReplicator#copy_topic_configurations}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#copy_topic_configurations MskReplicator#copy_topic_configurations}.'''
         result = self._values.get("copy_topic_configurations")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3437,7 +3437,7 @@ class MskReplicatorReplicationInfoListTopicReplication:
     def detect_and_copy_new_topics(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#detect_and_copy_new_topics MskReplicator#detect_and_copy_new_topics}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#detect_and_copy_new_topics MskReplicator#detect_and_copy_new_topics}.'''
         result = self._values.get("detect_and_copy_new_topics")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3447,7 +3447,7 @@ class MskReplicatorReplicationInfoListTopicReplication:
     ) -> typing.Optional["MskReplicatorReplicationInfoListTopicReplicationStartingPosition"]:
         '''starting_position block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#starting_position MskReplicator#starting_position}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#starting_position MskReplicator#starting_position}
         '''
         result = self._values.get("starting_position")
         return typing.cast(typing.Optional["MskReplicatorReplicationInfoListTopicReplicationStartingPosition"], result)
@@ -3458,14 +3458,14 @@ class MskReplicatorReplicationInfoListTopicReplication:
     ) -> typing.Optional["MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration"]:
         '''topic_name_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#topic_name_configuration MskReplicator#topic_name_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#topic_name_configuration MskReplicator#topic_name_configuration}
         '''
         result = self._values.get("topic_name_configuration")
         return typing.cast(typing.Optional["MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration"], result)
 
     @builtins.property
     def topics_to_exclude(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#topics_to_exclude MskReplicator#topics_to_exclude}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#topics_to_exclude MskReplicator#topics_to_exclude}.'''
         result = self._values.get("topics_to_exclude")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -3568,7 +3568,7 @@ class MskReplicatorReplicationInfoListTopicReplicationOutputReference(
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#type MskReplicator#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#type MskReplicator#type}.
         '''
         value = MskReplicatorReplicationInfoListTopicReplicationStartingPosition(
             type=type
@@ -3583,7 +3583,7 @@ class MskReplicatorReplicationInfoListTopicReplicationOutputReference(
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#type MskReplicator#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#type MskReplicator#type}.
         '''
         value = MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration(
             type=type
@@ -3626,8 +3626,8 @@ class MskReplicatorReplicationInfoListTopicReplicationOutputReference(
     @jsii.member(jsii_name="topicNameConfiguration")
     def topic_name_configuration(
         self,
-    ) -> "MskReplicatorReplicationInfoListTopicReplicationTopicNameConfigurationOutputReference":
-        return typing.cast("MskReplicatorReplicationInfoListTopicReplicationTopicNameConfigurationOutputReference", jsii.get(self, "topicNameConfiguration"))
+    ) -> "MskReplicatorReplicationInfoListTopicReplicationStartingPositionOutputReference":
+        return typing.cast("MskReplicatorReplicationInfoListTopicReplicationStartingPositionOutputReference", jsii.get(self, "topicNameConfiguration"))
 
     @builtins.property
     @jsii.member(jsii_name="copyAccessControlListsForTopicsInput")
@@ -3775,7 +3775,7 @@ class MskReplicatorReplicationInfoListTopicReplicationOutputReference(
 class MskReplicatorReplicationInfoListTopicReplicationStartingPosition:
     def __init__(self, *, type: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#type MskReplicator#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#type MskReplicator#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__848dc1083e6aa5401638ce9df57f71eddaedab1bd59fb72989008d8bdab05b33)
@@ -3786,7 +3786,7 @@ class MskReplicatorReplicationInfoListTopicReplicationStartingPosition:
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#type MskReplicator#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#type MskReplicator#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3869,7 +3869,7 @@ class MskReplicatorReplicationInfoListTopicReplicationStartingPositionOutputRefe
 class MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration:
     def __init__(self, *, type: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#type MskReplicator#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#type MskReplicator#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b8ea1748ad11f7cd7a46894abeba4c7db1d13d03d206864c1d7bd2a8c94370ce)
@@ -3880,7 +3880,7 @@ class MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration:
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#type MskReplicator#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#type MskReplicator#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3894,65 +3894,6 @@ class MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration:
         return "MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class MskReplicatorReplicationInfoListTopicReplicationTopicNameConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mskReplicator.MskReplicatorReplicationInfoListTopicReplicationTopicNameConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__28c512215fc4da2f44458704ffdc761bbe4ea355a7013053ad265a356de5dc12)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetType")
-    def reset_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetType", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__235348cf06a929f3b0331f5f149e8369c02786bb90ac4b9674b78b80ee9cfa20)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration"]:
-        return typing.cast(typing.Optional["MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2cedbcb01bd1148b4ea1511660d0ae548e3bfbef587b0c71d1ac12286bf9185b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3969,9 +3910,9 @@ class MskReplicatorTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#create MskReplicator#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#delete MskReplicator#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#update MskReplicator#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#create MskReplicator#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#delete MskReplicator#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#update MskReplicator#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5810e6a40b24632390e02a70da423e38227373f0696693a35a446a3603cceac6)
@@ -3988,19 +3929,19 @@ class MskReplicatorTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#create MskReplicator#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#create MskReplicator#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#delete MskReplicator#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#delete MskReplicator#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_replicator#update MskReplicator#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_replicator#update MskReplicator#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4158,7 +4099,6 @@ __all__ = [
     "MskReplicatorReplicationInfoListTopicReplicationStartingPosition",
     "MskReplicatorReplicationInfoListTopicReplicationStartingPositionOutputReference",
     "MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration",
-    "MskReplicatorReplicationInfoListTopicReplicationTopicNameConfigurationOutputReference",
     "MskReplicatorTimeouts",
     "MskReplicatorTimeoutsOutputReference",
 ]
@@ -4915,25 +4855,6 @@ def _typecheckingstub__f03d57497f40abdb4cd10808deb4d9480d69ae646b342e03d8b171833
 def _typecheckingstub__b8ea1748ad11f7cd7a46894abeba4c7db1d13d03d206864c1d7bd2a8c94370ce(
     *,
     type: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__28c512215fc4da2f44458704ffdc761bbe4ea355a7013053ad265a356de5dc12(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__235348cf06a929f3b0331f5f149e8369c02786bb90ac4b9674b78b80ee9cfa20(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2cedbcb01bd1148b4ea1511660d0ae548e3bfbef587b0c71d1ac12286bf9185b(
-    value: typing.Optional[MskReplicatorReplicationInfoListTopicReplicationTopicNameConfiguration],
 ) -> None:
     """Type checking stubs"""
     pass

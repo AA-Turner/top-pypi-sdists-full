@@ -1,7 +1,7 @@
 r'''
 # `aws_bedrock_custom_model`
 
-Refer to the Terraform Registry for docs: [`aws_bedrock_custom_model`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model).
+Refer to the Terraform Registry for docs: [`aws_bedrock_custom_model`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class BedrockCustomModel(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.bedrockCustomModel.BedrockCustomModel",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model aws_bedrock_custom_model}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model aws_bedrock_custom_model}.'''
 
     def __init__(
         self,
@@ -77,24 +77,24 @@ class BedrockCustomModel(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model aws_bedrock_custom_model} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model aws_bedrock_custom_model} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param base_model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#base_model_identifier BedrockCustomModel#base_model_identifier}.
-        :param custom_model_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#custom_model_name BedrockCustomModel#custom_model_name}.
-        :param hyperparameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#hyperparameters BedrockCustomModel#hyperparameters}.
-        :param job_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#job_name BedrockCustomModel#job_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#role_arn BedrockCustomModel#role_arn}.
-        :param customization_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#customization_type BedrockCustomModel#customization_type}.
-        :param custom_model_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#custom_model_kms_key_id BedrockCustomModel#custom_model_kms_key_id}.
-        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#output_data_config BedrockCustomModel#output_data_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#region BedrockCustomModel#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#tags BedrockCustomModel#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#timeouts BedrockCustomModel#timeouts}
-        :param training_data_config: training_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#training_data_config BedrockCustomModel#training_data_config}
-        :param validation_data_config: validation_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#validation_data_config BedrockCustomModel#validation_data_config}
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#vpc_config BedrockCustomModel#vpc_config}
+        :param base_model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#base_model_identifier BedrockCustomModel#base_model_identifier}.
+        :param custom_model_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#custom_model_name BedrockCustomModel#custom_model_name}.
+        :param hyperparameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#hyperparameters BedrockCustomModel#hyperparameters}.
+        :param job_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#job_name BedrockCustomModel#job_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#role_arn BedrockCustomModel#role_arn}.
+        :param customization_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#customization_type BedrockCustomModel#customization_type}.
+        :param custom_model_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#custom_model_kms_key_id BedrockCustomModel#custom_model_kms_key_id}.
+        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#output_data_config BedrockCustomModel#output_data_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#region BedrockCustomModel#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#tags BedrockCustomModel#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#timeouts BedrockCustomModel#timeouts}
+        :param training_data_config: training_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#training_data_config BedrockCustomModel#training_data_config}
+        :param validation_data_config: validation_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#validation_data_config BedrockCustomModel#validation_data_config}
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#vpc_config BedrockCustomModel#vpc_config}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -146,7 +146,7 @@ class BedrockCustomModel(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the BedrockCustomModel to import.
-        :param import_from_id: The id of the existing BedrockCustomModel that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing BedrockCustomModel that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the BedrockCustomModel to import is found.
         '''
         if __debug__:
@@ -178,8 +178,8 @@ class BedrockCustomModel(
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#create BedrockCustomModel#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#delete BedrockCustomModel#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#create BedrockCustomModel#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#delete BedrockCustomModel#delete}
         '''
         value = BedrockCustomModelTimeouts(create=create, delete=delete)
 
@@ -311,8 +311,8 @@ class BedrockCustomModel(
 
     @builtins.property
     @jsii.member(jsii_name="trainingDataConfig")
-    def training_data_config(self) -> "BedrockCustomModelTrainingDataConfigList":
-        return typing.cast("BedrockCustomModelTrainingDataConfigList", jsii.get(self, "trainingDataConfig"))
+    def training_data_config(self) -> "BedrockCustomModelOutputDataConfigList":
+        return typing.cast("BedrockCustomModelOutputDataConfigList", jsii.get(self, "trainingDataConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="trainingMetrics")
@@ -589,20 +589,20 @@ class BedrockCustomModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param base_model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#base_model_identifier BedrockCustomModel#base_model_identifier}.
-        :param custom_model_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#custom_model_name BedrockCustomModel#custom_model_name}.
-        :param hyperparameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#hyperparameters BedrockCustomModel#hyperparameters}.
-        :param job_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#job_name BedrockCustomModel#job_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#role_arn BedrockCustomModel#role_arn}.
-        :param customization_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#customization_type BedrockCustomModel#customization_type}.
-        :param custom_model_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#custom_model_kms_key_id BedrockCustomModel#custom_model_kms_key_id}.
-        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#output_data_config BedrockCustomModel#output_data_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#region BedrockCustomModel#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#tags BedrockCustomModel#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#timeouts BedrockCustomModel#timeouts}
-        :param training_data_config: training_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#training_data_config BedrockCustomModel#training_data_config}
-        :param validation_data_config: validation_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#validation_data_config BedrockCustomModel#validation_data_config}
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#vpc_config BedrockCustomModel#vpc_config}
+        :param base_model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#base_model_identifier BedrockCustomModel#base_model_identifier}.
+        :param custom_model_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#custom_model_name BedrockCustomModel#custom_model_name}.
+        :param hyperparameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#hyperparameters BedrockCustomModel#hyperparameters}.
+        :param job_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#job_name BedrockCustomModel#job_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#role_arn BedrockCustomModel#role_arn}.
+        :param customization_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#customization_type BedrockCustomModel#customization_type}.
+        :param custom_model_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#custom_model_kms_key_id BedrockCustomModel#custom_model_kms_key_id}.
+        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#output_data_config BedrockCustomModel#output_data_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#region BedrockCustomModel#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#tags BedrockCustomModel#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#timeouts BedrockCustomModel#timeouts}
+        :param training_data_config: training_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#training_data_config BedrockCustomModel#training_data_config}
+        :param validation_data_config: validation_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#validation_data_config BedrockCustomModel#validation_data_config}
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#vpc_config BedrockCustomModel#vpc_config}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -739,48 +739,48 @@ class BedrockCustomModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def base_model_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#base_model_identifier BedrockCustomModel#base_model_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#base_model_identifier BedrockCustomModel#base_model_identifier}.'''
         result = self._values.get("base_model_identifier")
         assert result is not None, "Required property 'base_model_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def custom_model_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#custom_model_name BedrockCustomModel#custom_model_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#custom_model_name BedrockCustomModel#custom_model_name}.'''
         result = self._values.get("custom_model_name")
         assert result is not None, "Required property 'custom_model_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def hyperparameters(self) -> typing.Mapping[builtins.str, builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#hyperparameters BedrockCustomModel#hyperparameters}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#hyperparameters BedrockCustomModel#hyperparameters}.'''
         result = self._values.get("hyperparameters")
         assert result is not None, "Required property 'hyperparameters' is missing"
         return typing.cast(typing.Mapping[builtins.str, builtins.str], result)
 
     @builtins.property
     def job_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#job_name BedrockCustomModel#job_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#job_name BedrockCustomModel#job_name}.'''
         result = self._values.get("job_name")
         assert result is not None, "Required property 'job_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#role_arn BedrockCustomModel#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#role_arn BedrockCustomModel#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def customization_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#customization_type BedrockCustomModel#customization_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#customization_type BedrockCustomModel#customization_type}.'''
         result = self._values.get("customization_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def custom_model_kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#custom_model_kms_key_id BedrockCustomModel#custom_model_kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#custom_model_kms_key_id BedrockCustomModel#custom_model_kms_key_id}.'''
         result = self._values.get("custom_model_kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -790,7 +790,7 @@ class BedrockCustomModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelOutputDataConfig"]]]:
         '''output_data_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#output_data_config BedrockCustomModel#output_data_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#output_data_config BedrockCustomModel#output_data_config}
         '''
         result = self._values.get("output_data_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelOutputDataConfig"]]], result)
@@ -799,14 +799,14 @@ class BedrockCustomModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#region BedrockCustomModel#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#region BedrockCustomModel#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#tags BedrockCustomModel#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#tags BedrockCustomModel#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -814,7 +814,7 @@ class BedrockCustomModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["BedrockCustomModelTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#timeouts BedrockCustomModel#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#timeouts BedrockCustomModel#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["BedrockCustomModelTimeouts"], result)
@@ -825,7 +825,7 @@ class BedrockCustomModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelTrainingDataConfig"]]]:
         '''training_data_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#training_data_config BedrockCustomModel#training_data_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#training_data_config BedrockCustomModel#training_data_config}
         '''
         result = self._values.get("training_data_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelTrainingDataConfig"]]], result)
@@ -836,7 +836,7 @@ class BedrockCustomModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelValidationDataConfig"]]]:
         '''validation_data_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#validation_data_config BedrockCustomModel#validation_data_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#validation_data_config BedrockCustomModel#validation_data_config}
         '''
         result = self._values.get("validation_data_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelValidationDataConfig"]]], result)
@@ -847,7 +847,7 @@ class BedrockCustomModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelVpcConfig"]]]:
         '''vpc_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#vpc_config BedrockCustomModel#vpc_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#vpc_config BedrockCustomModel#vpc_config}
         '''
         result = self._values.get("vpc_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelVpcConfig"]]], result)
@@ -872,7 +872,7 @@ class BedrockCustomModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class BedrockCustomModelOutputDataConfig:
     def __init__(self, *, s3_uri: builtins.str) -> None:
         '''
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__be0c55cd588e90524bbb209786e14f8222eca8228ea306348c85d2bde0916719)
@@ -883,7 +883,7 @@ class BedrockCustomModelOutputDataConfig:
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -1028,8 +1028,8 @@ class BedrockCustomModelTimeouts:
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#create BedrockCustomModel#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#delete BedrockCustomModel#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#create BedrockCustomModel#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#delete BedrockCustomModel#delete}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__bcf2412da53860a05ad10f6316a049e1d97a616c4158975cc7783db935c2f572)
@@ -1045,7 +1045,7 @@ class BedrockCustomModelTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#create BedrockCustomModel#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#create BedrockCustomModel#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1054,7 +1054,7 @@ class BedrockCustomModelTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#delete BedrockCustomModel#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#delete BedrockCustomModel#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1159,7 +1159,7 @@ class BedrockCustomModelTimeoutsOutputReference(
 class BedrockCustomModelTrainingDataConfig:
     def __init__(self, *, s3_uri: builtins.str) -> None:
         '''
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a15c1348346e93d58038c6ee596598930b6cebc1efb385191d2a38fd3464f08b)
@@ -1170,7 +1170,7 @@ class BedrockCustomModelTrainingDataConfig:
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -1185,121 +1185,6 @@ class BedrockCustomModelTrainingDataConfig:
         return "BedrockCustomModelTrainingDataConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockCustomModelTrainingDataConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockCustomModel.BedrockCustomModelTrainingDataConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__584be39003af058a3fcfe7891811bf0d285bf6823503d08240dd08977bd1edb3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockCustomModelTrainingDataConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9868fe3a6db4bb956c65e84b4688201a37656a118cd37e54f958cc6b17617a18)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockCustomModelTrainingDataConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelTrainingDataConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelTrainingDataConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelTrainingDataConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a42c185a2befad09501c59c06fccaeed586834c2710449f670c27c11de57697d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockCustomModelTrainingDataConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockCustomModel.BedrockCustomModelTrainingDataConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f1f4a811cf8139b3f71e4f3ce5f2548e5869340fa1079be0c28f732f7638e6ab)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="s3UriInput")
-    def s3_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3UriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Uri")
-    def s3_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Uri"))
-
-    @s3_uri.setter
-    def s3_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fee0cd9f0e7bb59120cca02ca55ad1c8e4424dc5cff5a5b31236cdbaf18f5802)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockCustomModelTrainingDataConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockCustomModelTrainingDataConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockCustomModelTrainingDataConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__376928e5d4676af252740aed163f3abd0552c3dc1a66d8d43b5803327611503e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1419,7 +1304,7 @@ class BedrockCustomModelValidationDataConfig:
         validator: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockCustomModelValidationDataConfigValidator", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param validator: validator block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#validator BedrockCustomModel#validator}
+        :param validator: validator block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#validator BedrockCustomModel#validator}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f160a005061c536c9764d227ebccc690c7c27305afd448d6e7c9d03b2618dfa8)
@@ -1434,7 +1319,7 @@ class BedrockCustomModelValidationDataConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelValidationDataConfigValidator"]]]:
         '''validator block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#validator BedrockCustomModel#validator}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#validator BedrockCustomModel#validator}
         '''
         result = self._values.get("validator")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelValidationDataConfigValidator"]]], result)
@@ -1550,8 +1435,8 @@ class BedrockCustomModelValidationDataConfigOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="validator")
-    def validator(self) -> "BedrockCustomModelValidationDataConfigValidatorList":
-        return typing.cast("BedrockCustomModelValidationDataConfigValidatorList", jsii.get(self, "validator"))
+    def validator(self) -> "BedrockCustomModelOutputDataConfigList":
+        return typing.cast("BedrockCustomModelOutputDataConfigList", jsii.get(self, "validator"))
 
     @builtins.property
     @jsii.member(jsii_name="validatorInput")
@@ -1586,7 +1471,7 @@ class BedrockCustomModelValidationDataConfigOutputReference(
 class BedrockCustomModelValidationDataConfigValidator:
     def __init__(self, *, s3_uri: builtins.str) -> None:
         '''
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3ad1fc053ed5e1ccdb8e0ba8ca98ccd71e0c4bec28972666a47936edbd4b27a8)
@@ -1597,7 +1482,7 @@ class BedrockCustomModelValidationDataConfigValidator:
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#s3_uri BedrockCustomModel#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -1612,121 +1497,6 @@ class BedrockCustomModelValidationDataConfigValidator:
         return "BedrockCustomModelValidationDataConfigValidator(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockCustomModelValidationDataConfigValidatorList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockCustomModel.BedrockCustomModelValidationDataConfigValidatorList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__049ffc84abf1c919c593aef8cbbd5f07ec53a1bcf0660f81c4eed0eda214343e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockCustomModelValidationDataConfigValidatorOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fdc113ddd68a22b0730d74c821da4499f7df554b7a2a35dc86beac39927d2484)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockCustomModelValidationDataConfigValidatorOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelValidationDataConfigValidator"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelValidationDataConfigValidator"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockCustomModelValidationDataConfigValidator"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5f20ce09e1f65b1ad94b34625a0db7fe41a5b968c26211bf18bc1aa0d4a7071c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockCustomModelValidationDataConfigValidatorOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockCustomModel.BedrockCustomModelValidationDataConfigValidatorOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5559bac967ffc66eb2d8a8b9077b6817746b92723a5ce9a2f8dad1feed8ac3f9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="s3UriInput")
-    def s3_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3UriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Uri")
-    def s3_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Uri"))
-
-    @s3_uri.setter
-    def s3_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__05823718deb1fca166a58bfea06b92c74181c1a5ae17d6dc84eff6503d0a727c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockCustomModelValidationDataConfigValidator"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockCustomModelValidationDataConfigValidator"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockCustomModelValidationDataConfigValidator"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__854fdfb5da651d15e2fc919789c6119296c67183a9228479615fa58de32370c1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1847,8 +1617,8 @@ class BedrockCustomModelVpcConfig:
         subnet_ids: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#security_group_ids BedrockCustomModel#security_group_ids}.
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#subnet_ids BedrockCustomModel#subnet_ids}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#security_group_ids BedrockCustomModel#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#subnet_ids BedrockCustomModel#subnet_ids}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1d6a929a0d761b61c07a4a79362bd609f8dcf7ba80c3a83a6e6c53a2c73b2674)
@@ -1861,14 +1631,14 @@ class BedrockCustomModelVpcConfig:
 
     @builtins.property
     def security_group_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#security_group_ids BedrockCustomModel#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#security_group_ids BedrockCustomModel#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         assert result is not None, "Required property 'security_group_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def subnet_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_custom_model#subnet_ids BedrockCustomModel#subnet_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_custom_model#subnet_ids BedrockCustomModel#subnet_ids}.'''
         result = self._values.get("subnet_ids")
         assert result is not None, "Required property 'subnet_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2023,8 +1793,6 @@ __all__ = [
     "BedrockCustomModelTimeouts",
     "BedrockCustomModelTimeoutsOutputReference",
     "BedrockCustomModelTrainingDataConfig",
-    "BedrockCustomModelTrainingDataConfigList",
-    "BedrockCustomModelTrainingDataConfigOutputReference",
     "BedrockCustomModelTrainingMetrics",
     "BedrockCustomModelTrainingMetricsList",
     "BedrockCustomModelTrainingMetricsOutputReference",
@@ -2032,8 +1800,6 @@ __all__ = [
     "BedrockCustomModelValidationDataConfigList",
     "BedrockCustomModelValidationDataConfigOutputReference",
     "BedrockCustomModelValidationDataConfigValidator",
-    "BedrockCustomModelValidationDataConfigValidatorList",
-    "BedrockCustomModelValidationDataConfigValidatorOutputReference",
     "BedrockCustomModelValidationMetrics",
     "BedrockCustomModelValidationMetricsList",
     "BedrockCustomModelValidationMetricsOutputReference",
@@ -2275,47 +2041,6 @@ def _typecheckingstub__a15c1348346e93d58038c6ee596598930b6cebc1efb385191d2a38fd3
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__584be39003af058a3fcfe7891811bf0d285bf6823503d08240dd08977bd1edb3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9868fe3a6db4bb956c65e84b4688201a37656a118cd37e54f958cc6b17617a18(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a42c185a2befad09501c59c06fccaeed586834c2710449f670c27c11de57697d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockCustomModelTrainingDataConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f1f4a811cf8139b3f71e4f3ce5f2548e5869340fa1079be0c28f732f7638e6ab(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fee0cd9f0e7bb59120cca02ca55ad1c8e4424dc5cff5a5b31236cdbaf18f5802(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__376928e5d4676af252740aed163f3abd0552c3dc1a66d8d43b5803327611503e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockCustomModelTrainingDataConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__7ae0e6be8001aa83fd772f81e8245ae984db5056f7f5805251ee6437b4bf65ab(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -2396,47 +2121,6 @@ def _typecheckingstub__54dde2b2fdf875825d6986216bdcd1b1af0d6f5f23a9f5a5973ba8fb8
 def _typecheckingstub__3ad1fc053ed5e1ccdb8e0ba8ca98ccd71e0c4bec28972666a47936edbd4b27a8(
     *,
     s3_uri: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__049ffc84abf1c919c593aef8cbbd5f07ec53a1bcf0660f81c4eed0eda214343e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fdc113ddd68a22b0730d74c821da4499f7df554b7a2a35dc86beac39927d2484(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5f20ce09e1f65b1ad94b34625a0db7fe41a5b968c26211bf18bc1aa0d4a7071c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockCustomModelValidationDataConfigValidator]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5559bac967ffc66eb2d8a8b9077b6817746b92723a5ce9a2f8dad1feed8ac3f9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__05823718deb1fca166a58bfea06b92c74181c1a5ae17d6dc84eff6503d0a727c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__854fdfb5da651d15e2fc919789c6119296c67183a9228479615fa58de32370c1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockCustomModelValidationDataConfigValidator]],
 ) -> None:
     """Type checking stubs"""
     pass

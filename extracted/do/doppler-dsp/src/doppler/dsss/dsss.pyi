@@ -2318,9 +2318,8 @@ class AsyncDsssReceiver:
         refine-stage collection Dll's coherent-I&D window count via
         dp_dll_lookback_segments(). Oversampling the epoch is required for the
         asynchronous data: the residual carrier rides a ~symbol_rate-wide
-        data-modulated spectrum, so segments>1 (default yields 11 at
-        tsamps=2046) samples it above Nyquist; segments=1 undersamples and
-        aliases it. Default 0.5.
+        data-modulated spectrum, so segments>1 (the default yields 10) samples
+        it above Nyquist; segments=1 undersamples and aliases it. Default 0.5.
     refine_samples_per_symbol : int, default 4
         CarrierAcquisition's own operating rate = this * symbol_rate; default
         4.
@@ -2424,7 +2423,9 @@ class AsyncDsssReceiver:
         accepts, 0 < pfa < 1, 0 < pd < 1, a finite doppler_uncertainty >= 0;
         refine false needs a search at least 1 / bn code periods deep, bn the
         carrier loop's (about 101 / 135 at the 415.1-B-1 floor); a symbol of at
-        least a code period)``.
+        least a code period; with refine, a fine hand-over whose estimate is
+        within ASYNC_DSSS_RX_FINE_MAX_POINTS: another sample_rate or a larger
+        refine_max_error_db gives it fewer sums a code period)``.
 
     Examples
     --------
@@ -5075,7 +5076,10 @@ class AsyncDsssPool:
         1; and for the searcher a finite cn0_dbhz, 0 < pfa < 1, 0 < pd < 1, a
         finite doppler_uncertainty >= 0; refine false needs a search at least 1
         / bn code periods deep, bn the carrier loop's (about 101 / 135 at the
-        415.1-B-1 floor); a symbol of at least a code period)``.
+        415.1-B-1 floor); a symbol of at least a code period; with refine, a
+        fine hand-over whose estimate is within ASYNC_DSSS_RX_FINE_MAX_POINTS:
+        another sample_rate or a larger refine_max_error_db gives it fewer sums
+        a code period)``.
 
     Examples
     --------
@@ -5451,6 +5455,25 @@ class AsyncDsssPool:
     def coherent_bins(self) -> int:
         """The receivers' slow-time depth D, epochs per coherent block
         (dp_async_dsss_receiver_get_coherent_bins()); alike for all.
+        """
+
+    @property
+    def search_periods(self) -> int:
+        """Code periods the search was fed since create or reset: what one
+        search cost.
+
+        It advances only while a receiver is idle, because the search is fed then; with none idle it holds, so a pool whose receivers all hold a signal reads the same count push after push. It counts whole groups of periods (the controller steps a group at a time), and reset() sets it back to 0.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.dsss import Ccsds415Pool
+        >>> from doppler.wfm import Gold
+        >>> pool = Ccsds415Pool(np.asarray(Gold().generate(1023), np.uint8),
+        ...                     n_receivers=1, threads=1)
+        >>> pool.search_periods
+        0
+
         """
 
     def destroy(self) -> None:
@@ -5873,6 +5896,25 @@ class Ccsds415Pool:
     def coherent_bins(self) -> int:
         """The receivers' slow-time depth D, epochs per coherent block
         (dp_async_dsss_receiver_get_coherent_bins()); alike for all.
+        """
+
+    @property
+    def search_periods(self) -> int:
+        """Code periods the search was fed since create or reset: what one
+        search cost.
+
+        It advances only while a receiver is idle, because the search is fed then; with none idle it holds, so a pool whose receivers all hold a signal reads the same count push after push. It counts whole groups of periods (the controller steps a group at a time), and reset() sets it back to 0.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.dsss import Ccsds415Pool
+        >>> from doppler.wfm import Gold
+        >>> pool = Ccsds415Pool(np.asarray(Gold().generate(1023), np.uint8),
+        ...                     n_receivers=1, threads=1)
+        >>> pool.search_periods
+        0
+
         """
 
     def destroy(self) -> None:

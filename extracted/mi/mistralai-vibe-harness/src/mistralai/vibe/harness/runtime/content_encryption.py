@@ -80,7 +80,7 @@ def seal_v1_entry(
 
 
 def sealed_session_event(event: harness_session.SessionEvent) -> harness_session.SessionEvent:
-    """A Turn, callback or Session update event with its content sealed or dropped.
+    """A Turn, callback, Session update or model attempt event with its content sealed or dropped.
 
     Other kinds come back unchanged: history entries go through ``seal_v1_entry``, a usage update
     holds only token counts and a Turn id, and the Session v1 host publishes no other kind. A host
@@ -110,6 +110,10 @@ def sealed_session_event(event: harness_session.SessionEvent) -> harness_session
                 }
             )
             return event.model_copy(update={"session": readable})
+        case harness_session_models.ModelAttemptFinishedEvent(model=str() as model):
+            return event.model_copy(
+                update={"model": None, "encrypted_model": seal_for_codec(model)}
+            )
     return event
 
 
@@ -186,11 +190,18 @@ def sealed_agent_request(request: SendSessionCommandRequest) -> SendSessionComma
     match request:
         case SendAgentTaskRequest():
             return SendAgentTaskEncryptedRequest.model_validate(
-                {**_sealed_fields(request, AgentTaskRouting), "conversation": request.conversation}
+                {
+                    **_sealed_fields(request, AgentTaskRouting),
+                    "conversation": request.conversation,
+                    "turn_lineage": request.turn_lineage,
+                }
             )
         case SendAgentMessageRequest():
             return SendAgentMessageEncryptedRequest.model_validate(
-                _sealed_fields(request, AgentMessageRouting)
+                {
+                    **_sealed_fields(request, AgentMessageRouting),
+                    "turn_lineage": request.turn_lineage,
+                }
             )
         case SendAgentResultRequest():
             return SendAgentResultEncryptedRequest.model_validate(
@@ -213,7 +224,9 @@ def _sealed_fields(
     # The routing fields in clear, and the whole request, its trace parent included, sealed.
     return {
         **request.model_dump(include=set(routing.model_fields) - {"type"}),
-        "encrypted": seal_for_codec(request.model_dump(mode="json")),
+        # Without the Turn lineage, which an older recipient worker would refuse: the encrypted
+        # request carries it in clear.
+        "encrypted": seal_for_codec(request.model_dump(mode="json", exclude={"turn_lineage"})),
     }
 
 

@@ -1,7 +1,7 @@
 r'''
 # `aws_transfer_workflow`
 
-Refer to the Terraform Registry for docs: [`aws_transfer_workflow`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow).
+Refer to the Terraform Registry for docs: [`aws_transfer_workflow`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class TransferWorkflow(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflow",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow aws_transfer_workflow}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow aws_transfer_workflow}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class TransferWorkflow(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow aws_transfer_workflow} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow aws_transfer_workflow} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param steps: steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#steps TransferWorkflow#steps}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#description TransferWorkflow#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#id TransferWorkflow#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param on_exception_steps: on_exception_steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#on_exception_steps TransferWorkflow#on_exception_steps}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#region TransferWorkflow#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags_all TransferWorkflow#tags_all}.
+        :param steps: steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#steps TransferWorkflow#steps}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#description TransferWorkflow#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#id TransferWorkflow#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param on_exception_steps: on_exception_steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#on_exception_steps TransferWorkflow#on_exception_steps}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#region TransferWorkflow#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags_all TransferWorkflow#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class TransferWorkflow(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the TransferWorkflow to import.
-        :param import_from_id: The id of the existing TransferWorkflow that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing TransferWorkflow that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the TransferWorkflow to import is found.
         '''
         if __debug__:
@@ -207,8 +207,8 @@ class TransferWorkflow(
 
     @builtins.property
     @jsii.member(jsii_name="onExceptionSteps")
-    def on_exception_steps(self) -> "TransferWorkflowOnExceptionStepsList":
-        return typing.cast("TransferWorkflowOnExceptionStepsList", jsii.get(self, "onExceptionSteps"))
+    def on_exception_steps(self) -> "TransferWorkflowStepsList":
+        return typing.cast("TransferWorkflowStepsList", jsii.get(self, "onExceptionSteps"))
 
     @builtins.property
     @jsii.member(jsii_name="steps")
@@ -364,13 +364,13 @@ class TransferWorkflowConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param steps: steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#steps TransferWorkflow#steps}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#description TransferWorkflow#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#id TransferWorkflow#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param on_exception_steps: on_exception_steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#on_exception_steps TransferWorkflow#on_exception_steps}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#region TransferWorkflow#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags_all TransferWorkflow#tags_all}.
+        :param steps: steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#steps TransferWorkflow#steps}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#description TransferWorkflow#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#id TransferWorkflow#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param on_exception_steps: on_exception_steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#on_exception_steps TransferWorkflow#on_exception_steps}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#region TransferWorkflow#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags_all TransferWorkflow#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -492,7 +492,7 @@ class TransferWorkflowConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowSteps"]]:
         '''steps block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#steps TransferWorkflow#steps}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#steps TransferWorkflow#steps}
         '''
         result = self._values.get("steps")
         assert result is not None, "Required property 'steps' is missing"
@@ -500,13 +500,13 @@ class TransferWorkflowConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#description TransferWorkflow#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#description TransferWorkflow#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#id TransferWorkflow#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#id TransferWorkflow#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -520,7 +520,7 @@ class TransferWorkflowConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionSteps"]]]:
         '''on_exception_steps block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#on_exception_steps TransferWorkflow#on_exception_steps}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#on_exception_steps TransferWorkflow#on_exception_steps}
         '''
         result = self._values.get("on_exception_steps")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionSteps"]]], result)
@@ -529,20 +529,20 @@ class TransferWorkflowConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#region TransferWorkflow#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#region TransferWorkflow#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags_all TransferWorkflow#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags_all TransferWorkflow#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -582,12 +582,12 @@ class TransferWorkflowOnExceptionSteps:
         tag_step_details: typing.Optional[typing.Union["TransferWorkflowOnExceptionStepsTagStepDetails", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
-        :param copy_step_details: copy_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#copy_step_details TransferWorkflow#copy_step_details}
-        :param custom_step_details: custom_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#custom_step_details TransferWorkflow#custom_step_details}
-        :param decrypt_step_details: decrypt_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#decrypt_step_details TransferWorkflow#decrypt_step_details}
-        :param delete_step_details: delete_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#delete_step_details TransferWorkflow#delete_step_details}
-        :param tag_step_details: tag_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tag_step_details TransferWorkflow#tag_step_details}
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
+        :param copy_step_details: copy_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#copy_step_details TransferWorkflow#copy_step_details}
+        :param custom_step_details: custom_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#custom_step_details TransferWorkflow#custom_step_details}
+        :param decrypt_step_details: decrypt_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#decrypt_step_details TransferWorkflow#decrypt_step_details}
+        :param delete_step_details: delete_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#delete_step_details TransferWorkflow#delete_step_details}
+        :param tag_step_details: tag_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tag_step_details TransferWorkflow#tag_step_details}
         '''
         if isinstance(copy_step_details, dict):
             copy_step_details = TransferWorkflowOnExceptionStepsCopyStepDetails(**copy_step_details)
@@ -623,7 +623,7 @@ class TransferWorkflowOnExceptionSteps:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -634,7 +634,7 @@ class TransferWorkflowOnExceptionSteps:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetails"]:
         '''copy_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#copy_step_details TransferWorkflow#copy_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#copy_step_details TransferWorkflow#copy_step_details}
         '''
         result = self._values.get("copy_step_details")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetails"], result)
@@ -645,7 +645,7 @@ class TransferWorkflowOnExceptionSteps:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsCustomStepDetails"]:
         '''custom_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#custom_step_details TransferWorkflow#custom_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#custom_step_details TransferWorkflow#custom_step_details}
         '''
         result = self._values.get("custom_step_details")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCustomStepDetails"], result)
@@ -656,7 +656,7 @@ class TransferWorkflowOnExceptionSteps:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetails"]:
         '''decrypt_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#decrypt_step_details TransferWorkflow#decrypt_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#decrypt_step_details TransferWorkflow#decrypt_step_details}
         '''
         result = self._values.get("decrypt_step_details")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetails"], result)
@@ -667,7 +667,7 @@ class TransferWorkflowOnExceptionSteps:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsDeleteStepDetails"]:
         '''delete_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#delete_step_details TransferWorkflow#delete_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#delete_step_details TransferWorkflow#delete_step_details}
         '''
         result = self._values.get("delete_step_details")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDeleteStepDetails"], result)
@@ -678,7 +678,7 @@ class TransferWorkflowOnExceptionSteps:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsTagStepDetails"]:
         '''tag_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tag_step_details TransferWorkflow#tag_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tag_step_details TransferWorkflow#tag_step_details}
         '''
         result = self._values.get("tag_step_details")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsTagStepDetails"], result)
@@ -715,10 +715,10 @@ class TransferWorkflowOnExceptionStepsCopyStepDetails:
         source_file_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
         '''
         if isinstance(destination_file_location, dict):
             destination_file_location = TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation(**destination_file_location)
@@ -744,26 +744,26 @@ class TransferWorkflowOnExceptionStepsCopyStepDetails:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation"]:
         '''destination_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
         '''
         result = self._values.get("destination_file_location")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation"], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def overwrite_existing(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.'''
         result = self._values.get("overwrite_existing")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -795,8 +795,8 @@ class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation:
         s3_file_location: typing.Optional[typing.Union["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
-        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         if isinstance(efs_file_location, dict):
             efs_file_location = TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation(**efs_file_location)
@@ -818,7 +818,7 @@ class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation"]:
         '''efs_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
         '''
         result = self._values.get("efs_file_location")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation"], result)
@@ -829,7 +829,7 @@ class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation"]:
         '''s3_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         result = self._values.get("s3_file_location")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation"], result)
@@ -859,8 +859,8 @@ class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsF
         path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
+        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4219ba881c73d99011d32e3a96a3d86225c8e1a27f42bb0c8aa3323fb1f92883)
@@ -874,13 +874,13 @@ class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsF
 
     @builtins.property
     def file_system_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.'''
         result = self._values.get("file_system_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.'''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -896,194 +896,6 @@ class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsF
         )
 
 
-class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ecb399bfbdcc4728b45c704f39226ed2038a4dffa4480e118a842c051380ec4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetFileSystemId")
-    def reset_file_system_id(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFileSystemId", []))
-
-    @jsii.member(jsii_name="resetPath")
-    def reset_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPath", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemIdInput")
-    def file_system_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "fileSystemIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="pathInput")
-    def path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "pathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemId")
-    def file_system_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "fileSystemId"))
-
-    @file_system_id.setter
-    def file_system_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__681cee368434708d2c66d6cf07ccd00ea6472642571301d104861670249cd56e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fileSystemId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="path")
-    def path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "path"))
-
-    @path.setter
-    def path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__261bb972e38fc133c6536f7e644e36a76637d8357e6140380b487a3e68aa19a4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "path", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fc96713bebc9fe988a5e76c30b9b711044937b749f9b7abb2e1ac9ca76efd403)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fe706f65079cafc8de90ad5ec9a517034e65518e400ef02d85e2c76b706700e6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putEfsFileLocation")
-    def put_efs_file_location(
-        self,
-        *,
-        file_system_id: typing.Optional[builtins.str] = None,
-        path: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
-        '''
-        value = TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation(
-            file_system_id=file_system_id, path=path
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putEfsFileLocation", [value]))
-
-    @jsii.member(jsii_name="putS3FileLocation")
-    def put_s3_file_location(
-        self,
-        *,
-        bucket: typing.Optional[builtins.str] = None,
-        key: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
-        '''
-        value = TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation(
-            bucket=bucket, key=key
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putS3FileLocation", [value]))
-
-    @jsii.member(jsii_name="resetEfsFileLocation")
-    def reset_efs_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEfsFileLocation", []))
-
-    @jsii.member(jsii_name="resetS3FileLocation")
-    def reset_s3_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3FileLocation", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="efsFileLocation")
-    def efs_file_location(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocationOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocationOutputReference", jsii.get(self, "efsFileLocation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3FileLocation")
-    def s3_file_location(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocationOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocationOutputReference", jsii.get(self, "s3FileLocation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="efsFileLocationInput")
-    def efs_file_location_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation"], jsii.get(self, "efsFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3FileLocationInput")
-    def s3_file_location_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation"], jsii.get(self, "s3FileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bd803a51316fcfd674ebaaecd24d9c27b76dc7c80ed37d6ebd2edd65dd439862)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation",
     jsii_struct_bases=[],
@@ -1097,8 +909,8 @@ class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3Fi
         key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5fdfd293ca19493239eec7780abb0998cdcf3e0948057e7e9919b79f659c7d50)
@@ -1112,13 +924,13 @@ class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3Fi
 
     @builtins.property
     def bucket(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.'''
         result = self._values.get("bucket")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
         result = self._values.get("key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1132,222 +944,6 @@ class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3Fi
         return "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d0b03977935ba9bc8af87cfca01ea0def3d97356245b67e5da1cd25aae91e82d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetBucket")
-    def reset_bucket(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBucket", []))
-
-    @jsii.member(jsii_name="resetKey")
-    def reset_key(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetKey", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="bucketInput")
-    def bucket_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "bucketInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="keyInput")
-    def key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "keyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="bucket")
-    def bucket(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "bucket"))
-
-    @bucket.setter
-    def bucket(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__33a57552a7075a8bbab9e2180436edf675e79db801bb087ad8090b3f6c2437f6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "bucket", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="key")
-    def key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "key"))
-
-    @key.setter
-    def key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__02709721fcb20cb8fdd0836cbb6ea02160fef653a90e1125ffc15e8a9f459b08)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "key", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b7d1764f177aae96a193a6e542e8650b05445473cf87ca0968c96e8fb0d7acf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class TransferWorkflowOnExceptionStepsCopyStepDetailsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsCopyStepDetailsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ba79f499d5964273c9e1d1560be620e5070d45a87c76d89fd9959d46ed54aea5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putDestinationFileLocation")
-    def put_destination_file_location(
-        self,
-        *,
-        efs_file_location: typing.Optional[typing.Union["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
-        s3_file_location: typing.Optional[typing.Union["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
-        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
-        '''
-        value = TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation(
-            efs_file_location=efs_file_location, s3_file_location=s3_file_location
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putDestinationFileLocation", [value]))
-
-    @jsii.member(jsii_name="resetDestinationFileLocation")
-    def reset_destination_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDestinationFileLocation", []))
-
-    @jsii.member(jsii_name="resetName")
-    def reset_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetName", []))
-
-    @jsii.member(jsii_name="resetOverwriteExisting")
-    def reset_overwrite_existing(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOverwriteExisting", []))
-
-    @jsii.member(jsii_name="resetSourceFileLocation")
-    def reset_source_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSourceFileLocation", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="destinationFileLocation")
-    def destination_file_location(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationOutputReference", jsii.get(self, "destinationFileLocation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="destinationFileLocationInput")
-    def destination_file_location_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation"], jsii.get(self, "destinationFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="overwriteExistingInput")
-    def overwrite_existing_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "overwriteExistingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocationInput")
-    def source_file_location_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2c72c25e5638ff013cca4a7141156caa2cbba7884e14c05a052509bfc2757b80)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="overwriteExisting")
-    def overwrite_existing(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "overwriteExisting"))
-
-    @overwrite_existing.setter
-    def overwrite_existing(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6754defcee7619011d6943fac24c6bf7fec00969949b1916f8071a3118443229)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "overwriteExisting", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocation")
-    def source_file_location(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sourceFileLocation"))
-
-    @source_file_location.setter
-    def source_file_location(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6dc6964b2317001b8bab4544ebf66b823a2569d2cc5b635c15d0fb1861c871cb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sourceFileLocation", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetails"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetails"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d588a8d0fe4c0a7c43fc9d24aa4fe28c19332545b0db80f11bdc09c848875e92)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1370,10 +966,10 @@ class TransferWorkflowOnExceptionStepsCustomStepDetails:
         timeout_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.
-        :param timeout_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.
+        :param timeout_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9610f1055760504ab7ad86ba654cf82062c8bf06ae80a48edc7de863218981bc)
@@ -1393,25 +989,25 @@ class TransferWorkflowOnExceptionStepsCustomStepDetails:
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.'''
         result = self._values.get("target")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def timeout_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.'''
         result = self._values.get("timeout_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1425,128 +1021,6 @@ class TransferWorkflowOnExceptionStepsCustomStepDetails:
         return "TransferWorkflowOnExceptionStepsCustomStepDetails(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class TransferWorkflowOnExceptionStepsCustomStepDetailsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsCustomStepDetailsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__07f0b482862da9464829adc26adbd6dfb448b1937569f07d6e9377b1d07bf9bb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetName")
-    def reset_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetName", []))
-
-    @jsii.member(jsii_name="resetSourceFileLocation")
-    def reset_source_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSourceFileLocation", []))
-
-    @jsii.member(jsii_name="resetTarget")
-    def reset_target(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTarget", []))
-
-    @jsii.member(jsii_name="resetTimeoutSeconds")
-    def reset_timeout_seconds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTimeoutSeconds", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocationInput")
-    def source_file_location_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="targetInput")
-    def target_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "targetInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutSecondsInput")
-    def timeout_seconds_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "timeoutSecondsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5a7154792844c4a361a21126229f1d16e010971358743c9a15fcc479cf65ae1a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocation")
-    def source_file_location(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sourceFileLocation"))
-
-    @source_file_location.setter
-    def source_file_location(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5691e13f11fc23417d76e58ad7e9d9d76c17df62ede47cd52c7233fd1b22e854)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sourceFileLocation", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="target")
-    def target(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "target"))
-
-    @target.setter
-    def target(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8ce107777d70cdea29db0c1f4cb56ed444903210f877932709e97c9da716a951)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "target", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutSeconds")
-    def timeout_seconds(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "timeoutSeconds"))
-
-    @timeout_seconds.setter
-    def timeout_seconds(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c3bb7787e7db459bf2a2be396da177958cd9cf17ffd768d41030fc15647fc57)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "timeoutSeconds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCustomStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCustomStepDetails"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsCustomStepDetails"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8f028375f3e1f46624863246b648cf913310dcc63826e0b8fb0061cecfe1799a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1571,11 +1045,11 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetails:
         source_file_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
-        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
+        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
         '''
         if isinstance(destination_file_location, dict):
             destination_file_location = TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation(**destination_file_location)
@@ -1600,7 +1074,7 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetails:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -1611,26 +1085,26 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetails:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation"]:
         '''destination_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
         '''
         result = self._values.get("destination_file_location")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation"], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def overwrite_existing(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.'''
         result = self._values.get("overwrite_existing")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1662,8 +1136,8 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation:
         s3_file_location: typing.Optional[typing.Union["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
-        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         if isinstance(efs_file_location, dict):
             efs_file_location = TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation(**efs_file_location)
@@ -1685,7 +1159,7 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"]:
         '''efs_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
         '''
         result = self._values.get("efs_file_location")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"], result)
@@ -1696,7 +1170,7 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation:
     ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"]:
         '''s3_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         result = self._values.get("s3_file_location")
         return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"], result)
@@ -1726,8 +1200,8 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationE
         path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
+        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__af3fc9f246354b8e061a855f14e5c1c58fafa8298ef2ae940f6103f64122b076)
@@ -1741,13 +1215,13 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationE
 
     @builtins.property
     def file_system_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.'''
         result = self._values.get("file_system_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.'''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1763,194 +1237,6 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationE
         )
 
 
-class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b1f481168180d396fec4d87f139c93e5b8796ae71654cef57a93761e789754a9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetFileSystemId")
-    def reset_file_system_id(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFileSystemId", []))
-
-    @jsii.member(jsii_name="resetPath")
-    def reset_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPath", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemIdInput")
-    def file_system_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "fileSystemIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="pathInput")
-    def path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "pathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemId")
-    def file_system_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "fileSystemId"))
-
-    @file_system_id.setter
-    def file_system_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf304a1cd8c5451434b093e8788c786ca7203b263b9d6b8da418a2733a7e214d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fileSystemId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="path")
-    def path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "path"))
-
-    @path.setter
-    def path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e391f927bb3b12268fa2a60e9a502e4e5e564a0c35ca1f9e581321324ab34ad)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "path", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ace535763a6b9ed88184980e6e4544bf00dd340319d297f5a496608660495ad3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__589502ee97b794abc045c068f20cd3e23eeeae8c245aef8ccae42b2efc689f0f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putEfsFileLocation")
-    def put_efs_file_location(
-        self,
-        *,
-        file_system_id: typing.Optional[builtins.str] = None,
-        path: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
-        '''
-        value = TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation(
-            file_system_id=file_system_id, path=path
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putEfsFileLocation", [value]))
-
-    @jsii.member(jsii_name="putS3FileLocation")
-    def put_s3_file_location(
-        self,
-        *,
-        bucket: typing.Optional[builtins.str] = None,
-        key: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
-        '''
-        value = TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation(
-            bucket=bucket, key=key
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putS3FileLocation", [value]))
-
-    @jsii.member(jsii_name="resetEfsFileLocation")
-    def reset_efs_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEfsFileLocation", []))
-
-    @jsii.member(jsii_name="resetS3FileLocation")
-    def reset_s3_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3FileLocation", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="efsFileLocation")
-    def efs_file_location(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference", jsii.get(self, "efsFileLocation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3FileLocation")
-    def s3_file_location(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference", jsii.get(self, "s3FileLocation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="efsFileLocationInput")
-    def efs_file_location_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"], jsii.get(self, "efsFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3FileLocationInput")
-    def s3_file_location_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"], jsii.get(self, "s3FileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6165ea4c93488e4655acc42cc3d12175b373390ea80fab6cd0d3592c57e63350)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation",
     jsii_struct_bases=[],
@@ -1964,8 +1250,8 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS
         key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__273944b679315ee172a4e628de5809a466c001080c57f069ae014b4e5ded06bc)
@@ -1979,13 +1265,13 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS
 
     @builtins.property
     def bucket(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.'''
         result = self._values.get("bucket")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
         result = self._values.get("key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2001,239 +1287,6 @@ class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS
         )
 
 
-class TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c9bb64fbbff9cd66e73f78ff5fde606d9cb177a6511d13944066d5246498a5b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetBucket")
-    def reset_bucket(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBucket", []))
-
-    @jsii.member(jsii_name="resetKey")
-    def reset_key(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetKey", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="bucketInput")
-    def bucket_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "bucketInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="keyInput")
-    def key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "keyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="bucket")
-    def bucket(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "bucket"))
-
-    @bucket.setter
-    def bucket(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d629ad3cd92d221b566b4d52610bdb32c72728a624728578e3f897016c495232)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "bucket", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="key")
-    def key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "key"))
-
-    @key.setter
-    def key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8a2f052c638dcf9f1096b6764ef7b4e34e796b8bc865226527832c91d3d88a3f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "key", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94ce42210de92ec12c9978182a5aa282742a6fefe3b8507a0f722a6df2d5f24e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class TransferWorkflowOnExceptionStepsDecryptStepDetailsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsDecryptStepDetailsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8cb6548dd834b434e1ef9b3bfaae2cc819aac7dd1e3a5f599e18b3e10080f6d6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putDestinationFileLocation")
-    def put_destination_file_location(
-        self,
-        *,
-        efs_file_location: typing.Optional[typing.Union["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
-        s3_file_location: typing.Optional[typing.Union["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
-        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
-        '''
-        value = TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation(
-            efs_file_location=efs_file_location, s3_file_location=s3_file_location
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putDestinationFileLocation", [value]))
-
-    @jsii.member(jsii_name="resetDestinationFileLocation")
-    def reset_destination_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDestinationFileLocation", []))
-
-    @jsii.member(jsii_name="resetName")
-    def reset_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetName", []))
-
-    @jsii.member(jsii_name="resetOverwriteExisting")
-    def reset_overwrite_existing(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOverwriteExisting", []))
-
-    @jsii.member(jsii_name="resetSourceFileLocation")
-    def reset_source_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSourceFileLocation", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="destinationFileLocation")
-    def destination_file_location(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationOutputReference", jsii.get(self, "destinationFileLocation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="destinationFileLocationInput")
-    def destination_file_location_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation"], jsii.get(self, "destinationFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="overwriteExistingInput")
-    def overwrite_existing_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "overwriteExistingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocationInput")
-    def source_file_location_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1190b0eee23326baf2b8b5e385ef9a4a45867bc9f2f5ee9763cccc06e20afdc4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="overwriteExisting")
-    def overwrite_existing(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "overwriteExisting"))
-
-    @overwrite_existing.setter
-    def overwrite_existing(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6ef68e3eef28b7e2cd2f6ff862fa01ce9a7a28387a4ca9ebb4a48ac78f02abb0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "overwriteExisting", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocation")
-    def source_file_location(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sourceFileLocation"))
-
-    @source_file_location.setter
-    def source_file_location(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6013a0047a8a9ec43479653ae286ccc15770b943c484e0427cd0348765d8758d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sourceFileLocation", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__84f5478bc035baad60068bf727d457f6b5d934f3a93b4cfdffe8e1b29510a95a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetails"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetails"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bc7bdb88412147649262b67b1e51ead251a530a53c21023c946277c50161abe0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsDeleteStepDetails",
     jsii_struct_bases=[],
@@ -2247,8 +1300,8 @@ class TransferWorkflowOnExceptionStepsDeleteStepDetails:
         source_file_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__85761cec8e4f3b25c0d8935ba6ca3fa6beaea63670c87e3feccd05bd50b8d464)
@@ -2262,13 +1315,13 @@ class TransferWorkflowOnExceptionStepsDeleteStepDetails:
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2282,402 +1335,6 @@ class TransferWorkflowOnExceptionStepsDeleteStepDetails:
         return "TransferWorkflowOnExceptionStepsDeleteStepDetails(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class TransferWorkflowOnExceptionStepsDeleteStepDetailsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsDeleteStepDetailsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b079b97d902558b7be26eda4d22d47a34fdc96ed329ec8be60ba5c3749cfa99)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetName")
-    def reset_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetName", []))
-
-    @jsii.member(jsii_name="resetSourceFileLocation")
-    def reset_source_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSourceFileLocation", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocationInput")
-    def source_file_location_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5e8c895ab410bf30250ecfddebcbc1620cbd16bc74ca351eccf55e562b383ed8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocation")
-    def source_file_location(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sourceFileLocation"))
-
-    @source_file_location.setter
-    def source_file_location(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__965987ae8b648a6861f6ee7a85bd17d0104f95bc6a39dfc8899f323db8bd9bd1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sourceFileLocation", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDeleteStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDeleteStepDetails"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsDeleteStepDetails"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4923eb86d43193bc51cd27c9b90f7991095106270075aad2e27cb48dcbd46c6f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class TransferWorkflowOnExceptionStepsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff53d76cd9ea94947a5681538f36079ed18c6de15f9d42cf5ada8c170ad2c059)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "TransferWorkflowOnExceptionStepsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c568f1972f5a655db9e5d47acb25fbc4936651c79dca8b08c14f58526ce6cd1)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("TransferWorkflowOnExceptionStepsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionSteps"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionSteps"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionSteps"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__628664ef380a4510bb486c9299f684c48e1d9bca7ff5a7d1517bc731d6ed1319)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class TransferWorkflowOnExceptionStepsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a677e71e6b60aeee10932258744ff8f037d89b989a3aa03272ea412634c327f9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putCopyStepDetails")
-    def put_copy_step_details(
-        self,
-        *,
-        destination_file_location: typing.Optional[typing.Union["TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
-        name: typing.Optional[builtins.str] = None,
-        overwrite_existing: typing.Optional[builtins.str] = None,
-        source_file_location: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        '''
-        value = TransferWorkflowOnExceptionStepsCopyStepDetails(
-            destination_file_location=destination_file_location,
-            name=name,
-            overwrite_existing=overwrite_existing,
-            source_file_location=source_file_location,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putCopyStepDetails", [value]))
-
-    @jsii.member(jsii_name="putCustomStepDetails")
-    def put_custom_step_details(
-        self,
-        *,
-        name: typing.Optional[builtins.str] = None,
-        source_file_location: typing.Optional[builtins.str] = None,
-        target: typing.Optional[builtins.str] = None,
-        timeout_seconds: typing.Optional[jsii.Number] = None,
-    ) -> None:
-        '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.
-        :param timeout_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.
-        '''
-        value = TransferWorkflowOnExceptionStepsCustomStepDetails(
-            name=name,
-            source_file_location=source_file_location,
-            target=target,
-            timeout_seconds=timeout_seconds,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putCustomStepDetails", [value]))
-
-    @jsii.member(jsii_name="putDecryptStepDetails")
-    def put_decrypt_step_details(
-        self,
-        *,
-        type: builtins.str,
-        destination_file_location: typing.Optional[typing.Union["TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
-        name: typing.Optional[builtins.str] = None,
-        overwrite_existing: typing.Optional[builtins.str] = None,
-        source_file_location: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
-        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        '''
-        value = TransferWorkflowOnExceptionStepsDecryptStepDetails(
-            type=type,
-            destination_file_location=destination_file_location,
-            name=name,
-            overwrite_existing=overwrite_existing,
-            source_file_location=source_file_location,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putDecryptStepDetails", [value]))
-
-    @jsii.member(jsii_name="putDeleteStepDetails")
-    def put_delete_step_details(
-        self,
-        *,
-        name: typing.Optional[builtins.str] = None,
-        source_file_location: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        '''
-        value = TransferWorkflowOnExceptionStepsDeleteStepDetails(
-            name=name, source_file_location=source_file_location
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putDeleteStepDetails", [value]))
-
-    @jsii.member(jsii_name="putTagStepDetails")
-    def put_tag_step_details(
-        self,
-        *,
-        name: typing.Optional[builtins.str] = None,
-        source_file_location: typing.Optional[builtins.str] = None,
-        tags: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TransferWorkflowOnExceptionStepsTagStepDetailsTags", typing.Dict[builtins.str, typing.Any]]]]] = None,
-    ) -> None:
-        '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
-        '''
-        value = TransferWorkflowOnExceptionStepsTagStepDetails(
-            name=name, source_file_location=source_file_location, tags=tags
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putTagStepDetails", [value]))
-
-    @jsii.member(jsii_name="resetCopyStepDetails")
-    def reset_copy_step_details(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCopyStepDetails", []))
-
-    @jsii.member(jsii_name="resetCustomStepDetails")
-    def reset_custom_step_details(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCustomStepDetails", []))
-
-    @jsii.member(jsii_name="resetDecryptStepDetails")
-    def reset_decrypt_step_details(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDecryptStepDetails", []))
-
-    @jsii.member(jsii_name="resetDeleteStepDetails")
-    def reset_delete_step_details(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDeleteStepDetails", []))
-
-    @jsii.member(jsii_name="resetTagStepDetails")
-    def reset_tag_step_details(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTagStepDetails", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="copyStepDetails")
-    def copy_step_details(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsCopyStepDetailsOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsCopyStepDetailsOutputReference", jsii.get(self, "copyStepDetails"))
-
-    @builtins.property
-    @jsii.member(jsii_name="customStepDetails")
-    def custom_step_details(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsCustomStepDetailsOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsCustomStepDetailsOutputReference", jsii.get(self, "customStepDetails"))
-
-    @builtins.property
-    @jsii.member(jsii_name="decryptStepDetails")
-    def decrypt_step_details(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsDecryptStepDetailsOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsDecryptStepDetailsOutputReference", jsii.get(self, "decryptStepDetails"))
-
-    @builtins.property
-    @jsii.member(jsii_name="deleteStepDetails")
-    def delete_step_details(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsDeleteStepDetailsOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsDeleteStepDetailsOutputReference", jsii.get(self, "deleteStepDetails"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagStepDetails")
-    def tag_step_details(
-        self,
-    ) -> "TransferWorkflowOnExceptionStepsTagStepDetailsOutputReference":
-        return typing.cast("TransferWorkflowOnExceptionStepsTagStepDetailsOutputReference", jsii.get(self, "tagStepDetails"))
-
-    @builtins.property
-    @jsii.member(jsii_name="copyStepDetailsInput")
-    def copy_step_details_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCopyStepDetails"], jsii.get(self, "copyStepDetailsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="customStepDetailsInput")
-    def custom_step_details_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsCustomStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsCustomStepDetails"], jsii.get(self, "customStepDetailsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="decryptStepDetailsInput")
-    def decrypt_step_details_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDecryptStepDetails"], jsii.get(self, "decryptStepDetailsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="deleteStepDetailsInput")
-    def delete_step_details_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsDeleteStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsDeleteStepDetails"], jsii.get(self, "deleteStepDetailsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagStepDetailsInput")
-    def tag_step_details_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsTagStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsTagStepDetails"], jsii.get(self, "tagStepDetailsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5af4205fd68b08603eb6126aee4d66855ac74c184205eb390436a595f2595286)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TransferWorkflowOnExceptionSteps"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TransferWorkflowOnExceptionSteps"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TransferWorkflowOnExceptionSteps"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__81dbff235d1972e4f380708b88a6f7ae1569f611e45cd3e5aa8278d1c1982cd1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2698,9 +1355,9 @@ class TransferWorkflowOnExceptionStepsTagStepDetails:
         tags: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TransferWorkflowOnExceptionStepsTagStepDetailsTags", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__72f930725aecde9b821bb634a350f7364b94896c16597235b6b171841ef78cf1)
@@ -2717,13 +1374,13 @@ class TransferWorkflowOnExceptionStepsTagStepDetails:
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2733,7 +1390,7 @@ class TransferWorkflowOnExceptionStepsTagStepDetails:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionStepsTagStepDetailsTags"]]]:
         '''tags block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
         '''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionStepsTagStepDetailsTags"]]], result)
@@ -2750,115 +1407,6 @@ class TransferWorkflowOnExceptionStepsTagStepDetails:
         )
 
 
-class TransferWorkflowOnExceptionStepsTagStepDetailsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsTagStepDetailsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d8382266883c5f4c6c1599ea841ef44793c79b179b16bf07d742e22fa74e2d93)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putTags")
-    def put_tags(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TransferWorkflowOnExceptionStepsTagStepDetailsTags", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b66cb300c6c43985e1acf70e8cd042f2aadd4ff23a4f5ef0992d8240eb69db5a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putTags", [value]))
-
-    @jsii.member(jsii_name="resetName")
-    def reset_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetName", []))
-
-    @jsii.member(jsii_name="resetSourceFileLocation")
-    def reset_source_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSourceFileLocation", []))
-
-    @jsii.member(jsii_name="resetTags")
-    def reset_tags(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTags", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="tags")
-    def tags(self) -> "TransferWorkflowOnExceptionStepsTagStepDetailsTagsList":
-        return typing.cast("TransferWorkflowOnExceptionStepsTagStepDetailsTagsList", jsii.get(self, "tags"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocationInput")
-    def source_file_location_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagsInput")
-    def tags_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionStepsTagStepDetailsTags"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionStepsTagStepDetailsTags"]]], jsii.get(self, "tagsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b355b7b099a5606a0733acde22b883eeba51682eca74afadfe998dba98fd37de)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceFileLocation")
-    def source_file_location(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sourceFileLocation"))
-
-    @source_file_location.setter
-    def source_file_location(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ffab372db67695e331f3c1da5bf78936dc8333de1ac3dd9163d6558925476133)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sourceFileLocation", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowOnExceptionStepsTagStepDetails"]:
-        return typing.cast(typing.Optional["TransferWorkflowOnExceptionStepsTagStepDetails"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowOnExceptionStepsTagStepDetails"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f4e6ed0df0422e1a3ed12bce3d5268c205acdf3b6300280dfea45c6a83e02c8e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsTagStepDetailsTags",
     jsii_struct_bases=[],
@@ -2867,8 +1415,8 @@ class TransferWorkflowOnExceptionStepsTagStepDetailsOutputReference(
 class TransferWorkflowOnExceptionStepsTagStepDetailsTags:
     def __init__(self, *, key: builtins.str, value: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#value TransferWorkflow#value}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#value TransferWorkflow#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7989c3a1936d743f744ee82818116ede42617b2c7e632e37738c08ae5def8062)
@@ -2881,14 +1429,14 @@ class TransferWorkflowOnExceptionStepsTagStepDetailsTags:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#value TransferWorkflow#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#value TransferWorkflow#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2903,138 +1451,6 @@ class TransferWorkflowOnExceptionStepsTagStepDetailsTags:
         return "TransferWorkflowOnExceptionStepsTagStepDetailsTags(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class TransferWorkflowOnExceptionStepsTagStepDetailsTagsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsTagStepDetailsTagsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f4be91b91099e2e8d219ec475f3471e150b3820da8ed49f462d88af8b66ca0be)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "TransferWorkflowOnExceptionStepsTagStepDetailsTagsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ef565794854e710dc37acd449de584aca9a0d68b5ab8f9964d74df6f453e41f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("TransferWorkflowOnExceptionStepsTagStepDetailsTagsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionStepsTagStepDetailsTags"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionStepsTagStepDetailsTags"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowOnExceptionStepsTagStepDetailsTags"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e7d0e75b40fc9f79caa767057e872c3651ff0413d41aef8a289455b27947f2fa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class TransferWorkflowOnExceptionStepsTagStepDetailsTagsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowOnExceptionStepsTagStepDetailsTagsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e7da78451e80a8f95c2083d7c180e4b3d5377b27b0443fe3023cd02547d57f28)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="keyInput")
-    def key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "keyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="key")
-    def key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "key"))
-
-    @key.setter
-    def key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__759efe1b718b49db425b3ce56ac3eb42381fc4bf3f2544ca84b85a52953f32ae)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "key", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af3d612177bfe2dfa6fac8bee72e42cad1b350e514b073915722498e532ad997)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TransferWorkflowOnExceptionStepsTagStepDetailsTags"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TransferWorkflowOnExceptionStepsTagStepDetailsTags"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TransferWorkflowOnExceptionStepsTagStepDetailsTags"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e753982f1d20160e8da3ec95650e8b907358e9a9031a3a8ea506bca9de3eda0a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3061,12 +1477,12 @@ class TransferWorkflowSteps:
         tag_step_details: typing.Optional[typing.Union["TransferWorkflowStepsTagStepDetails", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
-        :param copy_step_details: copy_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#copy_step_details TransferWorkflow#copy_step_details}
-        :param custom_step_details: custom_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#custom_step_details TransferWorkflow#custom_step_details}
-        :param decrypt_step_details: decrypt_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#decrypt_step_details TransferWorkflow#decrypt_step_details}
-        :param delete_step_details: delete_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#delete_step_details TransferWorkflow#delete_step_details}
-        :param tag_step_details: tag_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tag_step_details TransferWorkflow#tag_step_details}
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
+        :param copy_step_details: copy_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#copy_step_details TransferWorkflow#copy_step_details}
+        :param custom_step_details: custom_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#custom_step_details TransferWorkflow#custom_step_details}
+        :param decrypt_step_details: decrypt_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#decrypt_step_details TransferWorkflow#decrypt_step_details}
+        :param delete_step_details: delete_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#delete_step_details TransferWorkflow#delete_step_details}
+        :param tag_step_details: tag_step_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tag_step_details TransferWorkflow#tag_step_details}
         '''
         if isinstance(copy_step_details, dict):
             copy_step_details = TransferWorkflowStepsCopyStepDetails(**copy_step_details)
@@ -3102,7 +1518,7 @@ class TransferWorkflowSteps:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -3113,7 +1529,7 @@ class TransferWorkflowSteps:
     ) -> typing.Optional["TransferWorkflowStepsCopyStepDetails"]:
         '''copy_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#copy_step_details TransferWorkflow#copy_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#copy_step_details TransferWorkflow#copy_step_details}
         '''
         result = self._values.get("copy_step_details")
         return typing.cast(typing.Optional["TransferWorkflowStepsCopyStepDetails"], result)
@@ -3124,7 +1540,7 @@ class TransferWorkflowSteps:
     ) -> typing.Optional["TransferWorkflowStepsCustomStepDetails"]:
         '''custom_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#custom_step_details TransferWorkflow#custom_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#custom_step_details TransferWorkflow#custom_step_details}
         '''
         result = self._values.get("custom_step_details")
         return typing.cast(typing.Optional["TransferWorkflowStepsCustomStepDetails"], result)
@@ -3135,7 +1551,7 @@ class TransferWorkflowSteps:
     ) -> typing.Optional["TransferWorkflowStepsDecryptStepDetails"]:
         '''decrypt_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#decrypt_step_details TransferWorkflow#decrypt_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#decrypt_step_details TransferWorkflow#decrypt_step_details}
         '''
         result = self._values.get("decrypt_step_details")
         return typing.cast(typing.Optional["TransferWorkflowStepsDecryptStepDetails"], result)
@@ -3146,7 +1562,7 @@ class TransferWorkflowSteps:
     ) -> typing.Optional["TransferWorkflowStepsDeleteStepDetails"]:
         '''delete_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#delete_step_details TransferWorkflow#delete_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#delete_step_details TransferWorkflow#delete_step_details}
         '''
         result = self._values.get("delete_step_details")
         return typing.cast(typing.Optional["TransferWorkflowStepsDeleteStepDetails"], result)
@@ -3157,7 +1573,7 @@ class TransferWorkflowSteps:
     ) -> typing.Optional["TransferWorkflowStepsTagStepDetails"]:
         '''tag_step_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tag_step_details TransferWorkflow#tag_step_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tag_step_details TransferWorkflow#tag_step_details}
         '''
         result = self._values.get("tag_step_details")
         return typing.cast(typing.Optional["TransferWorkflowStepsTagStepDetails"], result)
@@ -3194,10 +1610,10 @@ class TransferWorkflowStepsCopyStepDetails:
         source_file_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
         '''
         if isinstance(destination_file_location, dict):
             destination_file_location = TransferWorkflowStepsCopyStepDetailsDestinationFileLocation(**destination_file_location)
@@ -3223,26 +1639,26 @@ class TransferWorkflowStepsCopyStepDetails:
     ) -> typing.Optional["TransferWorkflowStepsCopyStepDetailsDestinationFileLocation"]:
         '''destination_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
         '''
         result = self._values.get("destination_file_location")
         return typing.cast(typing.Optional["TransferWorkflowStepsCopyStepDetailsDestinationFileLocation"], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def overwrite_existing(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.'''
         result = self._values.get("overwrite_existing")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3274,8 +1690,8 @@ class TransferWorkflowStepsCopyStepDetailsDestinationFileLocation:
         s3_file_location: typing.Optional[typing.Union["TransferWorkflowStepsCopyStepDetailsDestinationFileLocationS3FileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
-        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         if isinstance(efs_file_location, dict):
             efs_file_location = TransferWorkflowStepsCopyStepDetailsDestinationFileLocationEfsFileLocation(**efs_file_location)
@@ -3297,7 +1713,7 @@ class TransferWorkflowStepsCopyStepDetailsDestinationFileLocation:
     ) -> typing.Optional["TransferWorkflowStepsCopyStepDetailsDestinationFileLocationEfsFileLocation"]:
         '''efs_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
         '''
         result = self._values.get("efs_file_location")
         return typing.cast(typing.Optional["TransferWorkflowStepsCopyStepDetailsDestinationFileLocationEfsFileLocation"], result)
@@ -3308,7 +1724,7 @@ class TransferWorkflowStepsCopyStepDetailsDestinationFileLocation:
     ) -> typing.Optional["TransferWorkflowStepsCopyStepDetailsDestinationFileLocationS3FileLocation"]:
         '''s3_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         result = self._values.get("s3_file_location")
         return typing.cast(typing.Optional["TransferWorkflowStepsCopyStepDetailsDestinationFileLocationS3FileLocation"], result)
@@ -3338,8 +1754,8 @@ class TransferWorkflowStepsCopyStepDetailsDestinationFileLocationEfsFileLocation
         path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
+        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fd9d4401fddb4e1cc575f5dc636b0efb79326e6a7a2f06987e21dd7eac056e95)
@@ -3353,13 +1769,13 @@ class TransferWorkflowStepsCopyStepDetailsDestinationFileLocationEfsFileLocation
 
     @builtins.property
     def file_system_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.'''
         result = self._values.get("file_system_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.'''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3483,8 +1899,8 @@ class TransferWorkflowStepsCopyStepDetailsDestinationFileLocationOutputReference
         path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
+        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
         '''
         value = TransferWorkflowStepsCopyStepDetailsDestinationFileLocationEfsFileLocation(
             file_system_id=file_system_id, path=path
@@ -3500,8 +1916,8 @@ class TransferWorkflowStepsCopyStepDetailsDestinationFileLocationOutputReference
         key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
         '''
         value = TransferWorkflowStepsCopyStepDetailsDestinationFileLocationS3FileLocation(
             bucket=bucket, key=key
@@ -3576,8 +1992,8 @@ class TransferWorkflowStepsCopyStepDetailsDestinationFileLocationS3FileLocation:
         key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__361f501a04314127ac3568a580b673325c0579984ee6696e33e5b407ac156caf)
@@ -3591,13 +2007,13 @@ class TransferWorkflowStepsCopyStepDetailsDestinationFileLocationS3FileLocation:
 
     @builtins.property
     def bucket(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.'''
         result = self._values.get("bucket")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
         result = self._values.get("key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3721,8 +2137,8 @@ class TransferWorkflowStepsCopyStepDetailsOutputReference(
         s3_file_location: typing.Optional[typing.Union["TransferWorkflowStepsCopyStepDetailsDestinationFileLocationS3FileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
-        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         value = TransferWorkflowStepsCopyStepDetailsDestinationFileLocation(
             efs_file_location=efs_file_location, s3_file_location=s3_file_location
@@ -3847,10 +2263,10 @@ class TransferWorkflowStepsCustomStepDetails:
         timeout_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.
-        :param timeout_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.
+        :param timeout_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__55d34f9bcaeb3ecb212796caa7753f3e12eb296ad098dc685aab12d4589265a5)
@@ -3870,25 +2286,25 @@ class TransferWorkflowStepsCustomStepDetails:
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.'''
         result = self._values.get("target")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def timeout_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.'''
         result = self._values.get("timeout_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4048,11 +2464,11 @@ class TransferWorkflowStepsDecryptStepDetails:
         source_file_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
-        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
+        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
         '''
         if isinstance(destination_file_location, dict):
             destination_file_location = TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation(**destination_file_location)
@@ -4077,7 +2493,7 @@ class TransferWorkflowStepsDecryptStepDetails:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -4088,26 +2504,26 @@ class TransferWorkflowStepsDecryptStepDetails:
     ) -> typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation"]:
         '''destination_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
         '''
         result = self._values.get("destination_file_location")
         return typing.cast(typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation"], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def overwrite_existing(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.'''
         result = self._values.get("overwrite_existing")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4139,8 +2555,8 @@ class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation:
         s3_file_location: typing.Optional[typing.Union["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
-        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         if isinstance(efs_file_location, dict):
             efs_file_location = TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation(**efs_file_location)
@@ -4162,7 +2578,7 @@ class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation:
     ) -> typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"]:
         '''efs_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
         '''
         result = self._values.get("efs_file_location")
         return typing.cast(typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"], result)
@@ -4173,7 +2589,7 @@ class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation:
     ) -> typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"]:
         '''s3_file_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         result = self._values.get("s3_file_location")
         return typing.cast(typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"], result)
@@ -4203,8 +2619,8 @@ class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocat
         path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
+        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f633f311fad0ac4a79741c0f0b57eaf2e80a3a5e1d397ee997b60ab77208a841)
@@ -4218,13 +2634,13 @@ class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocat
 
     @builtins.property
     def file_system_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.'''
         result = self._values.get("file_system_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.'''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4240,194 +2656,6 @@ class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocat
         )
 
 
-class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__67eff449c75c426d59a5d9cf72f6e0a8f013afccf1d6a84a21becc45d4769795)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetFileSystemId")
-    def reset_file_system_id(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFileSystemId", []))
-
-    @jsii.member(jsii_name="resetPath")
-    def reset_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPath", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemIdInput")
-    def file_system_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "fileSystemIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="pathInput")
-    def path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "pathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemId")
-    def file_system_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "fileSystemId"))
-
-    @file_system_id.setter
-    def file_system_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__def8c0e591aaf6d3716a8e38390519d08a93fcaa0196a41529895dcdd99378c8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fileSystemId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="path")
-    def path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "path"))
-
-    @path.setter
-    def path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8733187f81d23dfcd343d3d630b7b9befdfa0b2eb3eab8b9992dda609d389b1c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "path", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5d11c3c75a8413040ebb430e966c9e1173aa8c90df2596ba4ec1b2cb7047a03e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__41adb286af3bba820040e5c2465b34d6ff2f6176ef5b7bb829ee794b192c7848)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putEfsFileLocation")
-    def put_efs_file_location(
-        self,
-        *,
-        file_system_id: typing.Optional[builtins.str] = None,
-        path: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#file_system_id TransferWorkflow#file_system_id}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#path TransferWorkflow#path}.
-        '''
-        value = TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation(
-            file_system_id=file_system_id, path=path
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putEfsFileLocation", [value]))
-
-    @jsii.member(jsii_name="putS3FileLocation")
-    def put_s3_file_location(
-        self,
-        *,
-        bucket: typing.Optional[builtins.str] = None,
-        key: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
-        '''
-        value = TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation(
-            bucket=bucket, key=key
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putS3FileLocation", [value]))
-
-    @jsii.member(jsii_name="resetEfsFileLocation")
-    def reset_efs_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEfsFileLocation", []))
-
-    @jsii.member(jsii_name="resetS3FileLocation")
-    def reset_s3_file_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3FileLocation", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="efsFileLocation")
-    def efs_file_location(
-        self,
-    ) -> "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference":
-        return typing.cast("TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference", jsii.get(self, "efsFileLocation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3FileLocation")
-    def s3_file_location(
-        self,
-    ) -> "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference":
-        return typing.cast("TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference", jsii.get(self, "s3FileLocation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="efsFileLocationInput")
-    def efs_file_location_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation"], jsii.get(self, "efsFileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3FileLocationInput")
-    def s3_file_location_input(
-        self,
-    ) -> typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"], jsii.get(self, "s3FileLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1ad12afd944cebea9acfcfbc4c53a86e54547333b282352fee4fd1ada564b789)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation",
     jsii_struct_bases=[],
@@ -4441,8 +2669,8 @@ class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocati
         key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__52d421448fe9fb615d2151f1f7362fd78a93c776271d8613ae1ab3dc8acaba3e)
@@ -4456,13 +2684,13 @@ class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocati
 
     @builtins.property
     def bucket(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#bucket TransferWorkflow#bucket}.'''
         result = self._values.get("bucket")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
         result = self._values.get("key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4476,86 +2704,6 @@ class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocati
         return "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.transferWorkflow.TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6baf1e273f42a58be4a623cf87d32c542ec797c2d6eddb6a8d0e45b62ccbb401)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetBucket")
-    def reset_bucket(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBucket", []))
-
-    @jsii.member(jsii_name="resetKey")
-    def reset_key(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetKey", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="bucketInput")
-    def bucket_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "bucketInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="keyInput")
-    def key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "keyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="bucket")
-    def bucket(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "bucket"))
-
-    @bucket.setter
-    def bucket(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__22076ad48d54f9e2a19febeffad4916b3dfeb7c05c6a369334a54ada9b443236)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "bucket", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="key")
-    def key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "key"))
-
-    @key.setter
-    def key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8960a4d1dd456b4ba1ab332a3d3f6cf4c36ea2a644ad0234d955fea65f4f1a30)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "key", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"]:
-        return typing.cast(typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9863114db568668949824f765f302e1e4472c2ee462ad2b81db3d1ba5f6da9e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class TransferWorkflowStepsDecryptStepDetailsOutputReference(
@@ -4586,8 +2734,8 @@ class TransferWorkflowStepsDecryptStepDetailsOutputReference(
         s3_file_location: typing.Optional[typing.Union["TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
-        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
+        :param efs_file_location: efs_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#efs_file_location TransferWorkflow#efs_file_location}
+        :param s3_file_location: s3_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#s3_file_location TransferWorkflow#s3_file_location}
         '''
         value = TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation(
             efs_file_location=efs_file_location, s3_file_location=s3_file_location
@@ -4615,8 +2763,8 @@ class TransferWorkflowStepsDecryptStepDetailsOutputReference(
     @jsii.member(jsii_name="destinationFileLocation")
     def destination_file_location(
         self,
-    ) -> "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationOutputReference":
-        return typing.cast("TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationOutputReference", jsii.get(self, "destinationFileLocation"))
+    ) -> "TransferWorkflowStepsCopyStepDetailsDestinationFileLocationOutputReference":
+        return typing.cast("TransferWorkflowStepsCopyStepDetailsDestinationFileLocationOutputReference", jsii.get(self, "destinationFileLocation"))
 
     @builtins.property
     @jsii.member(jsii_name="destinationFileLocationInput")
@@ -4724,8 +2872,8 @@ class TransferWorkflowStepsDeleteStepDetails:
         source_file_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9da5b25cdab7c44f611e4086e2ca45c068709e8aaf1e95b5e6309ff86cef5122)
@@ -4739,13 +2887,13 @@ class TransferWorkflowStepsDeleteStepDetails:
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4928,10 +3076,10 @@ class TransferWorkflowStepsOutputReference(
         source_file_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
         '''
         value = TransferWorkflowStepsCopyStepDetails(
             destination_file_location=destination_file_location,
@@ -4952,10 +3100,10 @@ class TransferWorkflowStepsOutputReference(
         timeout_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.
-        :param timeout_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#target TransferWorkflow#target}.
+        :param timeout_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#timeout_seconds TransferWorkflow#timeout_seconds}.
         '''
         value = TransferWorkflowStepsCustomStepDetails(
             name=name,
@@ -4977,11 +3125,11 @@ class TransferWorkflowStepsOutputReference(
         source_file_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
-        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#type TransferWorkflow#type}.
+        :param destination_file_location: destination_file_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#destination_file_location TransferWorkflow#destination_file_location}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param overwrite_existing: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#overwrite_existing TransferWorkflow#overwrite_existing}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
         '''
         value = TransferWorkflowStepsDecryptStepDetails(
             type=type,
@@ -5001,8 +3149,8 @@ class TransferWorkflowStepsOutputReference(
         source_file_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
         '''
         value = TransferWorkflowStepsDeleteStepDetails(
             name=name, source_file_location=source_file_location
@@ -5019,9 +3167,9 @@ class TransferWorkflowStepsOutputReference(
         tags: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TransferWorkflowStepsTagStepDetailsTags", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
         '''
         value = TransferWorkflowStepsTagStepDetails(
             name=name, source_file_location=source_file_location, tags=tags
@@ -5170,9 +3318,9 @@ class TransferWorkflowStepsTagStepDetails:
         tags: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TransferWorkflowStepsTagStepDetailsTags", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
-        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
-        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.
+        :param source_file_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.
+        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4ab94c6812a2e0e8aab82c9d96454eae4d4ee47d1740004585b8fc4bfb92e8fe)
@@ -5189,13 +3337,13 @@ class TransferWorkflowStepsTagStepDetails:
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#name TransferWorkflow#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_file_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#source_file_location TransferWorkflow#source_file_location}.'''
         result = self._values.get("source_file_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5205,7 +3353,7 @@ class TransferWorkflowStepsTagStepDetails:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowStepsTagStepDetailsTags"]]]:
         '''tags block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#tags TransferWorkflow#tags}
         '''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWorkflowStepsTagStepDetailsTags"]]], result)
@@ -5337,8 +3485,8 @@ class TransferWorkflowStepsTagStepDetailsOutputReference(
 class TransferWorkflowStepsTagStepDetailsTags:
     def __init__(self, *, key: builtins.str, value: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#value TransferWorkflow#value}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#value TransferWorkflow#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e2f720dd3bb49bbfb79b79a2b4239a7c7827a23557348400d0bdda4bdfd82ff8)
@@ -5351,14 +3499,14 @@ class TransferWorkflowStepsTagStepDetailsTags:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#key TransferWorkflow#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_workflow#value TransferWorkflow#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_workflow#value TransferWorkflow#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -5514,30 +3662,15 @@ __all__ = [
     "TransferWorkflowOnExceptionStepsCopyStepDetails",
     "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation",
     "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation",
-    "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocationOutputReference",
-    "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationOutputReference",
     "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation",
-    "TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocationOutputReference",
-    "TransferWorkflowOnExceptionStepsCopyStepDetailsOutputReference",
     "TransferWorkflowOnExceptionStepsCustomStepDetails",
-    "TransferWorkflowOnExceptionStepsCustomStepDetailsOutputReference",
     "TransferWorkflowOnExceptionStepsDecryptStepDetails",
     "TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation",
     "TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation",
-    "TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference",
-    "TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationOutputReference",
     "TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation",
-    "TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference",
-    "TransferWorkflowOnExceptionStepsDecryptStepDetailsOutputReference",
     "TransferWorkflowOnExceptionStepsDeleteStepDetails",
-    "TransferWorkflowOnExceptionStepsDeleteStepDetailsOutputReference",
-    "TransferWorkflowOnExceptionStepsList",
-    "TransferWorkflowOnExceptionStepsOutputReference",
     "TransferWorkflowOnExceptionStepsTagStepDetails",
-    "TransferWorkflowOnExceptionStepsTagStepDetailsOutputReference",
     "TransferWorkflowOnExceptionStepsTagStepDetailsTags",
-    "TransferWorkflowOnExceptionStepsTagStepDetailsTagsList",
-    "TransferWorkflowOnExceptionStepsTagStepDetailsTagsOutputReference",
     "TransferWorkflowSteps",
     "TransferWorkflowStepsCopyStepDetails",
     "TransferWorkflowStepsCopyStepDetailsDestinationFileLocation",
@@ -5552,10 +3685,7 @@ __all__ = [
     "TransferWorkflowStepsDecryptStepDetails",
     "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation",
     "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation",
-    "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocationOutputReference",
-    "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationOutputReference",
     "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation",
-    "TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocationOutputReference",
     "TransferWorkflowStepsDecryptStepDetailsOutputReference",
     "TransferWorkflowStepsDeleteStepDetails",
     "TransferWorkflowStepsDeleteStepDetailsOutputReference",
@@ -5701,104 +3831,10 @@ def _typecheckingstub__4219ba881c73d99011d32e3a96a3d86225c8e1a27f42bb0c8aa3323fb
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__9ecb399bfbdcc4728b45c704f39226ed2038a4dffa4480e118a842c051380ec4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__681cee368434708d2c66d6cf07ccd00ea6472642571301d104861670249cd56e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__261bb972e38fc133c6536f7e644e36a76637d8357e6140380b487a3e68aa19a4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fc96713bebc9fe988a5e76c30b9b711044937b749f9b7abb2e1ac9ca76efd403(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationEfsFileLocation],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fe706f65079cafc8de90ad5ec9a517034e65518e400ef02d85e2c76b706700e6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bd803a51316fcfd674ebaaecd24d9c27b76dc7c80ed37d6ebd2edd65dd439862(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocation],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__5fdfd293ca19493239eec7780abb0998cdcf3e0948057e7e9919b79f659c7d50(
     *,
     bucket: typing.Optional[builtins.str] = None,
     key: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d0b03977935ba9bc8af87cfca01ea0def3d97356245b67e5da1cd25aae91e82d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__33a57552a7075a8bbab9e2180436edf675e79db801bb087ad8090b3f6c2437f6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__02709721fcb20cb8fdd0836cbb6ea02160fef653a90e1125ffc15e8a9f459b08(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b7d1764f177aae96a193a6e542e8650b05445473cf87ca0968c96e8fb0d7acf(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsCopyStepDetailsDestinationFileLocationS3FileLocation],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ba79f499d5964273c9e1d1560be620e5070d45a87c76d89fd9959d46ed54aea5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2c72c25e5638ff013cca4a7141156caa2cbba7884e14c05a052509bfc2757b80(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6754defcee7619011d6943fac24c6bf7fec00969949b1916f8071a3118443229(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6dc6964b2317001b8bab4544ebf66b823a2569d2cc5b635c15d0fb1861c871cb(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d588a8d0fe4c0a7c43fc9d24aa4fe28c19332545b0db80f11bdc09c848875e92(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsCopyStepDetails],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5809,43 +3845,6 @@ def _typecheckingstub__9610f1055760504ab7ad86ba654cf82062c8bf06ae80a48edc7de8632
     source_file_location: typing.Optional[builtins.str] = None,
     target: typing.Optional[builtins.str] = None,
     timeout_seconds: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__07f0b482862da9464829adc26adbd6dfb448b1937569f07d6e9377b1d07bf9bb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5a7154792844c4a361a21126229f1d16e010971358743c9a15fcc479cf65ae1a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5691e13f11fc23417d76e58ad7e9d9d76c17df62ede47cd52c7233fd1b22e854(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8ce107777d70cdea29db0c1f4cb56ed444903210f877932709e97c9da716a951(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c3bb7787e7db459bf2a2be396da177958cd9cf17ffd768d41030fc15647fc57(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8f028375f3e1f46624863246b648cf913310dcc63826e0b8fb0061cecfe1799a(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsCustomStepDetails],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5877,44 +3876,6 @@ def _typecheckingstub__af3fc9f246354b8e061a855f14e5c1c58fafa8298ef2ae940f6103f64
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__b1f481168180d396fec4d87f139c93e5b8796ae71654cef57a93761e789754a9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf304a1cd8c5451434b093e8788c786ca7203b263b9d6b8da418a2733a7e214d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3e391f927bb3b12268fa2a60e9a502e4e5e564a0c35ca1f9e581321324ab34ad(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ace535763a6b9ed88184980e6e4544bf00dd340319d297f5a496608660495ad3(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__589502ee97b794abc045c068f20cd3e23eeeae8c245aef8ccae42b2efc689f0f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6165ea4c93488e4655acc42cc3d12175b373390ea80fab6cd0d3592c57e63350(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocation],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__273944b679315ee172a4e628de5809a466c001080c57f069ae014b4e5ded06bc(
     *,
     bucket: typing.Optional[builtins.str] = None,
@@ -5923,138 +3884,10 @@ def _typecheckingstub__273944b679315ee172a4e628de5809a466c001080c57f069ae014b4e5
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__0c9bb64fbbff9cd66e73f78ff5fde606d9cb177a6511d13944066d5246498a5b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d629ad3cd92d221b566b4d52610bdb32c72728a624728578e3f897016c495232(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8a2f052c638dcf9f1096b6764ef7b4e34e796b8bc865226527832c91d3d88a3f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94ce42210de92ec12c9978182a5aa282742a6fefe3b8507a0f722a6df2d5f24e(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsDecryptStepDetailsDestinationFileLocationS3FileLocation],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8cb6548dd834b434e1ef9b3bfaae2cc819aac7dd1e3a5f599e18b3e10080f6d6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1190b0eee23326baf2b8b5e385ef9a4a45867bc9f2f5ee9763cccc06e20afdc4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6ef68e3eef28b7e2cd2f6ff862fa01ce9a7a28387a4ca9ebb4a48ac78f02abb0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6013a0047a8a9ec43479653ae286ccc15770b943c484e0427cd0348765d8758d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__84f5478bc035baad60068bf727d457f6b5d934f3a93b4cfdffe8e1b29510a95a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bc7bdb88412147649262b67b1e51ead251a530a53c21023c946277c50161abe0(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsDecryptStepDetails],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__85761cec8e4f3b25c0d8935ba6ca3fa6beaea63670c87e3feccd05bd50b8d464(
     *,
     name: typing.Optional[builtins.str] = None,
     source_file_location: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b079b97d902558b7be26eda4d22d47a34fdc96ed329ec8be60ba5c3749cfa99(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5e8c895ab410bf30250ecfddebcbc1620cbd16bc74ca351eccf55e562b383ed8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__965987ae8b648a6861f6ee7a85bd17d0104f95bc6a39dfc8899f323db8bd9bd1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4923eb86d43193bc51cd27c9b90f7991095106270075aad2e27cb48dcbd46c6f(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsDeleteStepDetails],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff53d76cd9ea94947a5681538f36079ed18c6de15f9d42cf5ada8c170ad2c059(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c568f1972f5a655db9e5d47acb25fbc4936651c79dca8b08c14f58526ce6cd1(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__628664ef380a4510bb486c9299f684c48e1d9bca7ff5a7d1517bc731d6ed1319(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[TransferWorkflowOnExceptionSteps]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a677e71e6b60aeee10932258744ff8f037d89b989a3aa03272ea412634c327f9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5af4205fd68b08603eb6126aee4d66855ac74c184205eb390436a595f2595286(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__81dbff235d1972e4f380708b88a6f7ae1569f611e45cd3e5aa8278d1c1982cd1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, TransferWorkflowOnExceptionSteps]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6068,88 +3901,10 @@ def _typecheckingstub__72f930725aecde9b821bb634a350f7364b94896c16597235b6b171841
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__d8382266883c5f4c6c1599ea841ef44793c79b179b16bf07d742e22fa74e2d93(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b66cb300c6c43985e1acf70e8cd042f2aadd4ff23a4f5ef0992d8240eb69db5a(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TransferWorkflowOnExceptionStepsTagStepDetailsTags, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b355b7b099a5606a0733acde22b883eeba51682eca74afadfe998dba98fd37de(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ffab372db67695e331f3c1da5bf78936dc8333de1ac3dd9163d6558925476133(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f4e6ed0df0422e1a3ed12bce3d5268c205acdf3b6300280dfea45c6a83e02c8e(
-    value: typing.Optional[TransferWorkflowOnExceptionStepsTagStepDetails],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__7989c3a1936d743f744ee82818116ede42617b2c7e632e37738c08ae5def8062(
     *,
     key: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f4be91b91099e2e8d219ec475f3471e150b3820da8ed49f462d88af8b66ca0be(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ef565794854e710dc37acd449de584aca9a0d68b5ab8f9964d74df6f453e41f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e7d0e75b40fc9f79caa767057e872c3651ff0413d41aef8a289455b27947f2fa(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[TransferWorkflowOnExceptionStepsTagStepDetailsTags]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e7da78451e80a8f95c2083d7c180e4b3d5377b27b0443fe3023cd02547d57f28(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__759efe1b718b49db425b3ce56ac3eb42381fc4bf3f2544ca84b85a52953f32ae(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__af3d612177bfe2dfa6fac8bee72e42cad1b350e514b073915722498e532ad997(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e753982f1d20160e8da3ec95650e8b907358e9a9031a3a8ea506bca9de3eda0a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, TransferWorkflowOnExceptionStepsTagStepDetailsTags]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6368,73 +4123,10 @@ def _typecheckingstub__f633f311fad0ac4a79741c0f0b57eaf2e80a3a5e1d397ee997b60ab77
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__67eff449c75c426d59a5d9cf72f6e0a8f013afccf1d6a84a21becc45d4769795(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__def8c0e591aaf6d3716a8e38390519d08a93fcaa0196a41529895dcdd99378c8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8733187f81d23dfcd343d3d630b7b9befdfa0b2eb3eab8b9992dda609d389b1c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5d11c3c75a8413040ebb430e966c9e1173aa8c90df2596ba4ec1b2cb7047a03e(
-    value: typing.Optional[TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationEfsFileLocation],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__41adb286af3bba820040e5c2465b34d6ff2f6176ef5b7bb829ee794b192c7848(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1ad12afd944cebea9acfcfbc4c53a86e54547333b282352fee4fd1ada564b789(
-    value: typing.Optional[TransferWorkflowStepsDecryptStepDetailsDestinationFileLocation],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__52d421448fe9fb615d2151f1f7362fd78a93c776271d8613ae1ab3dc8acaba3e(
     *,
     bucket: typing.Optional[builtins.str] = None,
     key: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6baf1e273f42a58be4a623cf87d32c542ec797c2d6eddb6a8d0e45b62ccbb401(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__22076ad48d54f9e2a19febeffad4916b3dfeb7c05c6a369334a54ada9b443236(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8960a4d1dd456b4ba1ab332a3d3f6cf4c36ea2a644ad0234d955fea65f4f1a30(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9863114db568668949824f765f302e1e4472c2ee462ad2b81db3d1ba5f6da9e(
-    value: typing.Optional[TransferWorkflowStepsDecryptStepDetailsDestinationFileLocationS3FileLocation],
 ) -> None:
     """Type checking stubs"""
     pass

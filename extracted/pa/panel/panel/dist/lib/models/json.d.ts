@@ -3,7 +3,9 @@ import { Markup } from "@bokehjs/models/widgets/markup";
 import { PanelMarkupView } from "./layout";
 export declare class JSONView extends PanelMarkupView {
     model: JSON;
+    protected readonly _link_observer: MutationObserver;
     connect_signals(): void;
+    remove(): void;
     render(): void;
 }
 export declare const JSONTheme: import("@bokehjs/core/kinds").Kinds.Enum<"light" | "dark">;

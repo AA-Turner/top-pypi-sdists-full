@@ -21,15 +21,17 @@ help:
 # consumes API quota.
 test-unit:
 	poetry run python -m pytest -v --tb=short \
+		src/novita_sandbox/core/tests/test_rotate_token.py \
 		tests/ \
 		src/novita_sandbox/core/tests/test_connection_config.py \
 		src/novita_sandbox/core/tests/test_volume_mount_config.py \
 		src/novita_sandbox/core/tests/test_sandbox_clone_reset_compat.py \
 		src/novita_sandbox/core/tests/test_security_request_defaults.py \
-		src/novita_sandbox/core/tests/test_connect_authentication.py \
 		src/novita_sandbox/core/tests/test_quota_events.py \
 		src/novita_sandbox/core/tests/test_resources_api.py \
 		src/novita_sandbox/core/tests/test_legacy_compat.py \
+		src/novita_sandbox/core/tests/test_lifecycle_normalization.py \
+		src/novita_sandbox/core/tests/test_connect_authentication.py \
 		src/novita_sandbox/core/tests/sync/job/test_job.py \
 		src/novita_sandbox/core/tests/async/job/test_job_async.py
 

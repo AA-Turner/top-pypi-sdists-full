@@ -262,6 +262,7 @@ mod tests {
                 turn: TurnSettings {
                     max_iterations: Some(8),
                     max_identical_tool_failures: None,
+                    post_compaction_context_percent: None,
                     output_limit_recovery: Default::default(),
                 },
                 context: ContextSettings {

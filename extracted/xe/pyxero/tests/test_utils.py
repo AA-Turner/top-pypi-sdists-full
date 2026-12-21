@@ -1,4 +1,4 @@
-""" Tests of the utils module. """
+"""Tests of the utils module."""
 
 import datetime
 import sys
@@ -11,9 +11,8 @@ class UtilsTest(unittest.TestCase):
     """Test of the utils module."""
 
     def test_json_hook(self):
-        """Tests the json hook used in Manager._parse_api_response, and the
-        call it makes to parse_date.
-        """
+        """Tests the json hook used in Manager._parse_api_response, and the call it
+        makes to parse_date."""
         # The hook parses dates
         example_input = {
             "date": "/Date(1426849200000+1300)/",
@@ -99,3 +98,8 @@ class UtilsTest(unittest.TestCase):
 
         # Weird Date output from Xero
         self.assertEqual(xero.utils.parse_date("/Date(0+0000)/"), None)
+
+    def test_generate_idempotency_key(self):
+        key = xero.utils.generate_idempotency_key()
+
+        self.assertEqual(len(key), 128)

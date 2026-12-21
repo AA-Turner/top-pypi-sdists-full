@@ -22,7 +22,7 @@ from tensor_grep.cli.subprocess_policy import (
 )
 from tensor_grep.cli.subprocess_policy import decode_diagnostic_output, decode_protocol_output
 from tensor_grep.cli.subprocess_policy import run_subprocess as run_subprocess
-from tensor_grep.core.config import SearchConfig
+from tensor_grep.core.config import SearchConfig, validate_max_count
 from tensor_grep.core.result import MatchLine, SearchResult
 
 
@@ -215,6 +215,7 @@ class RipgrepBackend(ComputeBackend):
     def search(
         self, file_path: str | list[str], pattern: str, config: SearchConfig | None = None
     ) -> SearchResult:
+        validate_max_count(config)
         # Audit MED: an explicitly-empty file_path list means "no candidate files" and must
         # yield no matches. Without this guard, _append_search_paths no-ops on the empty list,
         # leaving rg with zero path args -> rg defaults to a full recursive CWD scan (a
@@ -229,9 +230,9 @@ class RipgrepBackend(ComputeBackend):
                 routing_backend="RipgrepBackend",
                 routing_reason="rg_empty_paths",
             )
-        if config and (config.count or config.count_matches):
+        if config and (config.count or config.count_matches) and not config.files_without_match:
             return self._search_counts(file_path=file_path, pattern=pattern, config=config)
-        if config and config.files_with_matches:
+        if config and (config.files_with_matches or config.files_without_match):
             return self._search_files_with_matches(
                 file_path=file_path, pattern=pattern, config=config
             )
@@ -576,6 +577,10 @@ class RipgrepBackend(ComputeBackend):
     def _search_files_with_matches(
         self, file_path: str | list[str], pattern: str, config: SearchConfig
     ) -> SearchResult:
+        validate_max_count(config)
+        routing_reason = (
+            "rg_files_without_match" if config.files_without_match else "rg_files_with_matches"
+        )
         cmd = self._build_cmd(file_path=file_path, pattern=pattern, config=config, json_mode=False)
         try:
             result = run_subprocess(
@@ -606,7 +611,7 @@ class RipgrepBackend(ComputeBackend):
                 total_files=len(matched_file_paths),
                 total_matches=len(matched_file_paths),
                 routing_backend="RipgrepBackend",
-                routing_reason="rg_files_with_matches",
+                routing_reason=routing_reason,
                 routing_distributed=False,
                 routing_worker_count=1,
             )
@@ -631,8 +636,9 @@ class RipgrepBackend(ComputeBackend):
                 if not partial_stdout.endswith(separator.decode("ascii")):
                     complete = complete[:-1]
                 matched_file_paths = [path for path in complete if path]
+            mode = "files-without-match" if config.files_without_match else "files-with-matches"
             reason = (
-                "rg files-with-matches search timed out; returning the partial file list. Scope "
+                f"rg {mode} search timed out; returning the partial file list. Scope "
                 "the search to a smaller path (e.g. `tg search PATTERN src/`) or raise "
                 "TG_RG_TIMEOUT_SECONDS."
             )
@@ -644,7 +650,7 @@ class RipgrepBackend(ComputeBackend):
                 total_files=len(matched_file_paths),
                 total_matches=len(matched_file_paths),
                 routing_backend="RipgrepBackend",
-                routing_reason="rg_files_with_matches",
+                routing_reason=routing_reason,
                 routing_distributed=False,
                 routing_worker_count=1,
                 result_incomplete=True,
@@ -749,6 +755,7 @@ class RipgrepBackend(ComputeBackend):
     def _search_counts(
         self, file_path: str | list[str], pattern: str, config: SearchConfig
     ) -> SearchResult:
+        validate_max_count(config)
         cmd = self._build_cmd(file_path=file_path, pattern=pattern, config=config, json_mode=False)
         try:
             result = run_subprocess(
@@ -817,6 +824,7 @@ class RipgrepBackend(ComputeBackend):
         Execute ripgrep directly and stream output to stdout/stderr without JSON re-parsing.
         Returns rg's native exit code.
         """
+        validate_max_count(config)
         try:
             cmd = self._build_cmd(
                 file_path=file_path,

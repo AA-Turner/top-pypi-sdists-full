@@ -181,20 +181,30 @@ class _Ignored:
         self.records.setdefault(rel_dir, {"path": rel_dir, "reason": _ignore.REASON})
         return True
 
-    def path(self, rel: str) -> bool:
-        """Is this file excluded, by itself or by an excluded parent directory?"""
+    def _find_excluded(self, rel: str) -> str | None:
+        """The excluded parent directory or the file itself, or None when nothing excludes it."""
         if self.rules is None:
-            return False
+            return None
         parts = rel.split("/")
         for depth in range(1, len(parts)):
             parent = "/".join(parts[:depth])
             if self._dir(parent):
-                self.records.setdefault(parent, {"path": parent, "reason": _ignore.REASON})
-                return True
+                return parent
         if self.rules.ignored(rel, base=self.cwd, capture_root=self.cwd):
-            self.records.setdefault(rel, {"path": rel, "reason": _ignore.REASON})
-            return True
-        return False
+            return rel
+        return None
+
+    def is_ignored(self, rel: str) -> bool:
+        """Is this file excluded? Records nothing: for a file reported under another reason."""
+        return self._find_excluded(rel) is not None
+
+    def path(self, rel: str) -> bool:
+        """Is this file excluded, by itself or by an excluded parent directory?"""
+        hit = self._find_excluded(rel)
+        if hit is None:
+            return False
+        self.records.setdefault(hit, {"path": hit, "reason": _ignore.REASON})
+        return True
 
     def report(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The first ``PROBEIGNORE_REPORT_LIMIT`` records, minus any file an

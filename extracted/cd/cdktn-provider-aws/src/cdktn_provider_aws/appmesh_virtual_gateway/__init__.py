@@ -1,7 +1,7 @@
 r'''
 # `aws_appmesh_virtual_gateway`
 
-Refer to the Terraform Registry for docs: [`aws_appmesh_virtual_gateway`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway).
+Refer to the Terraform Registry for docs: [`aws_appmesh_virtual_gateway`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class AppmeshVirtualGateway(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGateway",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway aws_appmesh_virtual_gateway}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway aws_appmesh_virtual_gateway}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class AppmeshVirtualGateway(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway aws_appmesh_virtual_gateway} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway aws_appmesh_virtual_gateway} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#mesh_name AppmeshVirtualGateway#mesh_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#name AppmeshVirtualGateway#name}.
-        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#spec AppmeshVirtualGateway#spec}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#id AppmeshVirtualGateway#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#mesh_owner AppmeshVirtualGateway#mesh_owner}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#region AppmeshVirtualGateway#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tags AppmeshVirtualGateway#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tags_all AppmeshVirtualGateway#tags_all}.
+        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#mesh_name AppmeshVirtualGateway#mesh_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#name AppmeshVirtualGateway#name}.
+        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#spec AppmeshVirtualGateway#spec}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#id AppmeshVirtualGateway#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#mesh_owner AppmeshVirtualGateway#mesh_owner}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#region AppmeshVirtualGateway#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tags AppmeshVirtualGateway#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tags_all AppmeshVirtualGateway#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class AppmeshVirtualGateway(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the AppmeshVirtualGateway to import.
-        :param import_from_id: The id of the existing AppmeshVirtualGateway that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing AppmeshVirtualGateway that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the AppmeshVirtualGateway to import is found.
         '''
         if __debug__:
@@ -148,9 +148,9 @@ class AppmeshVirtualGateway(
         logging: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecLogging", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param listener: listener block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#listener AppmeshVirtualGateway#listener}
-        :param backend_defaults: backend_defaults block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#backend_defaults AppmeshVirtualGateway#backend_defaults}
-        :param logging: logging block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#logging AppmeshVirtualGateway#logging}
+        :param listener: listener block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#listener AppmeshVirtualGateway#listener}
+        :param backend_defaults: backend_defaults block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#backend_defaults AppmeshVirtualGateway#backend_defaults}
+        :param logging: logging block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#logging AppmeshVirtualGateway#logging}
         '''
         value = AppmeshVirtualGatewaySpec(
             listener=listener, backend_defaults=backend_defaults, logging=logging
@@ -393,14 +393,14 @@ class AppmeshVirtualGatewayConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#mesh_name AppmeshVirtualGateway#mesh_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#name AppmeshVirtualGateway#name}.
-        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#spec AppmeshVirtualGateway#spec}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#id AppmeshVirtualGateway#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#mesh_owner AppmeshVirtualGateway#mesh_owner}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#region AppmeshVirtualGateway#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tags AppmeshVirtualGateway#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tags_all AppmeshVirtualGateway#tags_all}.
+        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#mesh_name AppmeshVirtualGateway#mesh_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#name AppmeshVirtualGateway#name}.
+        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#spec AppmeshVirtualGateway#spec}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#id AppmeshVirtualGateway#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#mesh_owner AppmeshVirtualGateway#mesh_owner}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#region AppmeshVirtualGateway#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tags AppmeshVirtualGateway#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tags_all AppmeshVirtualGateway#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -521,14 +521,14 @@ class AppmeshVirtualGatewayConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def mesh_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#mesh_name AppmeshVirtualGateway#mesh_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#mesh_name AppmeshVirtualGateway#mesh_name}.'''
         result = self._values.get("mesh_name")
         assert result is not None, "Required property 'mesh_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#name AppmeshVirtualGateway#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#name AppmeshVirtualGateway#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -537,7 +537,7 @@ class AppmeshVirtualGatewayConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def spec(self) -> "AppmeshVirtualGatewaySpec":
         '''spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#spec AppmeshVirtualGateway#spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#spec AppmeshVirtualGateway#spec}
         '''
         result = self._values.get("spec")
         assert result is not None, "Required property 'spec' is missing"
@@ -545,7 +545,7 @@ class AppmeshVirtualGatewayConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#id AppmeshVirtualGateway#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#id AppmeshVirtualGateway#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -555,7 +555,7 @@ class AppmeshVirtualGatewayConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def mesh_owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#mesh_owner AppmeshVirtualGateway#mesh_owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#mesh_owner AppmeshVirtualGateway#mesh_owner}.'''
         result = self._values.get("mesh_owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -563,20 +563,20 @@ class AppmeshVirtualGatewayConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#region AppmeshVirtualGateway#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#region AppmeshVirtualGateway#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tags AppmeshVirtualGateway#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tags AppmeshVirtualGateway#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tags_all AppmeshVirtualGateway#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tags_all AppmeshVirtualGateway#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -610,9 +610,9 @@ class AppmeshVirtualGatewaySpec:
         logging: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecLogging", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param listener: listener block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#listener AppmeshVirtualGateway#listener}
-        :param backend_defaults: backend_defaults block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#backend_defaults AppmeshVirtualGateway#backend_defaults}
-        :param logging: logging block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#logging AppmeshVirtualGateway#logging}
+        :param listener: listener block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#listener AppmeshVirtualGateway#listener}
+        :param backend_defaults: backend_defaults block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#backend_defaults AppmeshVirtualGateway#backend_defaults}
+        :param logging: logging block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#logging AppmeshVirtualGateway#logging}
         '''
         if isinstance(backend_defaults, dict):
             backend_defaults = AppmeshVirtualGatewaySpecBackendDefaults(**backend_defaults)
@@ -637,7 +637,7 @@ class AppmeshVirtualGatewaySpec:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualGatewaySpecListener"]]:
         '''listener block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#listener AppmeshVirtualGateway#listener}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#listener AppmeshVirtualGateway#listener}
         '''
         result = self._values.get("listener")
         assert result is not None, "Required property 'listener' is missing"
@@ -649,7 +649,7 @@ class AppmeshVirtualGatewaySpec:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaults"]:
         '''backend_defaults block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#backend_defaults AppmeshVirtualGateway#backend_defaults}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#backend_defaults AppmeshVirtualGateway#backend_defaults}
         '''
         result = self._values.get("backend_defaults")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaults"], result)
@@ -658,7 +658,7 @@ class AppmeshVirtualGatewaySpec:
     def logging(self) -> typing.Optional["AppmeshVirtualGatewaySpecLogging"]:
         '''logging block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#logging AppmeshVirtualGateway#logging}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#logging AppmeshVirtualGateway#logging}
         '''
         result = self._values.get("logging")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecLogging"], result)
@@ -687,7 +687,7 @@ class AppmeshVirtualGatewaySpecBackendDefaults:
         client_policy: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicy", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#client_policy AppmeshVirtualGateway#client_policy}
+        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#client_policy AppmeshVirtualGateway#client_policy}
         '''
         if isinstance(client_policy, dict):
             client_policy = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicy(**client_policy)
@@ -704,7 +704,7 @@ class AppmeshVirtualGatewaySpecBackendDefaults:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicy"]:
         '''client_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#client_policy AppmeshVirtualGateway#client_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#client_policy AppmeshVirtualGateway#client_policy}
         '''
         result = self._values.get("client_policy")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicy"], result)
@@ -733,7 +733,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicy:
         tls: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
         '''
         if isinstance(tls, dict):
             tls = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls(**tls)
@@ -750,7 +750,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicy:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls"]:
         '''tls block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
         '''
         result = self._values.get("tls")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls"], result)
@@ -797,10 +797,10 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyOutputReference(
         ports: typing.Optional[typing.Sequence[jsii.Number]] = None,
     ) -> None:
         '''
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
-        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#enforce AppmeshVirtualGateway#enforce}.
-        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#ports AppmeshVirtualGateway#ports}.
+        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
+        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
+        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#enforce AppmeshVirtualGateway#enforce}.
+        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#ports AppmeshVirtualGateway#ports}.
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls(
             validation=validation,
@@ -867,10 +867,10 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls:
         ports: typing.Optional[typing.Sequence[jsii.Number]] = None,
     ) -> None:
         '''
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
-        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#enforce AppmeshVirtualGateway#enforce}.
-        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#ports AppmeshVirtualGateway#ports}.
+        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
+        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
+        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#enforce AppmeshVirtualGateway#enforce}.
+        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#ports AppmeshVirtualGateway#ports}.
         '''
         if isinstance(validation, dict):
             validation = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidation(**validation)
@@ -898,7 +898,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls:
     ) -> "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidation":
         '''validation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
         '''
         result = self._values.get("validation")
         assert result is not None, "Required property 'validation' is missing"
@@ -910,7 +910,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificate"]:
         '''certificate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
         '''
         result = self._values.get("certificate")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificate"], result)
@@ -919,13 +919,13 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls:
     def enforce(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#enforce AppmeshVirtualGateway#enforce}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#enforce AppmeshVirtualGateway#enforce}.'''
         result = self._values.get("enforce")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def ports(self) -> typing.Optional[typing.List[jsii.Number]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#ports AppmeshVirtualGateway#ports}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#ports AppmeshVirtualGateway#ports}.'''
         result = self._values.get("ports")
         return typing.cast(typing.Optional[typing.List[jsii.Number]], result)
 
@@ -954,8 +954,8 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificate:
         sds: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         if isinstance(file, dict):
             file = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile(**file)
@@ -977,7 +977,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile"], result)
@@ -988,7 +988,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds"], result)
@@ -1021,8 +1021,8 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile:
         private_key: builtins.str,
     ) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
+        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b91bcb152678fc73fa61d7326f872726b691775288b1ce801635f7ad90177f42)
@@ -1035,14 +1035,14 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile:
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def private_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.'''
         result = self._values.get("private_key")
         assert result is not None, "Required property 'private_key' is missing"
         return typing.cast(builtins.str, result)
@@ -1057,78 +1057,6 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile:
         return "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3cd4c2d14f6bca178990cfb6222c47fb18978a69c8ced3b292560c6443ca3cdb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChainInput")
-    def certificate_chain_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "certificateChainInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="privateKeyInput")
-    def private_key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "privateKeyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChain")
-    def certificate_chain(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "certificateChain"))
-
-    @certificate_chain.setter
-    def certificate_chain(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4ddd59f6e4dcca38e3ee88cfcf17402d2481358a9058f8af1fc546fccc3c4d56)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateChain", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="privateKey")
-    def private_key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "privateKey"))
-
-    @private_key.setter
-    def private_key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__85d2c4e503609976253f877da4d5e26d4c85aca11fed5bde2b8abcf7e62bf3ab)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "privateKey", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile"]:
-        return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4471859c74793e994ff82038aad0824d4202325ab6f2e6c52d6e75b77f221c3e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateOutputReference(
@@ -1159,8 +1087,8 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateOutputRe
         private_key: builtins.str,
     ) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
+        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile(
             certificate_chain=certificate_chain, private_key=private_key
@@ -1171,7 +1099,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateOutputRe
     @jsii.member(jsii_name="putSds")
     def put_sds(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds(
             secret_name=secret_name
@@ -1191,15 +1119,15 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateOutputRe
     @jsii.member(jsii_name="file")
     def file(
         self,
-    ) -> "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference":
-        return typing.cast("AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference", jsii.get(self, "file"))
+    ) -> "AppmeshVirtualGatewaySpecListenerTlsCertificateFileOutputReference":
+        return typing.cast("AppmeshVirtualGatewaySpecListenerTlsCertificateFileOutputReference", jsii.get(self, "file"))
 
     @builtins.property
     @jsii.member(jsii_name="sds")
     def sds(
         self,
-    ) -> "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference":
-        return typing.cast("AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference", jsii.get(self, "sds"))
+    ) -> "AppmeshVirtualGatewaySpecListenerTlsCertificateSdsOutputReference":
+        return typing.cast("AppmeshVirtualGatewaySpecListenerTlsCertificateSdsOutputReference", jsii.get(self, "sds"))
 
     @builtins.property
     @jsii.member(jsii_name="fileInput")
@@ -1241,7 +1169,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateOutputRe
 class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fc1ffd39b83a1148650eada1a8532caf70f6aa70eecfd1aa8d039b8aacf61ef2)
@@ -1252,7 +1180,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1267,61 +1195,6 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds:
         return "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0096531c7a5fd1428c983434ee893d392507e68f02c762ce349abdc48676da6a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="secretNameInput")
-    def secret_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretName")
-    def secret_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretName"))
-
-    @secret_name.setter
-    def secret_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8f49de1f194c8767a0bb670cdf0644c096928e77804ee18e2090467959c6a7b4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24a492eaccf28bbe7c032d134ff6bba7aeab8a65519b3e770cec6b3cf95653b8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsOutputReference(
@@ -1352,8 +1225,8 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsOutputReference(
         sds: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificate(
             file=file, sds=sds
@@ -1369,8 +1242,8 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsOutputReference(
         subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
+        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
+        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidation(
             trust=trust, subject_alternative_names=subject_alternative_names
@@ -1491,8 +1364,8 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidation:
         subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
+        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
+        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
         '''
         if isinstance(trust, dict):
             trust = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrust(**trust)
@@ -1514,7 +1387,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidation:
     ) -> "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrust":
         '''trust block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
         '''
         result = self._values.get("trust")
         assert result is not None, "Required property 'trust' is missing"
@@ -1526,7 +1399,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidation:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"]:
         '''subject_alternative_names block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
         '''
         result = self._values.get("subject_alternative_names")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"], result)
@@ -1570,7 +1443,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationOutputRef
         match: typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames(
             match=match
@@ -1587,9 +1460,9 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationOutputRef
         sds: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrust(
             acm=acm, file=file, sds=sds
@@ -1605,8 +1478,8 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationOutputRef
     @jsii.member(jsii_name="subjectAlternativeNames")
     def subject_alternative_names(
         self,
-    ) -> "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference":
-        return typing.cast("AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference", jsii.get(self, "subjectAlternativeNames"))
+    ) -> "AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesOutputReference":
+        return typing.cast("AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesOutputReference", jsii.get(self, "subjectAlternativeNames"))
 
     @builtins.property
     @jsii.member(jsii_name="trust")
@@ -1659,7 +1532,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAl
         match: typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
         '''
         if isinstance(match, dict):
             match = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch(**match)
@@ -1676,7 +1549,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAl
     ) -> "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch":
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
         '''
         result = self._values.get("match")
         assert result is not None, "Required property 'match' is missing"
@@ -1702,7 +1575,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAl
 class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch:
     def __init__(self, *, exact: typing.Sequence[builtins.str]) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5ac4792643f31e377b8a94b930865447b3282c770f2cb9d97df4248414092609)
@@ -1713,7 +1586,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAl
 
     @builtins.property
     def exact(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.'''
         result = self._values.get("exact")
         assert result is not None, "Required property 'exact' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -1730,124 +1603,6 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAl
         )
 
 
-class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1fdea2e0e499b79bd182aba9847189ac3c6bb9234d8742cb75865e8be305ae9c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="exactInput")
-    def exact_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "exactInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "exact"))
-
-    @exact.setter
-    def exact(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f8d4eff45ff7a434d7508d7f04c2a7fd1cdea64d33d0fb9727b24fd12859c7fd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "exact", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"]:
-        return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__28db0cf78ee25841589947aa339f3e87c74aa8ecdcacbb8061ff68ff98829fc6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f5c0189d6cddabfa6708614aad01f5794eafca5b36bf15c45703026340024cf0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putMatch")
-    def put_match(self, *, exact: typing.Sequence[builtins.str]) -> None:
-        '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.
-        '''
-        value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch(
-            exact=exact
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putMatch", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="match")
-    def match(
-        self,
-    ) -> "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference":
-        return typing.cast("AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference", jsii.get(self, "match"))
-
-    @builtins.property
-    @jsii.member(jsii_name="matchInput")
-    def match_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"]:
-        return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"], jsii.get(self, "matchInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"]:
-        return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94e174eccecece6e39284653abcfbcbecfeab187810dec211e55021cd83a95fc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrust",
     jsii_struct_bases=[],
@@ -1862,9 +1617,9 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrust:
         sds: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         if isinstance(acm, dict):
             acm = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcm(**acm)
@@ -1891,7 +1646,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcm"]:
         '''acm block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
         '''
         result = self._values.get("acm")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcm"], result)
@@ -1902,7 +1657,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile"], result)
@@ -1913,7 +1668,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds"], result)
@@ -1942,7 +1697,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcm:
         certificate_authority_arns: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_authority_arns AppmeshVirtualGateway#certificate_authority_arns}.
+        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_authority_arns AppmeshVirtualGateway#certificate_authority_arns}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__57b2c7ac24ae8ef3656d55f665400615596e4b97fd1d463166c90e0999f8457c)
@@ -1953,7 +1708,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcm:
 
     @builtins.property
     def certificate_authority_arns(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_authority_arns AppmeshVirtualGateway#certificate_authority_arns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_authority_arns AppmeshVirtualGateway#certificate_authority_arns}.'''
         result = self._values.get("certificate_authority_arns")
         assert result is not None, "Required property 'certificate_authority_arns' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2035,7 +1790,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcmO
 class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile:
     def __init__(self, *, certificate_chain: builtins.str) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__23b9a12fc547caefec0750dd61f40230176dfb059fc126d5d8a913322893cf80)
@@ -2046,7 +1801,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
@@ -2061,61 +1816,6 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile
         return "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__120962a9af29438851d599dd0a29c7e297b8889f62bd14b2a2f14b049d7672d8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChainInput")
-    def certificate_chain_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "certificateChainInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChain")
-    def certificate_chain(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "certificateChain"))
-
-    @certificate_chain.setter
-    def certificate_chain(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d99ddd39833e95e020eb9d7495da551e45570044e0683e16fc93f7d771f01e2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateChain", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile"]:
-        return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__222bb25d467acddb318aacfe48fd73f6eb7c8e02cf9bd96676e009284de783e9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustOutputReference(
@@ -2145,7 +1845,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustOutp
         certificate_authority_arns: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_authority_arns AppmeshVirtualGateway#certificate_authority_arns}.
+        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_authority_arns AppmeshVirtualGateway#certificate_authority_arns}.
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcm(
             certificate_authority_arns=certificate_authority_arns
@@ -2156,7 +1856,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustOutp
     @jsii.member(jsii_name="putFile")
     def put_file(self, *, certificate_chain: builtins.str) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile(
             certificate_chain=certificate_chain
@@ -2167,7 +1867,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustOutp
     @jsii.member(jsii_name="putSds")
     def put_sds(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds(
             secret_name=secret_name
@@ -2198,15 +1898,15 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustOutp
     @jsii.member(jsii_name="file")
     def file(
         self,
-    ) -> "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference":
-        return typing.cast("AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference", jsii.get(self, "file"))
+    ) -> "AppmeshVirtualGatewaySpecListenerTlsValidationTrustFileOutputReference":
+        return typing.cast("AppmeshVirtualGatewaySpecListenerTlsValidationTrustFileOutputReference", jsii.get(self, "file"))
 
     @builtins.property
     @jsii.member(jsii_name="sds")
     def sds(
         self,
-    ) -> "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference":
-        return typing.cast("AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference", jsii.get(self, "sds"))
+    ) -> "AppmeshVirtualGatewaySpecListenerTlsCertificateSdsOutputReference":
+        return typing.cast("AppmeshVirtualGatewaySpecListenerTlsCertificateSdsOutputReference", jsii.get(self, "sds"))
 
     @builtins.property
     @jsii.member(jsii_name="acmInput")
@@ -2255,7 +1955,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustOutp
 class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fec036ecbd7119b158abfd28c3870b4947771554f74667913deec52294a5311e)
@@ -2266,7 +1966,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -2281,61 +1981,6 @@ class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds:
         return "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8d46ac5fde4d7f6960063d227d55dcdce2b6ef774e6fda43042b967bb247e384)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="secretNameInput")
-    def secret_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretName")
-    def secret_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretName"))
-
-    @secret_name.setter
-    def secret_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e08e780a8382756e29e969201d5fb448c6a9162c23748cf55cbaac60b96d4947)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2e75f400f7c7f21eaed7294f53a37018003a4a0d93e2f62a24e1dc4fdfdecb23)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualGatewaySpecBackendDefaultsOutputReference(
@@ -2365,7 +2010,7 @@ class AppmeshVirtualGatewaySpecBackendDefaultsOutputReference(
         tls: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaultsClientPolicy(tls=tls)
 
@@ -2427,10 +2072,10 @@ class AppmeshVirtualGatewaySpecListener:
         tls: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerTls", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param port_mapping: port_mapping block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#port_mapping AppmeshVirtualGateway#port_mapping}
-        :param connection_pool: connection_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#connection_pool AppmeshVirtualGateway#connection_pool}
-        :param health_check: health_check block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#health_check AppmeshVirtualGateway#health_check}
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
+        :param port_mapping: port_mapping block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#port_mapping AppmeshVirtualGateway#port_mapping}
+        :param connection_pool: connection_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#connection_pool AppmeshVirtualGateway#connection_pool}
+        :param health_check: health_check block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#health_check AppmeshVirtualGateway#health_check}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
         '''
         if isinstance(port_mapping, dict):
             port_mapping = AppmeshVirtualGatewaySpecListenerPortMapping(**port_mapping)
@@ -2460,7 +2105,7 @@ class AppmeshVirtualGatewaySpecListener:
     def port_mapping(self) -> "AppmeshVirtualGatewaySpecListenerPortMapping":
         '''port_mapping block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#port_mapping AppmeshVirtualGateway#port_mapping}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#port_mapping AppmeshVirtualGateway#port_mapping}
         '''
         result = self._values.get("port_mapping")
         assert result is not None, "Required property 'port_mapping' is missing"
@@ -2472,7 +2117,7 @@ class AppmeshVirtualGatewaySpecListener:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPool"]:
         '''connection_pool block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#connection_pool AppmeshVirtualGateway#connection_pool}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#connection_pool AppmeshVirtualGateway#connection_pool}
         '''
         result = self._values.get("connection_pool")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPool"], result)
@@ -2483,7 +2128,7 @@ class AppmeshVirtualGatewaySpecListener:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerHealthCheck"]:
         '''health_check block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#health_check AppmeshVirtualGateway#health_check}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#health_check AppmeshVirtualGateway#health_check}
         '''
         result = self._values.get("health_check")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerHealthCheck"], result)
@@ -2492,7 +2137,7 @@ class AppmeshVirtualGatewaySpecListener:
     def tls(self) -> typing.Optional["AppmeshVirtualGatewaySpecListenerTls"]:
         '''tls block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#tls AppmeshVirtualGateway#tls}
         '''
         result = self._values.get("tls")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerTls"], result)
@@ -2523,9 +2168,9 @@ class AppmeshVirtualGatewaySpecListenerConnectionPool:
         http2: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#grpc AppmeshVirtualGateway#grpc}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#http AppmeshVirtualGateway#http}
-        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#http2 AppmeshVirtualGateway#http2}
+        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#grpc AppmeshVirtualGateway#grpc}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#http AppmeshVirtualGateway#http}
+        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#http2 AppmeshVirtualGateway#http2}
         '''
         if isinstance(grpc, dict):
             grpc = AppmeshVirtualGatewaySpecListenerConnectionPoolGrpc(**grpc)
@@ -2552,7 +2197,7 @@ class AppmeshVirtualGatewaySpecListenerConnectionPool:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPoolGrpc"]:
         '''grpc block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#grpc AppmeshVirtualGateway#grpc}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#grpc AppmeshVirtualGateway#grpc}
         '''
         result = self._values.get("grpc")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPoolGrpc"], result)
@@ -2563,7 +2208,7 @@ class AppmeshVirtualGatewaySpecListenerConnectionPool:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPoolHttp"]:
         '''http block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#http AppmeshVirtualGateway#http}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#http AppmeshVirtualGateway#http}
         '''
         result = self._values.get("http")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPoolHttp"], result)
@@ -2574,7 +2219,7 @@ class AppmeshVirtualGatewaySpecListenerConnectionPool:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2"]:
         '''http2 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#http2 AppmeshVirtualGateway#http2}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#http2 AppmeshVirtualGateway#http2}
         '''
         result = self._values.get("http2")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2"], result)
@@ -2599,7 +2244,7 @@ class AppmeshVirtualGatewaySpecListenerConnectionPool:
 class AppmeshVirtualGatewaySpecListenerConnectionPoolGrpc:
     def __init__(self, *, max_requests: jsii.Number) -> None:
         '''
-        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.
+        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b12bfd2415ed3091c696038c9a069f74f58d4e6080e63da5b2d0acbbc27a0ea4)
@@ -2610,7 +2255,7 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolGrpc:
 
     @builtins.property
     def max_requests(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.'''
         result = self._values.get("max_requests")
         assert result is not None, "Required property 'max_requests' is missing"
         return typing.cast(jsii.Number, result)
@@ -2698,8 +2343,8 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolHttp:
         max_pending_requests: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_connections: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_connections AppmeshVirtualGateway#max_connections}.
-        :param max_pending_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_pending_requests AppmeshVirtualGateway#max_pending_requests}.
+        :param max_connections: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_connections AppmeshVirtualGateway#max_connections}.
+        :param max_pending_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_pending_requests AppmeshVirtualGateway#max_pending_requests}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8c09985b19a37e4ad776a549b9ad44a7a58eeaa82646d9e1c8716223262b8721)
@@ -2713,14 +2358,14 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolHttp:
 
     @builtins.property
     def max_connections(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_connections AppmeshVirtualGateway#max_connections}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_connections AppmeshVirtualGateway#max_connections}.'''
         result = self._values.get("max_connections")
         assert result is not None, "Required property 'max_connections' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def max_pending_requests(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_pending_requests AppmeshVirtualGateway#max_pending_requests}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_pending_requests AppmeshVirtualGateway#max_pending_requests}.'''
         result = self._values.get("max_pending_requests")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2744,7 +2389,7 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolHttp:
 class AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2:
     def __init__(self, *, max_requests: jsii.Number) -> None:
         '''
-        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.
+        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7d0a8d9baef028caa9eb417e589c323457cc53efce8b583643a42b9eb2eac568)
@@ -2755,7 +2400,7 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2:
 
     @builtins.property
     def max_requests(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.'''
         result = self._values.get("max_requests")
         assert result is not None, "Required property 'max_requests' is missing"
         return typing.cast(jsii.Number, result)
@@ -2770,61 +2415,6 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2:
         return "AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2OutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2OutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f836deb797bd64d09b401785afa18f012c0520eb37e08e90ceb5df5beced354b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="maxRequestsInput")
-    def max_requests_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxRequestsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxRequests")
-    def max_requests(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxRequests"))
-
-    @max_requests.setter
-    def max_requests(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__93b3fe5aae77ac94536ebe2065c43151b35649d50796a79d0707b1297d812cdf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxRequests", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2"]:
-        return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0091789a28cfe2cf9099f382bb7073e33af309be39503981e31bf488a7c118ea)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualGatewaySpecListenerConnectionPoolHttpOutputReference(
@@ -2926,7 +2516,7 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolOutputReference(
     @jsii.member(jsii_name="putGrpc")
     def put_grpc(self, *, max_requests: jsii.Number) -> None:
         '''
-        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.
+        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.
         '''
         value = AppmeshVirtualGatewaySpecListenerConnectionPoolGrpc(
             max_requests=max_requests
@@ -2942,8 +2532,8 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolOutputReference(
         max_pending_requests: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_connections: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_connections AppmeshVirtualGateway#max_connections}.
-        :param max_pending_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_pending_requests AppmeshVirtualGateway#max_pending_requests}.
+        :param max_connections: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_connections AppmeshVirtualGateway#max_connections}.
+        :param max_pending_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_pending_requests AppmeshVirtualGateway#max_pending_requests}.
         '''
         value = AppmeshVirtualGatewaySpecListenerConnectionPoolHttp(
             max_connections=max_connections, max_pending_requests=max_pending_requests
@@ -2954,7 +2544,7 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolOutputReference(
     @jsii.member(jsii_name="putHttp2")
     def put_http2(self, *, max_requests: jsii.Number) -> None:
         '''
-        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.
+        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#max_requests AppmeshVirtualGateway#max_requests}.
         '''
         value = AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2(
             max_requests=max_requests
@@ -2992,8 +2582,8 @@ class AppmeshVirtualGatewaySpecListenerConnectionPoolOutputReference(
     @jsii.member(jsii_name="http2")
     def http2(
         self,
-    ) -> "AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2OutputReference":
-        return typing.cast("AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2OutputReference", jsii.get(self, "http2"))
+    ) -> "AppmeshVirtualGatewaySpecListenerConnectionPoolGrpcOutputReference":
+        return typing.cast("AppmeshVirtualGatewaySpecListenerConnectionPoolGrpcOutputReference", jsii.get(self, "http2"))
 
     @builtins.property
     @jsii.member(jsii_name="grpcInput")
@@ -3060,13 +2650,13 @@ class AppmeshVirtualGatewaySpecListenerHealthCheck:
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#healthy_threshold AppmeshVirtualGateway#healthy_threshold}.
-        :param interval_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#interval_millis AppmeshVirtualGateway#interval_millis}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.
-        :param timeout_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#timeout_millis AppmeshVirtualGateway#timeout_millis}.
-        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#unhealthy_threshold AppmeshVirtualGateway#unhealthy_threshold}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.
+        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#healthy_threshold AppmeshVirtualGateway#healthy_threshold}.
+        :param interval_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#interval_millis AppmeshVirtualGateway#interval_millis}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.
+        :param timeout_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#timeout_millis AppmeshVirtualGateway#timeout_millis}.
+        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#unhealthy_threshold AppmeshVirtualGateway#unhealthy_threshold}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__977d0690a002ff5c9bba90543d8c98001cd7937efa1f695bf9fbbbed5bf503f4)
@@ -3091,48 +2681,48 @@ class AppmeshVirtualGatewaySpecListenerHealthCheck:
 
     @builtins.property
     def healthy_threshold(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#healthy_threshold AppmeshVirtualGateway#healthy_threshold}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#healthy_threshold AppmeshVirtualGateway#healthy_threshold}.'''
         result = self._values.get("healthy_threshold")
         assert result is not None, "Required property 'healthy_threshold' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def interval_millis(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#interval_millis AppmeshVirtualGateway#interval_millis}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#interval_millis AppmeshVirtualGateway#interval_millis}.'''
         result = self._values.get("interval_millis")
         assert result is not None, "Required property 'interval_millis' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def protocol(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.'''
         result = self._values.get("protocol")
         assert result is not None, "Required property 'protocol' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def timeout_millis(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#timeout_millis AppmeshVirtualGateway#timeout_millis}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#timeout_millis AppmeshVirtualGateway#timeout_millis}.'''
         result = self._values.get("timeout_millis")
         assert result is not None, "Required property 'timeout_millis' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def unhealthy_threshold(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#unhealthy_threshold AppmeshVirtualGateway#unhealthy_threshold}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#unhealthy_threshold AppmeshVirtualGateway#unhealthy_threshold}.'''
         result = self._values.get("unhealthy_threshold")
         assert result is not None, "Required property 'unhealthy_threshold' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.'''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3402,9 +2992,9 @@ class AppmeshVirtualGatewaySpecListenerOutputReference(
         http2: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#grpc AppmeshVirtualGateway#grpc}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#http AppmeshVirtualGateway#http}
-        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#http2 AppmeshVirtualGateway#http2}
+        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#grpc AppmeshVirtualGateway#grpc}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#http AppmeshVirtualGateway#http}
+        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#http2 AppmeshVirtualGateway#http2}
         '''
         value = AppmeshVirtualGatewaySpecListenerConnectionPool(
             grpc=grpc, http=http, http2=http2
@@ -3425,13 +3015,13 @@ class AppmeshVirtualGatewaySpecListenerOutputReference(
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#healthy_threshold AppmeshVirtualGateway#healthy_threshold}.
-        :param interval_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#interval_millis AppmeshVirtualGateway#interval_millis}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.
-        :param timeout_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#timeout_millis AppmeshVirtualGateway#timeout_millis}.
-        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#unhealthy_threshold AppmeshVirtualGateway#unhealthy_threshold}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.
+        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#healthy_threshold AppmeshVirtualGateway#healthy_threshold}.
+        :param interval_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#interval_millis AppmeshVirtualGateway#interval_millis}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.
+        :param timeout_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#timeout_millis AppmeshVirtualGateway#timeout_millis}.
+        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#unhealthy_threshold AppmeshVirtualGateway#unhealthy_threshold}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.
         '''
         value = AppmeshVirtualGatewaySpecListenerHealthCheck(
             healthy_threshold=healthy_threshold,
@@ -3448,8 +3038,8 @@ class AppmeshVirtualGatewaySpecListenerOutputReference(
     @jsii.member(jsii_name="putPortMapping")
     def put_port_mapping(self, *, port: jsii.Number, protocol: builtins.str) -> None:
         '''
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.
         '''
         value = AppmeshVirtualGatewaySpecListenerPortMapping(
             port=port, protocol=protocol
@@ -3466,9 +3056,9 @@ class AppmeshVirtualGatewaySpecListenerOutputReference(
         validation: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerTlsValidation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#mode AppmeshVirtualGateway#mode}.
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
+        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#mode AppmeshVirtualGateway#mode}.
+        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
         '''
         value = AppmeshVirtualGatewaySpecListenerTls(
             certificate=certificate, mode=mode, validation=validation
@@ -3566,8 +3156,8 @@ class AppmeshVirtualGatewaySpecListenerOutputReference(
 class AppmeshVirtualGatewaySpecListenerPortMapping:
     def __init__(self, *, port: jsii.Number, protocol: builtins.str) -> None:
         '''
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fa7a8dbbe140be4e604627aa24b0cf11ce71395b35f11eb57b0af9b59a3ca325)
@@ -3580,14 +3170,14 @@ class AppmeshVirtualGatewaySpecListenerPortMapping:
 
     @builtins.property
     def port(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#port AppmeshVirtualGateway#port}.'''
         result = self._values.get("port")
         assert result is not None, "Required property 'port' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def protocol(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#protocol AppmeshVirtualGateway#protocol}.'''
         result = self._values.get("protocol")
         assert result is not None, "Required property 'protocol' is missing"
         return typing.cast(builtins.str, result)
@@ -3694,9 +3284,9 @@ class AppmeshVirtualGatewaySpecListenerTls:
         validation: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerTlsValidation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#mode AppmeshVirtualGateway#mode}.
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
+        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#mode AppmeshVirtualGateway#mode}.
+        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
         '''
         if isinstance(certificate, dict):
             certificate = AppmeshVirtualGatewaySpecListenerTlsCertificate(**certificate)
@@ -3718,7 +3308,7 @@ class AppmeshVirtualGatewaySpecListenerTls:
     def certificate(self) -> "AppmeshVirtualGatewaySpecListenerTlsCertificate":
         '''certificate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate AppmeshVirtualGateway#certificate}
         '''
         result = self._values.get("certificate")
         assert result is not None, "Required property 'certificate' is missing"
@@ -3726,7 +3316,7 @@ class AppmeshVirtualGatewaySpecListenerTls:
 
     @builtins.property
     def mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#mode AppmeshVirtualGateway#mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#mode AppmeshVirtualGateway#mode}.'''
         result = self._values.get("mode")
         assert result is not None, "Required property 'mode' is missing"
         return typing.cast(builtins.str, result)
@@ -3737,7 +3327,7 @@ class AppmeshVirtualGatewaySpecListenerTls:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidation"]:
         '''validation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#validation AppmeshVirtualGateway#validation}
         '''
         result = self._values.get("validation")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidation"], result)
@@ -3768,9 +3358,9 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificate:
         sds: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         if isinstance(acm, dict):
             acm = AppmeshVirtualGatewaySpecListenerTlsCertificateAcm(**acm)
@@ -3797,7 +3387,7 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerTlsCertificateAcm"]:
         '''acm block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
         '''
         result = self._values.get("acm")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerTlsCertificateAcm"], result)
@@ -3808,7 +3398,7 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerTlsCertificateFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerTlsCertificateFile"], result)
@@ -3819,7 +3409,7 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerTlsCertificateSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerTlsCertificateSds"], result)
@@ -3844,7 +3434,7 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificate:
 class AppmeshVirtualGatewaySpecListenerTlsCertificateAcm:
     def __init__(self, *, certificate_arn: builtins.str) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_arn AppmeshVirtualGateway#certificate_arn}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_arn AppmeshVirtualGateway#certificate_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__853997820dffe71a05d02b3fdb5196974c130fb760370aea6824a530473a6dda)
@@ -3855,7 +3445,7 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificateAcm:
 
     @builtins.property
     def certificate_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_arn AppmeshVirtualGateway#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_arn AppmeshVirtualGateway#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         assert result is not None, "Required property 'certificate_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -3943,8 +3533,8 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificateFile:
         private_key: builtins.str,
     ) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
+        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__296a31b98a45fb4a6d2318eab9a761bf4169f9b21cdb642f8e045f842aee9dcc)
@@ -3957,14 +3547,14 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificateFile:
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def private_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.'''
         result = self._values.get("private_key")
         assert result is not None, "Required property 'private_key' is missing"
         return typing.cast(builtins.str, result)
@@ -4076,7 +3666,7 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificateOutputReference(
     @jsii.member(jsii_name="putAcm")
     def put_acm(self, *, certificate_arn: builtins.str) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_arn AppmeshVirtualGateway#certificate_arn}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_arn AppmeshVirtualGateway#certificate_arn}.
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsCertificateAcm(
             certificate_arn=certificate_arn
@@ -4092,8 +3682,8 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificateOutputReference(
         private_key: builtins.str,
     ) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
+        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#private_key AppmeshVirtualGateway#private_key}.
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsCertificateFile(
             certificate_chain=certificate_chain, private_key=private_key
@@ -4104,7 +3694,7 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificateOutputReference(
     @jsii.member(jsii_name="putSds")
     def put_sds(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsCertificateSds(
             secret_name=secret_name
@@ -4192,7 +3782,7 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificateOutputReference(
 class AppmeshVirtualGatewaySpecListenerTlsCertificateSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__27a0719bc89edb4fc34409f84b80138749d93fdb02529fde4df5f20082ccfb15)
@@ -4203,7 +3793,7 @@ class AppmeshVirtualGatewaySpecListenerTlsCertificateSds:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -4304,9 +3894,9 @@ class AppmeshVirtualGatewaySpecListenerTlsOutputReference(
         sds: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#acm AppmeshVirtualGateway#acm}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsCertificate(
             acm=acm, file=file, sds=sds
@@ -4322,8 +3912,8 @@ class AppmeshVirtualGatewaySpecListenerTlsOutputReference(
         subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
+        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
+        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsValidation(
             trust=trust, subject_alternative_names=subject_alternative_names
@@ -4412,8 +4002,8 @@ class AppmeshVirtualGatewaySpecListenerTlsValidation:
         subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
+        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
+        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
         '''
         if isinstance(trust, dict):
             trust = AppmeshVirtualGatewaySpecListenerTlsValidationTrust(**trust)
@@ -4433,7 +4023,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidation:
     def trust(self) -> "AppmeshVirtualGatewaySpecListenerTlsValidationTrust":
         '''trust block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#trust AppmeshVirtualGateway#trust}
         '''
         result = self._values.get("trust")
         assert result is not None, "Required property 'trust' is missing"
@@ -4445,7 +4035,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidation:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNames"]:
         '''subject_alternative_names block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#subject_alternative_names AppmeshVirtualGateway#subject_alternative_names}
         '''
         result = self._values.get("subject_alternative_names")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNames"], result)
@@ -4489,7 +4079,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationOutputReference(
         match: typing.Union["AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNames(
             match=match
@@ -4505,8 +4095,8 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationOutputReference(
         sds: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsValidationTrust(file=file, sds=sds)
 
@@ -4574,7 +4164,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNames:
         match: typing.Union["AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
         '''
         if isinstance(match, dict):
             match = AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesMatch(**match)
@@ -4591,7 +4181,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNames:
     ) -> "AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesMatch":
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#match AppmeshVirtualGateway#match}
         '''
         result = self._values.get("match")
         assert result is not None, "Required property 'match' is missing"
@@ -4617,7 +4207,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNames:
 class AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesMatch:
     def __init__(self, *, exact: typing.Sequence[builtins.str]) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__65fce61b485cd345d34a42a788d21aa0848cded0f673db0b8ccacbb1a00239af)
@@ -4628,7 +4218,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesMatch
 
     @builtins.property
     def exact(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.'''
         result = self._values.get("exact")
         assert result is not None, "Required property 'exact' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -4723,7 +4313,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesOutpu
     @jsii.member(jsii_name="putMatch")
     def put_match(self, *, exact: typing.Sequence[builtins.str]) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#exact AppmeshVirtualGateway#exact}.
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsValidationSubjectAlternativeNamesMatch(
             exact=exact
@@ -4776,8 +4366,8 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrust:
         sds: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         if isinstance(file, dict):
             file = AppmeshVirtualGatewaySpecListenerTlsValidationTrustFile(**file)
@@ -4799,7 +4389,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidationTrustFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidationTrustFile"], result)
@@ -4810,7 +4400,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#sds AppmeshVirtualGateway#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds"], result)
@@ -4835,7 +4425,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrust:
 class AppmeshVirtualGatewaySpecListenerTlsValidationTrustFile:
     def __init__(self, *, certificate_chain: builtins.str) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fe50918a402bceb6c7dd7528953fe2e7fbab8794214b8f217767afd5389ef3ff)
@@ -4846,7 +4436,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrustFile:
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
@@ -4941,7 +4531,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrustOutputReference(
     @jsii.member(jsii_name="putFile")
     def put_file(self, *, certificate_chain: builtins.str) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#certificate_chain AppmeshVirtualGateway#certificate_chain}.
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsValidationTrustFile(
             certificate_chain=certificate_chain
@@ -4952,7 +4542,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrustOutputReference(
     @jsii.member(jsii_name="putSds")
     def put_sds(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
         '''
         value = AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds(
             secret_name=secret_name
@@ -4979,8 +4569,8 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrustOutputReference(
     @jsii.member(jsii_name="sds")
     def sds(
         self,
-    ) -> "AppmeshVirtualGatewaySpecListenerTlsValidationTrustSdsOutputReference":
-        return typing.cast("AppmeshVirtualGatewaySpecListenerTlsValidationTrustSdsOutputReference", jsii.get(self, "sds"))
+    ) -> "AppmeshVirtualGatewaySpecListenerTlsCertificateSdsOutputReference":
+        return typing.cast("AppmeshVirtualGatewaySpecListenerTlsCertificateSdsOutputReference", jsii.get(self, "sds"))
 
     @builtins.property
     @jsii.member(jsii_name="fileInput")
@@ -5022,7 +4612,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrustOutputReference(
 class AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e573ec569e6212dcccdf28c274adfbdd17c78eb34eac9e0caebeb8f9f68f948d)
@@ -5033,7 +4623,7 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#secret_name AppmeshVirtualGateway#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -5050,61 +4640,6 @@ class AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds:
         )
 
 
-class AppmeshVirtualGatewaySpecListenerTlsValidationTrustSdsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecListenerTlsValidationTrustSdsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__99bc55cd2e676c70e1a40a6fc728cdb2b08e33086c2b704f6dab0610365acb9b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="secretNameInput")
-    def secret_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretName")
-    def secret_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretName"))
-
-    @secret_name.setter
-    def secret_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d6c34516b015d585cc901824e5dbc2e643838de6c0bc369c27a0851e930b7519)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e209e5f24aff76dca82b6281308d67daa31c0e2a3fe5ee0761f5b51d8c4b482c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualGateway.AppmeshVirtualGatewaySpecLogging",
     jsii_struct_bases=[],
@@ -5117,7 +4652,7 @@ class AppmeshVirtualGatewaySpecLogging:
         access_log: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecLoggingAccessLog", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param access_log: access_log block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#access_log AppmeshVirtualGateway#access_log}
+        :param access_log: access_log block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#access_log AppmeshVirtualGateway#access_log}
         '''
         if isinstance(access_log, dict):
             access_log = AppmeshVirtualGatewaySpecLoggingAccessLog(**access_log)
@@ -5134,7 +4669,7 @@ class AppmeshVirtualGatewaySpecLogging:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecLoggingAccessLog"]:
         '''access_log block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#access_log AppmeshVirtualGateway#access_log}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#access_log AppmeshVirtualGateway#access_log}
         '''
         result = self._values.get("access_log")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecLoggingAccessLog"], result)
@@ -5163,7 +4698,7 @@ class AppmeshVirtualGatewaySpecLoggingAccessLog:
         file: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecLoggingAccessLogFile", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
         '''
         if isinstance(file, dict):
             file = AppmeshVirtualGatewaySpecLoggingAccessLogFile(**file)
@@ -5178,7 +4713,7 @@ class AppmeshVirtualGatewaySpecLoggingAccessLog:
     def file(self) -> typing.Optional["AppmeshVirtualGatewaySpecLoggingAccessLogFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecLoggingAccessLogFile"], result)
@@ -5208,8 +4743,8 @@ class AppmeshVirtualGatewaySpecLoggingAccessLogFile:
         format: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecLoggingAccessLogFileFormat", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.
-        :param format: format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#format AppmeshVirtualGateway#format}
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.
+        :param format: format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#format AppmeshVirtualGateway#format}
         '''
         if isinstance(format, dict):
             format = AppmeshVirtualGatewaySpecLoggingAccessLogFileFormat(**format)
@@ -5225,7 +4760,7 @@ class AppmeshVirtualGatewaySpecLoggingAccessLogFile:
 
     @builtins.property
     def path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.'''
         result = self._values.get("path")
         assert result is not None, "Required property 'path' is missing"
         return typing.cast(builtins.str, result)
@@ -5236,7 +4771,7 @@ class AppmeshVirtualGatewaySpecLoggingAccessLogFile:
     ) -> typing.Optional["AppmeshVirtualGatewaySpecLoggingAccessLogFileFormat"]:
         '''format block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#format AppmeshVirtualGateway#format}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#format AppmeshVirtualGateway#format}
         '''
         result = self._values.get("format")
         return typing.cast(typing.Optional["AppmeshVirtualGatewaySpecLoggingAccessLogFileFormat"], result)
@@ -5266,8 +4801,8 @@ class AppmeshVirtualGatewaySpecLoggingAccessLogFileFormat:
         text: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#json AppmeshVirtualGateway#json}
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#text AppmeshVirtualGateway#text}.
+        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#json AppmeshVirtualGateway#json}
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#text AppmeshVirtualGateway#text}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__646288e6d426e1789916041237e2b3b99e1f31e20c27b8ff08cf36a65de80a50)
@@ -5285,14 +4820,14 @@ class AppmeshVirtualGatewaySpecLoggingAccessLogFileFormat:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualGatewaySpecLoggingAccessLogFileFormatJson"]]]:
         '''json block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#json AppmeshVirtualGateway#json}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#json AppmeshVirtualGateway#json}
         '''
         result = self._values.get("json")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualGatewaySpecLoggingAccessLogFileFormatJson"]]], result)
 
     @builtins.property
     def text(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#text AppmeshVirtualGateway#text}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#text AppmeshVirtualGateway#text}.'''
         result = self._values.get("text")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5316,8 +4851,8 @@ class AppmeshVirtualGatewaySpecLoggingAccessLogFileFormat:
 class AppmeshVirtualGatewaySpecLoggingAccessLogFileFormatJson:
     def __init__(self, *, key: builtins.str, value: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#key AppmeshVirtualGateway#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#value AppmeshVirtualGateway#value}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#key AppmeshVirtualGateway#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#value AppmeshVirtualGateway#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3c1c28c9bf6ba1f5bc641dcef65a595c3a6819fc36d0dcd559264f7ee878abf6)
@@ -5330,14 +4865,14 @@ class AppmeshVirtualGatewaySpecLoggingAccessLogFileFormatJson:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#key AppmeshVirtualGateway#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#key AppmeshVirtualGateway#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#value AppmeshVirtualGateway#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#value AppmeshVirtualGateway#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -5602,8 +5137,8 @@ class AppmeshVirtualGatewaySpecLoggingAccessLogFileOutputReference(
         text: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#json AppmeshVirtualGateway#json}
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#text AppmeshVirtualGateway#text}.
+        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#json AppmeshVirtualGateway#json}
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#text AppmeshVirtualGateway#text}.
         '''
         value = AppmeshVirtualGatewaySpecLoggingAccessLogFileFormat(
             json=json, text=text
@@ -5692,8 +5227,8 @@ class AppmeshVirtualGatewaySpecLoggingAccessLogOutputReference(
         format: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecLoggingAccessLogFileFormat", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.
-        :param format: format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#format AppmeshVirtualGateway#format}
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#path AppmeshVirtualGateway#path}.
+        :param format: format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#format AppmeshVirtualGateway#format}
         '''
         value = AppmeshVirtualGatewaySpecLoggingAccessLogFile(path=path, format=format)
 
@@ -5760,7 +5295,7 @@ class AppmeshVirtualGatewaySpecLoggingOutputReference(
         file: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecLoggingAccessLogFile", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#file AppmeshVirtualGateway#file}
         '''
         value = AppmeshVirtualGatewaySpecLoggingAccessLog(file=file)
 
@@ -5825,7 +5360,7 @@ class AppmeshVirtualGatewaySpecOutputReference(
         client_policy: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecBackendDefaultsClientPolicy", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#client_policy AppmeshVirtualGateway#client_policy}
+        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#client_policy AppmeshVirtualGateway#client_policy}
         '''
         value = AppmeshVirtualGatewaySpecBackendDefaults(client_policy=client_policy)
 
@@ -5851,7 +5386,7 @@ class AppmeshVirtualGatewaySpecOutputReference(
         access_log: typing.Optional[typing.Union["AppmeshVirtualGatewaySpecLoggingAccessLog", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param access_log: access_log block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_gateway#access_log AppmeshVirtualGateway#access_log}
+        :param access_log: access_log block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_gateway#access_log AppmeshVirtualGateway#access_log}
         '''
         value = AppmeshVirtualGatewaySpecLogging(access_log=access_log)
 
@@ -5927,25 +5462,19 @@ __all__ = [
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTls",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificate",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile",
-    "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds",
-    "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidation",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch",
-    "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference",
-    "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrust",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcm",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcmOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile",
-    "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds",
-    "AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference",
     "AppmeshVirtualGatewaySpecBackendDefaultsOutputReference",
     "AppmeshVirtualGatewaySpecListener",
     "AppmeshVirtualGatewaySpecListenerConnectionPool",
@@ -5953,7 +5482,6 @@ __all__ = [
     "AppmeshVirtualGatewaySpecListenerConnectionPoolGrpcOutputReference",
     "AppmeshVirtualGatewaySpecListenerConnectionPoolHttp",
     "AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2",
-    "AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2OutputReference",
     "AppmeshVirtualGatewaySpecListenerConnectionPoolHttpOutputReference",
     "AppmeshVirtualGatewaySpecListenerConnectionPoolOutputReference",
     "AppmeshVirtualGatewaySpecListenerHealthCheck",
@@ -5983,7 +5511,6 @@ __all__ = [
     "AppmeshVirtualGatewaySpecListenerTlsValidationTrustFileOutputReference",
     "AppmeshVirtualGatewaySpecListenerTlsValidationTrustOutputReference",
     "AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds",
-    "AppmeshVirtualGatewaySpecListenerTlsValidationTrustSdsOutputReference",
     "AppmeshVirtualGatewaySpecLogging",
     "AppmeshVirtualGatewaySpecLoggingAccessLog",
     "AppmeshVirtualGatewaySpecLoggingAccessLogFile",
@@ -6157,31 +5684,6 @@ def _typecheckingstub__b91bcb152678fc73fa61d7326f872726b691775288b1ce801635f7ad9
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3cd4c2d14f6bca178990cfb6222c47fb18978a69c8ced3b292560c6443ca3cdb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4ddd59f6e4dcca38e3ee88cfcf17402d2481358a9058f8af1fc546fccc3c4d56(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__85d2c4e503609976253f877da4d5e26d4c85aca11fed5bde2b8abcf7e62bf3ab(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4471859c74793e994ff82038aad0824d4202325ab6f2e6c52d6e75b77f221c3e(
-    value: typing.Optional[AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateFile],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__c30f2619d2df8073eaeed6bcd4e4cd98915bff06dfc5732f39b462f561bd615a(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -6198,25 +5700,6 @@ def _typecheckingstub__14ff258ee6514ac74f6712eed7cb3505e602d460723ba7914d7253bd2
 def _typecheckingstub__fc1ffd39b83a1148650eada1a8532caf70f6aa70eecfd1aa8d039b8aacf61ef2(
     *,
     secret_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0096531c7a5fd1428c983434ee893d392507e68f02c762ce349abdc48676da6a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8f49de1f194c8767a0bb670cdf0644c096928e77804ee18e2090467959c6a7b4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__24a492eaccf28bbe7c032d134ff6bba7aeab8a65519b3e770cec6b3cf95653b8(
-    value: typing.Optional[AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsCertificateSds],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6281,38 +5764,6 @@ def _typecheckingstub__5ac4792643f31e377b8a94b930865447b3282c770f2cb9d97df424841
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__1fdea2e0e499b79bd182aba9847189ac3c6bb9234d8742cb75865e8be305ae9c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f8d4eff45ff7a434d7508d7f04c2a7fd1cdea64d33d0fb9727b24fd12859c7fd(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__28db0cf78ee25841589947aa339f3e87c74aa8ecdcacbb8061ff68ff98829fc6(
-    value: typing.Optional[AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f5c0189d6cddabfa6708614aad01f5794eafca5b36bf15c45703026340024cf0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94e174eccecece6e39284653abcfbcbecfeab187810dec211e55021cd83a95fc(
-    value: typing.Optional[AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2a245d07b9981cf4cf4b1f8bd4f527a093dd4d430f101c5e42232e27d216b4b9(
     *,
     acm: typing.Optional[typing.Union[AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustAcm, typing.Dict[builtins.str, typing.Any]]] = None,
@@ -6355,25 +5806,6 @@ def _typecheckingstub__23b9a12fc547caefec0750dd61f40230176dfb059fc126d5d8a913322
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__120962a9af29438851d599dd0a29c7e297b8889f62bd14b2a2f14b049d7672d8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3d99ddd39833e95e020eb9d7495da551e45570044e0683e16fc93f7d771f01e2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__222bb25d467acddb318aacfe48fd73f6eb7c8e02cf9bd96676e009284de783e9(
-    value: typing.Optional[AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustFile],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__42e9c85847f7760feaf8334f732e6ccca1c7e3c8bb316eef9d92f88bbb519d49(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -6390,25 +5822,6 @@ def _typecheckingstub__2869a0f18c645ddcd7349b33abba40a7df180938c9c36007bff8d1b1d
 def _typecheckingstub__fec036ecbd7119b158abfd28c3870b4947771554f74667913deec52294a5311e(
     *,
     secret_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8d46ac5fde4d7f6960063d227d55dcdce2b6ef774e6fda43042b967bb247e384(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e08e780a8382756e29e969201d5fb448c6a9162c23748cf55cbaac60b96d4947(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2e75f400f7c7f21eaed7294f53a37018003a4a0d93e2f62a24e1dc4fdfdecb23(
-    value: typing.Optional[AppmeshVirtualGatewaySpecBackendDefaultsClientPolicyTlsValidationTrustSds],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6482,25 +5895,6 @@ def _typecheckingstub__8c09985b19a37e4ad776a549b9ad44a7a58eeaa82646d9e1c87162232
 def _typecheckingstub__7d0a8d9baef028caa9eb417e589c323457cc53efce8b583643a42b9eb2eac568(
     *,
     max_requests: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f836deb797bd64d09b401785afa18f012c0520eb37e08e90ceb5df5beced354b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__93b3fe5aae77ac94536ebe2065c43151b35649d50796a79d0707b1297d812cdf(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0091789a28cfe2cf9099f382bb7073e33af309be39503981e31bf488a7c118ea(
-    value: typing.Optional[AppmeshVirtualGatewaySpecListenerConnectionPoolHttp2],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6931,25 +6325,6 @@ def _typecheckingstub__86ac8c0875f2164c0cf7253f7091759fedf2a14b569feb9148da017b2
 def _typecheckingstub__e573ec569e6212dcccdf28c274adfbdd17c78eb34eac9e0caebeb8f9f68f948d(
     *,
     secret_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__99bc55cd2e676c70e1a40a6fc728cdb2b08e33086c2b704f6dab0610365acb9b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d6c34516b015d585cc901824e5dbc2e643838de6c0bc369c27a0851e930b7519(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e209e5f24aff76dca82b6281308d67daa31c0e2a3fe5ee0761f5b51d8c4b482c(
-    value: typing.Optional[AppmeshVirtualGatewaySpecListenerTlsValidationTrustSds],
 ) -> None:
     """Type checking stubs"""
     pass

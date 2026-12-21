@@ -144,9 +144,11 @@ def replaying() -> bool:
     return _replay_probe()
 
 
-def _replay_checked_method(target: Callable[[], Any], method: str) -> Callable[..., Any]:
+def _replay_checked_method(
+    target: Callable[[], Any], method: str, *, during_replay: bool = False
+) -> Callable[..., Any]:
     """Return the ``method`` of the logger ``target()`` gives, which asks the replay probe each time
-    it is called.
+    it is called, unless ``during_replay`` keeps its events while code replays.
 
     A caller can keep the method (store it, or pass it as a callback) while code replays, and
     call it later for new work. So the probe runs when the method is called, not when it is
@@ -155,7 +157,7 @@ def _replay_checked_method(target: Callable[[], Any], method: str) -> Callable[.
     if method in _ASYNC_LOG_METHODS:
 
         async def alog(*args: Any, **kwargs: Any) -> Any:
-            if _replay_probe():
+            if not during_replay and _replay_probe():
                 return None
             if _workflow_code_probe():
                 called, kwargs = _without_traceback(method, kwargs)
@@ -165,7 +167,7 @@ def _replay_checked_method(target: Callable[[], Any], method: str) -> Callable[.
         return alog
 
     def log(*args: Any, **kwargs: Any) -> Any:
-        if _replay_probe():
+        if not during_replay and _replay_probe():
             return None
         if _workflow_code_probe():
             called, kwargs = _without_traceback(method, kwargs)
@@ -220,16 +222,21 @@ class _ReplaySafeLogger:
     without frame locals and a floor at INFO. The host owns the process-wide logging configuration,
     so this logger only reads it.
 
-    The probe runs when a log method is called, also for a method kept from an earlier lookup.
+    The probe runs when a log method is called, also for a method kept from an earlier lookup. A
+    logger asked with ``during_replay``, which only the Runtime has, keeps its events while code
+    replays.
     ``bind``, ``new``, ``unbind`` and ``try_unbind`` return a ``_ReplaySafeLogger`` with the new
     bound values, so a derived logger keeps both rules. Every other attribute is the target
     logger's. Keep in sync with ``_ReplaySafeLogger`` in the Agents SDK's
     ``_internal/replay_safe_logging.py``, which its Harness-free packages use.
     """
 
-    def __init__(self, name: str, context: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, name: str, context: dict[str, Any] | None = None, *, during_replay: bool = False
+    ) -> None:
         self._name = name
         self._context = context or {}
+        self._during_replay = during_replay
         # Lazy proxies: each reads structlog's configuration when it logs, so a later
         # `structlog.configure()` still applies. Building them once spares a module logger that work
         # on every call.
@@ -250,21 +257,25 @@ class _ReplaySafeLogger:
         return target.bind(**self._context) if self._context else target
 
     def bind(self, **new_values: Any) -> "_ReplaySafeLogger":
-        return _ReplaySafeLogger(self._name, {**self._context, **new_values})
+        return _ReplaySafeLogger(
+            self._name, {**self._context, **new_values}, during_replay=self._during_replay
+        )
 
     def new(self, **new_values: Any) -> "_ReplaySafeLogger":
-        return _ReplaySafeLogger(self._name, dict(new_values))
+        return _ReplaySafeLogger(self._name, dict(new_values), during_replay=self._during_replay)
 
     def unbind(self, *keys: str) -> "_ReplaySafeLogger":
         context = dict(self._context)
         for key in keys:
             # A missing key raises KeyError, as structlog's `unbind` does.
             del context[key]
-        return _ReplaySafeLogger(self._name, context)
+        return _ReplaySafeLogger(self._name, context, during_replay=self._during_replay)
 
     def try_unbind(self, *keys: str) -> "_ReplaySafeLogger":
         return _ReplaySafeLogger(
-            self._name, {key: value for key, value in self._context.items() if key not in keys}
+            self._name,
+            {key: value for key, value in self._context.items() if key not in keys},
+            during_replay=self._during_replay,
         )
 
     def __getattr__(self, attribute: str) -> Any:
@@ -272,13 +283,19 @@ class _ReplaySafeLogger:
             # Private lookups (copy, pickle, half-built instances) must not reach the target.
             raise AttributeError(attribute)
         if attribute in _SYNC_LOG_METHOD_NAMES or attribute in _ASYNC_LOG_METHODS:
-            return _replay_checked_method(self._target, attribute)
+            return _replay_checked_method(
+                self._target, attribute, during_replay=self._during_replay
+            )
         return getattr(self._target(), attribute)
 
 
-def get_logger(name: str) -> Any:
-    """Return a structlog logger for ``name`` that drops its events while Session code replays."""
-    return _ReplaySafeLogger(name)
+def get_logger(name: str, *, during_replay: bool = False) -> Any:
+    """Return a structlog logger for ``name`` that drops its events while Session code replays.
+
+    ``during_replay`` keeps them: for a diagnostic that matters most in a replay, which logs it
+    again each time the code replays.
+    """
+    return _ReplaySafeLogger(name, during_replay=during_replay)
 
 
 @contextmanager

@@ -1,7 +1,7 @@
 r'''
 # `aws_cloudfront_origin_request_policy`
 
-Refer to the Terraform Registry for docs: [`aws_cloudfront_origin_request_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy).
+Refer to the Terraform Registry for docs: [`aws_cloudfront_origin_request_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class CloudfrontOriginRequestPolicy(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.cloudfrontOriginRequestPolicy.CloudfrontOriginRequestPolicy",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy aws_cloudfront_origin_request_policy}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy aws_cloudfront_origin_request_policy}.'''
 
     def __init__(
         self,
@@ -69,16 +69,16 @@ class CloudfrontOriginRequestPolicy(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy aws_cloudfront_origin_request_policy} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy aws_cloudfront_origin_request_policy} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param cookies_config: cookies_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#cookies_config CloudfrontOriginRequestPolicy#cookies_config}
-        :param headers_config: headers_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#headers_config CloudfrontOriginRequestPolicy#headers_config}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#name CloudfrontOriginRequestPolicy#name}.
-        :param query_strings_config: query_strings_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#query_strings_config CloudfrontOriginRequestPolicy#query_strings_config}
-        :param comment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#comment CloudfrontOriginRequestPolicy#comment}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#id CloudfrontOriginRequestPolicy#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param cookies_config: cookies_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#cookies_config CloudfrontOriginRequestPolicy#cookies_config}
+        :param headers_config: headers_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#headers_config CloudfrontOriginRequestPolicy#headers_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#name CloudfrontOriginRequestPolicy#name}.
+        :param query_strings_config: query_strings_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#query_strings_config CloudfrontOriginRequestPolicy#query_strings_config}
+        :param comment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#comment CloudfrontOriginRequestPolicy#comment}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#id CloudfrontOriginRequestPolicy#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -122,7 +122,7 @@ class CloudfrontOriginRequestPolicy(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the CloudfrontOriginRequestPolicy to import.
-        :param import_from_id: The id of the existing CloudfrontOriginRequestPolicy that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing CloudfrontOriginRequestPolicy that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the CloudfrontOriginRequestPolicy to import is found.
         '''
         if __debug__:
@@ -141,8 +141,8 @@ class CloudfrontOriginRequestPolicy(
         cookies: typing.Optional[typing.Union["CloudfrontOriginRequestPolicyCookiesConfigCookies", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cookie_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#cookie_behavior CloudfrontOriginRequestPolicy#cookie_behavior}.
-        :param cookies: cookies block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#cookies CloudfrontOriginRequestPolicy#cookies}
+        :param cookie_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#cookie_behavior CloudfrontOriginRequestPolicy#cookie_behavior}.
+        :param cookies: cookies block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#cookies CloudfrontOriginRequestPolicy#cookies}
         '''
         value = CloudfrontOriginRequestPolicyCookiesConfig(
             cookie_behavior=cookie_behavior, cookies=cookies
@@ -158,8 +158,8 @@ class CloudfrontOriginRequestPolicy(
         headers: typing.Optional[typing.Union["CloudfrontOriginRequestPolicyHeadersConfigHeaders", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param header_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#header_behavior CloudfrontOriginRequestPolicy#header_behavior}.
-        :param headers: headers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#headers CloudfrontOriginRequestPolicy#headers}
+        :param header_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#header_behavior CloudfrontOriginRequestPolicy#header_behavior}.
+        :param headers: headers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#headers CloudfrontOriginRequestPolicy#headers}
         '''
         value = CloudfrontOriginRequestPolicyHeadersConfig(
             header_behavior=header_behavior, headers=headers
@@ -175,8 +175,8 @@ class CloudfrontOriginRequestPolicy(
         query_strings: typing.Optional[typing.Union["CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param query_string_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#query_string_behavior CloudfrontOriginRequestPolicy#query_string_behavior}.
-        :param query_strings: query_strings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#query_strings CloudfrontOriginRequestPolicy#query_strings}
+        :param query_string_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#query_string_behavior CloudfrontOriginRequestPolicy#query_string_behavior}.
+        :param query_strings: query_strings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#query_strings CloudfrontOriginRequestPolicy#query_strings}
         '''
         value = CloudfrontOriginRequestPolicyQueryStringsConfig(
             query_string_behavior=query_string_behavior, query_strings=query_strings
@@ -355,12 +355,12 @@ class CloudfrontOriginRequestPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param cookies_config: cookies_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#cookies_config CloudfrontOriginRequestPolicy#cookies_config}
-        :param headers_config: headers_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#headers_config CloudfrontOriginRequestPolicy#headers_config}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#name CloudfrontOriginRequestPolicy#name}.
-        :param query_strings_config: query_strings_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#query_strings_config CloudfrontOriginRequestPolicy#query_strings_config}
-        :param comment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#comment CloudfrontOriginRequestPolicy#comment}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#id CloudfrontOriginRequestPolicy#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param cookies_config: cookies_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#cookies_config CloudfrontOriginRequestPolicy#cookies_config}
+        :param headers_config: headers_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#headers_config CloudfrontOriginRequestPolicy#headers_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#name CloudfrontOriginRequestPolicy#name}.
+        :param query_strings_config: query_strings_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#query_strings_config CloudfrontOriginRequestPolicy#query_strings_config}
+        :param comment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#comment CloudfrontOriginRequestPolicy#comment}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#id CloudfrontOriginRequestPolicy#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -480,7 +480,7 @@ class CloudfrontOriginRequestPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments
     def cookies_config(self) -> "CloudfrontOriginRequestPolicyCookiesConfig":
         '''cookies_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#cookies_config CloudfrontOriginRequestPolicy#cookies_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#cookies_config CloudfrontOriginRequestPolicy#cookies_config}
         '''
         result = self._values.get("cookies_config")
         assert result is not None, "Required property 'cookies_config' is missing"
@@ -490,7 +490,7 @@ class CloudfrontOriginRequestPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments
     def headers_config(self) -> "CloudfrontOriginRequestPolicyHeadersConfig":
         '''headers_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#headers_config CloudfrontOriginRequestPolicy#headers_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#headers_config CloudfrontOriginRequestPolicy#headers_config}
         '''
         result = self._values.get("headers_config")
         assert result is not None, "Required property 'headers_config' is missing"
@@ -498,7 +498,7 @@ class CloudfrontOriginRequestPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#name CloudfrontOriginRequestPolicy#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#name CloudfrontOriginRequestPolicy#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -507,7 +507,7 @@ class CloudfrontOriginRequestPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments
     def query_strings_config(self) -> "CloudfrontOriginRequestPolicyQueryStringsConfig":
         '''query_strings_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#query_strings_config CloudfrontOriginRequestPolicy#query_strings_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#query_strings_config CloudfrontOriginRequestPolicy#query_strings_config}
         '''
         result = self._values.get("query_strings_config")
         assert result is not None, "Required property 'query_strings_config' is missing"
@@ -515,13 +515,13 @@ class CloudfrontOriginRequestPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments
 
     @builtins.property
     def comment(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#comment CloudfrontOriginRequestPolicy#comment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#comment CloudfrontOriginRequestPolicy#comment}.'''
         result = self._values.get("comment")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#id CloudfrontOriginRequestPolicy#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#id CloudfrontOriginRequestPolicy#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -554,8 +554,8 @@ class CloudfrontOriginRequestPolicyCookiesConfig:
         cookies: typing.Optional[typing.Union["CloudfrontOriginRequestPolicyCookiesConfigCookies", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cookie_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#cookie_behavior CloudfrontOriginRequestPolicy#cookie_behavior}.
-        :param cookies: cookies block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#cookies CloudfrontOriginRequestPolicy#cookies}
+        :param cookie_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#cookie_behavior CloudfrontOriginRequestPolicy#cookie_behavior}.
+        :param cookies: cookies block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#cookies CloudfrontOriginRequestPolicy#cookies}
         '''
         if isinstance(cookies, dict):
             cookies = CloudfrontOriginRequestPolicyCookiesConfigCookies(**cookies)
@@ -571,7 +571,7 @@ class CloudfrontOriginRequestPolicyCookiesConfig:
 
     @builtins.property
     def cookie_behavior(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#cookie_behavior CloudfrontOriginRequestPolicy#cookie_behavior}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#cookie_behavior CloudfrontOriginRequestPolicy#cookie_behavior}.'''
         result = self._values.get("cookie_behavior")
         assert result is not None, "Required property 'cookie_behavior' is missing"
         return typing.cast(builtins.str, result)
@@ -582,7 +582,7 @@ class CloudfrontOriginRequestPolicyCookiesConfig:
     ) -> typing.Optional["CloudfrontOriginRequestPolicyCookiesConfigCookies"]:
         '''cookies block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#cookies CloudfrontOriginRequestPolicy#cookies}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#cookies CloudfrontOriginRequestPolicy#cookies}
         '''
         result = self._values.get("cookies")
         return typing.cast(typing.Optional["CloudfrontOriginRequestPolicyCookiesConfigCookies"], result)
@@ -611,7 +611,7 @@ class CloudfrontOriginRequestPolicyCookiesConfigCookies:
         items: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
+        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fe95bf4b56dc3ee5bd91dcfbf3d2acdab42868f7278405641283a32ac1058d12)
@@ -622,7 +622,7 @@ class CloudfrontOriginRequestPolicyCookiesConfigCookies:
 
     @builtins.property
     def items(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.'''
         result = self._values.get("items")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -724,7 +724,7 @@ class CloudfrontOriginRequestPolicyCookiesConfigOutputReference(
         items: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
+        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
         '''
         value = CloudfrontOriginRequestPolicyCookiesConfigCookies(items=items)
 
@@ -796,8 +796,8 @@ class CloudfrontOriginRequestPolicyHeadersConfig:
         headers: typing.Optional[typing.Union["CloudfrontOriginRequestPolicyHeadersConfigHeaders", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param header_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#header_behavior CloudfrontOriginRequestPolicy#header_behavior}.
-        :param headers: headers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#headers CloudfrontOriginRequestPolicy#headers}
+        :param header_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#header_behavior CloudfrontOriginRequestPolicy#header_behavior}.
+        :param headers: headers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#headers CloudfrontOriginRequestPolicy#headers}
         '''
         if isinstance(headers, dict):
             headers = CloudfrontOriginRequestPolicyHeadersConfigHeaders(**headers)
@@ -813,7 +813,7 @@ class CloudfrontOriginRequestPolicyHeadersConfig:
 
     @builtins.property
     def header_behavior(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#header_behavior CloudfrontOriginRequestPolicy#header_behavior}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#header_behavior CloudfrontOriginRequestPolicy#header_behavior}.'''
         result = self._values.get("header_behavior")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -823,7 +823,7 @@ class CloudfrontOriginRequestPolicyHeadersConfig:
     ) -> typing.Optional["CloudfrontOriginRequestPolicyHeadersConfigHeaders"]:
         '''headers block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#headers CloudfrontOriginRequestPolicy#headers}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#headers CloudfrontOriginRequestPolicy#headers}
         '''
         result = self._values.get("headers")
         return typing.cast(typing.Optional["CloudfrontOriginRequestPolicyHeadersConfigHeaders"], result)
@@ -852,7 +852,7 @@ class CloudfrontOriginRequestPolicyHeadersConfigHeaders:
         items: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
+        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d26bba57aecbe204fb27b3e4100c8b3f51091216ef767b9f61734f6fe0cded98)
@@ -863,7 +863,7 @@ class CloudfrontOriginRequestPolicyHeadersConfigHeaders:
 
     @builtins.property
     def items(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.'''
         result = self._values.get("items")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -877,65 +877,6 @@ class CloudfrontOriginRequestPolicyHeadersConfigHeaders:
         return "CloudfrontOriginRequestPolicyHeadersConfigHeaders(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CloudfrontOriginRequestPolicyHeadersConfigHeadersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudfrontOriginRequestPolicy.CloudfrontOriginRequestPolicyHeadersConfigHeadersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__80deff05acbb89ed043a0115c9773b181b2b5db0f9abf7f3aa3a6f8896174973)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetItems")
-    def reset_items(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetItems", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="itemsInput")
-    def items_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "itemsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="items")
-    def items(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "items"))
-
-    @items.setter
-    def items(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__43be9c4530638394cb155dca7635231251e23954417e9a498d2bed1ae66f8769)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "items", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CloudfrontOriginRequestPolicyHeadersConfigHeaders"]:
-        return typing.cast(typing.Optional["CloudfrontOriginRequestPolicyHeadersConfigHeaders"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CloudfrontOriginRequestPolicyHeadersConfigHeaders"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6a67295e8474a33291567e4d5bea9fd0e2489b7f00384cbd584c4649bf7978d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class CloudfrontOriginRequestPolicyHeadersConfigOutputReference(
@@ -965,7 +906,7 @@ class CloudfrontOriginRequestPolicyHeadersConfigOutputReference(
         items: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
+        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
         '''
         value = CloudfrontOriginRequestPolicyHeadersConfigHeaders(items=items)
 
@@ -983,8 +924,8 @@ class CloudfrontOriginRequestPolicyHeadersConfigOutputReference(
     @jsii.member(jsii_name="headers")
     def headers(
         self,
-    ) -> "CloudfrontOriginRequestPolicyHeadersConfigHeadersOutputReference":
-        return typing.cast("CloudfrontOriginRequestPolicyHeadersConfigHeadersOutputReference", jsii.get(self, "headers"))
+    ) -> "CloudfrontOriginRequestPolicyCookiesConfigCookiesOutputReference":
+        return typing.cast("CloudfrontOriginRequestPolicyCookiesConfigCookiesOutputReference", jsii.get(self, "headers"))
 
     @builtins.property
     @jsii.member(jsii_name="headerBehaviorInput")
@@ -1044,8 +985,8 @@ class CloudfrontOriginRequestPolicyQueryStringsConfig:
         query_strings: typing.Optional[typing.Union["CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param query_string_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#query_string_behavior CloudfrontOriginRequestPolicy#query_string_behavior}.
-        :param query_strings: query_strings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#query_strings CloudfrontOriginRequestPolicy#query_strings}
+        :param query_string_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#query_string_behavior CloudfrontOriginRequestPolicy#query_string_behavior}.
+        :param query_strings: query_strings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#query_strings CloudfrontOriginRequestPolicy#query_strings}
         '''
         if isinstance(query_strings, dict):
             query_strings = CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings(**query_strings)
@@ -1061,7 +1002,7 @@ class CloudfrontOriginRequestPolicyQueryStringsConfig:
 
     @builtins.property
     def query_string_behavior(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#query_string_behavior CloudfrontOriginRequestPolicy#query_string_behavior}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#query_string_behavior CloudfrontOriginRequestPolicy#query_string_behavior}.'''
         result = self._values.get("query_string_behavior")
         assert result is not None, "Required property 'query_string_behavior' is missing"
         return typing.cast(builtins.str, result)
@@ -1072,7 +1013,7 @@ class CloudfrontOriginRequestPolicyQueryStringsConfig:
     ) -> typing.Optional["CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings"]:
         '''query_strings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#query_strings CloudfrontOriginRequestPolicy#query_strings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#query_strings CloudfrontOriginRequestPolicy#query_strings}
         '''
         result = self._values.get("query_strings")
         return typing.cast(typing.Optional["CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings"], result)
@@ -1116,7 +1057,7 @@ class CloudfrontOriginRequestPolicyQueryStringsConfigOutputReference(
         items: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
+        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
         '''
         value = CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings(
             items=items
@@ -1132,8 +1073,8 @@ class CloudfrontOriginRequestPolicyQueryStringsConfigOutputReference(
     @jsii.member(jsii_name="queryStrings")
     def query_strings(
         self,
-    ) -> "CloudfrontOriginRequestPolicyQueryStringsConfigQueryStringsOutputReference":
-        return typing.cast("CloudfrontOriginRequestPolicyQueryStringsConfigQueryStringsOutputReference", jsii.get(self, "queryStrings"))
+    ) -> "CloudfrontOriginRequestPolicyCookiesConfigCookiesOutputReference":
+        return typing.cast("CloudfrontOriginRequestPolicyCookiesConfigCookiesOutputReference", jsii.get(self, "queryStrings"))
 
     @builtins.property
     @jsii.member(jsii_name="queryStringBehaviorInput")
@@ -1189,7 +1130,7 @@ class CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings:
         items: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
+        :param items: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__77e8d987f0a38356ebded457139ecd117f8477f88802f3064bc97058076cbae7)
@@ -1200,7 +1141,7 @@ class CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings:
 
     @builtins.property
     def items(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_origin_request_policy#items CloudfrontOriginRequestPolicy#items}.'''
         result = self._values.get("items")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1216,65 +1157,6 @@ class CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings:
         )
 
 
-class CloudfrontOriginRequestPolicyQueryStringsConfigQueryStringsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudfrontOriginRequestPolicy.CloudfrontOriginRequestPolicyQueryStringsConfigQueryStringsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__85ddf8e9e09fa6eabd376f48b9216c31883f0321ffc9312f64ba336d8ad94a00)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetItems")
-    def reset_items(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetItems", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="itemsInput")
-    def items_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "itemsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="items")
-    def items(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "items"))
-
-    @items.setter
-    def items(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__555435bcd47e11c46c5f65448b7038df7188776952867e20973313e8394c85b4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "items", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings"]:
-        return typing.cast(typing.Optional["CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__358923e6ec03e54783a87a9c4b97862919acdb45cf0f40dc69baa70309b2fe4a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "CloudfrontOriginRequestPolicy",
     "CloudfrontOriginRequestPolicyConfig",
@@ -1284,12 +1166,10 @@ __all__ = [
     "CloudfrontOriginRequestPolicyCookiesConfigOutputReference",
     "CloudfrontOriginRequestPolicyHeadersConfig",
     "CloudfrontOriginRequestPolicyHeadersConfigHeaders",
-    "CloudfrontOriginRequestPolicyHeadersConfigHeadersOutputReference",
     "CloudfrontOriginRequestPolicyHeadersConfigOutputReference",
     "CloudfrontOriginRequestPolicyQueryStringsConfig",
     "CloudfrontOriginRequestPolicyQueryStringsConfigOutputReference",
     "CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings",
-    "CloudfrontOriginRequestPolicyQueryStringsConfigQueryStringsOutputReference",
 ]
 
 publication.publish()
@@ -1429,25 +1309,6 @@ def _typecheckingstub__d26bba57aecbe204fb27b3e4100c8b3f51091216ef767b9f61734f6fe
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__80deff05acbb89ed043a0115c9773b181b2b5db0f9abf7f3aa3a6f8896174973(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__43be9c4530638394cb155dca7635231251e23954417e9a498d2bed1ae66f8769(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6a67295e8474a33291567e4d5bea9fd0e2489b7f00384cbd584c4649bf7978d(
-    value: typing.Optional[CloudfrontOriginRequestPolicyHeadersConfigHeaders],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__13c09ad1083b259d32b6e0ef9d771a210b4b4733fd25b476daa88c00df2ff067(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -1497,25 +1358,6 @@ def _typecheckingstub__c60bb9b02fea78661c9f61190135035d12c73d9deccdf60b30d6438bb
 def _typecheckingstub__77e8d987f0a38356ebded457139ecd117f8477f88802f3064bc97058076cbae7(
     *,
     items: typing.Optional[typing.Sequence[builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__85ddf8e9e09fa6eabd376f48b9216c31883f0321ffc9312f64ba336d8ad94a00(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__555435bcd47e11c46c5f65448b7038df7188776952867e20973313e8394c85b4(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__358923e6ec03e54783a87a9c4b97862919acdb45cf0f40dc69baa70309b2fe4a(
-    value: typing.Optional[CloudfrontOriginRequestPolicyQueryStringsConfigQueryStrings],
 ) -> None:
     """Type checking stubs"""
     pass

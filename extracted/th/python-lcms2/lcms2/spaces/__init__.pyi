@@ -1,6 +1,6 @@
 from ..icc import ICCSpace as ICCSpace
 from ._a98_rgb import A98RGBSpace as A98RGBSpace, a98_rgb as a98_rgb
-from ._base import ColorSpace as ColorSpace, get as get
+from ._base import ColorSpace as ColorSpace
 from ._cmyk import CMYKSpace as CMYKSpace, cmyk as cmyk
 from ._display_p3 import DisplayP3Space as DisplayP3Space, display_p3 as display_p3
 from ._display_p3_linear import (
@@ -23,6 +23,7 @@ from ._rec2100_linear import (
     rec2100_linear as rec2100_linear,
 )
 from ._rec2100_pq import Rec2100PQSpace as Rec2100PQSpace, rec2100_pq as rec2100_pq
+from ._registry import get as get
 from ._rgb import RGBSpace as RGBSpace
 from ._srgb import SRGBSpace as SRGBSpace, srgb as srgb
 from ._srgb_linear import SRGBLinearSpace as SRGBLinearSpace, srgb_linear as srgb_linear

@@ -35,8 +35,9 @@ class VisibilityAuditSummary:
     `true` when the target's site was among the pages the engine's web search returned (`found_url` is that page,
     `found_count` how many pages the search returned), `false` when the engine searched and the site was absent, and
     `null` when the engine did not search, which means unknown, not "not found". `found: true` with `linked: false` is
-    *found but not cited*; `competitors` are the domains cited instead. Each `cited_<engine>` finding's detail counts
-    `found_not_cited`.
+    *found but not cited*; `competitors` are the domains cited instead, and `competitor_urls` (index-aligned with
+    `competitors`) is the page cited for each, `""` where only the host is known. Each `cited_<engine>` finding's detail
+    counts `found_not_cited`.
 
     """
 

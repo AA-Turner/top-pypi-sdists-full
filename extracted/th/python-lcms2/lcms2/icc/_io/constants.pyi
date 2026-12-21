@@ -18,4 +18,5 @@ CS_RGB: bytes
 CS_GRAY: bytes
 CLASS_INPUT: bytes
 CLASS_DISPLAY: bytes
+CLASS_OUTPUT: bytes
 CLASS_COLORSPACE: bytes

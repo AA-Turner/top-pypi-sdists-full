@@ -1,7 +1,7 @@
 r'''
 # `aws_s3tables_table_replication`
 
-Refer to the Terraform Registry for docs: [`aws_s3tables_table_replication`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication).
+Refer to the Terraform Registry for docs: [`aws_s3tables_table_replication`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class S3TablesTableReplication(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.s3TablesTableReplication.S3TablesTableReplication",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication aws_s3tables_table_replication}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication aws_s3tables_table_replication}.'''
 
     def __init__(
         self,
@@ -67,14 +67,14 @@ class S3TablesTableReplication(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication aws_s3tables_table_replication} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication aws_s3tables_table_replication} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#role S3TablesTableReplication#role}.
-        :param table_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#table_arn S3TablesTableReplication#table_arn}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#region S3TablesTableReplication#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#rule S3TablesTableReplication#rule}
+        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#role S3TablesTableReplication#role}.
+        :param table_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#table_arn S3TablesTableReplication#table_arn}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#region S3TablesTableReplication#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#rule S3TablesTableReplication#rule}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -116,7 +116,7 @@ class S3TablesTableReplication(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the S3TablesTableReplication to import.
-        :param import_from_id: The id of the existing S3TablesTableReplication that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing S3TablesTableReplication that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the S3TablesTableReplication to import is found.
         '''
         if __debug__:
@@ -272,10 +272,10 @@ class S3TablesTableReplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#role S3TablesTableReplication#role}.
-        :param table_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#table_arn S3TablesTableReplication#table_arn}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#region S3TablesTableReplication#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#rule S3TablesTableReplication#rule}
+        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#role S3TablesTableReplication#role}.
+        :param table_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#table_arn S3TablesTableReplication#table_arn}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#region S3TablesTableReplication#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#rule S3TablesTableReplication#rule}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -383,14 +383,14 @@ class S3TablesTableReplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def role(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#role S3TablesTableReplication#role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#role S3TablesTableReplication#role}.'''
         result = self._values.get("role")
         assert result is not None, "Required property 'role' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def table_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#table_arn S3TablesTableReplication#table_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#table_arn S3TablesTableReplication#table_arn}.'''
         result = self._values.get("table_arn")
         assert result is not None, "Required property 'table_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -399,7 +399,7 @@ class S3TablesTableReplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#region S3TablesTableReplication#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#region S3TablesTableReplication#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -410,7 +410,7 @@ class S3TablesTableReplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3TablesTableReplicationRule"]]]:
         '''rule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#rule S3TablesTableReplication#rule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#rule S3TablesTableReplication#rule}
         '''
         result = self._values.get("rule")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3TablesTableReplicationRule"]]], result)
@@ -439,7 +439,7 @@ class S3TablesTableReplicationRule:
         destination: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["S3TablesTableReplicationRuleDestination", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param destination: destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#destination S3TablesTableReplication#destination}
+        :param destination: destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#destination S3TablesTableReplication#destination}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__710b34d9392bc716ddd0c4c19873a450714c46cb522de968e8938761b0bf3705)
@@ -454,7 +454,7 @@ class S3TablesTableReplicationRule:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3TablesTableReplicationRuleDestination"]]]:
         '''destination block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#destination S3TablesTableReplication#destination}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#destination S3TablesTableReplication#destination}
         '''
         result = self._values.get("destination")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["S3TablesTableReplicationRuleDestination"]]], result)
@@ -479,7 +479,7 @@ class S3TablesTableReplicationRule:
 class S3TablesTableReplicationRuleDestination:
     def __init__(self, *, destination_table_bucket_arn: builtins.str) -> None:
         '''
-        :param destination_table_bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#destination_table_bucket_arn S3TablesTableReplication#destination_table_bucket_arn}.
+        :param destination_table_bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#destination_table_bucket_arn S3TablesTableReplication#destination_table_bucket_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a423900a614b16a7f6c00a164c304311408fbb6a87758323c108f2914d4cd398)
@@ -490,7 +490,7 @@ class S3TablesTableReplicationRuleDestination:
 
     @builtins.property
     def destination_table_bucket_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3tables_table_replication#destination_table_bucket_arn S3TablesTableReplication#destination_table_bucket_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3tables_table_replication#destination_table_bucket_arn S3TablesTableReplication#destination_table_bucket_arn}.'''
         result = self._values.get("destination_table_bucket_arn")
         assert result is not None, "Required property 'destination_table_bucket_arn' is missing"
         return typing.cast(builtins.str, result)

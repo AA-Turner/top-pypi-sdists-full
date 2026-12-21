@@ -25,6 +25,7 @@ from dreamscale.attended.runner import (
 from dreamscale.embodiments import XARM7
 from dreamscale.policy.remote import aconnect
 from dreamscale.policy.runtime.action_smoothing import resolve_action_smoothing
+from dreamscale.policy.runtime.savgol import resolve_savgol
 
 from .xarm7_config import ARMS, DEFAULT_CONFIG_PATH, load_config
 from .xarm7_rig import XArm7Rig
@@ -196,6 +197,7 @@ def run_xarm7(
     smoothing_correction_steps=None,
     smoothing_reference_speed=None,
     smoothing_time_scale=None,
+    savgol=False,
     trace_dir=None,
     trace_images=False,
     hud=False,
@@ -222,8 +224,10 @@ def run_xarm7(
         smoothing_correction_steps=smoothing_correction_steps,
         smoothing_reference_speed=smoothing_reference_speed,
         smoothing_time_scale=smoothing_time_scale,
+        savgol=savgol,
     )
     resolve_action_smoothing(strategy, contract)
+    resolve_savgol(strategy.savgol, contract, allow_preview=True)
     config = load_config(config_path).validate(complete=True)
     roles = XARM7.roles_for(model, config.roles)
     hud_session = None

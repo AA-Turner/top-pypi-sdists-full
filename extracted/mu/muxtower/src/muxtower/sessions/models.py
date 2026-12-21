@@ -69,6 +69,11 @@ class PendingAction(BaseModel):
         description="why muxtower did not answer it for the owner, where it could have (team trust: a folder of the "
         "team's own repository, `teamtrust/`)",
     )
+    resets_at: datetime | None = Field(
+        default=None,
+        description="a usage limit the agent shows: when it lifts, as its screen says (read in that machine's local "
+        "time); null: not said",
+    )
     takes_text: bool | None = Field(default=None, description="the dialog has a focused text field")
     login: bool | None = Field(default=None, description="the dialog belongs to an authentication flow")
     request_id: str | None = Field(
@@ -163,8 +168,18 @@ class Capabilities(BaseModel):
         description="what its prompt runs as a shell command when input starts with it (`!`): muxtower refuses "
         "such text from anyone but the owner",
     )
+    submit_checked: bool = Field(
+        default=False,
+        description="a message typed into it is confirmed as submitted (its runtime's `[submit]`): one whose Enter "
+        "was not taken is said in `unsent`; false (an older daemon too): nothing tells, only its conversation does",
+    )
     left_backgrounds: bool = Field(
         default=False, description="the Left key at its empty prompt moves the conversation to the background"
+    )
+    digits_pick: bool = Field(
+        default=False,
+        description="its dialogs pick an option by its number (its runtime's `[approve] digits_pick`): a digit sent "
+        "as a key while one shows answers it; false (an older daemon too): digits are not offered as keys",
     )
     headless: bool = Field(
         default=False,

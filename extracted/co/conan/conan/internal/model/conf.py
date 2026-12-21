@@ -83,6 +83,7 @@ BUILT_IN_CONFS = {
     # Excluded from revision_mode = "scm" dirty and Git().is_dirty() checks
     "core.scm:excluded": "List of excluded patterns for builtin git dirty checks",
     "core.scm:local_url": "By default allows to store local folders as remote url, but not upload them. Use 'allow' for allowing upload and 'block' to completely forbid it",
+    "core.graph:compatibility_plugin": "Set this to 'conancenter' to use compatibility-conancenter.py, which also accepts ConanCenter binaries from older compilers",
     # Compatibility opt-in, to be removed in future versions as optimized behavior becomes default
     "core.graph:compatibility_mode": "(Experimental) Set this to 'optimized' to enable the improved compatibility behaviour when querying multiple compatible binaries in remotes",
     # Tools
@@ -109,10 +110,10 @@ BUILT_IN_CONFS = {
     "tools.cmake.cmaketoolchain:presets_environment": "String to define wether to add or not the environment section to the CMake presets. Empty by default, will generate the environment section in CMakePresets. Can take values: 'disabled'.",
     "tools.cmake.cmaketoolchain:extra_variables": "Dictionary with variables to be injected in CMakeToolchain (potential override of CMakeToolchain defined variables)",
     "tools.cmake.cmaketoolchain:enabled_blocks": "Select the specific blocks to use in the conan_toolchain.cmake",
-    "tools.cmake.cmaketoolchain:user_presets": "(Experimental) Select a different name or relative filepath instead of CMakeUserPresets.json, empty to disable. A relative filepath (with directory component) enables CMake 4.4+ --preset-file mode",
+    "tools.cmake.cmaketoolchain:user_presets": "(Preview) Select a different name or relative filepath instead of CMakeUserPresets.json, empty to disable. A relative filepath (with directory component) enables CMake 4.4+ --preset-file mode",
     "tools.cmake.cmake_layout:build_folder_vars": "Settings and Options that will produce a different build folder and different CMake presets names",
-    "tools.cmake.cmake_layout:build_folder": "(Experimental) Allow configuring the base folder of the build for local builds",
-    "tools.cmake.cmake_layout:test_folder": "(Experimental) Allow configuring the base folder of the build for test_package",
+    "tools.cmake.cmake_layout:build_folder": "(Preview) Allow configuring the base folder of the build for local builds",
+    "tools.cmake.cmake_layout:test_folder": "(Preview) Allow configuring the base folder of the build for test_package",
     "tools.cmake:cmake_program": "Path to CMake executable",
     "tools.cmake.cmakedeps:new": "Use the new CMakeDeps generator",
     "tools.cmake:ctest_args": "Add extra arguments to CMake.ctest() runner command line",
@@ -123,10 +124,10 @@ BUILT_IN_CONFS = {
     "tools.files.download:retry_wait": "(int, default: 5s) Seconds to wait between download attempts",
     "tools.files.download:verify": "If set, overrides recipes on whether to perform SSL verification for their downloaded files. Only recommended to be set while testing",
     "tools.files.unzip:filter": "Define tar extraction filter: 'fully_trusted', 'tar', 'data'",
-    "tools.graph:vendor": "(Experimental) If 'build', enables the computation of dependencies of vendoring packages to build them",
+    "tools.graph:vendor": "(Preview) If 'build', enables the computation of dependencies of vendoring packages to build them",
     "tools.graph:skip_binaries": "Allow the graph to skip binaries not needed in the current configuration (True by default)",
-    "tools.graph:skip_build": "(Experimental) Do not expand build/tool_requires",
-    "tools.graph:skip_test": "(Experimental) Do not expand test_requires. If building it might need 'tools.build:skip_test=True'",
+    "tools.graph:skip_build": "(Preview) Do not expand build/tool_requires",
+    "tools.graph:skip_test": "(Preview) Do not expand test_requires. If building it might need 'tools.build:skip_test=True'",
     "tools.gnu:make_program": "Indicate path to make program",
     "tools.gnu:disable_flags": "Disable the automatic addition of flags to some build systems. List of possible values: ['arch', 'arch_link', 'libcxx', 'build_type', 'build_type_link', 'threads','cppstd', 'cstd']",
     "tools.gnu:define_libcxx11_abi": "Force definition of GLIBCXX_USE_CXX11_ABI=1 for libstdc++11",
@@ -306,6 +307,8 @@ class _ConfValue:
         o_type = other._value_type
 
         important = other._important and not self._important
+        if important:
+            self._important = True
         if v_type is list and o_type is list:
             # If important, we swap values to prioritize the other
             v1, v2 = (other._value, self._value) if important else (self._value, other._value)

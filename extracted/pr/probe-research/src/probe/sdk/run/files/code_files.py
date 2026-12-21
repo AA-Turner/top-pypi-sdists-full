@@ -307,6 +307,22 @@ class CodeFilesMixin:
         return out
 
 
+class _CaptureTarget:
+    """The two things `_upload_pending_files` reads of a Run: its client and its id."""
+
+    def __init__(self, client, run_id: str) -> None:
+        self._client = client
+        self.id = run_id
+
+
+def upload_capture_file(client, run_id: str, root: str, entry: dict) -> dict:
+    """One file's exact bytes as one complete capture row of run ``run_id`` (`probe run allow-file`, D14 c rev):
+    the per-file path with one entry, strict (a failure raises), verified against ``entry``'s sha256 and size."""
+    return CodeFilesMixin._upload_pending_files(
+        _CaptureTarget(client, run_id), root, [entry], strict=True, max_upload_bytes=int(entry["size"])
+    )
+
+
 def _put_file(*, client, root, entry, out) -> tuple[str, str | None, str]:
     """Verify, then stream. Returns (path, error, kind) where kind is
     ``ok`` | ``drift`` (never sent) | ``rejected`` (storage said no:

@@ -1,7 +1,7 @@
 r'''
 # `aws_kinesis_analytics_application`
 
-Refer to the Terraform Registry for docs: [`aws_kinesis_analytics_application`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application).
+Refer to the Terraform Registry for docs: [`aws_kinesis_analytics_application`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class KinesisAnalyticsApplication(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplication",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application aws_kinesis_analytics_application}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application aws_kinesis_analytics_application}.'''
 
     def __init__(
         self,
@@ -75,22 +75,22 @@ class KinesisAnalyticsApplication(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application aws_kinesis_analytics_application} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application aws_kinesis_analytics_application} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
-        :param cloudwatch_logging_options: cloudwatch_logging_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#cloudwatch_logging_options KinesisAnalyticsApplication#cloudwatch_logging_options}
-        :param code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#code KinesisAnalyticsApplication#code}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#description KinesisAnalyticsApplication#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#id KinesisAnalyticsApplication#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param inputs: inputs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#inputs KinesisAnalyticsApplication#inputs}
-        :param outputs: outputs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#outputs KinesisAnalyticsApplication#outputs}
-        :param reference_data_sources: reference_data_sources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#reference_data_sources KinesisAnalyticsApplication#reference_data_sources}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#region KinesisAnalyticsApplication#region}
-        :param start_application: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#start_application KinesisAnalyticsApplication#start_application}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#tags KinesisAnalyticsApplication#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#tags_all KinesisAnalyticsApplication#tags_all}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
+        :param cloudwatch_logging_options: cloudwatch_logging_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#cloudwatch_logging_options KinesisAnalyticsApplication#cloudwatch_logging_options}
+        :param code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#code KinesisAnalyticsApplication#code}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#description KinesisAnalyticsApplication#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#id KinesisAnalyticsApplication#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param inputs: inputs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#inputs KinesisAnalyticsApplication#inputs}
+        :param outputs: outputs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#outputs KinesisAnalyticsApplication#outputs}
+        :param reference_data_sources: reference_data_sources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#reference_data_sources KinesisAnalyticsApplication#reference_data_sources}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#region KinesisAnalyticsApplication#region}
+        :param start_application: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#start_application KinesisAnalyticsApplication#start_application}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#tags KinesisAnalyticsApplication#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#tags_all KinesisAnalyticsApplication#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -140,7 +140,7 @@ class KinesisAnalyticsApplication(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the KinesisAnalyticsApplication to import.
-        :param import_from_id: The id of the existing KinesisAnalyticsApplication that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing KinesisAnalyticsApplication that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the KinesisAnalyticsApplication to import is found.
         '''
         if __debug__:
@@ -159,8 +159,8 @@ class KinesisAnalyticsApplication(
         role_arn: builtins.str,
     ) -> None:
         '''
-        :param log_stream_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#log_stream_arn KinesisAnalyticsApplication#log_stream_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param log_stream_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#log_stream_arn KinesisAnalyticsApplication#log_stream_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         value = KinesisAnalyticsApplicationCloudwatchLoggingOptions(
             log_stream_arn=log_stream_arn, role_arn=role_arn
@@ -181,13 +181,13 @@ class KinesisAnalyticsApplication(
         starting_position_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["KinesisAnalyticsApplicationInputsStartingPositionConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name_prefix KinesisAnalyticsApplication#name_prefix}.
-        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
-        :param kinesis_firehose: kinesis_firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
-        :param kinesis_stream: kinesis_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
-        :param parallelism: parallelism block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#parallelism KinesisAnalyticsApplication#parallelism}
-        :param processing_configuration: processing_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#processing_configuration KinesisAnalyticsApplication#processing_configuration}
-        :param starting_position_configuration: starting_position_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#starting_position_configuration KinesisAnalyticsApplication#starting_position_configuration}
+        :param name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name_prefix KinesisAnalyticsApplication#name_prefix}.
+        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
+        :param kinesis_firehose: kinesis_firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
+        :param kinesis_stream: kinesis_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
+        :param parallelism: parallelism block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#parallelism KinesisAnalyticsApplication#parallelism}
+        :param processing_configuration: processing_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#processing_configuration KinesisAnalyticsApplication#processing_configuration}
+        :param starting_position_configuration: starting_position_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#starting_position_configuration KinesisAnalyticsApplication#starting_position_configuration}
         '''
         value = KinesisAnalyticsApplicationInputs(
             name_prefix=name_prefix,
@@ -223,9 +223,9 @@ class KinesisAnalyticsApplication(
         table_name: builtins.str,
     ) -> None:
         '''
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#s3 KinesisAnalyticsApplication#s3}
-        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#table_name KinesisAnalyticsApplication#table_name}.
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#s3 KinesisAnalyticsApplication#s3}
+        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#table_name KinesisAnalyticsApplication#table_name}.
         '''
         value = KinesisAnalyticsApplicationReferenceDataSources(
             s3=s3, schema=schema, table_name=table_name
@@ -520,8 +520,8 @@ class KinesisAnalyticsApplication(
 class KinesisAnalyticsApplicationCloudwatchLoggingOptions:
     def __init__(self, *, log_stream_arn: builtins.str, role_arn: builtins.str) -> None:
         '''
-        :param log_stream_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#log_stream_arn KinesisAnalyticsApplication#log_stream_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param log_stream_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#log_stream_arn KinesisAnalyticsApplication#log_stream_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1540e53f75e14617d6d7828c6593f1e1e3955e4fe4e9a0338657d3421dc25b0a)
@@ -534,14 +534,14 @@ class KinesisAnalyticsApplicationCloudwatchLoggingOptions:
 
     @builtins.property
     def log_stream_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#log_stream_arn KinesisAnalyticsApplication#log_stream_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#log_stream_arn KinesisAnalyticsApplication#log_stream_arn}.'''
         result = self._values.get("log_stream_arn")
         assert result is not None, "Required property 'log_stream_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -692,18 +692,18 @@ class KinesisAnalyticsApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
-        :param cloudwatch_logging_options: cloudwatch_logging_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#cloudwatch_logging_options KinesisAnalyticsApplication#cloudwatch_logging_options}
-        :param code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#code KinesisAnalyticsApplication#code}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#description KinesisAnalyticsApplication#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#id KinesisAnalyticsApplication#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param inputs: inputs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#inputs KinesisAnalyticsApplication#inputs}
-        :param outputs: outputs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#outputs KinesisAnalyticsApplication#outputs}
-        :param reference_data_sources: reference_data_sources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#reference_data_sources KinesisAnalyticsApplication#reference_data_sources}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#region KinesisAnalyticsApplication#region}
-        :param start_application: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#start_application KinesisAnalyticsApplication#start_application}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#tags KinesisAnalyticsApplication#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#tags_all KinesisAnalyticsApplication#tags_all}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
+        :param cloudwatch_logging_options: cloudwatch_logging_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#cloudwatch_logging_options KinesisAnalyticsApplication#cloudwatch_logging_options}
+        :param code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#code KinesisAnalyticsApplication#code}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#description KinesisAnalyticsApplication#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#id KinesisAnalyticsApplication#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param inputs: inputs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#inputs KinesisAnalyticsApplication#inputs}
+        :param outputs: outputs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#outputs KinesisAnalyticsApplication#outputs}
+        :param reference_data_sources: reference_data_sources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#reference_data_sources KinesisAnalyticsApplication#reference_data_sources}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#region KinesisAnalyticsApplication#region}
+        :param start_application: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#start_application KinesisAnalyticsApplication#start_application}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#tags KinesisAnalyticsApplication#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#tags_all KinesisAnalyticsApplication#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -842,7 +842,7 @@ class KinesisAnalyticsApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -853,26 +853,26 @@ class KinesisAnalyticsApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["KinesisAnalyticsApplicationCloudwatchLoggingOptions"]:
         '''cloudwatch_logging_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#cloudwatch_logging_options KinesisAnalyticsApplication#cloudwatch_logging_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#cloudwatch_logging_options KinesisAnalyticsApplication#cloudwatch_logging_options}
         '''
         result = self._values.get("cloudwatch_logging_options")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationCloudwatchLoggingOptions"], result)
 
     @builtins.property
     def code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#code KinesisAnalyticsApplication#code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#code KinesisAnalyticsApplication#code}.'''
         result = self._values.get("code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#description KinesisAnalyticsApplication#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#description KinesisAnalyticsApplication#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#id KinesisAnalyticsApplication#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#id KinesisAnalyticsApplication#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -884,7 +884,7 @@ class KinesisAnalyticsApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def inputs(self) -> typing.Optional["KinesisAnalyticsApplicationInputs"]:
         '''inputs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#inputs KinesisAnalyticsApplication#inputs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#inputs KinesisAnalyticsApplication#inputs}
         '''
         result = self._values.get("inputs")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputs"], result)
@@ -895,7 +895,7 @@ class KinesisAnalyticsApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationOutputs"]]]:
         '''outputs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#outputs KinesisAnalyticsApplication#outputs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#outputs KinesisAnalyticsApplication#outputs}
         '''
         result = self._values.get("outputs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationOutputs"]]], result)
@@ -906,7 +906,7 @@ class KinesisAnalyticsApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSources"]:
         '''reference_data_sources block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#reference_data_sources KinesisAnalyticsApplication#reference_data_sources}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#reference_data_sources KinesisAnalyticsApplication#reference_data_sources}
         '''
         result = self._values.get("reference_data_sources")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSources"], result)
@@ -915,7 +915,7 @@ class KinesisAnalyticsApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#region KinesisAnalyticsApplication#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#region KinesisAnalyticsApplication#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -924,19 +924,19 @@ class KinesisAnalyticsApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def start_application(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#start_application KinesisAnalyticsApplication#start_application}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#start_application KinesisAnalyticsApplication#start_application}.'''
         result = self._values.get("start_application")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#tags KinesisAnalyticsApplication#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#tags KinesisAnalyticsApplication#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#tags_all KinesisAnalyticsApplication#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#tags_all KinesisAnalyticsApplication#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -978,13 +978,13 @@ class KinesisAnalyticsApplicationInputs:
         starting_position_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["KinesisAnalyticsApplicationInputsStartingPositionConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name_prefix KinesisAnalyticsApplication#name_prefix}.
-        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
-        :param kinesis_firehose: kinesis_firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
-        :param kinesis_stream: kinesis_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
-        :param parallelism: parallelism block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#parallelism KinesisAnalyticsApplication#parallelism}
-        :param processing_configuration: processing_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#processing_configuration KinesisAnalyticsApplication#processing_configuration}
-        :param starting_position_configuration: starting_position_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#starting_position_configuration KinesisAnalyticsApplication#starting_position_configuration}
+        :param name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name_prefix KinesisAnalyticsApplication#name_prefix}.
+        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
+        :param kinesis_firehose: kinesis_firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
+        :param kinesis_stream: kinesis_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
+        :param parallelism: parallelism block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#parallelism KinesisAnalyticsApplication#parallelism}
+        :param processing_configuration: processing_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#processing_configuration KinesisAnalyticsApplication#processing_configuration}
+        :param starting_position_configuration: starting_position_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#starting_position_configuration KinesisAnalyticsApplication#starting_position_configuration}
         '''
         if isinstance(schema, dict):
             schema = KinesisAnalyticsApplicationInputsSchema(**schema)
@@ -1022,7 +1022,7 @@ class KinesisAnalyticsApplicationInputs:
 
     @builtins.property
     def name_prefix(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name_prefix KinesisAnalyticsApplication#name_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name_prefix KinesisAnalyticsApplication#name_prefix}.'''
         result = self._values.get("name_prefix")
         assert result is not None, "Required property 'name_prefix' is missing"
         return typing.cast(builtins.str, result)
@@ -1031,7 +1031,7 @@ class KinesisAnalyticsApplicationInputs:
     def schema(self) -> "KinesisAnalyticsApplicationInputsSchema":
         '''schema block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
         '''
         result = self._values.get("schema")
         assert result is not None, "Required property 'schema' is missing"
@@ -1043,7 +1043,7 @@ class KinesisAnalyticsApplicationInputs:
     ) -> typing.Optional["KinesisAnalyticsApplicationInputsKinesisFirehose"]:
         '''kinesis_firehose block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
         '''
         result = self._values.get("kinesis_firehose")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsKinesisFirehose"], result)
@@ -1054,7 +1054,7 @@ class KinesisAnalyticsApplicationInputs:
     ) -> typing.Optional["KinesisAnalyticsApplicationInputsKinesisStream"]:
         '''kinesis_stream block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
         '''
         result = self._values.get("kinesis_stream")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsKinesisStream"], result)
@@ -1065,7 +1065,7 @@ class KinesisAnalyticsApplicationInputs:
     ) -> typing.Optional["KinesisAnalyticsApplicationInputsParallelism"]:
         '''parallelism block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#parallelism KinesisAnalyticsApplication#parallelism}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#parallelism KinesisAnalyticsApplication#parallelism}
         '''
         result = self._values.get("parallelism")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsParallelism"], result)
@@ -1076,7 +1076,7 @@ class KinesisAnalyticsApplicationInputs:
     ) -> typing.Optional["KinesisAnalyticsApplicationInputsProcessingConfiguration"]:
         '''processing_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#processing_configuration KinesisAnalyticsApplication#processing_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#processing_configuration KinesisAnalyticsApplication#processing_configuration}
         '''
         result = self._values.get("processing_configuration")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsProcessingConfiguration"], result)
@@ -1087,7 +1087,7 @@ class KinesisAnalyticsApplicationInputs:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationInputsStartingPositionConfiguration"]]]:
         '''starting_position_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#starting_position_configuration KinesisAnalyticsApplication#starting_position_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#starting_position_configuration KinesisAnalyticsApplication#starting_position_configuration}
         '''
         result = self._values.get("starting_position_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationInputsStartingPositionConfiguration"]]], result)
@@ -1112,8 +1112,8 @@ class KinesisAnalyticsApplicationInputs:
 class KinesisAnalyticsApplicationInputsKinesisFirehose:
     def __init__(self, *, resource_arn: builtins.str, role_arn: builtins.str) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b7819fb5fd8059ec21ad1ed680b94770ef0f8409d783db57c0fd5413204b7356)
@@ -1126,14 +1126,14 @@ class KinesisAnalyticsApplicationInputsKinesisFirehose:
 
     @builtins.property
     def resource_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
         result = self._values.get("resource_arn")
         assert result is not None, "Required property 'resource_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1150,78 +1150,6 @@ class KinesisAnalyticsApplicationInputsKinesisFirehose:
         )
 
 
-class KinesisAnalyticsApplicationInputsKinesisFirehoseOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationInputsKinesisFirehoseOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3491500e5a4d609a03d4675b3b49f76be34884bafc5823054b85fdc1221a3379)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArnInput")
-    def resource_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resourceArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArnInput")
-    def role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "roleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArn")
-    def resource_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resourceArn"))
-
-    @resource_arn.setter
-    def resource_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1495896b7d329a06e2421c8f4c801b54293295832f56ad63c7adbd4fe63764e8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resourceArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArn")
-    def role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "roleArn"))
-
-    @role_arn.setter
-    def role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d40b436c5d393728eeb7b8181e5f0faeec9209adc1ca807ad5aadcf2c906b7e4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "roleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationInputsKinesisFirehose"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsKinesisFirehose"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationInputsKinesisFirehose"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f0a70ccfa1f986d7cb81cbebb42cdd5ac6fdcb98e175679c3bc0f0dc1ec28b2c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationInputsKinesisStream",
     jsii_struct_bases=[],
@@ -1230,8 +1158,8 @@ class KinesisAnalyticsApplicationInputsKinesisFirehoseOutputReference(
 class KinesisAnalyticsApplicationInputsKinesisStream:
     def __init__(self, *, resource_arn: builtins.str, role_arn: builtins.str) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__02e8ad6d943ed98b0b8d12c218b17f870f42fd88c4d3d8a086120738cd585f8e)
@@ -1244,14 +1172,14 @@ class KinesisAnalyticsApplicationInputsKinesisStream:
 
     @builtins.property
     def resource_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
         result = self._values.get("resource_arn")
         assert result is not None, "Required property 'resource_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1266,78 +1194,6 @@ class KinesisAnalyticsApplicationInputsKinesisStream:
         return "KinesisAnalyticsApplicationInputsKinesisStream(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class KinesisAnalyticsApplicationInputsKinesisStreamOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationInputsKinesisStreamOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f9d2b31dd1c46b04fe48fd7d595f6639f18e2d03fbfa96118f5eb06ec5fc6c1f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArnInput")
-    def resource_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resourceArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArnInput")
-    def role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "roleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArn")
-    def resource_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resourceArn"))
-
-    @resource_arn.setter
-    def resource_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a5b73ccc2e23fdbf39345acf3d1d41edf67e935e7a1cb96dce7132a31cb395d3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resourceArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArn")
-    def role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "roleArn"))
-
-    @role_arn.setter
-    def role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__090c1ab904e975fe37ad89e976268002913a4bde82bd4a29417fc317ea7d5aff)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "roleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationInputsKinesisStream"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsKinesisStream"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationInputsKinesisStream"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b3edc2300045359833081f70241b395cd2b0aa861963e03832934a142143fddf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class KinesisAnalyticsApplicationInputsOutputReference(
@@ -1368,8 +1224,8 @@ class KinesisAnalyticsApplicationInputsOutputReference(
         role_arn: builtins.str,
     ) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         value = KinesisAnalyticsApplicationInputsKinesisFirehose(
             resource_arn=resource_arn, role_arn=role_arn
@@ -1385,8 +1241,8 @@ class KinesisAnalyticsApplicationInputsOutputReference(
         role_arn: builtins.str,
     ) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         value = KinesisAnalyticsApplicationInputsKinesisStream(
             resource_arn=resource_arn, role_arn=role_arn
@@ -1397,7 +1253,7 @@ class KinesisAnalyticsApplicationInputsOutputReference(
     @jsii.member(jsii_name="putParallelism")
     def put_parallelism(self, *, count: typing.Optional[jsii.Number] = None) -> None:
         '''
-        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#count KinesisAnalyticsApplication#count}.
+        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#count KinesisAnalyticsApplication#count}.
         '''
         value = KinesisAnalyticsApplicationInputsParallelism(count=count)
 
@@ -1410,7 +1266,7 @@ class KinesisAnalyticsApplicationInputsOutputReference(
         lambda_: typing.Union["KinesisAnalyticsApplicationInputsProcessingConfigurationLambda", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
+        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
         '''
         value = KinesisAnalyticsApplicationInputsProcessingConfiguration(
             lambda_=lambda_
@@ -1427,9 +1283,9 @@ class KinesisAnalyticsApplicationInputsOutputReference(
         record_encoding: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param record_columns: record_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
-        :param record_format: record_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
-        :param record_encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.
+        :param record_columns: record_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
+        :param record_format: record_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
+        :param record_encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.
         '''
         value = KinesisAnalyticsApplicationInputsSchema(
             record_columns=record_columns,
@@ -1481,15 +1337,15 @@ class KinesisAnalyticsApplicationInputsOutputReference(
     @jsii.member(jsii_name="kinesisFirehose")
     def kinesis_firehose(
         self,
-    ) -> "KinesisAnalyticsApplicationInputsKinesisFirehoseOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationInputsKinesisFirehoseOutputReference", jsii.get(self, "kinesisFirehose"))
+    ) -> "KinesisAnalyticsApplicationOutputsLambdaOutputReference":
+        return typing.cast("KinesisAnalyticsApplicationOutputsLambdaOutputReference", jsii.get(self, "kinesisFirehose"))
 
     @builtins.property
     @jsii.member(jsii_name="kinesisStream")
     def kinesis_stream(
         self,
-    ) -> "KinesisAnalyticsApplicationInputsKinesisStreamOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationInputsKinesisStreamOutputReference", jsii.get(self, "kinesisStream"))
+    ) -> "KinesisAnalyticsApplicationOutputsLambdaOutputReference":
+        return typing.cast("KinesisAnalyticsApplicationOutputsLambdaOutputReference", jsii.get(self, "kinesisStream"))
 
     @builtins.property
     @jsii.member(jsii_name="parallelism")
@@ -1605,7 +1461,7 @@ class KinesisAnalyticsApplicationInputsOutputReference(
 class KinesisAnalyticsApplicationInputsParallelism:
     def __init__(self, *, count: typing.Optional[jsii.Number] = None) -> None:
         '''
-        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#count KinesisAnalyticsApplication#count}.
+        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#count KinesisAnalyticsApplication#count}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7e7b8e9eed392ec1dc04274b7a9a4adc1677e6dd394d159e147e52863922a999)
@@ -1616,7 +1472,7 @@ class KinesisAnalyticsApplicationInputsParallelism:
 
     @builtins.property
     def count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#count KinesisAnalyticsApplication#count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#count KinesisAnalyticsApplication#count}.'''
         result = self._values.get("count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1703,7 +1559,7 @@ class KinesisAnalyticsApplicationInputsProcessingConfiguration:
         lambda_: typing.Union["KinesisAnalyticsApplicationInputsProcessingConfigurationLambda", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
+        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
         '''
         if isinstance(lambda_, dict):
             lambda_ = KinesisAnalyticsApplicationInputsProcessingConfigurationLambda(**lambda_)
@@ -1720,7 +1576,7 @@ class KinesisAnalyticsApplicationInputsProcessingConfiguration:
     ) -> "KinesisAnalyticsApplicationInputsProcessingConfigurationLambda":
         '''lambda block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
         '''
         result = self._values.get("lambda_")
         assert result is not None, "Required property 'lambda_' is missing"
@@ -1746,8 +1602,8 @@ class KinesisAnalyticsApplicationInputsProcessingConfiguration:
 class KinesisAnalyticsApplicationInputsProcessingConfigurationLambda:
     def __init__(self, *, resource_arn: builtins.str, role_arn: builtins.str) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7025c59c4202678ddf8dd83e9edc02a161cbbdcbafc554fafc199bb4463636db)
@@ -1760,14 +1616,14 @@ class KinesisAnalyticsApplicationInputsProcessingConfigurationLambda:
 
     @builtins.property
     def resource_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
         result = self._values.get("resource_arn")
         assert result is not None, "Required property 'resource_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1782,78 +1638,6 @@ class KinesisAnalyticsApplicationInputsProcessingConfigurationLambda:
         return "KinesisAnalyticsApplicationInputsProcessingConfigurationLambda(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class KinesisAnalyticsApplicationInputsProcessingConfigurationLambdaOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationInputsProcessingConfigurationLambdaOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c72774c14797b1d145c76f4006ce20200aaa83ab3e86d38d543b5be580fbac6a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArnInput")
-    def resource_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resourceArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArnInput")
-    def role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "roleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArn")
-    def resource_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resourceArn"))
-
-    @resource_arn.setter
-    def resource_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d848075ced3494bd5998512e9006c9509f24032389b5e9c397bb910570dd1c20)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resourceArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArn")
-    def role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "roleArn"))
-
-    @role_arn.setter
-    def role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b5ca407cd5f1d1b00f615fc51c0086010567a4975844b2a9126cd37ceb9f641)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "roleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationInputsProcessingConfigurationLambda"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsProcessingConfigurationLambda"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationInputsProcessingConfigurationLambda"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ae2bb24803d2b7c18a3fccb4e16db97790fdc63686c10a77c9afdd4bc8049e06)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class KinesisAnalyticsApplicationInputsProcessingConfigurationOutputReference(
@@ -1879,8 +1663,8 @@ class KinesisAnalyticsApplicationInputsProcessingConfigurationOutputReference(
     @jsii.member(jsii_name="putLambda")
     def put_lambda(self, *, resource_arn: builtins.str, role_arn: builtins.str) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         value = KinesisAnalyticsApplicationInputsProcessingConfigurationLambda(
             resource_arn=resource_arn, role_arn=role_arn
@@ -1890,10 +1674,8 @@ class KinesisAnalyticsApplicationInputsProcessingConfigurationOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="lambda")
-    def lambda_(
-        self,
-    ) -> "KinesisAnalyticsApplicationInputsProcessingConfigurationLambdaOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationInputsProcessingConfigurationLambdaOutputReference", jsii.get(self, "lambda"))
+    def lambda_(self) -> "KinesisAnalyticsApplicationOutputsLambdaOutputReference":
+        return typing.cast("KinesisAnalyticsApplicationOutputsLambdaOutputReference", jsii.get(self, "lambda"))
 
     @builtins.property
     @jsii.member(jsii_name="lambdaInput")
@@ -1938,9 +1720,9 @@ class KinesisAnalyticsApplicationInputsSchema:
         record_encoding: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param record_columns: record_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
-        :param record_format: record_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
-        :param record_encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.
+        :param record_columns: record_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
+        :param record_format: record_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
+        :param record_encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.
         '''
         if isinstance(record_format, dict):
             record_format = KinesisAnalyticsApplicationInputsSchemaRecordFormat(**record_format)
@@ -1962,7 +1744,7 @@ class KinesisAnalyticsApplicationInputsSchema:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationInputsSchemaRecordColumns"]]:
         '''record_columns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
         '''
         result = self._values.get("record_columns")
         assert result is not None, "Required property 'record_columns' is missing"
@@ -1972,7 +1754,7 @@ class KinesisAnalyticsApplicationInputsSchema:
     def record_format(self) -> "KinesisAnalyticsApplicationInputsSchemaRecordFormat":
         '''record_format block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
         '''
         result = self._values.get("record_format")
         assert result is not None, "Required property 'record_format' is missing"
@@ -1980,7 +1762,7 @@ class KinesisAnalyticsApplicationInputsSchema:
 
     @builtins.property
     def record_encoding(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.'''
         result = self._values.get("record_encoding")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2036,7 +1818,7 @@ class KinesisAnalyticsApplicationInputsSchemaOutputReference(
         mapping_parameters: typing.Optional[typing.Union["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParameters", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param mapping_parameters: mapping_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
+        :param mapping_parameters: mapping_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
         '''
         value = KinesisAnalyticsApplicationInputsSchemaRecordFormat(
             mapping_parameters=mapping_parameters
@@ -2125,9 +1907,9 @@ class KinesisAnalyticsApplicationInputsSchemaRecordColumns:
         mapping: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
-        :param sql_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#sql_type KinesisAnalyticsApplication#sql_type}.
-        :param mapping: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping KinesisAnalyticsApplication#mapping}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
+        :param sql_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#sql_type KinesisAnalyticsApplication#sql_type}.
+        :param mapping: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#mapping KinesisAnalyticsApplication#mapping}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__481bd60e5115ee2d4ca7eb078dc302089cd4f540fbd576a04808b468124f94b9)
@@ -2143,21 +1925,21 @@ class KinesisAnalyticsApplicationInputsSchemaRecordColumns:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def sql_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#sql_type KinesisAnalyticsApplication#sql_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#sql_type KinesisAnalyticsApplication#sql_type}.'''
         result = self._values.get("sql_type")
         assert result is not None, "Required property 'sql_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def mapping(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping KinesisAnalyticsApplication#mapping}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#mapping KinesisAnalyticsApplication#mapping}.'''
         result = self._values.get("mapping")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2338,7 +2120,7 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormat:
         mapping_parameters: typing.Optional[typing.Union["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParameters", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param mapping_parameters: mapping_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
+        :param mapping_parameters: mapping_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
         '''
         if isinstance(mapping_parameters, dict):
             mapping_parameters = KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParameters(**mapping_parameters)
@@ -2355,7 +2137,7 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormat:
     ) -> typing.Optional["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParameters"]:
         '''mapping_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
         '''
         result = self._values.get("mapping_parameters")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParameters"], result)
@@ -2385,8 +2167,8 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParameters:
         json: typing.Optional[typing.Union["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersJson", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
-        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
+        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
+        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
         '''
         if isinstance(csv, dict):
             csv = KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersCsv(**csv)
@@ -2408,7 +2190,7 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParameters:
     ) -> typing.Optional["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersCsv"]:
         '''csv block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
         '''
         result = self._values.get("csv")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersCsv"], result)
@@ -2419,7 +2201,7 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParameters:
     ) -> typing.Optional["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersJson"]:
         '''json block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
         '''
         result = self._values.get("json")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersJson"], result)
@@ -2452,8 +2234,8 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersCsv:
         record_row_delimiter: builtins.str,
     ) -> None:
         '''
-        :param record_column_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.
-        :param record_row_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.
+        :param record_column_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.
+        :param record_row_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5ea85e4d02873b6a51d3d2a20dcca4401dd6db0115ba795304a338a9cd33bf4e)
@@ -2466,14 +2248,14 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersCsv:
 
     @builtins.property
     def record_column_delimiter(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.'''
         result = self._values.get("record_column_delimiter")
         assert result is not None, "Required property 'record_column_delimiter' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def record_row_delimiter(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.'''
         result = self._values.get("record_row_delimiter")
         assert result is not None, "Required property 'record_row_delimiter' is missing"
         return typing.cast(builtins.str, result)
@@ -2570,7 +2352,7 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersCsvOut
 class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersJson:
     def __init__(self, *, record_row_path: builtins.str) -> None:
         '''
-        :param record_row_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.
+        :param record_row_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__72d7277237dd8b7d2c79dcb8e8bbafa0d6d7f2b8c19c7675b79f96af08d48aed)
@@ -2581,7 +2363,7 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersJson:
 
     @builtins.property
     def record_row_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.'''
         result = self._values.get("record_row_path")
         assert result is not None, "Required property 'record_row_path' is missing"
         return typing.cast(builtins.str, result)
@@ -2681,8 +2463,8 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersOutput
         record_row_delimiter: builtins.str,
     ) -> None:
         '''
-        :param record_column_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.
-        :param record_row_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.
+        :param record_column_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.
+        :param record_row_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.
         '''
         value = KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersCsv(
             record_column_delimiter=record_column_delimiter,
@@ -2694,7 +2476,7 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersOutput
     @jsii.member(jsii_name="putJson")
     def put_json(self, *, record_row_path: builtins.str) -> None:
         '''
-        :param record_row_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.
+        :param record_row_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.
         '''
         value = KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersJson(
             record_row_path=record_row_path
@@ -2784,8 +2566,8 @@ class KinesisAnalyticsApplicationInputsSchemaRecordFormatOutputReference(
         json: typing.Optional[typing.Union["KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParametersJson", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
-        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
+        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
+        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
         '''
         value = KinesisAnalyticsApplicationInputsSchemaRecordFormatMappingParameters(
             csv=csv, json=json
@@ -2846,7 +2628,7 @@ class KinesisAnalyticsApplicationInputsStartingPositionConfiguration:
         starting_position: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param starting_position: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#starting_position KinesisAnalyticsApplication#starting_position}.
+        :param starting_position: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#starting_position KinesisAnalyticsApplication#starting_position}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9dd76deb6df29034c4326daa77ee83fbeada2465ec59f6da51674ecdc79f0786)
@@ -2857,7 +2639,7 @@ class KinesisAnalyticsApplicationInputsStartingPositionConfiguration:
 
     @builtins.property
     def starting_position(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#starting_position KinesisAnalyticsApplication#starting_position}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#starting_position KinesisAnalyticsApplication#starting_position}.'''
         result = self._values.get("starting_position")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3014,11 +2796,11 @@ class KinesisAnalyticsApplicationOutputs:
         lambda_: typing.Optional[typing.Union["KinesisAnalyticsApplicationOutputsLambda", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
-        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
-        :param kinesis_firehose: kinesis_firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
-        :param kinesis_stream: kinesis_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
-        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
+        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
+        :param kinesis_firehose: kinesis_firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
+        :param kinesis_stream: kinesis_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
+        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
         '''
         if isinstance(schema, dict):
             schema = KinesisAnalyticsApplicationOutputsSchema(**schema)
@@ -3048,7 +2830,7 @@ class KinesisAnalyticsApplicationOutputs:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -3057,7 +2839,7 @@ class KinesisAnalyticsApplicationOutputs:
     def schema(self) -> "KinesisAnalyticsApplicationOutputsSchema":
         '''schema block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
         '''
         result = self._values.get("schema")
         assert result is not None, "Required property 'schema' is missing"
@@ -3069,7 +2851,7 @@ class KinesisAnalyticsApplicationOutputs:
     ) -> typing.Optional["KinesisAnalyticsApplicationOutputsKinesisFirehose"]:
         '''kinesis_firehose block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_firehose KinesisAnalyticsApplication#kinesis_firehose}
         '''
         result = self._values.get("kinesis_firehose")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationOutputsKinesisFirehose"], result)
@@ -3080,7 +2862,7 @@ class KinesisAnalyticsApplicationOutputs:
     ) -> typing.Optional["KinesisAnalyticsApplicationOutputsKinesisStream"]:
         '''kinesis_stream block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#kinesis_stream KinesisAnalyticsApplication#kinesis_stream}
         '''
         result = self._values.get("kinesis_stream")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationOutputsKinesisStream"], result)
@@ -3089,7 +2871,7 @@ class KinesisAnalyticsApplicationOutputs:
     def lambda_(self) -> typing.Optional["KinesisAnalyticsApplicationOutputsLambda"]:
         '''lambda block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#lambda KinesisAnalyticsApplication#lambda}
         '''
         result = self._values.get("lambda_")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationOutputsLambda"], result)
@@ -3114,8 +2896,8 @@ class KinesisAnalyticsApplicationOutputs:
 class KinesisAnalyticsApplicationOutputsKinesisFirehose:
     def __init__(self, *, resource_arn: builtins.str, role_arn: builtins.str) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5065a497d1a4e8ff652f5cd591673691d22e8f943724ad2847248b9108207b1d)
@@ -3128,14 +2910,14 @@ class KinesisAnalyticsApplicationOutputsKinesisFirehose:
 
     @builtins.property
     def resource_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
         result = self._values.get("resource_arn")
         assert result is not None, "Required property 'resource_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -3152,78 +2934,6 @@ class KinesisAnalyticsApplicationOutputsKinesisFirehose:
         )
 
 
-class KinesisAnalyticsApplicationOutputsKinesisFirehoseOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationOutputsKinesisFirehoseOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__34292ea708ce29c0d653c687d64f5a2845b7605cba904c6c8934889d7034245a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArnInput")
-    def resource_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resourceArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArnInput")
-    def role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "roleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArn")
-    def resource_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resourceArn"))
-
-    @resource_arn.setter
-    def resource_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__96244c5d6db565d46c0297eb690964cd35a5792abc95ed5a723f3cdeee7eb331)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resourceArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArn")
-    def role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "roleArn"))
-
-    @role_arn.setter
-    def role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0ae2643681f064850e86a25dd1b11f6cf2938d2e729c1c96a878f97dc4bc0b10)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "roleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationOutputsKinesisFirehose"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationOutputsKinesisFirehose"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationOutputsKinesisFirehose"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__794c53496a905ccd1b389222f8e4e276e5db75ec02dfd08b31f63f7ebfefe7a6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationOutputsKinesisStream",
     jsii_struct_bases=[],
@@ -3232,8 +2942,8 @@ class KinesisAnalyticsApplicationOutputsKinesisFirehoseOutputReference(
 class KinesisAnalyticsApplicationOutputsKinesisStream:
     def __init__(self, *, resource_arn: builtins.str, role_arn: builtins.str) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ccd4f9787ebf44c83a9f0e88bbf6f3de7efb7767e631cf35169a2e4a7bc6d403)
@@ -3246,14 +2956,14 @@ class KinesisAnalyticsApplicationOutputsKinesisStream:
 
     @builtins.property
     def resource_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
         result = self._values.get("resource_arn")
         assert result is not None, "Required property 'resource_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -3270,78 +2980,6 @@ class KinesisAnalyticsApplicationOutputsKinesisStream:
         )
 
 
-class KinesisAnalyticsApplicationOutputsKinesisStreamOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationOutputsKinesisStreamOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b503b69bec7992c0b04e1d07b1ad0853784c660c71d0b7c6dc0d4f7030b32c3b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArnInput")
-    def resource_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resourceArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArnInput")
-    def role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "roleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceArn")
-    def resource_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resourceArn"))
-
-    @resource_arn.setter
-    def resource_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8cb6e336e4d457b5ad4eadf9e9aec231150da4f54de438bd105b2ad45f85be57)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resourceArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArn")
-    def role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "roleArn"))
-
-    @role_arn.setter
-    def role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__77ae03dfae46c1efa0e7a19ac75d44f7b9c1b73fdd57c5cba17c856d57e5fa7c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "roleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationOutputsKinesisStream"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationOutputsKinesisStream"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationOutputsKinesisStream"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__44f3dc213075e38aabf1e4d82f8dee7416d0490e344d0611c78245c5d59a420c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationOutputsLambda",
     jsii_struct_bases=[],
@@ -3350,8 +2988,8 @@ class KinesisAnalyticsApplicationOutputsKinesisStreamOutputReference(
 class KinesisAnalyticsApplicationOutputsLambda:
     def __init__(self, *, resource_arn: builtins.str, role_arn: builtins.str) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__11a387476bf8040f65fac4ac2aa4fa787cab6b17c52cb9d26944b07c0ed8a34e)
@@ -3364,14 +3002,14 @@ class KinesisAnalyticsApplicationOutputsLambda:
 
     @builtins.property
     def resource_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.'''
         result = self._values.get("resource_arn")
         assert result is not None, "Required property 'resource_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -3548,8 +3186,8 @@ class KinesisAnalyticsApplicationOutputsOutputReference(
         role_arn: builtins.str,
     ) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         value = KinesisAnalyticsApplicationOutputsKinesisFirehose(
             resource_arn=resource_arn, role_arn=role_arn
@@ -3565,8 +3203,8 @@ class KinesisAnalyticsApplicationOutputsOutputReference(
         role_arn: builtins.str,
     ) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         value = KinesisAnalyticsApplicationOutputsKinesisStream(
             resource_arn=resource_arn, role_arn=role_arn
@@ -3577,8 +3215,8 @@ class KinesisAnalyticsApplicationOutputsOutputReference(
     @jsii.member(jsii_name="putLambda")
     def put_lambda(self, *, resource_arn: builtins.str, role_arn: builtins.str) -> None:
         '''
-        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param resource_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#resource_arn KinesisAnalyticsApplication#resource_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         value = KinesisAnalyticsApplicationOutputsLambda(
             resource_arn=resource_arn, role_arn=role_arn
@@ -3589,7 +3227,7 @@ class KinesisAnalyticsApplicationOutputsOutputReference(
     @jsii.member(jsii_name="putSchema")
     def put_schema(self, *, record_format_type: builtins.str) -> None:
         '''
-        :param record_format_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_format_type KinesisAnalyticsApplication#record_format_type}.
+        :param record_format_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_format_type KinesisAnalyticsApplication#record_format_type}.
         '''
         value = KinesisAnalyticsApplicationOutputsSchema(
             record_format_type=record_format_type
@@ -3618,15 +3256,15 @@ class KinesisAnalyticsApplicationOutputsOutputReference(
     @jsii.member(jsii_name="kinesisFirehose")
     def kinesis_firehose(
         self,
-    ) -> "KinesisAnalyticsApplicationOutputsKinesisFirehoseOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationOutputsKinesisFirehoseOutputReference", jsii.get(self, "kinesisFirehose"))
+    ) -> "KinesisAnalyticsApplicationOutputsLambdaOutputReference":
+        return typing.cast("KinesisAnalyticsApplicationOutputsLambdaOutputReference", jsii.get(self, "kinesisFirehose"))
 
     @builtins.property
     @jsii.member(jsii_name="kinesisStream")
     def kinesis_stream(
         self,
-    ) -> "KinesisAnalyticsApplicationOutputsKinesisStreamOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationOutputsKinesisStreamOutputReference", jsii.get(self, "kinesisStream"))
+    ) -> "KinesisAnalyticsApplicationOutputsLambdaOutputReference":
+        return typing.cast("KinesisAnalyticsApplicationOutputsLambdaOutputReference", jsii.get(self, "kinesisStream"))
 
     @builtins.property
     @jsii.member(jsii_name="lambda")
@@ -3709,7 +3347,7 @@ class KinesisAnalyticsApplicationOutputsOutputReference(
 class KinesisAnalyticsApplicationOutputsSchema:
     def __init__(self, *, record_format_type: builtins.str) -> None:
         '''
-        :param record_format_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_format_type KinesisAnalyticsApplication#record_format_type}.
+        :param record_format_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_format_type KinesisAnalyticsApplication#record_format_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7653f0342a442179cac7a623da67048718bbc86e06ff2059ab43d09d20406f33)
@@ -3720,7 +3358,7 @@ class KinesisAnalyticsApplicationOutputsSchema:
 
     @builtins.property
     def record_format_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_format_type KinesisAnalyticsApplication#record_format_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_format_type KinesisAnalyticsApplication#record_format_type}.'''
         result = self._values.get("record_format_type")
         assert result is not None, "Required property 'record_format_type' is missing"
         return typing.cast(builtins.str, result)
@@ -3806,9 +3444,9 @@ class KinesisAnalyticsApplicationReferenceDataSources:
         table_name: builtins.str,
     ) -> None:
         '''
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#s3 KinesisAnalyticsApplication#s3}
-        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#table_name KinesisAnalyticsApplication#table_name}.
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#s3 KinesisAnalyticsApplication#s3}
+        :param schema: schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#table_name KinesisAnalyticsApplication#table_name}.
         '''
         if isinstance(s3, dict):
             s3 = KinesisAnalyticsApplicationReferenceDataSourcesS3(**s3)
@@ -3829,7 +3467,7 @@ class KinesisAnalyticsApplicationReferenceDataSources:
     def s3(self) -> "KinesisAnalyticsApplicationReferenceDataSourcesS3":
         '''s3 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#s3 KinesisAnalyticsApplication#s3}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#s3 KinesisAnalyticsApplication#s3}
         '''
         result = self._values.get("s3")
         assert result is not None, "Required property 's3' is missing"
@@ -3839,7 +3477,7 @@ class KinesisAnalyticsApplicationReferenceDataSources:
     def schema(self) -> "KinesisAnalyticsApplicationReferenceDataSourcesSchema":
         '''schema block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#schema KinesisAnalyticsApplication#schema}
         '''
         result = self._values.get("schema")
         assert result is not None, "Required property 'schema' is missing"
@@ -3847,7 +3485,7 @@ class KinesisAnalyticsApplicationReferenceDataSources:
 
     @builtins.property
     def table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#table_name KinesisAnalyticsApplication#table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#table_name KinesisAnalyticsApplication#table_name}.'''
         result = self._values.get("table_name")
         assert result is not None, "Required property 'table_name' is missing"
         return typing.cast(builtins.str, result)
@@ -3893,9 +3531,9 @@ class KinesisAnalyticsApplicationReferenceDataSourcesOutputReference(
         role_arn: builtins.str,
     ) -> None:
         '''
-        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#bucket_arn KinesisAnalyticsApplication#bucket_arn}.
-        :param file_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#file_key KinesisAnalyticsApplication#file_key}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#bucket_arn KinesisAnalyticsApplication#bucket_arn}.
+        :param file_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#file_key KinesisAnalyticsApplication#file_key}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         value = KinesisAnalyticsApplicationReferenceDataSourcesS3(
             bucket_arn=bucket_arn, file_key=file_key, role_arn=role_arn
@@ -3912,9 +3550,9 @@ class KinesisAnalyticsApplicationReferenceDataSourcesOutputReference(
         record_encoding: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param record_columns: record_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
-        :param record_format: record_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
-        :param record_encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.
+        :param record_columns: record_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
+        :param record_format: record_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
+        :param record_encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.
         '''
         value = KinesisAnalyticsApplicationReferenceDataSourcesSchema(
             record_columns=record_columns,
@@ -3936,10 +3574,8 @@ class KinesisAnalyticsApplicationReferenceDataSourcesOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="schema")
-    def schema(
-        self,
-    ) -> "KinesisAnalyticsApplicationReferenceDataSourcesSchemaOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationReferenceDataSourcesSchemaOutputReference", jsii.get(self, "schema"))
+    def schema(self) -> "KinesisAnalyticsApplicationInputsSchemaOutputReference":
+        return typing.cast("KinesisAnalyticsApplicationInputsSchemaOutputReference", jsii.get(self, "schema"))
 
     @builtins.property
     @jsii.member(jsii_name="s3Input")
@@ -4008,9 +3644,9 @@ class KinesisAnalyticsApplicationReferenceDataSourcesS3:
         role_arn: builtins.str,
     ) -> None:
         '''
-        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#bucket_arn KinesisAnalyticsApplication#bucket_arn}.
-        :param file_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#file_key KinesisAnalyticsApplication#file_key}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
+        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#bucket_arn KinesisAnalyticsApplication#bucket_arn}.
+        :param file_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#file_key KinesisAnalyticsApplication#file_key}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ab80fa31f6545ed31a5779bcc8098a8f85d88cb41fa874f7704c638e22317905)
@@ -4025,21 +3661,21 @@ class KinesisAnalyticsApplicationReferenceDataSourcesS3:
 
     @builtins.property
     def bucket_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#bucket_arn KinesisAnalyticsApplication#bucket_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#bucket_arn KinesisAnalyticsApplication#bucket_arn}.'''
         result = self._values.get("bucket_arn")
         assert result is not None, "Required property 'bucket_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def file_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#file_key KinesisAnalyticsApplication#file_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#file_key KinesisAnalyticsApplication#file_key}.'''
         result = self._values.get("file_key")
         assert result is not None, "Required property 'file_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#role_arn KinesisAnalyticsApplication#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -4163,9 +3799,9 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchema:
         record_encoding: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param record_columns: record_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
-        :param record_format: record_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
-        :param record_encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.
+        :param record_columns: record_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
+        :param record_format: record_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
+        :param record_encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.
         '''
         if isinstance(record_format, dict):
             record_format = KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat(**record_format)
@@ -4187,7 +3823,7 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchema:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns"]]:
         '''record_columns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_columns KinesisAnalyticsApplication#record_columns}
         '''
         result = self._values.get("record_columns")
         assert result is not None, "Required property 'record_columns' is missing"
@@ -4199,7 +3835,7 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchema:
     ) -> "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat":
         '''record_format block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_format KinesisAnalyticsApplication#record_format}
         '''
         result = self._values.get("record_format")
         assert result is not None, "Required property 'record_format' is missing"
@@ -4207,7 +3843,7 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchema:
 
     @builtins.property
     def record_encoding(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_encoding KinesisAnalyticsApplication#record_encoding}.'''
         result = self._values.get("record_encoding")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4221,121 +3857,6 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchema:
         return "KinesisAnalyticsApplicationReferenceDataSourcesSchema(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class KinesisAnalyticsApplicationReferenceDataSourcesSchemaOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationReferenceDataSourcesSchemaOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a84b36110d98e2e3cfd096fff4339d1ed0ffbe21d839b25d25e992ef71c30be1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putRecordColumns")
-    def put_record_columns(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3211207ffc71487a5e07f5fedafe8fdfefcf22b97045ddc7d0065d2c0c2b8291)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putRecordColumns", [value]))
-
-    @jsii.member(jsii_name="putRecordFormat")
-    def put_record_format(
-        self,
-        *,
-        mapping_parameters: typing.Optional[typing.Union["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param mapping_parameters: mapping_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
-        '''
-        value = KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat(
-            mapping_parameters=mapping_parameters
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putRecordFormat", [value]))
-
-    @jsii.member(jsii_name="resetRecordEncoding")
-    def reset_record_encoding(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRecordEncoding", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordColumns")
-    def record_columns(
-        self,
-    ) -> "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsList":
-        return typing.cast("KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsList", jsii.get(self, "recordColumns"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordFormat")
-    def record_format(
-        self,
-    ) -> "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatOutputReference", jsii.get(self, "recordFormat"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordColumnsInput")
-    def record_columns_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns"]]], jsii.get(self, "recordColumnsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordEncodingInput")
-    def record_encoding_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "recordEncodingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordFormatInput")
-    def record_format_input(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat"], jsii.get(self, "recordFormatInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordEncoding")
-    def record_encoding(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "recordEncoding"))
-
-    @record_encoding.setter
-    def record_encoding(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6a98291f86eb7253efa98518f51f2dd664549acd6a2350a34400b7aa5ec62e97)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "recordEncoding", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchema"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchema"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchema"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__579e5a498e578b34d3783cf6f3be6f5b64a27b36f27753bfdc21afdf8a47a76e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4352,9 +3873,9 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns:
         mapping: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
-        :param sql_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#sql_type KinesisAnalyticsApplication#sql_type}.
-        :param mapping: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping KinesisAnalyticsApplication#mapping}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.
+        :param sql_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#sql_type KinesisAnalyticsApplication#sql_type}.
+        :param mapping: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#mapping KinesisAnalyticsApplication#mapping}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__121ccd1ec2409992dc944e9e7c88e47d7c4336b7e27e29c5676b4a1093579c41)
@@ -4370,21 +3891,21 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#name KinesisAnalyticsApplication#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def sql_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#sql_type KinesisAnalyticsApplication#sql_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#sql_type KinesisAnalyticsApplication#sql_type}.'''
         result = self._values.get("sql_type")
         assert result is not None, "Required property 'sql_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def mapping(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping KinesisAnalyticsApplication#mapping}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#mapping KinesisAnalyticsApplication#mapping}.'''
         result = self._values.get("mapping")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4400,159 +3921,6 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns:
         )
 
 
-class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9d83c2ee312b072ba0cd1dd87c894e714de810c43af38fe13a4baf9ea6096aa)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c43c00fba0ae5ec76d63c84a37917c2d487b83b6ddd223f8f0e120c77dd506ce)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6cb126965b5616847160ed9aee09e328f83b42f726343c204d2890b51de9b137)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e48cfb64fd3af5e72e377b4ae334f290402a8002ea2a8a43aa043b3172c4f3a1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetMapping")
-    def reset_mapping(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMapping", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="mappingInput")
-    def mapping_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "mappingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sqlTypeInput")
-    def sql_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sqlTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="mapping")
-    def mapping(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "mapping"))
-
-    @mapping.setter
-    def mapping(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e509e396e1f4b9bf1103283d636a508f3c06796e3cceeb49cdd84f03f7015474)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "mapping", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dcf8f76504e7291e08c4b9038266c409f8fdbe49b34d63cef4f6ac9dcae933b3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sqlType")
-    def sql_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sqlType"))
-
-    @sql_type.setter
-    def sql_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__75ba671abc81c25b39fe1ecaa81ad0924cdf5e4276d7e6aaa51a4b7687acf37e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sqlType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dd0473bad0ad6e6ed5de5dcfb9a874a8316999191e9c3efffceb5ca6a512915d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat",
     jsii_struct_bases=[],
@@ -4565,7 +3933,7 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat:
         mapping_parameters: typing.Optional[typing.Union["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param mapping_parameters: mapping_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
+        :param mapping_parameters: mapping_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
         '''
         if isinstance(mapping_parameters, dict):
             mapping_parameters = KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters(**mapping_parameters)
@@ -4582,7 +3950,7 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat:
     ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters"]:
         '''mapping_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#mapping_parameters KinesisAnalyticsApplication#mapping_parameters}
         '''
         result = self._values.get("mapping_parameters")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters"], result)
@@ -4612,8 +3980,8 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingPa
         json: typing.Optional[typing.Union["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
-        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
+        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
+        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
         '''
         if isinstance(csv, dict):
             csv = KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv(**csv)
@@ -4635,7 +4003,7 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingPa
     ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv"]:
         '''csv block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
         '''
         result = self._values.get("csv")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv"], result)
@@ -4646,7 +4014,7 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingPa
     ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson"]:
         '''json block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
         '''
         result = self._values.get("json")
         return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson"], result)
@@ -4679,8 +4047,8 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingPa
         record_row_delimiter: builtins.str,
     ) -> None:
         '''
-        :param record_column_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.
-        :param record_row_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.
+        :param record_column_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.
+        :param record_row_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2a22872b10675fb7ee4941b0f3ae97838782a8e9c61f785bb8c4810c8be6f358)
@@ -4693,14 +4061,14 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingPa
 
     @builtins.property
     def record_column_delimiter(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.'''
         result = self._values.get("record_column_delimiter")
         assert result is not None, "Required property 'record_column_delimiter' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def record_row_delimiter(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.'''
         result = self._values.get("record_row_delimiter")
         assert result is not None, "Required property 'record_row_delimiter' is missing"
         return typing.cast(builtins.str, result)
@@ -4717,78 +4085,6 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingPa
         )
 
 
-class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsvOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsvOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__67922398973343711acb4d3e33cad4dd4255f206cad45b51f302718a2b54424b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="recordColumnDelimiterInput")
-    def record_column_delimiter_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "recordColumnDelimiterInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordRowDelimiterInput")
-    def record_row_delimiter_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "recordRowDelimiterInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordColumnDelimiter")
-    def record_column_delimiter(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "recordColumnDelimiter"))
-
-    @record_column_delimiter.setter
-    def record_column_delimiter(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ce0ec4ec29b2707f386b4c97fa6b1c790caea275b628aef15093b0b3533bda39)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "recordColumnDelimiter", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="recordRowDelimiter")
-    def record_row_delimiter(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "recordRowDelimiter"))
-
-    @record_row_delimiter.setter
-    def record_row_delimiter(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3bafd84fdbf7231e0b8d31c05b476a7545e830a1f90c8abe732660eee2bb17cb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "recordRowDelimiter", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2c878d5191f9a3f0862649ee8f541bb20d3bcf6366fed61adc496ec59cb5c338)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson",
     jsii_struct_bases=[],
@@ -4797,7 +4093,7 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingPa
 class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson:
     def __init__(self, *, record_row_path: builtins.str) -> None:
         '''
-        :param record_row_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.
+        :param record_row_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a0acc579b60ae28abbc7780f849135bab781b340f9494722055485fe7d987928)
@@ -4808,7 +4104,7 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingPa
 
     @builtins.property
     def record_row_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.'''
         result = self._values.get("record_row_path")
         assert result is not None, "Required property 'record_row_path' is missing"
         return typing.cast(builtins.str, result)
@@ -4825,242 +4121,6 @@ class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingPa
         )
 
 
-class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJsonOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJsonOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__068fc337a8f9ca95c7ba585ad25df7e60bf41ffbaf80889a3556ea61711a0b85)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="recordRowPathInput")
-    def record_row_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "recordRowPathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordRowPath")
-    def record_row_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "recordRowPath"))
-
-    @record_row_path.setter
-    def record_row_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__555d070756b8092794be56d2a3d3e8000b2bed83b4e13c710e56ba36349b1458)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "recordRowPath", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff1b2734072697d2be5b46407011b5d9b62ef38669b0c5c569eb1f1316221e94)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d36ae86db53165003c47f55d54464306839775464d49a00c2109557402cae29f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putCsv")
-    def put_csv(
-        self,
-        *,
-        record_column_delimiter: builtins.str,
-        record_row_delimiter: builtins.str,
-    ) -> None:
-        '''
-        :param record_column_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_column_delimiter KinesisAnalyticsApplication#record_column_delimiter}.
-        :param record_row_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_delimiter KinesisAnalyticsApplication#record_row_delimiter}.
-        '''
-        value = KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv(
-            record_column_delimiter=record_column_delimiter,
-            record_row_delimiter=record_row_delimiter,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putCsv", [value]))
-
-    @jsii.member(jsii_name="putJson")
-    def put_json(self, *, record_row_path: builtins.str) -> None:
-        '''
-        :param record_row_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#record_row_path KinesisAnalyticsApplication#record_row_path}.
-        '''
-        value = KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson(
-            record_row_path=record_row_path
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putJson", [value]))
-
-    @jsii.member(jsii_name="resetCsv")
-    def reset_csv(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCsv", []))
-
-    @jsii.member(jsii_name="resetJson")
-    def reset_json(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetJson", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="csv")
-    def csv(
-        self,
-    ) -> "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsvOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsvOutputReference", jsii.get(self, "csv"))
-
-    @builtins.property
-    @jsii.member(jsii_name="json")
-    def json(
-        self,
-    ) -> "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJsonOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJsonOutputReference", jsii.get(self, "json"))
-
-    @builtins.property
-    @jsii.member(jsii_name="csvInput")
-    def csv_input(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv"], jsii.get(self, "csvInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="jsonInput")
-    def json_input(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson"], jsii.get(self, "jsonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5cfb542c7ec7e7ef67a4204cf36595eb5e6f1f55cb5cd100d3fbbb56bf37447e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kinesisAnalyticsApplication.KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a9a92b39404a49e6e3ea444a4956039c713628a5adfba70655351fb4ca312d10)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putMappingParameters")
-    def put_mapping_parameters(
-        self,
-        *,
-        csv: typing.Optional[typing.Union["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv", typing.Dict[builtins.str, typing.Any]]] = None,
-        json: typing.Optional[typing.Union["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#csv KinesisAnalyticsApplication#csv}
-        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kinesis_analytics_application#json KinesisAnalyticsApplication#json}
-        '''
-        value = KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters(
-            csv=csv, json=json
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putMappingParameters", [value]))
-
-    @jsii.member(jsii_name="resetMappingParameters")
-    def reset_mapping_parameters(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMappingParameters", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="mappingParameters")
-    def mapping_parameters(
-        self,
-    ) -> "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersOutputReference":
-        return typing.cast("KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersOutputReference", jsii.get(self, "mappingParameters"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordFormatType")
-    def record_format_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "recordFormatType"))
-
-    @builtins.property
-    @jsii.member(jsii_name="mappingParametersInput")
-    def mapping_parameters_input(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters"], jsii.get(self, "mappingParametersInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat"]:
-        return typing.cast(typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__006bb9ef276cc71b965f07ca072448dc295ea08a72b79b614afd65212e9661f1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "KinesisAnalyticsApplication",
     "KinesisAnalyticsApplicationCloudwatchLoggingOptions",
@@ -5068,15 +4128,12 @@ __all__ = [
     "KinesisAnalyticsApplicationConfig",
     "KinesisAnalyticsApplicationInputs",
     "KinesisAnalyticsApplicationInputsKinesisFirehose",
-    "KinesisAnalyticsApplicationInputsKinesisFirehoseOutputReference",
     "KinesisAnalyticsApplicationInputsKinesisStream",
-    "KinesisAnalyticsApplicationInputsKinesisStreamOutputReference",
     "KinesisAnalyticsApplicationInputsOutputReference",
     "KinesisAnalyticsApplicationInputsParallelism",
     "KinesisAnalyticsApplicationInputsParallelismOutputReference",
     "KinesisAnalyticsApplicationInputsProcessingConfiguration",
     "KinesisAnalyticsApplicationInputsProcessingConfigurationLambda",
-    "KinesisAnalyticsApplicationInputsProcessingConfigurationLambdaOutputReference",
     "KinesisAnalyticsApplicationInputsProcessingConfigurationOutputReference",
     "KinesisAnalyticsApplicationInputsSchema",
     "KinesisAnalyticsApplicationInputsSchemaOutputReference",
@@ -5096,9 +4153,7 @@ __all__ = [
     "KinesisAnalyticsApplicationInputsStartingPositionConfigurationOutputReference",
     "KinesisAnalyticsApplicationOutputs",
     "KinesisAnalyticsApplicationOutputsKinesisFirehose",
-    "KinesisAnalyticsApplicationOutputsKinesisFirehoseOutputReference",
     "KinesisAnalyticsApplicationOutputsKinesisStream",
-    "KinesisAnalyticsApplicationOutputsKinesisStreamOutputReference",
     "KinesisAnalyticsApplicationOutputsLambda",
     "KinesisAnalyticsApplicationOutputsLambdaOutputReference",
     "KinesisAnalyticsApplicationOutputsList",
@@ -5110,18 +4165,11 @@ __all__ = [
     "KinesisAnalyticsApplicationReferenceDataSourcesS3",
     "KinesisAnalyticsApplicationReferenceDataSourcesS3OutputReference",
     "KinesisAnalyticsApplicationReferenceDataSourcesSchema",
-    "KinesisAnalyticsApplicationReferenceDataSourcesSchemaOutputReference",
     "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns",
-    "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsList",
-    "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumnsOutputReference",
     "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat",
     "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters",
     "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv",
-    "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsvOutputReference",
     "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson",
-    "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJsonOutputReference",
-    "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersOutputReference",
-    "KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatOutputReference",
 ]
 
 publication.publish()
@@ -5295,60 +4343,10 @@ def _typecheckingstub__b7819fb5fd8059ec21ad1ed680b94770ef0f8409d783db57c0fd54132
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3491500e5a4d609a03d4675b3b49f76be34884bafc5823054b85fdc1221a3379(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1495896b7d329a06e2421c8f4c801b54293295832f56ad63c7adbd4fe63764e8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d40b436c5d393728eeb7b8181e5f0faeec9209adc1ca807ad5aadcf2c906b7e4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f0a70ccfa1f986d7cb81cbebb42cdd5ac6fdcb98e175679c3bc0f0dc1ec28b2c(
-    value: typing.Optional[KinesisAnalyticsApplicationInputsKinesisFirehose],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__02e8ad6d943ed98b0b8d12c218b17f870f42fd88c4d3d8a086120738cd585f8e(
     *,
     resource_arn: builtins.str,
     role_arn: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f9d2b31dd1c46b04fe48fd7d595f6639f18e2d03fbfa96118f5eb06ec5fc6c1f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a5b73ccc2e23fdbf39345acf3d1d41edf67e935e7a1cb96dce7132a31cb395d3(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__090c1ab904e975fe37ad89e976268002913a4bde82bd4a29417fc317ea7d5aff(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b3edc2300045359833081f70241b395cd2b0aa861963e03832934a142143fddf(
-    value: typing.Optional[KinesisAnalyticsApplicationInputsKinesisStream],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5415,31 +4413,6 @@ def _typecheckingstub__7025c59c4202678ddf8dd83e9edc02a161cbbdcbafc554fafc199bb44
     *,
     resource_arn: builtins.str,
     role_arn: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c72774c14797b1d145c76f4006ce20200aaa83ab3e86d38d543b5be580fbac6a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d848075ced3494bd5998512e9006c9509f24032389b5e9c397bb910570dd1c20(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b5ca407cd5f1d1b00f615fc51c0086010567a4975844b2a9126cd37ceb9f641(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ae2bb24803d2b7c18a3fccb4e16db97790fdc63686c10a77c9afdd4bc8049e06(
-    value: typing.Optional[KinesisAnalyticsApplicationInputsProcessingConfigurationLambda],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5720,60 +4693,10 @@ def _typecheckingstub__5065a497d1a4e8ff652f5cd591673691d22e8f943724ad2847248b910
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__34292ea708ce29c0d653c687d64f5a2845b7605cba904c6c8934889d7034245a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__96244c5d6db565d46c0297eb690964cd35a5792abc95ed5a723f3cdeee7eb331(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0ae2643681f064850e86a25dd1b11f6cf2938d2e729c1c96a878f97dc4bc0b10(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__794c53496a905ccd1b389222f8e4e276e5db75ec02dfd08b31f63f7ebfefe7a6(
-    value: typing.Optional[KinesisAnalyticsApplicationOutputsKinesisFirehose],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__ccd4f9787ebf44c83a9f0e88bbf6f3de7efb7767e631cf35169a2e4a7bc6d403(
     *,
     resource_arn: builtins.str,
     role_arn: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b503b69bec7992c0b04e1d07b1ad0853784c660c71d0b7c6dc0d4f7030b32c3b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8cb6e336e4d457b5ad4eadf9e9aec231150da4f54de438bd105b2ad45f85be57(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__77ae03dfae46c1efa0e7a19ac75d44f7b9c1b73fdd57c5cba17c856d57e5fa7c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__44f3dc213075e38aabf1e4d82f8dee7416d0490e344d0611c78245c5d59a420c(
-    value: typing.Optional[KinesisAnalyticsApplicationOutputsKinesisStream],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5955,89 +4878,11 @@ def _typecheckingstub__7905ac13f49b1bc342b2aa6cdfea10e0c9d1680eb1b0f0576713ac17a
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a84b36110d98e2e3cfd096fff4339d1ed0ffbe21d839b25d25e992ef71c30be1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3211207ffc71487a5e07f5fedafe8fdfefcf22b97045ddc7d0065d2c0c2b8291(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6a98291f86eb7253efa98518f51f2dd664549acd6a2350a34400b7aa5ec62e97(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__579e5a498e578b34d3783cf6f3be6f5b64a27b36f27753bfdc21afdf8a47a76e(
-    value: typing.Optional[KinesisAnalyticsApplicationReferenceDataSourcesSchema],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__121ccd1ec2409992dc944e9e7c88e47d7c4336b7e27e29c5676b4a1093579c41(
     *,
     name: builtins.str,
     sql_type: builtins.str,
     mapping: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9d83c2ee312b072ba0cd1dd87c894e714de810c43af38fe13a4baf9ea6096aa(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c43c00fba0ae5ec76d63c84a37917c2d487b83b6ddd223f8f0e120c77dd506ce(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6cb126965b5616847160ed9aee09e328f83b42f726343c204d2890b51de9b137(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e48cfb64fd3af5e72e377b4ae334f290402a8002ea2a8a43aa043b3172c4f3a1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e509e396e1f4b9bf1103283d636a508f3c06796e3cceeb49cdd84f03f7015474(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dcf8f76504e7291e08c4b9038266c409f8fdbe49b34d63cef4f6ac9dcae933b3(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__75ba671abc81c25b39fe1ecaa81ad0924cdf5e4276d7e6aaa51a4b7687acf37e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dd0473bad0ad6e6ed5de5dcfb9a874a8316999191e9c3efffceb5ca6a512915d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordColumns]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6065,79 +4910,9 @@ def _typecheckingstub__2a22872b10675fb7ee4941b0f3ae97838782a8e9c61f785bb8c4810c8
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__67922398973343711acb4d3e33cad4dd4255f206cad45b51f302718a2b54424b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ce0ec4ec29b2707f386b4c97fa6b1c790caea275b628aef15093b0b3533bda39(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3bafd84fdbf7231e0b8d31c05b476a7545e830a1f90c8abe732660eee2bb17cb(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2c878d5191f9a3f0862649ee8f541bb20d3bcf6366fed61adc496ec59cb5c338(
-    value: typing.Optional[KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersCsv],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__a0acc579b60ae28abbc7780f849135bab781b340f9494722055485fe7d987928(
     *,
     record_row_path: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__068fc337a8f9ca95c7ba585ad25df7e60bf41ffbaf80889a3556ea61711a0b85(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__555d070756b8092794be56d2a3d3e8000b2bed83b4e13c710e56ba36349b1458(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff1b2734072697d2be5b46407011b5d9b62ef38669b0c5c569eb1f1316221e94(
-    value: typing.Optional[KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParametersJson],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d36ae86db53165003c47f55d54464306839775464d49a00c2109557402cae29f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5cfb542c7ec7e7ef67a4204cf36595eb5e6f1f55cb5cd100d3fbbb56bf37447e(
-    value: typing.Optional[KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormatMappingParameters],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a9a92b39404a49e6e3ea444a4956039c713628a5adfba70655351fb4ca312d10(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__006bb9ef276cc71b965f07ca072448dc295ea08a72b79b614afd65212e9661f1(
-    value: typing.Optional[KinesisAnalyticsApplicationReferenceDataSourcesSchemaRecordFormat],
 ) -> None:
     """Type checking stubs"""
     pass

@@ -1,7 +1,7 @@
 r'''
 # `aws_appflow_connector_profile`
 
-Refer to the Terraform Registry for docs: [`aws_appflow_connector_profile`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile).
+Refer to the Terraform Registry for docs: [`aws_appflow_connector_profile`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class AppflowConnectorProfile(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfile",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile aws_appflow_connector_profile}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile aws_appflow_connector_profile}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class AppflowConnectorProfile(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile aws_appflow_connector_profile} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile aws_appflow_connector_profile} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param connection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connection_mode AppflowConnectorProfile#connection_mode}.
-        :param connector_profile_config: connector_profile_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_profile_config AppflowConnectorProfile#connector_profile_config}
-        :param connector_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_type AppflowConnectorProfile#connector_type}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#name AppflowConnectorProfile#name}.
-        :param connector_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_label AppflowConnectorProfile#connector_label}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#id AppflowConnectorProfile#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kms_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#kms_arn AppflowConnectorProfile#kms_arn}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}
+        :param connection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connection_mode AppflowConnectorProfile#connection_mode}.
+        :param connector_profile_config: connector_profile_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_profile_config AppflowConnectorProfile#connector_profile_config}
+        :param connector_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_type AppflowConnectorProfile#connector_type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#name AppflowConnectorProfile#name}.
+        :param connector_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_label AppflowConnectorProfile#connector_label}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#id AppflowConnectorProfile#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kms_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#kms_arn AppflowConnectorProfile#kms_arn}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class AppflowConnectorProfile(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the AppflowConnectorProfile to import.
-        :param import_from_id: The id of the existing AppflowConnectorProfile that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing AppflowConnectorProfile that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the AppflowConnectorProfile to import is found.
         '''
         if __debug__:
@@ -147,8 +147,8 @@ class AppflowConnectorProfile(
         connector_profile_properties: typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param connector_profile_credentials: connector_profile_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_profile_credentials AppflowConnectorProfile#connector_profile_credentials}
-        :param connector_profile_properties: connector_profile_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_profile_properties AppflowConnectorProfile#connector_profile_properties}
+        :param connector_profile_credentials: connector_profile_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_profile_credentials AppflowConnectorProfile#connector_profile_credentials}
+        :param connector_profile_properties: connector_profile_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_profile_properties AppflowConnectorProfile#connector_profile_properties}
         '''
         value = AppflowConnectorProfileConnectorProfileConfig(
             connector_profile_credentials=connector_profile_credentials,
@@ -380,14 +380,14 @@ class AppflowConnectorProfileConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param connection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connection_mode AppflowConnectorProfile#connection_mode}.
-        :param connector_profile_config: connector_profile_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_profile_config AppflowConnectorProfile#connector_profile_config}
-        :param connector_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_type AppflowConnectorProfile#connector_type}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#name AppflowConnectorProfile#name}.
-        :param connector_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_label AppflowConnectorProfile#connector_label}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#id AppflowConnectorProfile#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kms_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#kms_arn AppflowConnectorProfile#kms_arn}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}
+        :param connection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connection_mode AppflowConnectorProfile#connection_mode}.
+        :param connector_profile_config: connector_profile_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_profile_config AppflowConnectorProfile#connector_profile_config}
+        :param connector_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_type AppflowConnectorProfile#connector_type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#name AppflowConnectorProfile#name}.
+        :param connector_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_label AppflowConnectorProfile#connector_label}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#id AppflowConnectorProfile#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kms_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#kms_arn AppflowConnectorProfile#kms_arn}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -507,7 +507,7 @@ class AppflowConnectorProfileConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def connection_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connection_mode AppflowConnectorProfile#connection_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connection_mode AppflowConnectorProfile#connection_mode}.'''
         result = self._values.get("connection_mode")
         assert result is not None, "Required property 'connection_mode' is missing"
         return typing.cast(builtins.str, result)
@@ -518,7 +518,7 @@ class AppflowConnectorProfileConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> "AppflowConnectorProfileConnectorProfileConfig":
         '''connector_profile_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_profile_config AppflowConnectorProfile#connector_profile_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_profile_config AppflowConnectorProfile#connector_profile_config}
         '''
         result = self._values.get("connector_profile_config")
         assert result is not None, "Required property 'connector_profile_config' is missing"
@@ -526,27 +526,27 @@ class AppflowConnectorProfileConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def connector_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_type AppflowConnectorProfile#connector_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_type AppflowConnectorProfile#connector_type}.'''
         result = self._values.get("connector_type")
         assert result is not None, "Required property 'connector_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#name AppflowConnectorProfile#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#name AppflowConnectorProfile#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def connector_label(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_label AppflowConnectorProfile#connector_label}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_label AppflowConnectorProfile#connector_label}.'''
         result = self._values.get("connector_label")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#id AppflowConnectorProfile#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#id AppflowConnectorProfile#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -556,7 +556,7 @@ class AppflowConnectorProfileConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def kms_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#kms_arn AppflowConnectorProfile#kms_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#kms_arn AppflowConnectorProfile#kms_arn}.'''
         result = self._values.get("kms_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -564,7 +564,7 @@ class AppflowConnectorProfileConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -597,8 +597,8 @@ class AppflowConnectorProfileConnectorProfileConfig:
         connector_profile_properties: typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param connector_profile_credentials: connector_profile_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_profile_credentials AppflowConnectorProfile#connector_profile_credentials}
-        :param connector_profile_properties: connector_profile_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_profile_properties AppflowConnectorProfile#connector_profile_properties}
+        :param connector_profile_credentials: connector_profile_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_profile_credentials AppflowConnectorProfile#connector_profile_credentials}
+        :param connector_profile_properties: connector_profile_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_profile_properties AppflowConnectorProfile#connector_profile_properties}
         '''
         if isinstance(connector_profile_credentials, dict):
             connector_profile_credentials = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials(**connector_profile_credentials)
@@ -619,7 +619,7 @@ class AppflowConnectorProfileConnectorProfileConfig:
     ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials":
         '''connector_profile_credentials block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_profile_credentials AppflowConnectorProfile#connector_profile_credentials}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_profile_credentials AppflowConnectorProfile#connector_profile_credentials}
         '''
         result = self._values.get("connector_profile_credentials")
         assert result is not None, "Required property 'connector_profile_credentials' is missing"
@@ -631,7 +631,7 @@ class AppflowConnectorProfileConnectorProfileConfig:
     ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties":
         '''connector_profile_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#connector_profile_properties AppflowConnectorProfile#connector_profile_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#connector_profile_properties AppflowConnectorProfile#connector_profile_properties}
         '''
         result = self._values.get("connector_profile_properties")
         assert result is not None, "Required property 'connector_profile_properties' is missing"
@@ -697,24 +697,24 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
         zendesk: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param amplitude: amplitude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
-        :param custom_connector: custom_connector block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
-        :param datadog: datadog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
-        :param dynatrace: dynatrace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
-        :param google_analytics: google_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
-        :param honeycode: honeycode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
-        :param infor_nexus: infor_nexus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
-        :param marketo: marketo block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
-        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
-        :param salesforce: salesforce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
-        :param sapo_data: sapo_data block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
-        :param service_now: service_now block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
-        :param singular: singular block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
-        :param slack: slack block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
-        :param snowflake: snowflake block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
-        :param trendmicro: trendmicro block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
-        :param veeva: veeva block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
-        :param zendesk: zendesk block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
+        :param amplitude: amplitude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
+        :param custom_connector: custom_connector block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
+        :param datadog: datadog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
+        :param dynatrace: dynatrace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
+        :param google_analytics: google_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
+        :param honeycode: honeycode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
+        :param infor_nexus: infor_nexus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
+        :param marketo: marketo block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
+        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
+        :param salesforce: salesforce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
+        :param sapo_data: sapo_data block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
+        :param service_now: service_now block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
+        :param singular: singular block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
+        :param slack: slack block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
+        :param snowflake: snowflake block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
+        :param trendmicro: trendmicro block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
+        :param veeva: veeva block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
+        :param zendesk: zendesk block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
         '''
         if isinstance(amplitude, dict):
             amplitude = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsAmplitude(**amplitude)
@@ -816,7 +816,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsAmplitude"]:
         '''amplitude block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
         '''
         result = self._values.get("amplitude")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsAmplitude"], result)
@@ -827,7 +827,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnector"]:
         '''custom_connector block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
         '''
         result = self._values.get("custom_connector")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnector"], result)
@@ -838,7 +838,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDatadog"]:
         '''datadog block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
         '''
         result = self._values.get("datadog")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDatadog"], result)
@@ -849,7 +849,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDynatrace"]:
         '''dynatrace block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
         '''
         result = self._values.get("dynatrace")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDynatrace"], result)
@@ -860,7 +860,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalytics"]:
         '''google_analytics block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
         '''
         result = self._values.get("google_analytics")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalytics"], result)
@@ -871,7 +871,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycode"]:
         '''honeycode block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
         '''
         result = self._values.get("honeycode")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycode"], result)
@@ -882,7 +882,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsInforNexus"]:
         '''infor_nexus block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
         '''
         result = self._values.get("infor_nexus")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsInforNexus"], result)
@@ -893,7 +893,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketo"]:
         '''marketo block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
         '''
         result = self._values.get("marketo")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketo"], result)
@@ -904,7 +904,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift"]:
         '''redshift block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
         '''
         result = self._values.get("redshift")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift"], result)
@@ -915,7 +915,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforce"]:
         '''salesforce block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
         '''
         result = self._values.get("salesforce")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforce"], result)
@@ -926,7 +926,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoData"]:
         '''sapo_data block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
         '''
         result = self._values.get("sapo_data")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoData"], result)
@@ -937,7 +937,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNow"]:
         '''service_now block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
         '''
         result = self._values.get("service_now")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNow"], result)
@@ -948,7 +948,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSingular"]:
         '''singular block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
         '''
         result = self._values.get("singular")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSingular"], result)
@@ -959,7 +959,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlack"]:
         '''slack block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
         '''
         result = self._values.get("slack")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlack"], result)
@@ -970,7 +970,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflake"]:
         '''snowflake block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
         '''
         result = self._values.get("snowflake")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflake"], result)
@@ -981,7 +981,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsTrendmicro"]:
         '''trendmicro block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
         '''
         result = self._values.get("trendmicro")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsTrendmicro"], result)
@@ -992,7 +992,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeeva"]:
         '''veeva block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
         '''
         result = self._values.get("veeva")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeeva"], result)
@@ -1003,7 +1003,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk"]:
         '''zendesk block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
         '''
         result = self._values.get("zendesk")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk"], result)
@@ -1028,8 +1028,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials:
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsAmplitude:
     def __init__(self, *, api_key: builtins.str, secret_key: builtins.str) -> None:
         '''
-        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
-        :param secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#secret_key AppflowConnectorProfile#secret_key}.
+        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
+        :param secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#secret_key AppflowConnectorProfile#secret_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__daac45aff60f6e9f4da6be4f4e63968cf7921761437b03114aa7b6aa81879556)
@@ -1042,14 +1042,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsAm
 
     @builtins.property
     def api_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.'''
         result = self._values.get("api_key")
         assert result is not None, "Required property 'api_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def secret_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#secret_key AppflowConnectorProfile#secret_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#secret_key AppflowConnectorProfile#secret_key}.'''
         result = self._values.get("secret_key")
         assert result is not None, "Required property 'secret_key' is missing"
         return typing.cast(builtins.str, result)
@@ -1160,11 +1160,11 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         oauth2: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#authentication_type AppflowConnectorProfile#authentication_type}.
-        :param api_key: api_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}
-        :param basic: basic block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#basic AppflowConnectorProfile#basic}
-        :param custom: custom block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom AppflowConnectorProfile#custom}
-        :param oauth2: oauth2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2 AppflowConnectorProfile#oauth2}
+        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#authentication_type AppflowConnectorProfile#authentication_type}.
+        :param api_key: api_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}
+        :param basic: basic block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#basic AppflowConnectorProfile#basic}
+        :param custom: custom block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom AppflowConnectorProfile#custom}
+        :param oauth2: oauth2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2 AppflowConnectorProfile#oauth2}
         '''
         if isinstance(api_key, dict):
             api_key = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorApiKey(**api_key)
@@ -1195,7 +1195,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
 
     @builtins.property
     def authentication_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#authentication_type AppflowConnectorProfile#authentication_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#authentication_type AppflowConnectorProfile#authentication_type}.'''
         result = self._values.get("authentication_type")
         assert result is not None, "Required property 'authentication_type' is missing"
         return typing.cast(builtins.str, result)
@@ -1206,7 +1206,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorApiKey"]:
         '''api_key block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}
         '''
         result = self._values.get("api_key")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorApiKey"], result)
@@ -1217,7 +1217,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic"]:
         '''basic block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#basic AppflowConnectorProfile#basic}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#basic AppflowConnectorProfile#basic}
         '''
         result = self._values.get("basic")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic"], result)
@@ -1228,7 +1228,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorCustom"]:
         '''custom block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom AppflowConnectorProfile#custom}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom AppflowConnectorProfile#custom}
         '''
         result = self._values.get("custom")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorCustom"], result)
@@ -1239,7 +1239,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2"]:
         '''oauth2 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2 AppflowConnectorProfile#oauth2}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2 AppflowConnectorProfile#oauth2}
         '''
         result = self._values.get("oauth2")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2"], result)
@@ -1269,8 +1269,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         api_secret_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
-        :param api_secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.
+        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
+        :param api_secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cdf74636ff5e98dfcf8307858d09bfb825f450a1330756406c2d9207a35e4c0f)
@@ -1284,14 +1284,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
 
     @builtins.property
     def api_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.'''
         result = self._values.get("api_key")
         assert result is not None, "Required property 'api_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def api_secret_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.'''
         result = self._values.get("api_secret_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1391,8 +1391,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic:
     def __init__(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f44ba35fe9999e0ff0886bd673900923d8da2024777719401e4287fd8710b055)
@@ -1405,14 +1405,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
 
     @builtins.property
     def password(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
         result = self._values.get("password")
         assert result is not None, "Required property 'password' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def username(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
         result = self._values.get("username")
         assert result is not None, "Required property 'username' is missing"
         return typing.cast(builtins.str, result)
@@ -1427,78 +1427,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasicOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasicOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__896e2e8c68e38632af01d4b6bacce8ee3a4741fcf1b81b09d6b873c611fefd1c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="passwordInput")
-    def password_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "passwordInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="usernameInput")
-    def username_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "usernameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="password")
-    def password(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "password"))
-
-    @password.setter
-    def password(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1d8216f68e1963552b2aa4fae3d7337f32813513180cdef98f138897fe700cc1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "password", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="username")
-    def username(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "username"))
-
-    @username.setter
-    def username(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__735ddcf38ab7465e1c3d23e08f2c1ec1e9bcddb16072aa7de1b720fe71a10056)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "username", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f5661da20cb807512e9944449afd85cd6c66b4ebe816d21e4618e5db03a67be0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1517,8 +1445,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         credentials_map: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param custom_authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom_authentication_type AppflowConnectorProfile#custom_authentication_type}.
-        :param credentials_map: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#credentials_map AppflowConnectorProfile#credentials_map}.
+        :param custom_authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom_authentication_type AppflowConnectorProfile#custom_authentication_type}.
+        :param credentials_map: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#credentials_map AppflowConnectorProfile#credentials_map}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6ad5d934ade2f56f1ad79f32cc4c1e5b3c080581887debbf9c528e07ca3bb718)
@@ -1532,7 +1460,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
 
     @builtins.property
     def custom_authentication_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom_authentication_type AppflowConnectorProfile#custom_authentication_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom_authentication_type AppflowConnectorProfile#custom_authentication_type}.'''
         result = self._values.get("custom_authentication_type")
         assert result is not None, "Required property 'custom_authentication_type' is missing"
         return typing.cast(builtins.str, result)
@@ -1541,7 +1469,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
     def credentials_map(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#credentials_map AppflowConnectorProfile#credentials_map}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#credentials_map AppflowConnectorProfile#credentials_map}.'''
         result = self._values.get("credentials_map")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1660,11 +1588,11 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         if isinstance(oauth_request, dict):
             oauth_request = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest(**oauth_request)
@@ -1689,19 +1617,19 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
 
     @builtins.property
     def access_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
         result = self._values.get("access_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def client_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
         result = self._values.get("client_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def client_secret(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
         result = self._values.get("client_secret")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1711,14 +1639,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest"]:
         '''oauth_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         result = self._values.get("oauth_request")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest"], result)
 
     @builtins.property
     def refresh_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
         result = self._values.get("refresh_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1747,8 +1675,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__88bf702950685118540db345c0f2df5c85db6e84d77574b5eaaafbaffd9123f1)
@@ -1762,13 +1690,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
 
     @builtins.property
     def auth_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
         result = self._values.get("auth_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def redirect_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
         result = self._values.get("redirect_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1782,86 +1710,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e4480fc1077329e9b43bfe00107b192bdb409633a7e37ec8027dc693c0f6283a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAuthCode")
-    def reset_auth_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAuthCode", []))
-
-    @jsii.member(jsii_name="resetRedirectUri")
-    def reset_redirect_uri(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedirectUri", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCodeInput")
-    def auth_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUriInput")
-    def redirect_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redirectUriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCode")
-    def auth_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authCode"))
-
-    @auth_code.setter
-    def auth_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd3fdbb4c4a48590839e3de9970bd05a6179984c8a578b0480f0ab88bc0734da)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUri")
-    def redirect_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redirectUri"))
-
-    @redirect_uri.setter
-    def redirect_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4b40d435467a8538ab5a05f05621d3f3bc57166a685c73a6dc3f6c4ad337d3c1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redirectUri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__811e313200558387a8abde090732025d47b897b3ce502624cc43d91cd2830a4d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OutputReference(
@@ -1892,8 +1740,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest(
             auth_code=auth_code, redirect_uri=redirect_uri
@@ -1925,8 +1773,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
     @jsii.member(jsii_name="oauthRequest")
     def oauth_request(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequestOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequestOutputReference", jsii.get(self, "oauthRequest"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequestOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
 
     @builtins.property
     @jsii.member(jsii_name="accessTokenInput")
@@ -2049,8 +1897,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         api_secret_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
-        :param api_secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.
+        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
+        :param api_secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorApiKey(
             api_key=api_key, api_secret_key=api_secret_key
@@ -2061,8 +1909,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
     @jsii.member(jsii_name="putBasic")
     def put_basic(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic(
             password=password, username=username
@@ -2078,8 +1926,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         credentials_map: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param custom_authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom_authentication_type AppflowConnectorProfile#custom_authentication_type}.
-        :param credentials_map: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#credentials_map AppflowConnectorProfile#credentials_map}.
+        :param custom_authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom_authentication_type AppflowConnectorProfile#custom_authentication_type}.
+        :param credentials_map: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#credentials_map AppflowConnectorProfile#credentials_map}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorCustom(
             custom_authentication_type=custom_authentication_type,
@@ -2099,11 +1947,11 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2(
             access_token=access_token,
@@ -2142,8 +1990,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
     @jsii.member(jsii_name="basic")
     def basic(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasicOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasicOutputReference", jsii.get(self, "basic"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference", jsii.get(self, "basic"))
 
     @builtins.property
     @jsii.member(jsii_name="custom")
@@ -2230,8 +2078,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCu
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDatadog:
     def __init__(self, *, api_key: builtins.str, application_key: builtins.str) -> None:
         '''
-        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
-        :param application_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#application_key AppflowConnectorProfile#application_key}.
+        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
+        :param application_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#application_key AppflowConnectorProfile#application_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0f8a81e80cef8b1b900975dd61a7fa9023ee2687e0d920f11042dad74efedf18)
@@ -2244,14 +2092,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDa
 
     @builtins.property
     def api_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.'''
         result = self._values.get("api_key")
         assert result is not None, "Required property 'api_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def application_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#application_key AppflowConnectorProfile#application_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#application_key AppflowConnectorProfile#application_key}.'''
         result = self._values.get("application_key")
         assert result is not None, "Required property 'application_key' is missing"
         return typing.cast(builtins.str, result)
@@ -2348,7 +2196,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDa
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDynatrace:
     def __init__(self, *, api_token: builtins.str) -> None:
         '''
-        :param api_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_token AppflowConnectorProfile#api_token}.
+        :param api_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_token AppflowConnectorProfile#api_token}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2ea78e8c5adbdfcac93dcc101a164d402ab0b22e5d0912e43ceb00dae0e206ee)
@@ -2359,7 +2207,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDy
 
     @builtins.property
     def api_token(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_token AppflowConnectorProfile#api_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_token AppflowConnectorProfile#api_token}.'''
         result = self._values.get("api_token")
         assert result is not None, "Required property 'api_token' is missing"
         return typing.cast(builtins.str, result)
@@ -2453,11 +2301,11 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGo
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         if isinstance(oauth_request, dict):
             oauth_request = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest(**oauth_request)
@@ -2481,21 +2329,21 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGo
 
     @builtins.property
     def client_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
         result = self._values.get("client_id")
         assert result is not None, "Required property 'client_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def client_secret(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
         result = self._values.get("client_secret")
         assert result is not None, "Required property 'client_secret' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def access_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
         result = self._values.get("access_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2505,14 +2353,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGo
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest"]:
         '''oauth_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         result = self._values.get("oauth_request")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest"], result)
 
     @builtins.property
     def refresh_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
         result = self._values.get("refresh_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2541,8 +2389,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGo
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b8fd78ad6f72c6d8249533ac7c9d39b5245afb218129bbfcf5ba25003185a702)
@@ -2556,13 +2404,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGo
 
     @builtins.property
     def auth_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
         result = self._values.get("auth_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def redirect_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
         result = self._values.get("redirect_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2576,86 +2424,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGo
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ae09ac3aea3e432a18bf78120a9bb21dd3f965dc2acbfb5c81d1a96f805b4cb8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAuthCode")
-    def reset_auth_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAuthCode", []))
-
-    @jsii.member(jsii_name="resetRedirectUri")
-    def reset_redirect_uri(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedirectUri", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCodeInput")
-    def auth_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUriInput")
-    def redirect_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redirectUriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCode")
-    def auth_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authCode"))
-
-    @auth_code.setter
-    def auth_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fff12c4a1cdeab3b2397d9923a1f65d040c3df24e1ef6a3efbc34c0fba7a1dd7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUri")
-    def redirect_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redirectUri"))
-
-    @redirect_uri.setter
-    def redirect_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1fe2445746a292b4c029f99e5c8563f159acf7f6f0dbc0e8e8909da87ea06c32)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redirectUri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__102cb4fe41e1924617625174d23b27b16213fa98d7576c9b5a1e1a5fccc124d5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOutputReference(
@@ -2686,8 +2454,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGo
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest(
             auth_code=auth_code, redirect_uri=redirect_uri
@@ -2711,8 +2479,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGo
     @jsii.member(jsii_name="oauthRequest")
     def oauth_request(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequestOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequestOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
 
     @builtins.property
     @jsii.member(jsii_name="accessTokenInput")
@@ -2825,9 +2593,9 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHo
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         if isinstance(oauth_request, dict):
             oauth_request = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest(**oauth_request)
@@ -2846,7 +2614,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHo
 
     @builtins.property
     def access_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
         result = self._values.get("access_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2856,14 +2624,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHo
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest"]:
         '''oauth_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         result = self._values.get("oauth_request")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest"], result)
 
     @builtins.property
     def refresh_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
         result = self._values.get("refresh_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2892,8 +2660,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHo
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7f5940623c76c905f519db4096b0066f6306a112b457ef35cc7d9f73b28c2758)
@@ -2907,13 +2675,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHo
 
     @builtins.property
     def auth_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
         result = self._values.get("auth_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def redirect_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
         result = self._values.get("redirect_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2927,86 +2695,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHo
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e5cef275e4ebf9a424dcf5b1b88104bd6ffe6ab124895f9e353745b8d9f6deb3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAuthCode")
-    def reset_auth_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAuthCode", []))
-
-    @jsii.member(jsii_name="resetRedirectUri")
-    def reset_redirect_uri(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedirectUri", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCodeInput")
-    def auth_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUriInput")
-    def redirect_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redirectUriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCode")
-    def auth_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authCode"))
-
-    @auth_code.setter
-    def auth_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4b50000d1500f702f4464bc246bdd96e92b3b4461d52ff02bae127d995475447)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUri")
-    def redirect_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redirectUri"))
-
-    @redirect_uri.setter
-    def redirect_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__795011e872821007fb04aaeddc6af9b015800bb7e3d467c33fde0870f98ffdf3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redirectUri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__379185ededf2f372455faf01bfe2904e42ab16ab47e54fae64e3d345f939d282)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOutputReference(
@@ -3037,8 +2725,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHo
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest(
             auth_code=auth_code, redirect_uri=redirect_uri
@@ -3062,8 +2750,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHo
     @jsii.member(jsii_name="oauthRequest")
     def oauth_request(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequestOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequestOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
 
     @builtins.property
     @jsii.member(jsii_name="accessTokenInput")
@@ -3144,10 +2832,10 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsIn
         user_id: builtins.str,
     ) -> None:
         '''
-        :param access_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_key_id AppflowConnectorProfile#access_key_id}.
-        :param datakey: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#datakey AppflowConnectorProfile#datakey}.
-        :param secret_access_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#secret_access_key AppflowConnectorProfile#secret_access_key}.
-        :param user_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#user_id AppflowConnectorProfile#user_id}.
+        :param access_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_key_id AppflowConnectorProfile#access_key_id}.
+        :param datakey: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#datakey AppflowConnectorProfile#datakey}.
+        :param secret_access_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#secret_access_key AppflowConnectorProfile#secret_access_key}.
+        :param user_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#user_id AppflowConnectorProfile#user_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7f15d17b43e6419e2ef9888321c0773f693942e1f139e326bb5a341bdd3b75cb)
@@ -3164,28 +2852,28 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsIn
 
     @builtins.property
     def access_key_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_key_id AppflowConnectorProfile#access_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_key_id AppflowConnectorProfile#access_key_id}.'''
         result = self._values.get("access_key_id")
         assert result is not None, "Required property 'access_key_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def datakey(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#datakey AppflowConnectorProfile#datakey}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#datakey AppflowConnectorProfile#datakey}.'''
         result = self._values.get("datakey")
         assert result is not None, "Required property 'datakey' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def secret_access_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#secret_access_key AppflowConnectorProfile#secret_access_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#secret_access_key AppflowConnectorProfile#secret_access_key}.'''
         result = self._values.get("secret_access_key")
         assert result is not None, "Required property 'secret_access_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def user_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#user_id AppflowConnectorProfile#user_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#user_id AppflowConnectorProfile#user_id}.'''
         result = self._values.get("user_id")
         assert result is not None, "Required property 'user_id' is missing"
         return typing.cast(builtins.str, result)
@@ -3328,10 +3016,10 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMa
         oauth_request: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         if isinstance(oauth_request, dict):
             oauth_request = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest(**oauth_request)
@@ -3352,21 +3040,21 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMa
 
     @builtins.property
     def client_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
         result = self._values.get("client_id")
         assert result is not None, "Required property 'client_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def client_secret(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
         result = self._values.get("client_secret")
         assert result is not None, "Required property 'client_secret' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def access_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
         result = self._values.get("access_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3376,7 +3064,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMa
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest"]:
         '''oauth_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         result = self._values.get("oauth_request")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest"], result)
@@ -3406,8 +3094,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMa
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ab0a91ee2fb257b478659c1691fdaaba6d462aa1b2fe603af28ffd52dfcc7f9e)
@@ -3421,13 +3109,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMa
 
     @builtins.property
     def auth_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
         result = self._values.get("auth_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def redirect_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
         result = self._values.get("redirect_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3441,214 +3129,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMa
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aac9fa73e1d07fa7040660dcc72d1570ff0821afcfae816f46eb9fdfababb724)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAuthCode")
-    def reset_auth_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAuthCode", []))
-
-    @jsii.member(jsii_name="resetRedirectUri")
-    def reset_redirect_uri(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedirectUri", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCodeInput")
-    def auth_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUriInput")
-    def redirect_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redirectUriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCode")
-    def auth_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authCode"))
-
-    @auth_code.setter
-    def auth_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cbddf983eb956d5499d3e0cde84a17c10cda6c53455de01839c8152fcdcba7e2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUri")
-    def redirect_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redirectUri"))
-
-    @redirect_uri.setter
-    def redirect_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__35849f0a3176884ab75dbbf3922ba3795307fd37aea575694de053464ebd4d28)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redirectUri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8fd0fddecf1e9936ebeb7efa2d3d92b9ecdd59fbc801b0bcaaeacf4ab5225787)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a87737e88bcebf7a9dca5c777742325c6ad34de48dc4c6d746fce01e9c4047e5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putOauthRequest")
-    def put_oauth_request(
-        self,
-        *,
-        auth_code: typing.Optional[builtins.str] = None,
-        redirect_uri: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
-        '''
-        value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest(
-            auth_code=auth_code, redirect_uri=redirect_uri
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putOauthRequest", [value]))
-
-    @jsii.member(jsii_name="resetAccessToken")
-    def reset_access_token(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAccessToken", []))
-
-    @jsii.member(jsii_name="resetOauthRequest")
-    def reset_oauth_request(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOauthRequest", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="oauthRequest")
-    def oauth_request(
-        self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequestOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
-
-    @builtins.property
-    @jsii.member(jsii_name="accessTokenInput")
-    def access_token_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "accessTokenInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="clientIdInput")
-    def client_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "clientIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="clientSecretInput")
-    def client_secret_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "clientSecretInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="oauthRequestInput")
-    def oauth_request_input(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest"], jsii.get(self, "oauthRequestInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="accessToken")
-    def access_token(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "accessToken"))
-
-    @access_token.setter
-    def access_token(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__13fa113b55b4686c0118f55647407ac2a03cad02255b51ff4a09586d8d3bab08)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "accessToken", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="clientId")
-    def client_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "clientId"))
-
-    @client_id.setter
-    def client_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__124ea5466956be312de5bea91d3040249502de260baa8a323042797330d57689)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "clientId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="clientSecret")
-    def client_secret(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "clientSecret"))
-
-    @client_secret.setter
-    def client_secret(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1adc7a3160246d280bbd99335a994c14d55effffc852a3a3b2d0c8a69fd13a80)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "clientSecret", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketo"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketo"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketo"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3c0250ddcef5ec0ffa485aed4ea57e677998d8412fabbc7c508ef1c5d60dc026)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOutputReference(
@@ -3674,8 +3154,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="putAmplitude")
     def put_amplitude(self, *, api_key: builtins.str, secret_key: builtins.str) -> None:
         '''
-        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
-        :param secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#secret_key AppflowConnectorProfile#secret_key}.
+        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
+        :param secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#secret_key AppflowConnectorProfile#secret_key}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsAmplitude(
             api_key=api_key, secret_key=secret_key
@@ -3694,11 +3174,11 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         oauth2: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#authentication_type AppflowConnectorProfile#authentication_type}.
-        :param api_key: api_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}
-        :param basic: basic block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#basic AppflowConnectorProfile#basic}
-        :param custom: custom block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom AppflowConnectorProfile#custom}
-        :param oauth2: oauth2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2 AppflowConnectorProfile#oauth2}
+        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#authentication_type AppflowConnectorProfile#authentication_type}.
+        :param api_key: api_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}
+        :param basic: basic block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#basic AppflowConnectorProfile#basic}
+        :param custom: custom block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom AppflowConnectorProfile#custom}
+        :param oauth2: oauth2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2 AppflowConnectorProfile#oauth2}
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnector(
             authentication_type=authentication_type,
@@ -3718,8 +3198,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         application_key: builtins.str,
     ) -> None:
         '''
-        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
-        :param application_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#application_key AppflowConnectorProfile#application_key}.
+        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
+        :param application_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#application_key AppflowConnectorProfile#application_key}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDatadog(
             api_key=api_key, application_key=application_key
@@ -3730,7 +3210,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="putDynatrace")
     def put_dynatrace(self, *, api_token: builtins.str) -> None:
         '''
-        :param api_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_token AppflowConnectorProfile#api_token}.
+        :param api_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_token AppflowConnectorProfile#api_token}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDynatrace(
             api_token=api_token
@@ -3749,11 +3229,11 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalytics(
             client_id=client_id,
@@ -3774,9 +3254,9 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycode(
             access_token=access_token,
@@ -3796,10 +3276,10 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         user_id: builtins.str,
     ) -> None:
         '''
-        :param access_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_key_id AppflowConnectorProfile#access_key_id}.
-        :param datakey: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#datakey AppflowConnectorProfile#datakey}.
-        :param secret_access_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#secret_access_key AppflowConnectorProfile#secret_access_key}.
-        :param user_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#user_id AppflowConnectorProfile#user_id}.
+        :param access_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_key_id AppflowConnectorProfile#access_key_id}.
+        :param datakey: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#datakey AppflowConnectorProfile#datakey}.
+        :param secret_access_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#secret_access_key AppflowConnectorProfile#secret_access_key}.
+        :param user_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#user_id AppflowConnectorProfile#user_id}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsInforNexus(
             access_key_id=access_key_id,
@@ -3820,10 +3300,10 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         oauth_request: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketo(
             client_id=client_id,
@@ -3837,8 +3317,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="putRedshift")
     def put_redshift(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift(
             password=password, username=username
@@ -3858,12 +3338,12 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param client_credentials_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_credentials_arn AppflowConnectorProfile#client_credentials_arn}.
-        :param jwt_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#jwt_token AppflowConnectorProfile#jwt_token}.
-        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param client_credentials_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_credentials_arn AppflowConnectorProfile#client_credentials_arn}.
+        :param jwt_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#jwt_token AppflowConnectorProfile#jwt_token}.
+        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforce(
             access_token=access_token,
@@ -3884,8 +3364,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         oauth_credentials: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param basic_auth_credentials: basic_auth_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#basic_auth_credentials AppflowConnectorProfile#basic_auth_credentials}
-        :param oauth_credentials: oauth_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_credentials AppflowConnectorProfile#oauth_credentials}
+        :param basic_auth_credentials: basic_auth_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#basic_auth_credentials AppflowConnectorProfile#basic_auth_credentials}
+        :param oauth_credentials: oauth_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_credentials AppflowConnectorProfile#oauth_credentials}
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoData(
             basic_auth_credentials=basic_auth_credentials,
@@ -3902,8 +3382,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         username: builtins.str,
     ) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNow(
             password=password, username=username
@@ -3914,7 +3394,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="putSingular")
     def put_singular(self, *, api_key: builtins.str) -> None:
         '''
-        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
+        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSingular(
             api_key=api_key
@@ -3932,10 +3412,10 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         oauth_request: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlack(
             client_id=client_id,
@@ -3949,8 +3429,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="putSnowflake")
     def put_snowflake(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflake(
             password=password, username=username
@@ -3961,7 +3441,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="putTrendmicro")
     def put_trendmicro(self, *, api_secret_key: builtins.str) -> None:
         '''
-        :param api_secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.
+        :param api_secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsTrendmicro(
             api_secret_key=api_secret_key
@@ -3972,8 +3452,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="putVeeva")
     def put_veeva(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeeva(
             password=password, username=username
@@ -3991,10 +3471,10 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
         oauth_request: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk(
             client_id=client_id,
@@ -4130,15 +3610,15 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="marketo")
     def marketo(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOutputReference", jsii.get(self, "marketo"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOutputReference", jsii.get(self, "marketo"))
 
     @builtins.property
     @jsii.member(jsii_name="redshift")
     def redshift(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshiftOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshiftOutputReference", jsii.get(self, "redshift"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference", jsii.get(self, "redshift"))
 
     @builtins.property
     @jsii.member(jsii_name="salesforce")
@@ -4158,8 +3638,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="serviceNow")
     def service_now(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNowOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNowOutputReference", jsii.get(self, "serviceNow"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference", jsii.get(self, "serviceNow"))
 
     @builtins.property
     @jsii.member(jsii_name="singular")
@@ -4179,8 +3659,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="snowflake")
     def snowflake(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflakeOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflakeOutputReference", jsii.get(self, "snowflake"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference", jsii.get(self, "snowflake"))
 
     @builtins.property
     @jsii.member(jsii_name="trendmicro")
@@ -4200,8 +3680,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
     @jsii.member(jsii_name="zendesk")
     def zendesk(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOutputReference", jsii.get(self, "zendesk"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOutputReference", jsii.get(self, "zendesk"))
 
     @builtins.property
     @jsii.member(jsii_name="amplitudeInput")
@@ -4355,8 +3835,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOu
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift:
     def __init__(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__51afc302e6b7315882b2b954d4ae1e858be835009de80c281688950427a39f2a)
@@ -4369,14 +3849,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRe
 
     @builtins.property
     def password(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
         result = self._values.get("password")
         assert result is not None, "Required property 'password' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def username(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
         result = self._values.get("username")
         assert result is not None, "Required property 'username' is missing"
         return typing.cast(builtins.str, result)
@@ -4391,78 +3871,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRe
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshiftOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshiftOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__272ea5a4cca340136c4ddc07617e6cd999bd0b90e78f94ce85641899e16eaa8d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="passwordInput")
-    def password_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "passwordInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="usernameInput")
-    def username_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "usernameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="password")
-    def password(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "password"))
-
-    @password.setter
-    def password(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b067298c303ca6e87de9566a7a2ce972effbce3ae985427a0ee6696b4fc28b9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "password", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="username")
-    def username(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "username"))
-
-    @username.setter
-    def username(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__95cc46577fd0865eae626ab4bfd9d7bf2605c9ca10d9d2f8a3c59f989c43f630)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "username", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4bc138a8a681babfb715d09ce2246ecd29f786d97091419e50cc17f77c0b8983)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4489,12 +3897,12 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param client_credentials_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_credentials_arn AppflowConnectorProfile#client_credentials_arn}.
-        :param jwt_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#jwt_token AppflowConnectorProfile#jwt_token}.
-        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param client_credentials_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_credentials_arn AppflowConnectorProfile#client_credentials_arn}.
+        :param jwt_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#jwt_token AppflowConnectorProfile#jwt_token}.
+        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         if isinstance(oauth_request, dict):
             oauth_request = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest(**oauth_request)
@@ -4522,25 +3930,25 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
 
     @builtins.property
     def access_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
         result = self._values.get("access_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def client_credentials_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_credentials_arn AppflowConnectorProfile#client_credentials_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_credentials_arn AppflowConnectorProfile#client_credentials_arn}.'''
         result = self._values.get("client_credentials_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def jwt_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#jwt_token AppflowConnectorProfile#jwt_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#jwt_token AppflowConnectorProfile#jwt_token}.'''
         result = self._values.get("jwt_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def oauth2_grant_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.'''
         result = self._values.get("oauth2_grant_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4550,14 +3958,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest"]:
         '''oauth_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         result = self._values.get("oauth_request")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest"], result)
 
     @builtins.property
     def refresh_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
         result = self._values.get("refresh_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4586,8 +3994,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a0de1e46bd3b966adb8f092d7ce3f65a3c8523d0c987dce1d216c0f258a412c7)
@@ -4601,13 +4009,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
 
     @builtins.property
     def auth_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
         result = self._values.get("auth_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def redirect_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
         result = self._values.get("redirect_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4621,86 +4029,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__591d66fd0656d7193a1d01e4436ebd2c0ee474cecd9a0f81ead0a50d25030ee5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAuthCode")
-    def reset_auth_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAuthCode", []))
-
-    @jsii.member(jsii_name="resetRedirectUri")
-    def reset_redirect_uri(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedirectUri", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCodeInput")
-    def auth_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUriInput")
-    def redirect_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redirectUriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCode")
-    def auth_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authCode"))
-
-    @auth_code.setter
-    def auth_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf9215ea439b80ff177e8cb71cd00945935e49c99c9d7332c02a986ff71e39d2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUri")
-    def redirect_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redirectUri"))
-
-    @redirect_uri.setter
-    def redirect_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4924de2bdd011779ab7d099122be086890b28f81799fdf095a73554fc06d9188)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redirectUri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__59ea2b7981ae621dedaf6c8b825ee311a7e04f619d5f77f92d1cc304510690ae)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOutputReference(
@@ -4731,8 +4059,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest(
             auth_code=auth_code, redirect_uri=redirect_uri
@@ -4768,8 +4096,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
     @jsii.member(jsii_name="oauthRequest")
     def oauth_request(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequestOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequestOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
 
     @builtins.property
     @jsii.member(jsii_name="accessTokenInput")
@@ -4897,8 +4225,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         oauth_credentials: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param basic_auth_credentials: basic_auth_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#basic_auth_credentials AppflowConnectorProfile#basic_auth_credentials}
-        :param oauth_credentials: oauth_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_credentials AppflowConnectorProfile#oauth_credentials}
+        :param basic_auth_credentials: basic_auth_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#basic_auth_credentials AppflowConnectorProfile#basic_auth_credentials}
+        :param oauth_credentials: oauth_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_credentials AppflowConnectorProfile#oauth_credentials}
         '''
         if isinstance(basic_auth_credentials, dict):
             basic_auth_credentials = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials(**basic_auth_credentials)
@@ -4920,7 +4248,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials"]:
         '''basic_auth_credentials block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#basic_auth_credentials AppflowConnectorProfile#basic_auth_credentials}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#basic_auth_credentials AppflowConnectorProfile#basic_auth_credentials}
         '''
         result = self._values.get("basic_auth_credentials")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials"], result)
@@ -4931,7 +4259,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials"]:
         '''oauth_credentials block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_credentials AppflowConnectorProfile#oauth_credentials}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_credentials AppflowConnectorProfile#oauth_credentials}
         '''
         result = self._values.get("oauth_credentials")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials"], result)
@@ -4956,8 +4284,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials:
     def __init__(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d17765fe2ac10de1528c5d1d2816703bc20fe155d15f0e972728c0c5ae2e50dc)
@@ -4970,14 +4298,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
 
     @builtins.property
     def password(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
         result = self._values.get("password")
         assert result is not None, "Required property 'password' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def username(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
         result = self._values.get("username")
         assert result is not None, "Required property 'username' is missing"
         return typing.cast(builtins.str, result)
@@ -4992,78 +4320,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentialsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentialsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b68d56fe8260979c500c5b1ae049a83c641bb946632b64e1222eefc5a200bb1b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="passwordInput")
-    def password_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "passwordInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="usernameInput")
-    def username_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "usernameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="password")
-    def password(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "password"))
-
-    @password.setter
-    def password(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dd86f45c4a908229c9ffba1a7b561cd6483bc29db8f4234616267aeb6dff1dca)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "password", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="username")
-    def username(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "username"))
-
-    @username.setter
-    def username(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4a8a7301e8613fc311e27d7a3941394faaed9ac31286734c5d97c459a0fcfe5c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "username", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8288e33b03561a92cf77bb158651cd002a31f29de9ced6327718614472b6bd51)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -5088,11 +4344,11 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         if isinstance(oauth_request, dict):
             oauth_request = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest(**oauth_request)
@@ -5116,21 +4372,21 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
 
     @builtins.property
     def client_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
         result = self._values.get("client_id")
         assert result is not None, "Required property 'client_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def client_secret(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
         result = self._values.get("client_secret")
         assert result is not None, "Required property 'client_secret' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def access_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
         result = self._values.get("access_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5140,14 +4396,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest"]:
         '''oauth_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         result = self._values.get("oauth_request")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest"], result)
 
     @builtins.property
     def refresh_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.'''
         result = self._values.get("refresh_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5176,8 +4432,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b70fa768cee692a51a11607e9559a8eebd17380f07156e1257b7d5d2ed5e2f48)
@@ -5191,13 +4447,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
 
     @builtins.property
     def auth_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
         result = self._values.get("auth_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def redirect_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
         result = self._values.get("redirect_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5211,235 +4467,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3bc55a8d83edb0218bf1e37708874d8e03df0312e755947a593898de5f8fc0b1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAuthCode")
-    def reset_auth_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAuthCode", []))
-
-    @jsii.member(jsii_name="resetRedirectUri")
-    def reset_redirect_uri(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedirectUri", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCodeInput")
-    def auth_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUriInput")
-    def redirect_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redirectUriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCode")
-    def auth_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authCode"))
-
-    @auth_code.setter
-    def auth_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6587acd564c661a0716becacbd4017ae188d34386b915f5903c13ef0716850d2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUri")
-    def redirect_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redirectUri"))
-
-    @redirect_uri.setter
-    def redirect_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a4727aeda50ebc183ec4dc175fcfacad3c1be747a579e8b2e23921f74a829ab8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redirectUri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__84826935c439cd20e35142248c97474b388f642748db405dd7ef2774b7a52d19)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ceaa1f253d892aa684549321d1d6878744107c212369180b4dd7e047ec60181b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putOauthRequest")
-    def put_oauth_request(
-        self,
-        *,
-        auth_code: typing.Optional[builtins.str] = None,
-        redirect_uri: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
-        '''
-        value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest(
-            auth_code=auth_code, redirect_uri=redirect_uri
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putOauthRequest", [value]))
-
-    @jsii.member(jsii_name="resetAccessToken")
-    def reset_access_token(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAccessToken", []))
-
-    @jsii.member(jsii_name="resetOauthRequest")
-    def reset_oauth_request(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOauthRequest", []))
-
-    @jsii.member(jsii_name="resetRefreshToken")
-    def reset_refresh_token(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRefreshToken", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="oauthRequest")
-    def oauth_request(
-        self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequestOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
-
-    @builtins.property
-    @jsii.member(jsii_name="accessTokenInput")
-    def access_token_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "accessTokenInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="clientIdInput")
-    def client_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "clientIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="clientSecretInput")
-    def client_secret_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "clientSecretInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="oauthRequestInput")
-    def oauth_request_input(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest"], jsii.get(self, "oauthRequestInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="refreshTokenInput")
-    def refresh_token_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "refreshTokenInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="accessToken")
-    def access_token(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "accessToken"))
-
-    @access_token.setter
-    def access_token(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__63a65e72796e2e7ed7aaaa35d3dd221eab3bf2805d3b23c67ddda3234235f437)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "accessToken", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="clientId")
-    def client_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "clientId"))
-
-    @client_id.setter
-    def client_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d1ecb9cee757519061765bd064511fd51f402ad3c57a73c91c9878deb1acaad7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "clientId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="clientSecret")
-    def client_secret(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "clientSecret"))
-
-    @client_secret.setter
-    def client_secret(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8c72c323805bacdaf34a78cf1c8a1c9ee797ccc080218f139034c89c83678bf7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "clientSecret", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="refreshToken")
-    def refresh_token(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "refreshToken"))
-
-    @refresh_token.setter
-    def refresh_token(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__430b2cccabba307094733525d2e93ee19e97733a780bfd95f77dafd341b5a031)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "refreshToken", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c8bef0a20e33a2b3f7f8075e784358afc0c665468d20aef5af1a1b3bfee29a2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOutputReference(
@@ -5470,8 +4497,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         username: builtins.str,
     ) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials(
             password=password, username=username
@@ -5490,11 +4517,11 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
         refresh_token: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#refresh_token AppflowConnectorProfile#refresh_token}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials(
             client_id=client_id,
@@ -5518,15 +4545,15 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
     @jsii.member(jsii_name="basicAuthCredentials")
     def basic_auth_credentials(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentialsOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentialsOutputReference", jsii.get(self, "basicAuthCredentials"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference", jsii.get(self, "basicAuthCredentials"))
 
     @builtins.property
     @jsii.member(jsii_name="oauthCredentials")
     def oauth_credentials(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOutputReference", jsii.get(self, "oauthCredentials"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOutputReference", jsii.get(self, "oauthCredentials"))
 
     @builtins.property
     @jsii.member(jsii_name="basicAuthCredentialsInput")
@@ -5568,8 +4595,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSa
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNow:
     def __init__(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__036efa852ad732250f352038cc32c37d38e5d4f3520320721702ed854d33100c)
@@ -5582,14 +4609,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSe
 
     @builtins.property
     def password(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
         result = self._values.get("password")
         assert result is not None, "Required property 'password' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def username(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
         result = self._values.get("username")
         assert result is not None, "Required property 'username' is missing"
         return typing.cast(builtins.str, result)
@@ -5606,78 +4633,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSe
         )
 
 
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNowOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNowOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__374a7ac1241dc04c4325fce225d4e0246b2d538c96998719b0b0ff093ae7dfb3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="passwordInput")
-    def password_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "passwordInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="usernameInput")
-    def username_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "usernameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="password")
-    def password(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "password"))
-
-    @password.setter
-    def password(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__308c89dff9e484c57356d39541b2bda651b99255b8d4bf1d750ce47d083d618c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "password", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="username")
-    def username(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "username"))
-
-    @username.setter
-    def username(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__281a05c0a0a9352b077465e125e9773087c00b07e411b6f212df07e8f8313c4f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "username", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNow"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNow"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNow"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__84ddac264191d756d0c05f45771506145d08354a7e85091e428571fc3bb3725a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSingular",
     jsii_struct_bases=[],
@@ -5686,7 +4641,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSe
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSingular:
     def __init__(self, *, api_key: builtins.str) -> None:
         '''
-        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
+        :param api_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7dba0dcbfc7b561902d6734b0cdfd56fd1d6039adaa41b8b96b399386c1c58b1)
@@ -5697,7 +4652,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSi
 
     @builtins.property
     def api_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_key AppflowConnectorProfile#api_key}.'''
         result = self._values.get("api_key")
         assert result is not None, "Required property 'api_key' is missing"
         return typing.cast(builtins.str, result)
@@ -5789,10 +4744,10 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSl
         oauth_request: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         if isinstance(oauth_request, dict):
             oauth_request = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequest(**oauth_request)
@@ -5813,21 +4768,21 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSl
 
     @builtins.property
     def client_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
         result = self._values.get("client_id")
         assert result is not None, "Required property 'client_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def client_secret(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
         result = self._values.get("client_secret")
         assert result is not None, "Required property 'client_secret' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def access_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
         result = self._values.get("access_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5837,7 +4792,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSl
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequest"]:
         '''oauth_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         result = self._values.get("oauth_request")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequest"], result)
@@ -5867,8 +4822,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSl
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__41a0fb65150d4cd5fddce008793504ef6adbdade82b4565396e83c86f2546cbc)
@@ -5882,13 +4837,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSl
 
     @builtins.property
     def auth_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
         result = self._values.get("auth_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def redirect_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
         result = self._values.get("redirect_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6012,8 +4967,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSl
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequest(
             auth_code=auth_code, redirect_uri=redirect_uri
@@ -6120,8 +5075,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSl
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflake:
     def __init__(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4dc11484766db602068b08a2680632fb5f9c1ac83aa03789d4be484540bd0e6d)
@@ -6134,14 +5089,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSn
 
     @builtins.property
     def password(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
         result = self._values.get("password")
         assert result is not None, "Required property 'password' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def username(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
         result = self._values.get("username")
         assert result is not None, "Required property 'username' is missing"
         return typing.cast(builtins.str, result)
@@ -6158,78 +5113,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSn
         )
 
 
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflakeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflakeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4ceb4c964f4554ad1cb9a2bb49653f99f760c5a401b54d5e13e74569948b061e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="passwordInput")
-    def password_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "passwordInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="usernameInput")
-    def username_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "usernameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="password")
-    def password(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "password"))
-
-    @password.setter
-    def password(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__737e922204be835acee08b51ba703fe541b3850ee6d7f347b679b098fa5ae3d6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "password", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="username")
-    def username(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "username"))
-
-    @username.setter
-    def username(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__daae8b93a9220088880d0d51334904b2a2a744294402b6a2c53b507a3ab95eee)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "username", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflake"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflake"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflake"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__092f5e18f5152bd4226e5291ddebbfe2925bbc23ae57b2c3419766bb2639f8ae)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsTrendmicro",
     jsii_struct_bases=[],
@@ -6238,7 +5121,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSn
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsTrendmicro:
     def __init__(self, *, api_secret_key: builtins.str) -> None:
         '''
-        :param api_secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.
+        :param api_secret_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1d4a8a468647c04d33600433740307a236f5e3e256392ebeed9fc73c96ee500f)
@@ -6249,7 +5132,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsTr
 
     @builtins.property
     def api_secret_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#api_secret_key AppflowConnectorProfile#api_secret_key}.'''
         result = self._values.get("api_secret_key")
         assert result is not None, "Required property 'api_secret_key' is missing"
         return typing.cast(builtins.str, result)
@@ -6329,8 +5212,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsTr
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeeva:
     def __init__(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0786144dc59bbcbe2dcb842c6f22ce022b0f5b2ca46f19eb7c8d65e68eaa8e8f)
@@ -6343,14 +5226,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVe
 
     @builtins.property
     def password(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#password AppflowConnectorProfile#password}.'''
         result = self._values.get("password")
         assert result is not None, "Required property 'password' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def username(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#username AppflowConnectorProfile#username}.'''
         result = self._values.get("username")
         assert result is not None, "Required property 'username' is missing"
         return typing.cast(builtins.str, result)
@@ -6459,10 +5342,10 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZe
         oauth_request: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
-        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
-        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.
+        :param client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.
+        :param oauth_request: oauth_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         if isinstance(oauth_request, dict):
             oauth_request = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest(**oauth_request)
@@ -6483,21 +5366,21 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZe
 
     @builtins.property
     def client_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_id AppflowConnectorProfile#client_id}.'''
         result = self._values.get("client_id")
         assert result is not None, "Required property 'client_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def client_secret(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_secret AppflowConnectorProfile#client_secret}.'''
         result = self._values.get("client_secret")
         assert result is not None, "Required property 'client_secret' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def access_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#access_token AppflowConnectorProfile#access_token}.'''
         result = self._values.get("access_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6507,7 +5390,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZe
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest"]:
         '''oauth_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_request AppflowConnectorProfile#oauth_request}
         '''
         result = self._values.get("oauth_request")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest"], result)
@@ -6537,8 +5420,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZe
         redirect_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
+        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c40004efd6419d0bc841659262ba83367885f0b1df6cbfb2a67ef9e791e238aa)
@@ -6552,13 +5435,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZe
 
     @builtins.property
     def auth_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.'''
         result = self._values.get("auth_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def redirect_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.'''
         result = self._values.get("redirect_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6572,214 +5455,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZe
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__03d59ddc6735ebff542d5607dddfc8f0330fee54ec83fdef74358c0c72ca939c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAuthCode")
-    def reset_auth_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAuthCode", []))
-
-    @jsii.member(jsii_name="resetRedirectUri")
-    def reset_redirect_uri(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedirectUri", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCodeInput")
-    def auth_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUriInput")
-    def redirect_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redirectUriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authCode")
-    def auth_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authCode"))
-
-    @auth_code.setter
-    def auth_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__79bf0609ab721fc733099bf108862b7ead22910036850eaec6ef25a8275588ad)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redirectUri")
-    def redirect_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redirectUri"))
-
-    @redirect_uri.setter
-    def redirect_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cbff5c965be6b98547d94e70076c74708a56155f86e5532fbf58045fb1d68420)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redirectUri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__04848c498149d6e47e8403bd5f293fb0c31abe6f35d4f676370a05b2f435314a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e665721fb24be7ae5eb67894a11960d9bd2f75165771558e16e4b0e8fb45e292)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putOauthRequest")
-    def put_oauth_request(
-        self,
-        *,
-        auth_code: typing.Optional[builtins.str] = None,
-        redirect_uri: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param auth_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code AppflowConnectorProfile#auth_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redirect_uri AppflowConnectorProfile#redirect_uri}.
-        '''
-        value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest(
-            auth_code=auth_code, redirect_uri=redirect_uri
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putOauthRequest", [value]))
-
-    @jsii.member(jsii_name="resetAccessToken")
-    def reset_access_token(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAccessToken", []))
-
-    @jsii.member(jsii_name="resetOauthRequest")
-    def reset_oauth_request(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOauthRequest", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="oauthRequest")
-    def oauth_request(
-        self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequestOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequestOutputReference", jsii.get(self, "oauthRequest"))
-
-    @builtins.property
-    @jsii.member(jsii_name="accessTokenInput")
-    def access_token_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "accessTokenInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="clientIdInput")
-    def client_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "clientIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="clientSecretInput")
-    def client_secret_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "clientSecretInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="oauthRequestInput")
-    def oauth_request_input(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest"], jsii.get(self, "oauthRequestInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="accessToken")
-    def access_token(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "accessToken"))
-
-    @access_token.setter
-    def access_token(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__68576c6faec5601179f3c80f629321f8f5a6a3baa97afb3fc0c6d8b156a17d84)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "accessToken", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="clientId")
-    def client_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "clientId"))
-
-    @client_id.setter
-    def client_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ea0d307f172c7be60f25907d1ef0ec620e8bf1937fb32873b0f913ddc16d6c2a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "clientId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="clientSecret")
-    def client_secret(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "clientSecret"))
-
-    @client_secret.setter
-    def client_secret(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__49dab2733e4525cdadcb29853a3bf3c70ffbda31ba9dd7e8167c5cd572f3f013)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "clientSecret", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c83499cd1661c7b700eca6f7d0b048a9ddbbca7f0f5a351ed0e0c8343a475e17)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6830,24 +5505,24 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
         zendesk: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param amplitude: amplitude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
-        :param custom_connector: custom_connector block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
-        :param datadog: datadog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
-        :param dynatrace: dynatrace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
-        :param google_analytics: google_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
-        :param honeycode: honeycode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
-        :param infor_nexus: infor_nexus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
-        :param marketo: marketo block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
-        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
-        :param salesforce: salesforce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
-        :param sapo_data: sapo_data block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
-        :param service_now: service_now block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
-        :param singular: singular block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
-        :param slack: slack block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
-        :param snowflake: snowflake block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
-        :param trendmicro: trendmicro block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
-        :param veeva: veeva block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
-        :param zendesk: zendesk block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
+        :param amplitude: amplitude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
+        :param custom_connector: custom_connector block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
+        :param datadog: datadog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
+        :param dynatrace: dynatrace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
+        :param google_analytics: google_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
+        :param honeycode: honeycode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
+        :param infor_nexus: infor_nexus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
+        :param marketo: marketo block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
+        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
+        :param salesforce: salesforce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
+        :param sapo_data: sapo_data block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
+        :param service_now: service_now block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
+        :param singular: singular block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
+        :param slack: slack block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
+        :param snowflake: snowflake block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
+        :param trendmicro: trendmicro block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
+        :param veeva: veeva block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
+        :param zendesk: zendesk block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
         '''
         if isinstance(amplitude, dict):
             amplitude = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitude(**amplitude)
@@ -6949,7 +5624,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitude"]:
         '''amplitude block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
         '''
         result = self._values.get("amplitude")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitude"], result)
@@ -6960,7 +5635,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnector"]:
         '''custom_connector block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
         '''
         result = self._values.get("custom_connector")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnector"], result)
@@ -6971,7 +5646,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadog"]:
         '''datadog block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
         '''
         result = self._values.get("datadog")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadog"], result)
@@ -6982,7 +5657,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace"]:
         '''dynatrace block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
         '''
         result = self._values.get("dynatrace")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace"], result)
@@ -6993,7 +5668,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalytics"]:
         '''google_analytics block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
         '''
         result = self._values.get("google_analytics")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalytics"], result)
@@ -7004,7 +5679,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycode"]:
         '''honeycode block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
         '''
         result = self._values.get("honeycode")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycode"], result)
@@ -7015,7 +5690,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus"]:
         '''infor_nexus block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
         '''
         result = self._values.get("infor_nexus")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus"], result)
@@ -7026,7 +5701,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo"]:
         '''marketo block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
         '''
         result = self._values.get("marketo")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo"], result)
@@ -7037,7 +5712,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesRedshift"]:
         '''redshift block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
         '''
         result = self._values.get("redshift")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesRedshift"], result)
@@ -7048,7 +5723,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSalesforce"]:
         '''salesforce block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
         '''
         result = self._values.get("salesforce")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSalesforce"], result)
@@ -7059,7 +5734,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSapoData"]:
         '''sapo_data block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
         '''
         result = self._values.get("sapo_data")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSapoData"], result)
@@ -7070,7 +5745,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow"]:
         '''service_now block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
         '''
         result = self._values.get("service_now")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow"], result)
@@ -7081,7 +5756,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingular"]:
         '''singular block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
         '''
         result = self._values.get("singular")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingular"], result)
@@ -7092,7 +5767,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlack"]:
         '''slack block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
         '''
         result = self._values.get("slack")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlack"], result)
@@ -7103,7 +5778,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSnowflake"]:
         '''snowflake block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
         '''
         result = self._values.get("snowflake")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSnowflake"], result)
@@ -7114,7 +5789,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicro"]:
         '''trendmicro block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
         '''
         result = self._values.get("trendmicro")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicro"], result)
@@ -7125,7 +5800,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva"]:
         '''veeva block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
         '''
         result = self._values.get("veeva")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva"], result)
@@ -7136,7 +5811,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties:
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk"]:
         '''zendesk block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
         '''
         result = self._values.get("zendesk")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk"], result)
@@ -7174,44 +5849,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmp
         )
 
 
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitudeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitudeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a9497b9e495174b3c0a065d6bef1f6ee0561f7aac88da82a3c88d78a1816520e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitude"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitude"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitude"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8fae2d2a47e02b9a1af4e95be92377051e71be39602d6b8e17f51ea172e5da72)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnector",
     jsii_struct_bases=[],
@@ -7228,8 +5865,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCus
         profile_properties: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param oauth2_properties: oauth2_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2_properties AppflowConnectorProfile#oauth2_properties}
-        :param profile_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#profile_properties AppflowConnectorProfile#profile_properties}.
+        :param oauth2_properties: oauth2_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2_properties AppflowConnectorProfile#oauth2_properties}
+        :param profile_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#profile_properties AppflowConnectorProfile#profile_properties}.
         '''
         if isinstance(oauth2_properties, dict):
             oauth2_properties = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnectorOauth2Properties(**oauth2_properties)
@@ -7249,7 +5886,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCus
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnectorOauth2Properties"]:
         '''oauth2_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2_properties AppflowConnectorProfile#oauth2_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2_properties AppflowConnectorProfile#oauth2_properties}
         '''
         result = self._values.get("oauth2_properties")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnectorOauth2Properties"], result)
@@ -7258,7 +5895,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCus
     def profile_properties(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#profile_properties AppflowConnectorProfile#profile_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#profile_properties AppflowConnectorProfile#profile_properties}.'''
         result = self._values.get("profile_properties")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -7292,9 +5929,9 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCus
         token_url_custom_properties: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.
-        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.
-        :param token_url_custom_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#token_url_custom_properties AppflowConnectorProfile#token_url_custom_properties}.
+        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.
+        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.
+        :param token_url_custom_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#token_url_custom_properties AppflowConnectorProfile#token_url_custom_properties}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c506516a35c699cf61b0ca3ed264366da733e84cb1f5fc180ce029e76b3927b1)
@@ -7310,14 +5947,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCus
 
     @builtins.property
     def oauth2_grant_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.'''
         result = self._values.get("oauth2_grant_type")
         assert result is not None, "Required property 'oauth2_grant_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def token_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.'''
         result = self._values.get("token_url")
         assert result is not None, "Required property 'token_url' is missing"
         return typing.cast(builtins.str, result)
@@ -7326,7 +5963,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCus
     def token_url_custom_properties(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#token_url_custom_properties AppflowConnectorProfile#token_url_custom_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#token_url_custom_properties AppflowConnectorProfile#token_url_custom_properties}.'''
         result = self._values.get("token_url_custom_properties")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -7469,9 +6106,9 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCus
         token_url_custom_properties: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.
-        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.
-        :param token_url_custom_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#token_url_custom_properties AppflowConnectorProfile#token_url_custom_properties}.
+        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2_grant_type AppflowConnectorProfile#oauth2_grant_type}.
+        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.
+        :param token_url_custom_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#token_url_custom_properties AppflowConnectorProfile#token_url_custom_properties}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnectorOauth2Properties(
             oauth2_grant_type=oauth2_grant_type,
@@ -7551,7 +6188,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCus
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadog:
     def __init__(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5ed1de928579847c9ae24703355f2414417b5938e5a3c00b57bae26197dbdcdf)
@@ -7562,7 +6199,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDat
 
     @builtins.property
     def instance_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
         result = self._values.get("instance_url")
         assert result is not None, "Required property 'instance_url' is missing"
         return typing.cast(builtins.str, result)
@@ -7579,61 +6216,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDat
         )
 
 
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadogOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadogOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__04c289c9a7c16c27eee0ed8a6b5bae346787f0e727e745f78f4895631e566e98)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrlInput")
-    def instance_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrl")
-    def instance_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceUrl"))
-
-    @instance_url.setter
-    def instance_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f43f6250bbed1c5e1f8f8d2016329db5f5e9dfda02b244a5b227140e2af4fa06)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadog"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadog"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadog"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d3ecf5a5ce8d0a6e6f7c984017bc99a4e942dd322bcf887e13a95526e559f90)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace",
     jsii_struct_bases=[],
@@ -7642,7 +6224,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDat
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace:
     def __init__(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__de26e619fdb15c1ffabc1b125166c32d73636eb449e9d19d969232cc7596e179)
@@ -7653,7 +6235,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDyn
 
     @builtins.property
     def instance_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
         result = self._values.get("instance_url")
         assert result is not None, "Required property 'instance_url' is missing"
         return typing.cast(builtins.str, result)
@@ -7668,61 +6250,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDyn
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatraceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatraceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b9228b3ce7ed3100b00e3902b0cd8294596b1ccf4e5330b998068cd67a88a5d9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrlInput")
-    def instance_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrl")
-    def instance_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceUrl"))
-
-    @instance_url.setter
-    def instance_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__76a9eef18acad32308490a81492f816263210743c9dfdb0d743b45c05d2825a5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__25dd0cc1e421623a940db53f5783dbf34b754b35408e8623872bcaebd4739d4b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -7746,44 +6273,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoo
         )
 
 
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalyticsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalyticsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__85541698bb1150674451ff334ad7a374d1794cf29bb4bb44350195ae8f2c885e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalytics"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalytics"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalytics"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6dc0bdeb661cb0d08d39f29cd3c8a0e085c0ca2661dc5bcd38788de12e02db79)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycode",
     jsii_struct_bases=[],
@@ -7805,44 +6294,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHon
         )
 
 
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycodeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycodeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__87a78e43c4d989d9a927b01c2f9ba7d846f50d4f58ca9581054d666e26c7cbfe)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycode"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycode"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycode"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2a9981b313b275b6a2271485fa8520a033d14a82dfe7f06bbd3c034dc6a67d17)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus",
     jsii_struct_bases=[],
@@ -7851,7 +6302,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHon
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus:
     def __init__(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6345f6d9531ac5c8f0571e1330b7554f9f93b2cd784c4d054e57e6d6f5feee33)
@@ -7862,7 +6313,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInf
 
     @builtins.property
     def instance_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
         result = self._values.get("instance_url")
         assert result is not None, "Required property 'instance_url' is missing"
         return typing.cast(builtins.str, result)
@@ -7879,61 +6330,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInf
         )
 
 
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexusOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexusOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__efb9aa6523905d4eb571c506df888dd018fa62c839b3037506f86c1ba90da36a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrlInput")
-    def instance_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrl")
-    def instance_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceUrl"))
-
-    @instance_url.setter
-    def instance_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__238b9221a545467b8dd646b7a9037e2cc505ea175a4e824a3b45eeb86cff28e4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c303aa8c6546886333b3d1cbb71fab38f14182a86e061fe695da0cd5d52e416a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo",
     jsii_struct_bases=[],
@@ -7942,7 +6338,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInf
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo:
     def __init__(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ca12e1672af0e16129e71ed2592685ae5c6f92af6c3b10879a87d51537bf6e3f)
@@ -7953,7 +6349,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMar
 
     @builtins.property
     def instance_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
         result = self._values.get("instance_url")
         assert result is not None, "Required property 'instance_url' is missing"
         return typing.cast(builtins.str, result)
@@ -7968,61 +6364,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMar
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketoOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketoOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f6710d7b26a9af468f7a0f075dc198135ea571ff32faeffac4d410ce5bb3ab2c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrlInput")
-    def instance_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrl")
-    def instance_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceUrl"))
-
-    @instance_url.setter
-    def instance_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4fac749e8bc6e0abaa54ecfd11f230547d5a0f84daf21171e8cb939084be3f93)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9c1d837c87c419f25ced8ccd9d631ae44600394c91046df6ba8216a39f6e804)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOutputReference(
@@ -8059,8 +6400,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
         profile_properties: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param oauth2_properties: oauth2_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth2_properties AppflowConnectorProfile#oauth2_properties}
-        :param profile_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#profile_properties AppflowConnectorProfile#profile_properties}.
+        :param oauth2_properties: oauth2_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth2_properties AppflowConnectorProfile#oauth2_properties}
+        :param profile_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#profile_properties AppflowConnectorProfile#profile_properties}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnector(
             oauth2_properties=oauth2_properties, profile_properties=profile_properties
@@ -8071,7 +6412,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="putDatadog")
     def put_datadog(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadog(
             instance_url=instance_url
@@ -8082,7 +6423,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="putDynatrace")
     def put_dynatrace(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace(
             instance_url=instance_url
@@ -8105,7 +6446,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="putInforNexus")
     def put_infor_nexus(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus(
             instance_url=instance_url
@@ -8116,7 +6457,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="putMarketo")
     def put_marketo(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo(
             instance_url=instance_url
@@ -8137,13 +6478,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
         database_url: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#role_arn AppflowConnectorProfile#role_arn}.
-        :param bucket_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.
-        :param cluster_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#cluster_identifier AppflowConnectorProfile#cluster_identifier}.
-        :param data_api_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#data_api_role_arn AppflowConnectorProfile#data_api_role_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#database_name AppflowConnectorProfile#database_name}.
-        :param database_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#database_url AppflowConnectorProfile#database_url}.
+        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#role_arn AppflowConnectorProfile#role_arn}.
+        :param bucket_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.
+        :param cluster_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#cluster_identifier AppflowConnectorProfile#cluster_identifier}.
+        :param data_api_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#data_api_role_arn AppflowConnectorProfile#data_api_role_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#database_name AppflowConnectorProfile#database_name}.
+        :param database_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#database_url AppflowConnectorProfile#database_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesRedshift(
             bucket_name=bucket_name,
@@ -8166,9 +6507,9 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
         use_privatelink_for_metadata_and_authorization: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
-        :param is_sandbox_environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#is_sandbox_environment AppflowConnectorProfile#is_sandbox_environment}.
-        :param use_privatelink_for_metadata_and_authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#use_privatelink_for_metadata_and_authorization AppflowConnectorProfile#use_privatelink_for_metadata_and_authorization}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param is_sandbox_environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#is_sandbox_environment AppflowConnectorProfile#is_sandbox_environment}.
+        :param use_privatelink_for_metadata_and_authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#use_privatelink_for_metadata_and_authorization AppflowConnectorProfile#use_privatelink_for_metadata_and_authorization}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSalesforce(
             instance_url=instance_url,
@@ -8191,13 +6532,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
         private_link_service_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param application_host_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#application_host_url AppflowConnectorProfile#application_host_url}.
-        :param application_service_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#application_service_path AppflowConnectorProfile#application_service_path}.
-        :param client_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_number AppflowConnectorProfile#client_number}.
-        :param port_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#port_number AppflowConnectorProfile#port_number}.
-        :param logon_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#logon_language AppflowConnectorProfile#logon_language}.
-        :param oauth_properties: oauth_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_properties AppflowConnectorProfile#oauth_properties}
-        :param private_link_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.
+        :param application_host_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#application_host_url AppflowConnectorProfile#application_host_url}.
+        :param application_service_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#application_service_path AppflowConnectorProfile#application_service_path}.
+        :param client_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_number AppflowConnectorProfile#client_number}.
+        :param port_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#port_number AppflowConnectorProfile#port_number}.
+        :param logon_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#logon_language AppflowConnectorProfile#logon_language}.
+        :param oauth_properties: oauth_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_properties AppflowConnectorProfile#oauth_properties}
+        :param private_link_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSapoData(
             application_host_url=application_host_url,
@@ -8214,7 +6555,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="putServiceNow")
     def put_service_now(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow(
             instance_url=instance_url
@@ -8231,7 +6572,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="putSlack")
     def put_slack(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlack(
             instance_url=instance_url
@@ -8252,13 +6593,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
         region: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.
-        :param stage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#stage AppflowConnectorProfile#stage}.
-        :param warehouse: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#warehouse AppflowConnectorProfile#warehouse}.
-        :param account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#account_name AppflowConnectorProfile#account_name}.
-        :param bucket_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.
-        :param private_link_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}.
+        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.
+        :param stage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#stage AppflowConnectorProfile#stage}.
+        :param warehouse: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#warehouse AppflowConnectorProfile#warehouse}.
+        :param account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#account_name AppflowConnectorProfile#account_name}.
+        :param bucket_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.
+        :param private_link_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSnowflake(
             bucket_name=bucket_name,
@@ -8281,7 +6622,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="putVeeva")
     def put_veeva(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva(
             instance_url=instance_url
@@ -8292,7 +6633,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="putZendesk")
     def put_zendesk(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk(
             instance_url=instance_url
@@ -8376,8 +6717,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="amplitude")
     def amplitude(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitudeOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitudeOutputReference", jsii.get(self, "amplitude"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingularOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingularOutputReference", jsii.get(self, "amplitude"))
 
     @builtins.property
     @jsii.member(jsii_name="customConnector")
@@ -8390,43 +6731,43 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="datadog")
     def datadog(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadogOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadogOutputReference", jsii.get(self, "datadog"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference", jsii.get(self, "datadog"))
 
     @builtins.property
     @jsii.member(jsii_name="dynatrace")
     def dynatrace(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatraceOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatraceOutputReference", jsii.get(self, "dynatrace"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference", jsii.get(self, "dynatrace"))
 
     @builtins.property
     @jsii.member(jsii_name="googleAnalytics")
     def google_analytics(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalyticsOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalyticsOutputReference", jsii.get(self, "googleAnalytics"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingularOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingularOutputReference", jsii.get(self, "googleAnalytics"))
 
     @builtins.property
     @jsii.member(jsii_name="honeycode")
     def honeycode(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycodeOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycodeOutputReference", jsii.get(self, "honeycode"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingularOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingularOutputReference", jsii.get(self, "honeycode"))
 
     @builtins.property
     @jsii.member(jsii_name="inforNexus")
     def infor_nexus(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexusOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexusOutputReference", jsii.get(self, "inforNexus"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference", jsii.get(self, "inforNexus"))
 
     @builtins.property
     @jsii.member(jsii_name="marketo")
     def marketo(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketoOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketoOutputReference", jsii.get(self, "marketo"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference", jsii.get(self, "marketo"))
 
     @builtins.property
     @jsii.member(jsii_name="redshift")
@@ -8453,8 +6794,8 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="serviceNow")
     def service_now(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNowOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNowOutputReference", jsii.get(self, "serviceNow"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference", jsii.get(self, "serviceNow"))
 
     @builtins.property
     @jsii.member(jsii_name="singular")
@@ -8481,22 +6822,22 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOut
     @jsii.member(jsii_name="trendmicro")
     def trendmicro(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicroOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicroOutputReference", jsii.get(self, "trendmicro"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingularOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingularOutputReference", jsii.get(self, "trendmicro"))
 
     @builtins.property
     @jsii.member(jsii_name="veeva")
     def veeva(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeevaOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeevaOutputReference", jsii.get(self, "veeva"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference", jsii.get(self, "veeva"))
 
     @builtins.property
     @jsii.member(jsii_name="zendesk")
     def zendesk(
         self,
-    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendeskOutputReference":
-        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendeskOutputReference", jsii.get(self, "zendesk"))
+    ) -> "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference":
+        return typing.cast("AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlackOutputReference", jsii.get(self, "zendesk"))
 
     @builtins.property
     @jsii.member(jsii_name="amplitudeInput")
@@ -8668,13 +7009,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesRed
         database_url: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#role_arn AppflowConnectorProfile#role_arn}.
-        :param bucket_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.
-        :param cluster_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#cluster_identifier AppflowConnectorProfile#cluster_identifier}.
-        :param data_api_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#data_api_role_arn AppflowConnectorProfile#data_api_role_arn}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#database_name AppflowConnectorProfile#database_name}.
-        :param database_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#database_url AppflowConnectorProfile#database_url}.
+        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#role_arn AppflowConnectorProfile#role_arn}.
+        :param bucket_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.
+        :param cluster_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#cluster_identifier AppflowConnectorProfile#cluster_identifier}.
+        :param data_api_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#data_api_role_arn AppflowConnectorProfile#data_api_role_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#database_name AppflowConnectorProfile#database_name}.
+        :param database_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#database_url AppflowConnectorProfile#database_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__aba56e7832ef3f079572d94516ec0e7930f237df3af971ad05b4d444ea9e9993)
@@ -8702,45 +7043,45 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesRed
 
     @builtins.property
     def bucket_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.'''
         result = self._values.get("bucket_name")
         assert result is not None, "Required property 'bucket_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#role_arn AppflowConnectorProfile#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#role_arn AppflowConnectorProfile#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def bucket_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.'''
         result = self._values.get("bucket_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def cluster_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#cluster_identifier AppflowConnectorProfile#cluster_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#cluster_identifier AppflowConnectorProfile#cluster_identifier}.'''
         result = self._values.get("cluster_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def data_api_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#data_api_role_arn AppflowConnectorProfile#data_api_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#data_api_role_arn AppflowConnectorProfile#data_api_role_arn}.'''
         result = self._values.get("data_api_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#database_name AppflowConnectorProfile#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#database_name AppflowConnectorProfile#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def database_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#database_url AppflowConnectorProfile#database_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#database_url AppflowConnectorProfile#database_url}.'''
         result = self._values.get("database_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -8951,9 +7292,9 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSal
         use_privatelink_for_metadata_and_authorization: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
-        :param is_sandbox_environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#is_sandbox_environment AppflowConnectorProfile#is_sandbox_environment}.
-        :param use_privatelink_for_metadata_and_authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#use_privatelink_for_metadata_and_authorization AppflowConnectorProfile#use_privatelink_for_metadata_and_authorization}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param is_sandbox_environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#is_sandbox_environment AppflowConnectorProfile#is_sandbox_environment}.
+        :param use_privatelink_for_metadata_and_authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#use_privatelink_for_metadata_and_authorization AppflowConnectorProfile#use_privatelink_for_metadata_and_authorization}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d835ad017372d7074864a69fa58b4b1db91271ece95ef68a3882fa01b2186178)
@@ -8970,7 +7311,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSal
 
     @builtins.property
     def instance_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
         result = self._values.get("instance_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -8978,7 +7319,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSal
     def is_sandbox_environment(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#is_sandbox_environment AppflowConnectorProfile#is_sandbox_environment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#is_sandbox_environment AppflowConnectorProfile#is_sandbox_environment}.'''
         result = self._values.get("is_sandbox_environment")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -8986,7 +7327,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSal
     def use_privatelink_for_metadata_and_authorization(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#use_privatelink_for_metadata_and_authorization AppflowConnectorProfile#use_privatelink_for_metadata_and_authorization}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#use_privatelink_for_metadata_and_authorization AppflowConnectorProfile#use_privatelink_for_metadata_and_authorization}.'''
         result = self._values.get("use_privatelink_for_metadata_and_authorization")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -9143,13 +7484,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSap
         private_link_service_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param application_host_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#application_host_url AppflowConnectorProfile#application_host_url}.
-        :param application_service_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#application_service_path AppflowConnectorProfile#application_service_path}.
-        :param client_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_number AppflowConnectorProfile#client_number}.
-        :param port_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#port_number AppflowConnectorProfile#port_number}.
-        :param logon_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#logon_language AppflowConnectorProfile#logon_language}.
-        :param oauth_properties: oauth_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_properties AppflowConnectorProfile#oauth_properties}
-        :param private_link_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.
+        :param application_host_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#application_host_url AppflowConnectorProfile#application_host_url}.
+        :param application_service_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#application_service_path AppflowConnectorProfile#application_service_path}.
+        :param client_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_number AppflowConnectorProfile#client_number}.
+        :param port_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#port_number AppflowConnectorProfile#port_number}.
+        :param logon_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#logon_language AppflowConnectorProfile#logon_language}.
+        :param oauth_properties: oauth_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_properties AppflowConnectorProfile#oauth_properties}
+        :param private_link_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.
         '''
         if isinstance(oauth_properties, dict):
             oauth_properties = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSapoDataOauthProperties(**oauth_properties)
@@ -9177,35 +7518,35 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSap
 
     @builtins.property
     def application_host_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#application_host_url AppflowConnectorProfile#application_host_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#application_host_url AppflowConnectorProfile#application_host_url}.'''
         result = self._values.get("application_host_url")
         assert result is not None, "Required property 'application_host_url' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def application_service_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#application_service_path AppflowConnectorProfile#application_service_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#application_service_path AppflowConnectorProfile#application_service_path}.'''
         result = self._values.get("application_service_path")
         assert result is not None, "Required property 'application_service_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def client_number(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#client_number AppflowConnectorProfile#client_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#client_number AppflowConnectorProfile#client_number}.'''
         result = self._values.get("client_number")
         assert result is not None, "Required property 'client_number' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def port_number(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#port_number AppflowConnectorProfile#port_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#port_number AppflowConnectorProfile#port_number}.'''
         result = self._values.get("port_number")
         assert result is not None, "Required property 'port_number' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def logon_language(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#logon_language AppflowConnectorProfile#logon_language}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#logon_language AppflowConnectorProfile#logon_language}.'''
         result = self._values.get("logon_language")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -9215,14 +7556,14 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSap
     ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSapoDataOauthProperties"]:
         '''oauth_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_properties AppflowConnectorProfile#oauth_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_properties AppflowConnectorProfile#oauth_properties}
         '''
         result = self._values.get("oauth_properties")
         return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSapoDataOauthProperties"], result)
 
     @builtins.property
     def private_link_service_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.'''
         result = self._values.get("private_link_service_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -9256,9 +7597,9 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSap
         token_url: builtins.str,
     ) -> None:
         '''
-        :param auth_code_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code_url AppflowConnectorProfile#auth_code_url}.
-        :param oauth_scopes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_scopes AppflowConnectorProfile#oauth_scopes}.
-        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.
+        :param auth_code_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code_url AppflowConnectorProfile#auth_code_url}.
+        :param oauth_scopes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_scopes AppflowConnectorProfile#oauth_scopes}.
+        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__03891904b42202a9191faec3434cceae775f328196eb56954bd275b0e142c450)
@@ -9273,21 +7614,21 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSap
 
     @builtins.property
     def auth_code_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code_url AppflowConnectorProfile#auth_code_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code_url AppflowConnectorProfile#auth_code_url}.'''
         result = self._values.get("auth_code_url")
         assert result is not None, "Required property 'auth_code_url' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def oauth_scopes(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_scopes AppflowConnectorProfile#oauth_scopes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_scopes AppflowConnectorProfile#oauth_scopes}.'''
         result = self._values.get("oauth_scopes")
         assert result is not None, "Required property 'oauth_scopes' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def token_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.'''
         result = self._values.get("token_url")
         assert result is not None, "Required property 'token_url' is missing"
         return typing.cast(builtins.str, result)
@@ -9422,9 +7763,9 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSap
         token_url: builtins.str,
     ) -> None:
         '''
-        :param auth_code_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#auth_code_url AppflowConnectorProfile#auth_code_url}.
-        :param oauth_scopes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#oauth_scopes AppflowConnectorProfile#oauth_scopes}.
-        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.
+        :param auth_code_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#auth_code_url AppflowConnectorProfile#auth_code_url}.
+        :param oauth_scopes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#oauth_scopes AppflowConnectorProfile#oauth_scopes}.
+        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#token_url AppflowConnectorProfile#token_url}.
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSapoDataOauthProperties(
             auth_code_url=auth_code_url, oauth_scopes=oauth_scopes, token_url=token_url
@@ -9586,7 +7927,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSap
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow:
     def __init__(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f230275cad2652c74b622cf917e7c02de77ddc176618a0ac2ee942e21af84678)
@@ -9597,7 +7938,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSer
 
     @builtins.property
     def instance_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
         result = self._values.get("instance_url")
         assert result is not None, "Required property 'instance_url' is missing"
         return typing.cast(builtins.str, result)
@@ -9612,61 +7953,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSer
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNowOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNowOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9482348613bdfe1d3c9612926cdacf7082316951c8c0c95475316a64b0a14b28)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrlInput")
-    def instance_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrl")
-    def instance_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceUrl"))
-
-    @instance_url.setter
-    def instance_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9f3d6848af7ca00621cb507904a1d38086b43a49a45b10afedc0de7fa97045fa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8556af2be76b4e3755be79889f6f006b351a12a67df2a0e28a230a5ef727eee4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -9736,7 +8022,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSin
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlack:
     def __init__(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4ebe0efe52d0edcac46a36d9f7895c68ccfbaf0461c2f16b9747142ccdfbfd41)
@@ -9747,7 +8033,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSla
 
     @builtins.property
     def instance_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
         result = self._values.get("instance_url")
         assert result is not None, "Required property 'instance_url' is missing"
         return typing.cast(builtins.str, result)
@@ -9845,13 +8131,13 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSno
         region: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.
-        :param stage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#stage AppflowConnectorProfile#stage}.
-        :param warehouse: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#warehouse AppflowConnectorProfile#warehouse}.
-        :param account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#account_name AppflowConnectorProfile#account_name}.
-        :param bucket_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.
-        :param private_link_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}.
+        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.
+        :param stage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#stage AppflowConnectorProfile#stage}.
+        :param warehouse: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#warehouse AppflowConnectorProfile#warehouse}.
+        :param account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#account_name AppflowConnectorProfile#account_name}.
+        :param bucket_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.
+        :param private_link_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fe532941e05f415265a2813d1514942f49903800c6c5103550cf5f0d2ba9976e)
@@ -9878,46 +8164,46 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSno
 
     @builtins.property
     def bucket_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_name AppflowConnectorProfile#bucket_name}.'''
         result = self._values.get("bucket_name")
         assert result is not None, "Required property 'bucket_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def stage(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#stage AppflowConnectorProfile#stage}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#stage AppflowConnectorProfile#stage}.'''
         result = self._values.get("stage")
         assert result is not None, "Required property 'stage' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def warehouse(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#warehouse AppflowConnectorProfile#warehouse}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#warehouse AppflowConnectorProfile#warehouse}.'''
         result = self._values.get("warehouse")
         assert result is not None, "Required property 'warehouse' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def account_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#account_name AppflowConnectorProfile#account_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#account_name AppflowConnectorProfile#account_name}.'''
         result = self._values.get("account_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def bucket_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#bucket_prefix AppflowConnectorProfile#bucket_prefix}.'''
         result = self._values.get("bucket_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def private_link_service_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#private_link_service_name AppflowConnectorProfile#private_link_service_name}.'''
         result = self._values.get("private_link_service_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#region AppflowConnectorProfile#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -10127,44 +8413,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTre
         )
 
 
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicroOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicroOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ba61a1d0c0e109cb8b56a93d580a05e7b7fab4d9258a90784b9cd23ef4df7bba)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicro"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicro"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicro"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__33460545fc3ec40f74c009d18e9423e84149f7d974059e0411ef8a7f05e3c60f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva",
     jsii_struct_bases=[],
@@ -10173,7 +8421,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTre
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva:
     def __init__(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b297be5eea6f88815e6bb1563ad669698f04788007149e035e4f9f1c23bf94ec)
@@ -10184,7 +8432,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVee
 
     @builtins.property
     def instance_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
         result = self._values.get("instance_url")
         assert result is not None, "Required property 'instance_url' is missing"
         return typing.cast(builtins.str, result)
@@ -10201,61 +8449,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVee
         )
 
 
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeevaOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeevaOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__da04dc4639c895ebf48fe3e9812d4bf0d0e7d75ce49029c3132360257fdf13f1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrlInput")
-    def instance_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrl")
-    def instance_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceUrl"))
-
-    @instance_url.setter
-    def instance_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__babec7f4991f2c7cda1a0047e47a4d7d71b7483fa51cb86716597e6a12e0bbe6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e68f37cea9d05ab4480e04ae325c88e51a540ef7ce4719f22efda2662ca6a617)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk",
     jsii_struct_bases=[],
@@ -10264,7 +8457,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVee
 class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk:
     def __init__(self, *, instance_url: builtins.str) -> None:
         '''
-        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
+        :param instance_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1861e56e6d8c60c5f05fcdea64e199637121015049ce58d5f9bb011a3ccb9ee5)
@@ -10275,7 +8468,7 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZen
 
     @builtins.property
     def instance_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#instance_url AppflowConnectorProfile#instance_url}.'''
         result = self._values.get("instance_url")
         assert result is not None, "Required property 'instance_url' is missing"
         return typing.cast(builtins.str, result)
@@ -10290,61 +8483,6 @@ class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZen
         return "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendeskOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appflowConnectorProfile.AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendeskOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__de4328bb6d49ddcdf36c8bc1054ee2faac8a943ca5665655ceb4e6676b41b9d6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrlInput")
-    def instance_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceUrl")
-    def instance_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceUrl"))
-
-    @instance_url.setter
-    def instance_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4e3f14f3dcf50af15dc3860359ac26819cc114db41c603994bed3e29afa11e7d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk"]:
-        return typing.cast(typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cb2bf55123232670938f3d86d03e18ba72af33750bd88d6eb112139bd0e3a93f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppflowConnectorProfileConnectorProfileConfigOutputReference(
@@ -10391,24 +8529,24 @@ class AppflowConnectorProfileConnectorProfileConfigOutputReference(
         zendesk: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param amplitude: amplitude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
-        :param custom_connector: custom_connector block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
-        :param datadog: datadog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
-        :param dynatrace: dynatrace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
-        :param google_analytics: google_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
-        :param honeycode: honeycode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
-        :param infor_nexus: infor_nexus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
-        :param marketo: marketo block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
-        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
-        :param salesforce: salesforce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
-        :param sapo_data: sapo_data block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
-        :param service_now: service_now block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
-        :param singular: singular block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
-        :param slack: slack block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
-        :param snowflake: snowflake block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
-        :param trendmicro: trendmicro block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
-        :param veeva: veeva block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
-        :param zendesk: zendesk block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
+        :param amplitude: amplitude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
+        :param custom_connector: custom_connector block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
+        :param datadog: datadog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
+        :param dynatrace: dynatrace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
+        :param google_analytics: google_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
+        :param honeycode: honeycode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
+        :param infor_nexus: infor_nexus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
+        :param marketo: marketo block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
+        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
+        :param salesforce: salesforce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
+        :param sapo_data: sapo_data block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
+        :param service_now: service_now block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
+        :param singular: singular block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
+        :param slack: slack block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
+        :param snowflake: snowflake block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
+        :param trendmicro: trendmicro block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
+        :param veeva: veeva block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
+        :param zendesk: zendesk block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentials(
             amplitude=amplitude,
@@ -10457,24 +8595,24 @@ class AppflowConnectorProfileConnectorProfileConfigOutputReference(
         zendesk: typing.Optional[typing.Union["AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param amplitude: amplitude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
-        :param custom_connector: custom_connector block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
-        :param datadog: datadog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
-        :param dynatrace: dynatrace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
-        :param google_analytics: google_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
-        :param honeycode: honeycode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
-        :param infor_nexus: infor_nexus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
-        :param marketo: marketo block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
-        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
-        :param salesforce: salesforce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
-        :param sapo_data: sapo_data block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
-        :param service_now: service_now block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
-        :param singular: singular block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
-        :param slack: slack block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
-        :param snowflake: snowflake block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
-        :param trendmicro: trendmicro block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
-        :param veeva: veeva block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
-        :param zendesk: zendesk block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
+        :param amplitude: amplitude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#amplitude AppflowConnectorProfile#amplitude}
+        :param custom_connector: custom_connector block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#custom_connector AppflowConnectorProfile#custom_connector}
+        :param datadog: datadog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#datadog AppflowConnectorProfile#datadog}
+        :param dynatrace: dynatrace block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#dynatrace AppflowConnectorProfile#dynatrace}
+        :param google_analytics: google_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#google_analytics AppflowConnectorProfile#google_analytics}
+        :param honeycode: honeycode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#honeycode AppflowConnectorProfile#honeycode}
+        :param infor_nexus: infor_nexus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#infor_nexus AppflowConnectorProfile#infor_nexus}
+        :param marketo: marketo block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#marketo AppflowConnectorProfile#marketo}
+        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#redshift AppflowConnectorProfile#redshift}
+        :param salesforce: salesforce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#salesforce AppflowConnectorProfile#salesforce}
+        :param sapo_data: sapo_data block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#sapo_data AppflowConnectorProfile#sapo_data}
+        :param service_now: service_now block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#service_now AppflowConnectorProfile#service_now}
+        :param singular: singular block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#singular AppflowConnectorProfile#singular}
+        :param slack: slack block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#slack AppflowConnectorProfile#slack}
+        :param snowflake: snowflake block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#snowflake AppflowConnectorProfile#snowflake}
+        :param trendmicro: trendmicro block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#trendmicro AppflowConnectorProfile#trendmicro}
+        :param veeva: veeva block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#veeva AppflowConnectorProfile#veeva}
+        :param zendesk: zendesk block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appflow_connector_profile#zendesk AppflowConnectorProfile#zendesk}
         '''
         value = AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties(
             amplitude=amplitude,
@@ -10556,12 +8694,10 @@ __all__ = [
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorApiKey",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorApiKeyOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasicOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorCustom",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorCustomOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequestOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDatadog",
@@ -10570,35 +8706,25 @@ __all__ = [
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsDynatraceOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalytics",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequestOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycode",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequestOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsInforNexus",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsInforNexusOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketo",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequestOutputReference",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshiftOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforce",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequestOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoData",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentialsOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequestOutputReference",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNow",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNowOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSingular",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSingularOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlack",
@@ -10606,34 +8732,24 @@ __all__ = [
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOauthRequestOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSlackOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflake",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflakeOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsTrendmicro",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsTrendmicroOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeeva",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsVeevaOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequestOutputReference",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfileProperties",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitude",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitudeOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnector",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnectorOauth2Properties",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnectorOauth2PropertiesOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesCustomConnectorOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadog",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadogOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatraceOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalytics",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalyticsOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycode",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycodeOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexusOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketoOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesRedshift",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesRedshiftOutputReference",
@@ -10644,7 +8760,6 @@ __all__ = [
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSapoDataOauthPropertiesOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSapoDataOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNowOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingular",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSingularOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSlack",
@@ -10652,11 +8767,8 @@ __all__ = [
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSnowflake",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesSnowflakeOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicro",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicroOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeevaOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk",
-    "AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendeskOutputReference",
     "AppflowConnectorProfileConnectorProfileConfigOutputReference",
 ]
 
@@ -10874,31 +8986,6 @@ def _typecheckingstub__f44ba35fe9999e0ff0886bd673900923d8da2024777719401e4287fd8
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__896e2e8c68e38632af01d4b6bacce8ee3a4741fcf1b81b09d6b873c611fefd1c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1d8216f68e1963552b2aa4fae3d7337f32813513180cdef98f138897fe700cc1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__735ddcf38ab7465e1c3d23e08f2c1ec1e9bcddb16072aa7de1b720fe71a10056(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f5661da20cb807512e9944449afd85cd6c66b4ebe816d21e4618e5db03a67be0(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorBasic],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__6ad5d934ade2f56f1ad79f32cc4c1e5b3c080581887debbf9c528e07ca3bb718(
     *,
     custom_authentication_type: builtins.str,
@@ -10947,31 +9034,6 @@ def _typecheckingstub__88bf702950685118540db345c0f2df5c85db6e84d77574b5eaaafbaff
     *,
     auth_code: typing.Optional[builtins.str] = None,
     redirect_uri: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e4480fc1077329e9b43bfe00107b192bdb409633a7e37ec8027dc693c0f6283a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cd3fdbb4c4a48590839e3de9970bd05a6179984c8a578b0480f0ab88bc0734da(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4b40d435467a8538ab5a05f05621d3f3bc57166a685c73a6dc3f6c4ad337d3c1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__811e313200558387a8abde090732025d47b897b3ce502624cc43d91cd2830a4d(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsCustomConnectorOauth2OauthRequest],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11110,31 +9172,6 @@ def _typecheckingstub__b8fd78ad6f72c6d8249533ac7c9d39b5245afb218129bbfcf5ba25003
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__ae09ac3aea3e432a18bf78120a9bb21dd3f965dc2acbfb5c81d1a96f805b4cb8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fff12c4a1cdeab3b2397d9923a1f65d040c3df24e1ef6a3efbc34c0fba7a1dd7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1fe2445746a292b4c029f99e5c8563f159acf7f6f0dbc0e8e8909da87ea06c32(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__102cb4fe41e1924617625174d23b27b16213fa98d7576c9b5a1e1a5fccc124d5(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsGoogleAnalyticsOauthRequest],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__5a4866028faecc93f993a3e9e0e0a6423785ee8b9afab076fb574ac8563f9ced(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -11185,31 +9222,6 @@ def _typecheckingstub__7f5940623c76c905f519db4096b0066f6306a112b457ef35cc7d9f73b
     *,
     auth_code: typing.Optional[builtins.str] = None,
     redirect_uri: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e5cef275e4ebf9a424dcf5b1b88104bd6ffe6ab124895f9e353745b8d9f6deb3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4b50000d1500f702f4464bc246bdd96e92b3b4461d52ff02bae127d995475447(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__795011e872821007fb04aaeddc6af9b015800bb7e3d467c33fde0870f98ffdf3(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__379185ededf2f372455faf01bfe2904e42ab16ab47e54fae64e3d345f939d282(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsHoneycodeOauthRequest],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11304,62 +9316,6 @@ def _typecheckingstub__ab0a91ee2fb257b478659c1691fdaaba6d462aa1b2fe603af28ffd52d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__aac9fa73e1d07fa7040660dcc72d1570ff0821afcfae816f46eb9fdfababb724(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cbddf983eb956d5499d3e0cde84a17c10cda6c53455de01839c8152fcdcba7e2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__35849f0a3176884ab75dbbf3922ba3795307fd37aea575694de053464ebd4d28(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8fd0fddecf1e9936ebeb7efa2d3d92b9ecdd59fbc801b0bcaaeacf4ab5225787(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketoOauthRequest],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a87737e88bcebf7a9dca5c777742325c6ad34de48dc4c6d746fce01e9c4047e5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__13fa113b55b4686c0118f55647407ac2a03cad02255b51ff4a09586d8d3bab08(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__124ea5466956be312de5bea91d3040249502de260baa8a323042797330d57689(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1adc7a3160246d280bbd99335a994c14d55effffc852a3a3b2d0c8a69fd13a80(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3c0250ddcef5ec0ffa485aed4ea57e677998d8412fabbc7c508ef1c5d60dc026(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsMarketo],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__820bc7b85817e0b2e7ca480c312e7c354726006f517a6cb1516c2fb97492628b(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -11381,31 +9337,6 @@ def _typecheckingstub__51afc302e6b7315882b2b954d4ae1e858be835009de80c28168895042
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__272ea5a4cca340136c4ddc07617e6cd999bd0b90e78f94ce85641899e16eaa8d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b067298c303ca6e87de9566a7a2ce972effbce3ae985427a0ee6696b4fc28b9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__95cc46577fd0865eae626ab4bfd9d7bf2605c9ca10d9d2f8a3c59f989c43f630(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4bc138a8a681babfb715d09ce2246ecd29f786d97091419e50cc17f77c0b8983(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsRedshift],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__184c6fe339cce42a0485a6c9e71c227aab73762204285c04ebe9dded47e2d258(
     *,
     access_token: typing.Optional[builtins.str] = None,
@@ -11422,31 +9353,6 @@ def _typecheckingstub__a0de1e46bd3b966adb8f092d7ce3f65a3c8523d0c987dce1d216c0f25
     *,
     auth_code: typing.Optional[builtins.str] = None,
     redirect_uri: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__591d66fd0656d7193a1d01e4436ebd2c0ee474cecd9a0f81ead0a50d25030ee5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf9215ea439b80ff177e8cb71cd00945935e49c99c9d7332c02a986ff71e39d2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4924de2bdd011779ab7d099122be086890b28f81799fdf095a73554fc06d9188(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__59ea2b7981ae621dedaf6c8b825ee311a7e04f619d5f77f92d1cc304510690ae(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSalesforceOauthRequest],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11510,31 +9416,6 @@ def _typecheckingstub__d17765fe2ac10de1528c5d1d2816703bc20fe155d15f0e972728c0c5a
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__b68d56fe8260979c500c5b1ae049a83c641bb946632b64e1222eefc5a200bb1b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dd86f45c4a908229c9ffba1a7b561cd6483bc29db8f4234616267aeb6dff1dca(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4a8a7301e8613fc311e27d7a3941394faaed9ac31286734c5d97c459a0fcfe5c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8288e33b03561a92cf77bb158651cd002a31f29de9ced6327718614472b6bd51(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataBasicAuthCredentials],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__14cbcd0732b5602cc0ebb01031fb99ecfec90f275bc0aa49d57d84184efa43a1(
     *,
     client_id: builtins.str,
@@ -11550,68 +9431,6 @@ def _typecheckingstub__b70fa768cee692a51a11607e9559a8eebd17380f07156e1257b7d5d2e
     *,
     auth_code: typing.Optional[builtins.str] = None,
     redirect_uri: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3bc55a8d83edb0218bf1e37708874d8e03df0312e755947a593898de5f8fc0b1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6587acd564c661a0716becacbd4017ae188d34386b915f5903c13ef0716850d2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a4727aeda50ebc183ec4dc175fcfacad3c1be747a579e8b2e23921f74a829ab8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__84826935c439cd20e35142248c97474b388f642748db405dd7ef2774b7a52d19(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentialsOauthRequest],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ceaa1f253d892aa684549321d1d6878744107c212369180b4dd7e047ec60181b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__63a65e72796e2e7ed7aaaa35d3dd221eab3bf2805d3b23c67ddda3234235f437(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d1ecb9cee757519061765bd064511fd51f402ad3c57a73c91c9878deb1acaad7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8c72c323805bacdaf34a78cf1c8a1c9ee797ccc080218f139034c89c83678bf7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__430b2cccabba307094733525d2e93ee19e97733a780bfd95f77dafd341b5a031(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c8bef0a20e33a2b3f7f8075e784358afc0c665468d20aef5af1a1b3bfee29a2(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSapoDataOauthCredentials],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11633,31 +9452,6 @@ def _typecheckingstub__036efa852ad732250f352038cc32c37d38e5d4f3520320721702ed854
     *,
     password: builtins.str,
     username: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__374a7ac1241dc04c4325fce225d4e0246b2d538c96998719b0b0ff093ae7dfb3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__308c89dff9e484c57356d39541b2bda651b99255b8d4bf1d750ce47d083d618c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__281a05c0a0a9352b077465e125e9773087c00b07e411b6f212df07e8f8313c4f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__84ddac264191d756d0c05f45771506145d08354a7e85091e428571fc3bb3725a(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsServiceNow],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11770,31 +9564,6 @@ def _typecheckingstub__4dc11484766db602068b08a2680632fb5f9c1ac83aa03789d4be48454
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__4ceb4c964f4554ad1cb9a2bb49653f99f760c5a401b54d5e13e74569948b061e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__737e922204be835acee08b51ba703fe541b3850ee6d7f347b679b098fa5ae3d6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__daae8b93a9220088880d0d51334904b2a2a744294402b6a2c53b507a3ab95eee(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__092f5e18f5152bd4226e5291ddebbfe2925bbc23ae57b2c3419766bb2639f8ae(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsSnowflake],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__1d4a8a468647c04d33600433740307a236f5e3e256392ebeed9fc73c96ee500f(
     *,
     api_secret_key: builtins.str,
@@ -11872,62 +9641,6 @@ def _typecheckingstub__c40004efd6419d0bc841659262ba83367885f0b1df6cbfb2a67ef9e79
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__03d59ddc6735ebff542d5607dddfc8f0330fee54ec83fdef74358c0c72ca939c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__79bf0609ab721fc733099bf108862b7ead22910036850eaec6ef25a8275588ad(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cbff5c965be6b98547d94e70076c74708a56155f86e5532fbf58045fb1d68420(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__04848c498149d6e47e8403bd5f293fb0c31abe6f35d4f676370a05b2f435314a(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendeskOauthRequest],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e665721fb24be7ae5eb67894a11960d9bd2f75165771558e16e4b0e8fb45e292(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__68576c6faec5601179f3c80f629321f8f5a6a3baa97afb3fc0c6d8b156a17d84(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ea0d307f172c7be60f25907d1ef0ec620e8bf1937fb32873b0f913ddc16d6c2a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__49dab2733e4525cdadcb29853a3bf3c70ffbda31ba9dd7e8167c5cd572f3f013(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c83499cd1661c7b700eca6f7d0b048a9ddbbca7f0f5a351ed0e0c8343a475e17(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfileCredentialsZendesk],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__fc4e5d400c720b79aefb9b39b08feabb212b0a1fb37891556965a2b2ec2adaab(
     *,
     amplitude: typing.Optional[typing.Union[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitude, typing.Dict[builtins.str, typing.Any]]] = None,
@@ -11948,19 +9661,6 @@ def _typecheckingstub__fc4e5d400c720b79aefb9b39b08feabb212b0a1fb37891556965a2b2e
     trendmicro: typing.Optional[typing.Union[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicro, typing.Dict[builtins.str, typing.Any]]] = None,
     veeva: typing.Optional[typing.Union[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva, typing.Dict[builtins.str, typing.Any]]] = None,
     zendesk: typing.Optional[typing.Union[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk, typing.Dict[builtins.str, typing.Any]]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a9497b9e495174b3c0a065d6bef1f6ee0561f7aac88da82a3c88d78a1816520e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8fae2d2a47e02b9a1af4e95be92377051e71be39602d6b8e17f51ea172e5da72(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesAmplitude],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12039,73 +9739,9 @@ def _typecheckingstub__5ed1de928579847c9ae24703355f2414417b5938e5a3c00b57bae2619
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__04c289c9a7c16c27eee0ed8a6b5bae346787f0e727e745f78f4895631e566e98(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f43f6250bbed1c5e1f8f8d2016329db5f5e9dfda02b244a5b227140e2af4fa06(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d3ecf5a5ce8d0a6e6f7c984017bc99a4e942dd322bcf887e13a95526e559f90(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDatadog],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__de26e619fdb15c1ffabc1b125166c32d73636eb449e9d19d969232cc7596e179(
     *,
     instance_url: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b9228b3ce7ed3100b00e3902b0cd8294596b1ccf4e5330b998068cd67a88a5d9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__76a9eef18acad32308490a81492f816263210743c9dfdb0d743b45c05d2825a5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__25dd0cc1e421623a940db53f5783dbf34b754b35408e8623872bcaebd4739d4b(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesDynatrace],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__85541698bb1150674451ff334ad7a374d1794cf29bb4bb44350195ae8f2c885e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6dc0bdeb661cb0d08d39f29cd3c8a0e085c0ca2661dc5bcd38788de12e02db79(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesGoogleAnalytics],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__87a78e43c4d989d9a927b01c2f9ba7d846f50d4f58ca9581054d666e26c7cbfe(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2a9981b313b275b6a2271485fa8520a033d14a82dfe7f06bbd3c034dc6a67d17(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesHoneycode],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12117,47 +9753,9 @@ def _typecheckingstub__6345f6d9531ac5c8f0571e1330b7554f9f93b2cd784c4d054e57e6d6f
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__efb9aa6523905d4eb571c506df888dd018fa62c839b3037506f86c1ba90da36a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__238b9221a545467b8dd646b7a9037e2cc505ea175a4e824a3b45eeb86cff28e4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c303aa8c6546886333b3d1cbb71fab38f14182a86e061fe695da0cd5d52e416a(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesInforNexus],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__ca12e1672af0e16129e71ed2592685ae5c6f92af6c3b10879a87d51537bf6e3f(
     *,
     instance_url: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f6710d7b26a9af468f7a0f075dc198135ea571ff32faeffac4d410ce5bb3ab2c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4fac749e8bc6e0abaa54ecfd11f230547d5a0f84daf21171e8cb939084be3f93(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9c1d837c87c419f25ced8ccd9d631ae44600394c91046df6ba8216a39f6e804(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesMarketo],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12392,25 +9990,6 @@ def _typecheckingstub__f230275cad2652c74b622cf917e7c02de77ddc176618a0ac2ee942e21
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__9482348613bdfe1d3c9612926cdacf7082316951c8c0c95475316a64b0a14b28(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9f3d6848af7ca00621cb507904a1d38086b43a49a45b10afedc0de7fa97045fa(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8556af2be76b4e3755be79889f6f006b351a12a67df2a0e28a230a5ef727eee4(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesServiceNow],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__9e2c26cc51570cc4b4cf6b849533ac8dce0f602fa62617522132485a2f832ff2(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -12518,19 +10097,6 @@ def _typecheckingstub__c396075dcfcab9980aecfb9990ba2d10c63b491a116fcd5ddf4e22045
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__ba61a1d0c0e109cb8b56a93d580a05e7b7fab4d9258a90784b9cd23ef4df7bba(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__33460545fc3ec40f74c009d18e9423e84149f7d974059e0411ef8a7f05e3c60f(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesTrendmicro],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__b297be5eea6f88815e6bb1563ad669698f04788007149e035e4f9f1c23bf94ec(
     *,
     instance_url: builtins.str,
@@ -12538,47 +10104,9 @@ def _typecheckingstub__b297be5eea6f88815e6bb1563ad669698f04788007149e035e4f9f1c2
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__da04dc4639c895ebf48fe3e9812d4bf0d0e7d75ce49029c3132360257fdf13f1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__babec7f4991f2c7cda1a0047e47a4d7d71b7483fa51cb86716597e6a12e0bbe6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e68f37cea9d05ab4480e04ae325c88e51a540ef7ce4719f22efda2662ca6a617(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesVeeva],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__1861e56e6d8c60c5f05fcdea64e199637121015049ce58d5f9bb011a3ccb9ee5(
     *,
     instance_url: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__de4328bb6d49ddcdf36c8bc1054ee2faac8a943ca5665655ceb4e6676b41b9d6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4e3f14f3dcf50af15dc3860359ac26819cc114db41c603994bed3e29afa11e7d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cb2bf55123232670938f3d86d03e18ba72af33750bd88d6eb112139bd0e3a93f(
-    value: typing.Optional[AppflowConnectorProfileConnectorProfileConfigConnectorProfilePropertiesZendesk],
 ) -> None:
     """Type checking stubs"""
     pass

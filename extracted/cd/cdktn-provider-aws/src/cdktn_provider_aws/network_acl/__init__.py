@@ -1,7 +1,7 @@
 r'''
 # `aws_network_acl`
 
-Refer to the Terraform Registry for docs: [`aws_network_acl`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl).
+Refer to the Terraform Registry for docs: [`aws_network_acl`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class NetworkAcl(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.networkAcl.NetworkAcl",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl aws_network_acl}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl aws_network_acl}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class NetworkAcl(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl aws_network_acl} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl aws_network_acl} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#vpc_id NetworkAcl#vpc_id}.
-        :param egress: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#egress NetworkAcl#egress}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#id NetworkAcl#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param ingress: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#ingress NetworkAcl#ingress}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#region NetworkAcl#region}
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#subnet_ids NetworkAcl#subnet_ids}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#tags NetworkAcl#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#tags_all NetworkAcl#tags_all}.
+        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#vpc_id NetworkAcl#vpc_id}.
+        :param egress: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#egress NetworkAcl#egress}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#id NetworkAcl#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param ingress: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#ingress NetworkAcl#ingress}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#region NetworkAcl#region}
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#subnet_ids NetworkAcl#subnet_ids}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#tags NetworkAcl#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#tags_all NetworkAcl#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class NetworkAcl(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the NetworkAcl to import.
-        :param import_from_id: The id of the existing NetworkAcl that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing NetworkAcl that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the NetworkAcl to import is found.
         '''
         if __debug__:
@@ -219,8 +219,8 @@ class NetworkAcl(
 
     @builtins.property
     @jsii.member(jsii_name="ingress")
-    def ingress(self) -> "NetworkAclIngressList":
-        return typing.cast("NetworkAclIngressList", jsii.get(self, "ingress"))
+    def ingress(self) -> "NetworkAclEgressList":
+        return typing.cast("NetworkAclEgressList", jsii.get(self, "ingress"))
 
     @builtins.property
     @jsii.member(jsii_name="ownerId")
@@ -395,14 +395,14 @@ class NetworkAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#vpc_id NetworkAcl#vpc_id}.
-        :param egress: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#egress NetworkAcl#egress}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#id NetworkAcl#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param ingress: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#ingress NetworkAcl#ingress}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#region NetworkAcl#region}
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#subnet_ids NetworkAcl#subnet_ids}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#tags NetworkAcl#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#tags_all NetworkAcl#tags_all}.
+        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#vpc_id NetworkAcl#vpc_id}.
+        :param egress: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#egress NetworkAcl#egress}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#id NetworkAcl#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param ingress: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#ingress NetworkAcl#ingress}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#region NetworkAcl#region}
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#subnet_ids NetworkAcl#subnet_ids}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#tags NetworkAcl#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#tags_all NetworkAcl#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -523,7 +523,7 @@ class NetworkAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def vpc_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#vpc_id NetworkAcl#vpc_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#vpc_id NetworkAcl#vpc_id}.'''
         result = self._values.get("vpc_id")
         assert result is not None, "Required property 'vpc_id' is missing"
         return typing.cast(builtins.str, result)
@@ -532,13 +532,13 @@ class NetworkAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def egress(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworkAclEgress"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#egress NetworkAcl#egress}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#egress NetworkAcl#egress}.'''
         result = self._values.get("egress")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworkAclEgress"]]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#id NetworkAcl#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#id NetworkAcl#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -550,7 +550,7 @@ class NetworkAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ingress(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworkAclIngress"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#ingress NetworkAcl#ingress}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#ingress NetworkAcl#ingress}.'''
         result = self._values.get("ingress")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworkAclIngress"]]], result)
 
@@ -558,26 +558,26 @@ class NetworkAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#region NetworkAcl#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#region NetworkAcl#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def subnet_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#subnet_ids NetworkAcl#subnet_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#subnet_ids NetworkAcl#subnet_ids}.'''
         result = self._values.get("subnet_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#tags NetworkAcl#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#tags NetworkAcl#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#tags_all NetworkAcl#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#tags_all NetworkAcl#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -623,15 +623,15 @@ class NetworkAclEgress:
         to_port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#action NetworkAcl#action}.
-        :param cidr_block: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#cidr_block NetworkAcl#cidr_block}.
-        :param from_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#from_port NetworkAcl#from_port}.
-        :param icmp_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#icmp_code NetworkAcl#icmp_code}.
-        :param icmp_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#icmp_type NetworkAcl#icmp_type}.
-        :param ipv6_cidr_block: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#ipv6_cidr_block NetworkAcl#ipv6_cidr_block}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#protocol NetworkAcl#protocol}.
-        :param rule_no: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#rule_no NetworkAcl#rule_no}.
-        :param to_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#to_port NetworkAcl#to_port}.
+        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#action NetworkAcl#action}.
+        :param cidr_block: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#cidr_block NetworkAcl#cidr_block}.
+        :param from_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#from_port NetworkAcl#from_port}.
+        :param icmp_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#icmp_code NetworkAcl#icmp_code}.
+        :param icmp_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#icmp_type NetworkAcl#icmp_type}.
+        :param ipv6_cidr_block: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#ipv6_cidr_block NetworkAcl#ipv6_cidr_block}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#protocol NetworkAcl#protocol}.
+        :param rule_no: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#rule_no NetworkAcl#rule_no}.
+        :param to_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#to_port NetworkAcl#to_port}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0502b2c03b84c8aa2663c48375419ce8db62fd0f352d60715bea2a63bb762a2d)
@@ -666,55 +666,55 @@ class NetworkAclEgress:
 
     @builtins.property
     def action(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#action NetworkAcl#action}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#action NetworkAcl#action}.'''
         result = self._values.get("action")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def cidr_block(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#cidr_block NetworkAcl#cidr_block}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#cidr_block NetworkAcl#cidr_block}.'''
         result = self._values.get("cidr_block")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def from_port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#from_port NetworkAcl#from_port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#from_port NetworkAcl#from_port}.'''
         result = self._values.get("from_port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def icmp_code(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#icmp_code NetworkAcl#icmp_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#icmp_code NetworkAcl#icmp_code}.'''
         result = self._values.get("icmp_code")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def icmp_type(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#icmp_type NetworkAcl#icmp_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#icmp_type NetworkAcl#icmp_type}.'''
         result = self._values.get("icmp_type")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def ipv6_cidr_block(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#ipv6_cidr_block NetworkAcl#ipv6_cidr_block}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#ipv6_cidr_block NetworkAcl#ipv6_cidr_block}.'''
         result = self._values.get("ipv6_cidr_block")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def protocol(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#protocol NetworkAcl#protocol}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#protocol NetworkAcl#protocol}.'''
         result = self._values.get("protocol")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def rule_no(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#rule_no NetworkAcl#rule_no}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#rule_no NetworkAcl#rule_no}.'''
         result = self._values.get("rule_no")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def to_port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#to_port NetworkAcl#to_port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#to_port NetworkAcl#to_port}.'''
         result = self._values.get("to_port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1044,15 +1044,15 @@ class NetworkAclIngress:
         to_port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#action NetworkAcl#action}.
-        :param cidr_block: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#cidr_block NetworkAcl#cidr_block}.
-        :param from_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#from_port NetworkAcl#from_port}.
-        :param icmp_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#icmp_code NetworkAcl#icmp_code}.
-        :param icmp_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#icmp_type NetworkAcl#icmp_type}.
-        :param ipv6_cidr_block: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#ipv6_cidr_block NetworkAcl#ipv6_cidr_block}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#protocol NetworkAcl#protocol}.
-        :param rule_no: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#rule_no NetworkAcl#rule_no}.
-        :param to_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#to_port NetworkAcl#to_port}.
+        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#action NetworkAcl#action}.
+        :param cidr_block: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#cidr_block NetworkAcl#cidr_block}.
+        :param from_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#from_port NetworkAcl#from_port}.
+        :param icmp_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#icmp_code NetworkAcl#icmp_code}.
+        :param icmp_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#icmp_type NetworkAcl#icmp_type}.
+        :param ipv6_cidr_block: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#ipv6_cidr_block NetworkAcl#ipv6_cidr_block}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#protocol NetworkAcl#protocol}.
+        :param rule_no: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#rule_no NetworkAcl#rule_no}.
+        :param to_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#to_port NetworkAcl#to_port}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__71521b8717ec875667446d46fc64d077d10e44894679cde5a6a0b7b929980fef)
@@ -1087,55 +1087,55 @@ class NetworkAclIngress:
 
     @builtins.property
     def action(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#action NetworkAcl#action}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#action NetworkAcl#action}.'''
         result = self._values.get("action")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def cidr_block(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#cidr_block NetworkAcl#cidr_block}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#cidr_block NetworkAcl#cidr_block}.'''
         result = self._values.get("cidr_block")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def from_port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#from_port NetworkAcl#from_port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#from_port NetworkAcl#from_port}.'''
         result = self._values.get("from_port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def icmp_code(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#icmp_code NetworkAcl#icmp_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#icmp_code NetworkAcl#icmp_code}.'''
         result = self._values.get("icmp_code")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def icmp_type(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#icmp_type NetworkAcl#icmp_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#icmp_type NetworkAcl#icmp_type}.'''
         result = self._values.get("icmp_type")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def ipv6_cidr_block(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#ipv6_cidr_block NetworkAcl#ipv6_cidr_block}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#ipv6_cidr_block NetworkAcl#ipv6_cidr_block}.'''
         result = self._values.get("ipv6_cidr_block")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def protocol(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#protocol NetworkAcl#protocol}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#protocol NetworkAcl#protocol}.'''
         result = self._values.get("protocol")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def rule_no(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#rule_no NetworkAcl#rule_no}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#rule_no NetworkAcl#rule_no}.'''
         result = self._values.get("rule_no")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def to_port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/network_acl#to_port NetworkAcl#to_port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/network_acl#to_port NetworkAcl#to_port}.'''
         result = self._values.get("to_port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1151,290 +1151,6 @@ class NetworkAclIngress:
         )
 
 
-class NetworkAclIngressList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networkAcl.NetworkAclIngressList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fdf54e4bb1a6a87ef58da3cc5774b51e1b6e45d1b3cd1c845e33aa687e3f1fe8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(self, index: jsii.Number) -> "NetworkAclIngressOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4157e1796fff5f1967b101b8ffa02de97966e21caa213b034575ee15412d2e11)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworkAclIngressOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworkAclIngress"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworkAclIngress"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworkAclIngress"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__662e50f75dbebc32a7cdf95bc96bf3c48adf9d424533763329cf9db222511da7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworkAclIngressOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networkAcl.NetworkAclIngressOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9513b261f9de319b17463bdfb155c320014d7e0e50a9c1e176c8bdeed6081b1f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetAction")
-    def reset_action(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAction", []))
-
-    @jsii.member(jsii_name="resetCidrBlock")
-    def reset_cidr_block(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCidrBlock", []))
-
-    @jsii.member(jsii_name="resetFromPort")
-    def reset_from_port(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFromPort", []))
-
-    @jsii.member(jsii_name="resetIcmpCode")
-    def reset_icmp_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIcmpCode", []))
-
-    @jsii.member(jsii_name="resetIcmpType")
-    def reset_icmp_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIcmpType", []))
-
-    @jsii.member(jsii_name="resetIpv6CidrBlock")
-    def reset_ipv6_cidr_block(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIpv6CidrBlock", []))
-
-    @jsii.member(jsii_name="resetProtocol")
-    def reset_protocol(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetProtocol", []))
-
-    @jsii.member(jsii_name="resetRuleNo")
-    def reset_rule_no(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRuleNo", []))
-
-    @jsii.member(jsii_name="resetToPort")
-    def reset_to_port(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetToPort", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="actionInput")
-    def action_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "actionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="cidrBlockInput")
-    def cidr_block_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "cidrBlockInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fromPortInput")
-    def from_port_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "fromPortInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="icmpCodeInput")
-    def icmp_code_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "icmpCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="icmpTypeInput")
-    def icmp_type_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "icmpTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipv6CidrBlockInput")
-    def ipv6_cidr_block_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ipv6CidrBlockInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="protocolInput")
-    def protocol_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "protocolInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ruleNoInput")
-    def rule_no_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "ruleNoInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="toPortInput")
-    def to_port_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "toPortInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="action")
-    def action(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "action"))
-
-    @action.setter
-    def action(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__02144fe272582aad06930c559db5708a0309429bd06b782116c7a1e2203859f2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "action", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="cidrBlock")
-    def cidr_block(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "cidrBlock"))
-
-    @cidr_block.setter
-    def cidr_block(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9c5b338499ecda1f6d1870a2ff9b42511fe41f35cf80f20ec5fb26aa8767d1a9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "cidrBlock", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="fromPort")
-    def from_port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "fromPort"))
-
-    @from_port.setter
-    def from_port(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9319852d960761d291921002f7ec28a6cd07bcd1460059c4929c6194d41533de)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fromPort", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="icmpCode")
-    def icmp_code(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "icmpCode"))
-
-    @icmp_code.setter
-    def icmp_code(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__36a9f1efab0f9ec5401a3f6dd7712d03261a2182e308c36844f5abcbd013c829)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "icmpCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="icmpType")
-    def icmp_type(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "icmpType"))
-
-    @icmp_type.setter
-    def icmp_type(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b423d8bbd84a955765426bc1394f4d9b01e405419a3b18095d701d455707b73d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "icmpType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="ipv6CidrBlock")
-    def ipv6_cidr_block(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ipv6CidrBlock"))
-
-    @ipv6_cidr_block.setter
-    def ipv6_cidr_block(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cfecf2e7e64954fbd12533fe7d2ee3a034b2dd0aea906dc76bfac5627fad5d4f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ipv6CidrBlock", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="protocol")
-    def protocol(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "protocol"))
-
-    @protocol.setter
-    def protocol(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db9f02f09ae1a647f9b5a536ca17773f802e01119b93008a8f1802c1255d05e1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "protocol", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="ruleNo")
-    def rule_no(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "ruleNo"))
-
-    @rule_no.setter
-    def rule_no(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__60918f9565c7489c4261f0c94b2bdc18f159362c8993489921b8743914c6132f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ruleNo", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="toPort")
-    def to_port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "toPort"))
-
-    @to_port.setter
-    def to_port(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4192727b3debad521efb01037ab48d278a6381a5a435399ada1e8f8b3fd86e26)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "toPort", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworkAclIngress"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworkAclIngress"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworkAclIngress"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d35ee4ce0b38a128695aeb45eaa4243234427c9661f690024fa9cbf5685b6642)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "NetworkAcl",
     "NetworkAclConfig",
@@ -1442,8 +1158,6 @@ __all__ = [
     "NetworkAclEgressList",
     "NetworkAclEgressOutputReference",
     "NetworkAclIngress",
-    "NetworkAclIngressList",
-    "NetworkAclIngressOutputReference",
 ]
 
 publication.publish()
@@ -1664,95 +1378,6 @@ def _typecheckingstub__71521b8717ec875667446d46fc64d077d10e44894679cde5a6a0b7b92
     protocol: typing.Optional[builtins.str] = None,
     rule_no: typing.Optional[jsii.Number] = None,
     to_port: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fdf54e4bb1a6a87ef58da3cc5774b51e1b6e45d1b3cd1c845e33aa687e3f1fe8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4157e1796fff5f1967b101b8ffa02de97966e21caa213b034575ee15412d2e11(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__662e50f75dbebc32a7cdf95bc96bf3c48adf9d424533763329cf9db222511da7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworkAclIngress]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9513b261f9de319b17463bdfb155c320014d7e0e50a9c1e176c8bdeed6081b1f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__02144fe272582aad06930c559db5708a0309429bd06b782116c7a1e2203859f2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9c5b338499ecda1f6d1870a2ff9b42511fe41f35cf80f20ec5fb26aa8767d1a9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9319852d960761d291921002f7ec28a6cd07bcd1460059c4929c6194d41533de(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__36a9f1efab0f9ec5401a3f6dd7712d03261a2182e308c36844f5abcbd013c829(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b423d8bbd84a955765426bc1394f4d9b01e405419a3b18095d701d455707b73d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cfecf2e7e64954fbd12533fe7d2ee3a034b2dd0aea906dc76bfac5627fad5d4f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db9f02f09ae1a647f9b5a536ca17773f802e01119b93008a8f1802c1255d05e1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__60918f9565c7489c4261f0c94b2bdc18f159362c8993489921b8743914c6132f(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4192727b3debad521efb01037ab48d278a6381a5a435399ada1e8f8b3fd86e26(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d35ee4ce0b38a128695aeb45eaa4243234427c9661f690024fa9cbf5685b6642(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworkAclIngress]],
 ) -> None:
     """Type checking stubs"""
     pass

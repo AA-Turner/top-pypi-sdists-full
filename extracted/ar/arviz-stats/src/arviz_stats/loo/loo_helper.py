@@ -10,7 +10,7 @@ import xarray as xr
 from arviz_base import convert_to_datatree, extract, ndarray_to_dataarray, rcParams
 from xarray_einstats.stats import logsumexp
 
-from arviz_stats.utils import ELPDDataLOO, get_log_likelihood
+from arviz_stats.utils import ELPDDataLOO, _warn_pareto_k, get_log_likelihood
 
 __all__ = [
     "_shift",
@@ -26,15 +26,12 @@ __all__ = [
     "_get_r_eff",
     "_get_r_eff_i",
     "_prepare_loo_inputs",
-    "_extract_loo_data",
     "_check_log_density",
     "_check_log_jacobian",
-    "_warn_pareto_k",
     "_warn_pointwise_loo",
     "_prepare_subsample",
     "_prepare_update_subsample",
     "_select_obs_by_indices",
-    "_select_obs_by_coords",
     "_prepare_full_arrays",
     "_align_data_to_obs",
     "_validate_crps_input",
@@ -47,7 +44,15 @@ __all__ = [
 
 LooInputs = namedtuple(
     "LooInputs",
-    ["log_likelihood", "var_name", "sample_dims", "obs_dims", "n_samples", "n_data_points"],
+    [
+        "log_likelihood",
+        "var_name",
+        "sample_dims",
+        "obs_dims",
+        "n_samples",
+        "n_data_points",
+        "observed",
+    ],
 )
 
 SubsampleData = namedtuple(
@@ -86,6 +91,7 @@ def _compute_loo_results(
     approx_posterior=False,
     return_pointwise=False,
     log_jacobian=None,
+    observed=None,
 ):
     """Compute PSIS-LOO-CV results."""
     if isinstance(log_likelihood, xr.Dataset):
@@ -160,6 +166,8 @@ def _compute_loo_results(
         pareto_k=pareto_k if pointwise else None,
         approx_posterior=approx_posterior,
         log_weights=log_weights,
+        log_jacobian=log_jacobian,
+        observed=observed,
     )
 
 
@@ -175,6 +183,7 @@ def _prepare_loo_inputs(data, var_name, thin_factor=None, log_lik_fn=None):
         log_likelihood = get_log_likelihood(data, var_name=var_name)
         if var_name is None and log_likelihood.name is not None:
             var_name = log_likelihood.name
+        observed = data.get("observed_data", {}).get(var_name)
 
         if thin_factor is not None:
             from arviz_stats.manipulation import thin
@@ -220,6 +229,7 @@ def _prepare_loo_inputs(data, var_name, thin_factor=None, log_lik_fn=None):
         obs_dims,
         n_samples,
         n_data_points,
+        observed,
     )
 
 
@@ -302,45 +312,6 @@ def _log_lik_i(i, data, var_name, log_lik_fn):
     return log_lik_i, sample_dims, obs_dims, n_samples
 
 
-def _extract_loo_data(loo_orig):
-    """Extract pointwise DataArrays from original PSIS-LOO-CV object."""
-    elpd_values = loo_orig.elpd_i
-    pareto_values = loo_orig.pareto_k
-
-    valid_mask = ~np.isnan(elpd_values.values.flatten())
-    valid_indices = np.where(valid_mask)[0]
-
-    sample_dims = ["chain", "draw"]
-    obs_dims = [dim for dim in elpd_values.dims if dim not in sample_dims]
-    stacked_obs_dim = "__pareto_obs_stacked__"
-
-    if len(obs_dims) == 1:
-        obs_dim = obs_dims[0]
-        extracted_elpd = elpd_values.isel({obs_dim: valid_indices})
-    else:
-        is_already_stacked = stacked_obs_dim in elpd_values.dims
-        stacked_elpd = (
-            elpd_values if is_already_stacked else elpd_values.stack({stacked_obs_dim: obs_dims})
-        )
-        extracted_elpd = stacked_elpd.isel({stacked_obs_dim: valid_indices})
-
-    if pareto_values is not None:
-        if len(obs_dims) == 1:
-            obs_dim = obs_dims[0]
-            extracted_pareto = pareto_values.isel({obs_dim: valid_indices})
-        else:
-            is_already_stacked = stacked_obs_dim in pareto_values.dims
-            stacked_pareto = (
-                pareto_values
-                if is_already_stacked
-                else pareto_values.stack({stacked_obs_dim: obs_dims})
-            )
-            extracted_pareto = stacked_pareto.isel({stacked_obs_dim: valid_indices})
-    else:
-        extracted_pareto = xr.full_like(extracted_elpd, np.nan)
-    return extracted_elpd, extracted_pareto
-
-
 def _shift(upars, lwi):
     """Shift a DataArray of parameters to their weighted mean."""
     sample_dims = ["chain", "draw"]
@@ -384,14 +355,13 @@ def _shift_and_scale(upars, lwi):
     mean_weighted = np.sum(weights[:, None] * upars_values, axis=0)
     shift_vec = mean_weighted - mean_original
 
-    weighted_second_moment = np.sum(weights[:, None] * upars_values**2, axis=0)
-    mii = weighted_second_moment - mean_weighted**2
+    mii = np.sum(weights[:, None] * (upars_values - mean_weighted) ** 2, axis=0)
     mii = mii * samples / (samples - 1)  # Bessel's correction
 
     var_original = np.var(upars_values, axis=0, ddof=1)
 
     scaling_vec = np.ones_like(mean_original)
-    valid_mask = (var_original > 1e-9) & (mii > 1e-9)
+    valid_mask = (var_original > 0) & (mii > 0)
     scaling_vec[valid_mask] = np.sqrt(mii[valid_mask] / var_original[valid_mask])
 
     upars_new_values = upars_values - mean_original[None, :]
@@ -625,11 +595,16 @@ def _prepare_update_subsample(
 ):
     """Prepare inputs for updating PSIS-LOO-CV with additional observations."""
     loo_inputs = _prepare_loo_inputs(data, var_name, thin_factor)
-    old_elpd_i_da, old_pareto_k_da = _extract_loo_data(loo_orig)
+    old_indices = np.where(~np.isnan(loo_orig.elpd_i.values.flatten()))[0]
+    old_elpd_i_da = _select_obs_by_indices(
+        loo_orig.elpd_i, old_indices, loo_inputs.obs_dims, "__obs__"
+    )
+    old_pareto_k_da = _select_obs_by_indices(
+        loo_orig.pareto_k, old_indices, loo_inputs.obs_dims, "__obs__"
+    )
 
     log_likelihood = loo_inputs.log_likelihood
     concat_dim = old_elpd_i_da.dims[0]
-    old_indices = np.where(~np.isnan(loo_orig.elpd_i.values.flatten()))[0]
 
     if isinstance(observations, int):
         # Filter out existing indices before generating new ones
@@ -650,7 +625,9 @@ def _prepare_update_subsample(
         if len(overlap) > 0:
             raise ValueError(f"New indices {overlap} overlap with existing indices.")
 
-    if method == "lpd":
+    if method is None:
+        lpd_approx_all = None
+    elif method == "lpd":
         if log_lik_fn is None and model is None:
             lpd_approx_all = logsumexp(
                 log_likelihood, dims=loo_inputs.sample_dims, b=1 / loo_inputs.n_samples
@@ -923,7 +900,7 @@ def _diff_srs_estimator(
             )
 
             lpd_approx_sq_sum_all = np.nansum(approx_all**2)
-            mean_sq_diff = np.nanmean(elpd_valid**2 - approx_valid**2)
+            mean_sq_diff = np.nanmean(pointwise_diff * (elpd_valid + approx_valid))
             scaled_mean_sq_diff = n_data_points * mean_sq_diff
 
             total_variance_estimate = (
@@ -1051,10 +1028,12 @@ def _generate_subsample_indices(n_data_points, observations, seed):
     return indices, subsample_size
 
 
-def _get_r_eff(data, n_samples):
+def _get_r_eff(data, n_samples, draw=None):
     if not hasattr(data, "posterior"):
         raise TypeError("Must be able to extract a posterior group from data.")
     posterior = data.posterior
+    if draw is not None:
+        posterior = posterior.sel(draw=draw)
     n_chains = len(posterior.chain)
     if n_chains == 1:
         reff = 1.0
@@ -1149,32 +1128,6 @@ def _select_obs_by_indices(data_array, indices, dims, dim_name):
     indexers = {dim: xr.DataArray(idx, dims=dim_name) for dim, idx in zip(dims, multi_indices)}
 
     return data_array.isel(indexers)
-
-
-def _select_obs_by_coords(data_array, coord_array, dims, dim_name):
-    """Select a sub-sample from a DataArray based on coordinate values."""
-    if len(dims) > 1:
-        stacked_data = data_array.stack({dim_name: dims})
-        return stacked_data.sel({dim_name: coord_array[dim_name]})
-    return data_array.sel({dims[0]: coord_array[dims[0]]})
-
-
-def _warn_pareto_k(pareto_k_values, n_samples, suppress=False):
-    """Check Pareto k values and issue warnings if necessary."""
-    good_k = min(1 - 1 / np.log10(n_samples), 0.7) if n_samples > 1 else 0.7
-    warn_mg = False
-
-    if np.any(pareto_k_values > good_k):
-        if not suppress:
-            warnings.warn(
-                f"Estimated shape parameter of Pareto distribution is greater than {good_k:.2f} "
-                "for one or more samples. You should consider using a more robust model, this is "
-                "because importance sampling is less likely to work well if the marginal posterior "
-                "and LOO posterior are very different. This is more likely to happen with a "
-                "non-robust model and highly influential observations."
-            )
-        warn_mg = True
-    return warn_mg, good_k
 
 
 def _warn_pointwise_loo(elpd, elpd_i_values):
@@ -1448,9 +1401,7 @@ def _validate_log_lik_fn_result(log_likelihood, sample_dims, obs_dims, observed)
 def _var_name_custom_ll(data, var_name):
     """Get variable name from observed data for custom log-likelihood."""
     if not hasattr(data, "observed_data"):
-        raise ValueError(
-            "Must be able to extract an `observed_data` group from data when using `log_lik_fn`."
-        )
+        raise ValueError("Must be able to extract an `observed_data` group from data.")
 
     if var_name is not None:
         if var_name not in data.observed_data:

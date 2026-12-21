@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-hwpx
-Version: 7.3.2
+Version: 7.4.0
 Summary: 한글 없이 HWPX 문서를 열고, 편집하고, 생성하고, 검증하는 Python 문서 라이브러리
 Author: python-hwpx Maintainers
 License-Expression: Apache-2.0
@@ -31,9 +31,12 @@ Provides-Extra: xlsx
 Provides-Extra: preview
 Provides-Extra: langchain
 Provides-Extra: llamaindex
+Provides-Extra: crypto
+Requires-Dist: cryptography>=42; extra == "crypto"
 Provides-Extra: dev
 Requires-Dist: build>=1.0; extra == "dev"
 Requires-Dist: twine>=4.0; extra == "dev"
+Requires-Dist: cryptography>=42; extra == "dev"
 Requires-Dist: numpy>=1.26; extra == "dev"
 Requires-Dist: pillow>=10.0; extra == "dev"
 Requires-Dist: pytest>=7.4; extra == "dev"
@@ -45,6 +48,7 @@ Requires-Dist: mypy>=1.10; extra == "dev"
 Requires-Dist: pyright>=1.1.390; extra == "dev"
 Provides-Extra: test
 Requires-Dist: build>=1.0; extra == "test"
+Requires-Dist: cryptography>=42; extra == "test"
 Requires-Dist: numpy>=1.26; extra == "test"
 Requires-Dist: pillow>=10.0; extra == "test"
 Requires-Dist: pytest>=7.4; extra == "test"
@@ -71,6 +75,7 @@ Dynamic: license-file
   </p>
   <p align="center">
     한국어 | <a href="https://github.com/airmang/python-hwpx/blob/main/README_EN.md">English</a>
+    · <a href="https://hwpx-playground.pages.dev/">브라우저 놀이터</a>
     · <a href="https://github.com/airmang/python-hwpx/blob/main/docs/quickstart.md">퀵스타트</a>
     · <a href="https://github.com/airmang/python-hwpx/blob/main/docs/usage.md">사용 가이드</a>
     · <a href="https://airmang.github.io/python-hwpx/">API 레퍼런스</a>
@@ -97,6 +102,8 @@ Windows·macOS·Linux, CI·서버, AI 채팅의 파이썬 환경 어디서나 �
 pip install -U python-hwpx      # Python 3.10+
 ```
 
+설치 없이 브라우저에서 코드를 바로 실행하고 `.hwpx` 미리보기까지 확인하려면 **[python-hwpx 놀이터 (Playground)](https://hwpx-playground.pages.dev/)** 를 열어 보세요.
+
 엔진만으로 충분할 때도 있고, 보고서 서식이나 AI 에이전트 연동이 필요할 때도 있습니다. 아래 두 저장소는 이 엔진 위에서 돌아갑니다.
 
 | | 저장소 | 역할 |
@@ -109,6 +116,11 @@ pip install -U python-hwpx      # Python 3.10+
 [7.0에서 바뀐 것](#70에서-바뀐-것)을 먼저 보세요.
 
 ## 빠른 시작
+
+> **코드를 쓰는 AI 에이전트라면 먼저 [공개 API 색인](https://github.com/airmang/python-hwpx/blob/main/docs/api-index.md)을 읽으세요.**
+> 공개 이름 전부가 한 줄씩(인자, 돌려주는 것, 하는 일) 적혀 있습니다. 아래 예제는 자주 쓰는 길일 뿐 전부가 아닙니다.
+> `.element`로 XML을 직접 고치거나 "지원하지 않는다"고 판단하기 전에 색인에서 찾아보고, 오류 없이 틀리는 실수는
+> [알려진 함정](https://github.com/airmang/python-hwpx/blob/main/docs/known-traps.md)에서 확인하세요.
 
 ### 양식에 값만 채우기
 
@@ -127,6 +139,17 @@ report = doc.save("신청서-작성완료.hwpx", mode="patch", fallback="error")
 ```
 
 무엇이 바뀌었는지는 `save()`가 돌려주는 보고서(`MutationReport`)에서 확인할 수 있습니다.
+
+> **`.hwp`를 열 때는 변환 누락을 먼저 확인하세요.** `.hwp`는 열 때 HWPX로 **변환**됩니다. `mode="patch"`는 변환된
+> 문서를 기준으로 보존을 검사하므로, 저장이 성공해도 `.hwp` 원본의 내용이 모두 옮겨졌다는 뜻은 아닙니다. 옮기지 못한
+> 내용은 `doc.conversion_report`에 남고, 일부(`dropped`)는 경고도 내지 않습니다.
+>
+> ```python
+> doc = HwpxDocument.open("신청서.hwp")
+> lost = doc.conversion_report                    # .hwpx로 연 문서에서는 None
+> if lost.unconverted or lost.dropped or lost.damaged:
+>     raise RuntimeError(f"원본에서 옮기지 못한 내용이 있습니다: {lost}")   # 또는 사용자에게 그대로 알립니다
+> ```
 
 > **중첩 표 주의:** 칸 안에 표가 들어 있는 양식에서는 `doc.tables.map()`의 표 번호(`table_index`)가 안쪽 표까지 함께 셉니다.
 > 표를 고를 때는 `doc.tables.with_nested[table_index]`를 쓰세요. 이름표 글자로 칸을 찾아 채우는 기능은
@@ -222,8 +245,6 @@ Markdown·JSON 데이터로 바로 보고서를 만들고, 이름표로 양식 �
 · [입력 데이터와 생성 코드](https://github.com/airmang/python-hwpx-automation/tree/main/examples/design_showcase)
 · [문서 스펙(`design`) 가이드](https://github.com/airmang/python-hwpx-automation/blob/main/docs/design-presets.md)
 
-<sub>디자인 프리셋은 아직 공개 배포판에 들어가지 않은 python-hwpx-automation 개발 기능입니다.</sub>
-
 파이썬 코드에서 자동화 기능까지 쓰려면 `pip install -U python-hwpx-automation` 하나면 됩니다. 엔진도 함께 설치됩니다.
 
 ### Claude Code·Codex·ChatGPT에서 쓰기
@@ -243,6 +264,18 @@ codex plugin marketplace add airmang/python-hwpx-automation && codex plugin add 
 [AI 채팅 환경에서 쓰기](https://github.com/airmang/python-hwpx/blob/main/docs/ai-assistants.md)에 있고, AI 도구가 API를 익히도록 만든
 [llms.txt](https://airmang.github.io/python-hwpx/llms.txt)도 있습니다.
 
+### 브라우저에서 설치 없이 쓰기 (hwpx-web)
+
+파이썬이나 플러그인을 설치할 수 없는 환경(학교 PC, 교육청 Google 계정 등)에서는 [hwpx-web](https://github.com/airmang/hwpx-web)을 통해 브라우저 안에서 이 엔진을 바로 실행할 수 있습니다. 문서 처리와 `.hwpx` 생성이 브라우저 안(Pyodide)에서 동작하므로 파일이 외부 서버로 전송되지 않습니다.
+
+<p align="center">
+  <a href="https://hwpx-playground.pages.dev/"><img src="https://raw.githubusercontent.com/airmang/python-hwpx/main/docs/assets/playground-preview.png" width="900" alt="브라우저에서 python-hwpx 코드를 실행해 HWPX 문서 미리보기까지 바로 확인하는 python-hwpx 놀이터(Playground) 화면"></a>
+</p>
+<p align="center"><sub><a href="https://hwpx-playground.pages.dev/">python-hwpx 놀이터 (Playground)</a> — 설치·로그인 없이 브라우저(Pyodide)에서 코드를 실행하고 HWPX 쪽 모양을 바로 미리 볼 수 있습니다.</sub></p>
+
+- **[브라우저 놀이터 (Playground)](https://hwpx-playground.pages.dev/)** — 로그인·설치 없이 브라우저에서 바로 체험
+- **[학교 문서 도우미 사용 안내 (Gemini Canvas)](https://airmang.github.io/hwpx-web/landing/)** — 시작 문구 복사 한 번으로 Gemini 채팅에서 가정통신문·학습지·시험지 `.hwpx` 생성·미리보기·내려받기
+
 > 예전 설치 명령과의 호환을 위해 `pip install "python-hwpx[visual]"`도 그대로 동작합니다. 다만 이 extra는 비어 있어
 > 렌더·PDF 의존성을 설치하지 않습니다. 그 일은 `python-hwpx-automation[oracle]`이 맡습니다.
 
@@ -250,7 +283,9 @@ codex plugin marketplace add airmang/python-hwpx-automation && codex plugin add 
 
 - 엔진은 쪽 배치를 하지 않습니다. 차례나 상호 참조에 들어가는 쪽 번호는 한/글이 파일을 열 때 채웁니다.
 - 쪽 수 추정과 줄 배치 정보 쓰기는 실험 기능입니다. 처리할 수 없는 요소를 만나면 추정하지 않고 그 이유를 돌려줍니다.
-- `.hwp`로 쓰기는 실험 기능입니다. 암호가 걸린 HWPX와 암호·배포용 HWP는 지원하지 않습니다.
+- `.hwp`로 쓰기는 실험 기능입니다. 문서 암호가 걸린 HWPX는 `HwpxDocument.open(path, password="...")`로 엽니다
+  (`pip install "python-hwpx[crypto]"`). 저장한 파일에는 암호가 걸리지 않습니다. 배포용 HWPX와 암호·배포용 HWP는
+  지원하지 않습니다.
 - `doc.shapes.add_raw()`·`add_control()`이나 `.element`로 직접 고친 XML은 엔진의 검사를 거치지 않습니다. 도형은
   `add_line()`·`add_rectangle()` 같은 `doc.shapes` 함수를 쓰세요.
 
@@ -290,9 +325,11 @@ codex plugin marketplace add airmang/python-hwpx-automation && codex plugin add 
 ## 기여하기
 
 [help wanted](https://github.com/airmang/python-hwpx/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) ·
-[로드맵](https://github.com/airmang/python-hwpx/milestones) ·
+[로드맵](https://github.com/airmang/python-hwpx/blob/main/ROADMAP.md) ·
+[마일스톤](https://github.com/airmang/python-hwpx/milestones) ·
 [Discussions](https://github.com/airmang/python-hwpx/discussions) ·
-[CONTRIBUTING](https://github.com/airmang/python-hwpx/blob/main/CONTRIBUTING.md)
+[CONTRIBUTING](https://github.com/airmang/python-hwpx/blob/main/CONTRIBUTING.md) ·
+[행동 강령](https://github.com/airmang/python-hwpx/blob/main/CODE_OF_CONDUCT.md)
 
 HWPX 내부 구조가 처음이라면 [내부 실전 가이드](https://github.com/airmang/python-hwpx/tree/main/docs/internals)부터 읽어 보세요.
 패키지 사이의 경계는 [제품 경계 문서](https://github.com/airmang/python-hwpx/blob/main/docs/architecture/product-boundary.md)에 정리해 두었습니다.

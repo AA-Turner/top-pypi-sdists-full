@@ -503,6 +503,8 @@ async def upload(
         # Parts are picked CONCURRENCY at a time, so that after a refused link the parts not
         # picked yet wait for the next round's links; the throttle decides how many go at once.
         limit = asyncio.Semaphore(CONCURRENCY)
+        recorded: dict[str, int] = {}
+        persisted: dict[str, int] = {}
 
         def advance(count: int) -> None:
             nonlocal done
@@ -527,9 +529,12 @@ async def upload(
                 raise _upload_failed(path, "storage answered without an ETag")
             saved = sent_parts[sha]
             saved["etags"][str(number)] = etag
+            rev = recorded.get(sha, 0) + 1
+            recorded[sha] = rev
             # Its own file only, off the loop (a copy: other parts land meanwhile).
             await asyncio.to_thread(_save_parts, {sha: {"upload_id": saved["upload_id"],
                                                         "etags": dict(saved["etags"])}})
+            persisted[sha] = max(persisted.get(sha, 0), rev)
             sent += length
             landed += 1
 
@@ -542,6 +547,17 @@ async def upload(
                     group.create_task(send(http, *job))
         except BaseExceptionGroup as failed:  # the first failed part says what went wrong
             raise failed.exceptions[0] from None
+        finally:
+            # Flush any ETag recorded in memory whose off-loop save was cancelled by a sibling
+            # failure or interruption, so resume never resends parts that already landed.
+            unsaved = {
+                sha: {"upload_id": sent_parts[sha]["upload_id"],
+                      "etags": dict(sent_parts[sha]["etags"])}
+                for sha, rev in recorded.items()
+                if persisted.get(sha, 0) < rev
+            }
+            if unsaved:
+                _save_parts(unsaved)
         return created, missing, refused, landed
 
     throttle = _Throttle(CONCURRENCY)

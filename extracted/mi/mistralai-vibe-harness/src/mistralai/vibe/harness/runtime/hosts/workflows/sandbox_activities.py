@@ -22,6 +22,7 @@ from ...session.configuration import BashMaxTimeoutRefusedError, DeclaredBashMax
 from ...tools.models import ToolExecutionFailed
 from ...tools.sandbox import FilesystemToolName, SandboxToolRetryMode
 from .activity_failures import build_sandbox_tool_failure, is_cancelled_by_workflow
+from .application_errors import uncarried
 from .sticky_activities import (
     bounding_sticky_pickup,
     call_activity,
@@ -262,7 +263,7 @@ class StickyWorkerSession:
 
         try:
             async with self.running():
-                await call_activity(activity, request)
+                await uncarried(call_activity(activity, request))
         except WorkflowSandboxLostError:
             # running() forgot the dead worker's queue, so this asks a live worker for its own.
             try:

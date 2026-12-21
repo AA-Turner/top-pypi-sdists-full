@@ -1,7 +1,7 @@
 r'''
 # `aws_directoryservicedata_user`
 
-Refer to the Terraform Registry for docs: [`aws_directoryservicedata_user`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user).
+Refer to the Terraform Registry for docs: [`aws_directoryservicedata_user`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DirectoryservicedataUser(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.directoryservicedataUser.DirectoryservicedataUser",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user aws_directoryservicedata_user}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user aws_directoryservicedata_user}.'''
 
     def __init__(
         self,
@@ -69,16 +69,16 @@ class DirectoryservicedataUser(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user aws_directoryservicedata_user} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user aws_directoryservicedata_user} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param directory_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#directory_id DirectoryservicedataUser#directory_id}.
-        :param sam_account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#sam_account_name DirectoryservicedataUser#sam_account_name}.
-        :param email_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#email_address DirectoryservicedataUser#email_address}.
-        :param given_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#given_name DirectoryservicedataUser#given_name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#region DirectoryservicedataUser#region}
-        :param surname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#surname DirectoryservicedataUser#surname}.
+        :param directory_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#directory_id DirectoryservicedataUser#directory_id}.
+        :param sam_account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#sam_account_name DirectoryservicedataUser#sam_account_name}.
+        :param email_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#email_address DirectoryservicedataUser#email_address}.
+        :param given_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#given_name DirectoryservicedataUser#given_name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#region DirectoryservicedataUser#region}
+        :param surname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#surname DirectoryservicedataUser#surname}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -122,7 +122,7 @@ class DirectoryservicedataUser(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DirectoryservicedataUser to import.
-        :param import_from_id: The id of the existing DirectoryservicedataUser that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DirectoryservicedataUser that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DirectoryservicedataUser to import is found.
         '''
         if __debug__:
@@ -336,12 +336,12 @@ class DirectoryservicedataUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param directory_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#directory_id DirectoryservicedataUser#directory_id}.
-        :param sam_account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#sam_account_name DirectoryservicedataUser#sam_account_name}.
-        :param email_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#email_address DirectoryservicedataUser#email_address}.
-        :param given_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#given_name DirectoryservicedataUser#given_name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#region DirectoryservicedataUser#region}
-        :param surname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#surname DirectoryservicedataUser#surname}.
+        :param directory_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#directory_id DirectoryservicedataUser#directory_id}.
+        :param sam_account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#sam_account_name DirectoryservicedataUser#sam_account_name}.
+        :param email_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#email_address DirectoryservicedataUser#email_address}.
+        :param given_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#given_name DirectoryservicedataUser#given_name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#region DirectoryservicedataUser#region}
+        :param surname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#surname DirectoryservicedataUser#surname}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -455,27 +455,27 @@ class DirectoryservicedataUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def directory_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#directory_id DirectoryservicedataUser#directory_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#directory_id DirectoryservicedataUser#directory_id}.'''
         result = self._values.get("directory_id")
         assert result is not None, "Required property 'directory_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def sam_account_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#sam_account_name DirectoryservicedataUser#sam_account_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#sam_account_name DirectoryservicedataUser#sam_account_name}.'''
         result = self._values.get("sam_account_name")
         assert result is not None, "Required property 'sam_account_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def email_address(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#email_address DirectoryservicedataUser#email_address}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#email_address DirectoryservicedataUser#email_address}.'''
         result = self._values.get("email_address")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def given_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#given_name DirectoryservicedataUser#given_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#given_name DirectoryservicedataUser#given_name}.'''
         result = self._values.get("given_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -483,14 +483,14 @@ class DirectoryservicedataUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#region DirectoryservicedataUser#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#region DirectoryservicedataUser#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def surname(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/directoryservicedata_user#surname DirectoryservicedataUser#surname}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/directoryservicedata_user#surname DirectoryservicedataUser#surname}.'''
         result = self._values.get("surname")
         return typing.cast(typing.Optional[builtins.str], result)
 

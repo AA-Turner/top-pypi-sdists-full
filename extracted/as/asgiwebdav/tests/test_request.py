@@ -1,7 +1,8 @@
 import pytest
 
-from asgi_webdav.constants import DAVDepth
+from asgi_webdav.constants import DAVDepth, DAVUser
 from asgi_webdav.exceptions import DAVRequestParseError
+from asgi_webdav.property import PropfindMode
 from asgi_webdav.request import (
     _parse_header_accept_encoding,
     _parse_header_depth,
@@ -62,7 +63,35 @@ async def test_parser_body_propfind_encoding_routes_to_extra() -> None:
 
     assert await request._parser_body_propfind() is True
 
-    assert request.propfind_fetch_all_property is False
+    assert request.propfind_mode == PropfindMode.NAMED
     assert request.propfind_basic_keys == {"displayname"}
     assert request.propfind_extra_keys == [("DAV:", "encoding")]
-    assert request.propfind_only_fetch_basic is False
+    assert request.propfind_live_keys == set()
+
+
+def test_dav_request_repr_invalid_if_header() -> None:
+    request = create_dav_request_object(method="PUT", path="/file", headers={"if": "("})
+
+    text = repr(request)
+
+    assert "<invalid If header" in text
+
+
+def test_dav_request_username_property() -> None:
+    request = create_dav_request_object(method="LOCK", path="/file")
+    assert request.username is None
+
+    request.user = DAVUser("alice", "", ["+"], False)
+    assert request.username == "alice"
+
+
+def test_dav_request_repr_propfind() -> None:
+    request = create_dav_request_object(method="PROPFIND", path="/")
+    request.body = (
+        b'<D:propfind xmlns:D="DAV:"><D:prop>' b"<D:displayname/></D:prop></D:propfind>"
+    )
+    import asyncio
+
+    assert asyncio.run(request._parser_body_propfind())
+    text = repr(request)
+    assert "PropfindMode.NAMED" in text

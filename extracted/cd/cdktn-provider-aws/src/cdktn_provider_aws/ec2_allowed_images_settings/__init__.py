@@ -1,7 +1,7 @@
 r'''
 # `aws_ec2_allowed_images_settings`
 
-Refer to the Terraform Registry for docs: [`aws_ec2_allowed_images_settings`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings).
+Refer to the Terraform Registry for docs: [`aws_ec2_allowed_images_settings`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class Ec2AllowedImagesSettings(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.ec2AllowedImagesSettings.Ec2AllowedImagesSettings",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings aws_ec2_allowed_images_settings}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings aws_ec2_allowed_images_settings}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class Ec2AllowedImagesSettings(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings aws_ec2_allowed_images_settings} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings aws_ec2_allowed_images_settings} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#state Ec2AllowedImagesSettings#state}.
-        :param image_criterion: image_criterion block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#image_criterion Ec2AllowedImagesSettings#image_criterion}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#region Ec2AllowedImagesSettings#region}
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#state Ec2AllowedImagesSettings#state}.
+        :param image_criterion: image_criterion block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#image_criterion Ec2AllowedImagesSettings#image_criterion}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#region Ec2AllowedImagesSettings#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class Ec2AllowedImagesSettings(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the Ec2AllowedImagesSettings to import.
-        :param import_from_id: The id of the existing Ec2AllowedImagesSettings that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing Ec2AllowedImagesSettings that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the Ec2AllowedImagesSettings to import is found.
         '''
         if __debug__:
@@ -245,9 +245,9 @@ class Ec2AllowedImagesSettingsConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#state Ec2AllowedImagesSettings#state}.
-        :param image_criterion: image_criterion block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#image_criterion Ec2AllowedImagesSettings#image_criterion}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#region Ec2AllowedImagesSettings#region}
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#state Ec2AllowedImagesSettings#state}.
+        :param image_criterion: image_criterion block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#image_criterion Ec2AllowedImagesSettings#image_criterion}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#region Ec2AllowedImagesSettings#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -353,7 +353,7 @@ class Ec2AllowedImagesSettingsConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#state Ec2AllowedImagesSettings#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#state Ec2AllowedImagesSettings#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -364,7 +364,7 @@ class Ec2AllowedImagesSettingsConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Ec2AllowedImagesSettingsImageCriterion"]]]:
         '''image_criterion block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#image_criterion Ec2AllowedImagesSettings#image_criterion}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#image_criterion Ec2AllowedImagesSettings#image_criterion}
         '''
         result = self._values.get("image_criterion")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Ec2AllowedImagesSettingsImageCriterion"]]], result)
@@ -373,7 +373,7 @@ class Ec2AllowedImagesSettingsConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#region Ec2AllowedImagesSettings#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#region Ec2AllowedImagesSettings#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -412,11 +412,11 @@ class Ec2AllowedImagesSettingsImageCriterion:
         marketplace_product_codes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param creation_date_condition: creation_date_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#creation_date_condition Ec2AllowedImagesSettings#creation_date_condition}
-        :param deprecation_time_condition: deprecation_time_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#deprecation_time_condition Ec2AllowedImagesSettings#deprecation_time_condition}
-        :param image_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#image_names Ec2AllowedImagesSettings#image_names}.
-        :param image_providers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#image_providers Ec2AllowedImagesSettings#image_providers}.
-        :param marketplace_product_codes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#marketplace_product_codes Ec2AllowedImagesSettings#marketplace_product_codes}.
+        :param creation_date_condition: creation_date_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#creation_date_condition Ec2AllowedImagesSettings#creation_date_condition}
+        :param deprecation_time_condition: deprecation_time_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#deprecation_time_condition Ec2AllowedImagesSettings#deprecation_time_condition}
+        :param image_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#image_names Ec2AllowedImagesSettings#image_names}.
+        :param image_providers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#image_providers Ec2AllowedImagesSettings#image_providers}.
+        :param marketplace_product_codes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#marketplace_product_codes Ec2AllowedImagesSettings#marketplace_product_codes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7629e7d0254dbf6f688eda10e655849f92c845b50f24bbb7e09b612fed718033)
@@ -443,7 +443,7 @@ class Ec2AllowedImagesSettingsImageCriterion:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Ec2AllowedImagesSettingsImageCriterionCreationDateCondition"]]]:
         '''creation_date_condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#creation_date_condition Ec2AllowedImagesSettings#creation_date_condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#creation_date_condition Ec2AllowedImagesSettings#creation_date_condition}
         '''
         result = self._values.get("creation_date_condition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Ec2AllowedImagesSettingsImageCriterionCreationDateCondition"]]], result)
@@ -454,26 +454,26 @@ class Ec2AllowedImagesSettingsImageCriterion:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Ec2AllowedImagesSettingsImageCriterionDeprecationTimeCondition"]]]:
         '''deprecation_time_condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#deprecation_time_condition Ec2AllowedImagesSettings#deprecation_time_condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#deprecation_time_condition Ec2AllowedImagesSettings#deprecation_time_condition}
         '''
         result = self._values.get("deprecation_time_condition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Ec2AllowedImagesSettingsImageCriterionDeprecationTimeCondition"]]], result)
 
     @builtins.property
     def image_names(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#image_names Ec2AllowedImagesSettings#image_names}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#image_names Ec2AllowedImagesSettings#image_names}.'''
         result = self._values.get("image_names")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def image_providers(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#image_providers Ec2AllowedImagesSettings#image_providers}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#image_providers Ec2AllowedImagesSettings#image_providers}.'''
         result = self._values.get("image_providers")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def marketplace_product_codes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#marketplace_product_codes Ec2AllowedImagesSettings#marketplace_product_codes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#marketplace_product_codes Ec2AllowedImagesSettings#marketplace_product_codes}.'''
         result = self._values.get("marketplace_product_codes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -501,7 +501,7 @@ class Ec2AllowedImagesSettingsImageCriterionCreationDateCondition:
         maximum_days_since_created: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param maximum_days_since_created: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#maximum_days_since_created Ec2AllowedImagesSettings#maximum_days_since_created}.
+        :param maximum_days_since_created: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#maximum_days_since_created Ec2AllowedImagesSettings#maximum_days_since_created}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__419c7532d47db78d5ee0c692fa5a37fa8daeaca4571ee12bb4f013b358ed2dd0)
@@ -512,7 +512,7 @@ class Ec2AllowedImagesSettingsImageCriterionCreationDateCondition:
 
     @builtins.property
     def maximum_days_since_created(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#maximum_days_since_created Ec2AllowedImagesSettings#maximum_days_since_created}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#maximum_days_since_created Ec2AllowedImagesSettings#maximum_days_since_created}.'''
         result = self._values.get("maximum_days_since_created")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -659,7 +659,7 @@ class Ec2AllowedImagesSettingsImageCriterionDeprecationTimeCondition:
         maximum_days_since_deprecated: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param maximum_days_since_deprecated: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#maximum_days_since_deprecated Ec2AllowedImagesSettings#maximum_days_since_deprecated}.
+        :param maximum_days_since_deprecated: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#maximum_days_since_deprecated Ec2AllowedImagesSettings#maximum_days_since_deprecated}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1a261d4f9318b6230aad4a8d3f16825dcfa1c317dcc5196a54477416453b0fd5)
@@ -670,7 +670,7 @@ class Ec2AllowedImagesSettingsImageCriterionDeprecationTimeCondition:
 
     @builtins.property
     def maximum_days_since_deprecated(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ec2_allowed_images_settings#maximum_days_since_deprecated Ec2AllowedImagesSettings#maximum_days_since_deprecated}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ec2_allowed_images_settings#maximum_days_since_deprecated Ec2AllowedImagesSettings#maximum_days_since_deprecated}.'''
         result = self._values.get("maximum_days_since_deprecated")
         return typing.cast(typing.Optional[jsii.Number], result)
 

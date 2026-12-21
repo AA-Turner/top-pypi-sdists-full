@@ -8,7 +8,7 @@ from panel.config import config
 from panel.layout import Column
 
 from ..layout import Card, Feed
-from ..theme import MaterialDesign
+from ..theme import MaterialDesign, ThemeConfig
 from .message import ChatMessage
 from .step import ChatStep
 
@@ -38,6 +38,13 @@ class ChatFeed(_PnChatFeed):
     - Undo a number of sent `ChatMessage` objects.
     - Clear the chat log of all `ChatMessage` objects.
 
+    New replies stay in view if you were within `auto_scroll_limit` pixels
+    of the bottom before the update. Scroll up to pause and return to
+    the bottom to resume. Set the limit to 0 to disable automatic scrolling.
+    The down arrow counts messages that arrive while you read. Click it
+    to return to the latest reply, or set `scroll_button_threshold` to 0
+    to hide it.
+
     :References:
 
     - https://panel-material-ui.holoviz.org/reference/chat/ChatFeed.html
@@ -57,9 +64,11 @@ class ChatFeed(_PnChatFeed):
         Whether to use dark theme. If not specified, will default to Panel's
         global theme setting.""")
 
-    theme_config = param.Dict(default=None, nested_refs=True, doc="""
+    theme_config = ThemeConfig(default=None, nested_refs=True, doc="""
         Options to configure the ThemeProvider.
-        See https://mui.com/material-ui/customization/theme-overview/ for more information.""")
+        See https://mui.com/material-ui/customization/theme-overview/ for more information.
+        The 'code' key sets the code theme of highlighted code, the name of
+        a Panel code theme or Pygments style or a (light, dark) tuple of them.""")
 
     sx = param.Dict(default=None, doc="""
         A dictionary of CSS styles to apply to the component.
@@ -84,6 +93,16 @@ class ChatFeed(_PnChatFeed):
             theme_config=self.param.theme_config,
         )
         self._chat_log.sx = FEED_SX
+        # Allow the log to shrink in a bounded card, or grow with its messages
+        # when there is no height. apply_flex sets the host's flex explicitly.
+        self._chat_log.stylesheets = [
+            *self._chat_log.stylesheets,
+            ":host { flex: 1 1 auto !important; min-height: 0 !important; }",
+        ]
+        self._chat_log._message_count = self.param["objects"].rx.pipe(
+            lambda objects: len(objects) - (self._placeholder in objects)
+        )
+        self.param.watch(self._scroll_on_replace, "objects")
         if self.help_text and self.objects and isinstance(self.objects[0], ChatMessage):
             help_message = self.objects[0]
             help_message._internal_state.help = True
@@ -91,6 +110,15 @@ class ChatFeed(_PnChatFeed):
                 p: False for p in ('show_user', 'show_timestamp')
                 if p not in self.message_params
             })
+
+    def _scroll_on_replace(self, event):
+        if event.type == "triggered" or not self.view_latest or not event.old or not event.new:
+            return
+        # Conversations can share a help message. Check the last real message
+        # so the browser still decides whether to follow a placeholder's reply.
+        old = event.old[:-1] if event.old[-1] is self._placeholder else event.old
+        if old and old[-1] not in event.new and event.new[-1] not in old:
+            self._chat_log.scroll_to_latest()
 
     @param.depends("placeholder_text", "placeholder_params", watch=True, on_init=True)
     def _update_placeholder(self):

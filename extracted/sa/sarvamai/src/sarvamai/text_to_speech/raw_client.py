@@ -12,6 +12,7 @@ from ..core.request_options import RequestOptions
 from ..errors.bad_request_error import BadRequestError
 from ..errors.forbidden_error import ForbiddenError
 from ..errors.internal_server_error import InternalServerError
+from ..errors.payment_required_error import PaymentRequiredError
 from ..errors.too_many_requests_error import TooManyRequestsError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
 from ..types.speech_sample_rate import SpeechSampleRate
@@ -120,7 +121,7 @@ class RawTextToSpeechClient:
         dict_id : typing.Optional[str]
             The ID of a pronunciation dictionary to apply. Matching words in the text are replaced with their custom pronunciations before synthesis. Format: `p_` followed by 8 hex characters. An unknown ID returns a `404`.
 
-            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create). Supported on both models.
+            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create). Supported on both models.
 
         enable_cached_responses : typing.Optional[bool]
             Beta. Requests caching for identical requests. Behavior is not guaranteed, and identical requests can still return newly generated audio. Default: false.
@@ -170,6 +171,17 @@ class RawTextToSpeechClient:
                 return HttpResponse(response=_response, data=_data)
             if _response.status_code == 400:
                 raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,
@@ -270,7 +282,7 @@ class RawTextToSpeechClient:
         | Sample rates | 8000, 16000, 22050, 24000 Hz | Also 32000, 44100, 48000 Hz |
         | `output_audio_bitrate` | Supported | Not supported |
 
-        Only `text` is required. Supports the `dict_id` parameter to apply a [pronunciation dictionary](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create).
+        Only `text` is required. Supports the `dict_id` parameter to apply a [pronunciation dictionary](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create).
 
         Parameters
         ----------
@@ -317,7 +329,7 @@ class RawTextToSpeechClient:
         dict_id : typing.Optional[str]
             The ID of a pronunciation dictionary to apply. Matching words in the text are replaced with their custom pronunciations before synthesis. Format: `p_` followed by 8 hex characters. Supported on both models.
 
-            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create). On this endpoint an unknown ID returns a `500` ("error preprocessing input text"), so confirm the ID exists before you stream.
+            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create). On this endpoint an unknown ID returns a `500` ("error preprocessing input text"), so confirm the ID exists before you stream.
 
         output_audio_codec : typing.Optional[SpeechStreamCodec]
             The audio format of the streamed response. Default: `mp3`. Content types: `mp3` `audio/mpeg`, `wav` `audio/wav`, `aac` `audio/aac`, `flac` `audio/flac`, `linear16` `audio/pcm`, `mulaw` `audio/mulaw`, `alaw` `audio/alaw`, `opus` `audio/opus`.
@@ -370,6 +382,17 @@ class RawTextToSpeechClient:
                     _response.read()
                     if _response.status_code == 400:
                         raise BadRequestError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Any,
+                                parse_obj_as(
+                                    type_=typing.Any,  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 402:
+                        raise PaymentRequiredError(
                             headers=dict(_response.headers),
                             body=typing.cast(
                                 typing.Any,
@@ -526,7 +549,7 @@ class AsyncRawTextToSpeechClient:
         dict_id : typing.Optional[str]
             The ID of a pronunciation dictionary to apply. Matching words in the text are replaced with their custom pronunciations before synthesis. Format: `p_` followed by 8 hex characters. An unknown ID returns a `404`.
 
-            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create). Supported on both models.
+            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create). Supported on both models.
 
         enable_cached_responses : typing.Optional[bool]
             Beta. Requests caching for identical requests. Behavior is not guaranteed, and identical requests can still return newly generated audio. Default: false.
@@ -576,6 +599,17 @@ class AsyncRawTextToSpeechClient:
                 return AsyncHttpResponse(response=_response, data=_data)
             if _response.status_code == 400:
                 raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,
@@ -676,7 +710,7 @@ class AsyncRawTextToSpeechClient:
         | Sample rates | 8000, 16000, 22050, 24000 Hz | Also 32000, 44100, 48000 Hz |
         | `output_audio_bitrate` | Supported | Not supported |
 
-        Only `text` is required. Supports the `dict_id` parameter to apply a [pronunciation dictionary](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create).
+        Only `text` is required. Supports the `dict_id` parameter to apply a [pronunciation dictionary](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create).
 
         Parameters
         ----------
@@ -723,7 +757,7 @@ class AsyncRawTextToSpeechClient:
         dict_id : typing.Optional[str]
             The ID of a pronunciation dictionary to apply. Matching words in the text are replaced with their custom pronunciations before synthesis. Format: `p_` followed by 8 hex characters. Supported on both models.
 
-            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create). On this endpoint an unknown ID returns a `500` ("error preprocessing input text"), so confirm the ID exists before you stream.
+            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create). On this endpoint an unknown ID returns a `500` ("error preprocessing input text"), so confirm the ID exists before you stream.
 
         output_audio_codec : typing.Optional[SpeechStreamCodec]
             The audio format of the streamed response. Default: `mp3`. Content types: `mp3` `audio/mpeg`, `wav` `audio/wav`, `aac` `audio/aac`, `flac` `audio/flac`, `linear16` `audio/pcm`, `mulaw` `audio/mulaw`, `alaw` `audio/alaw`, `opus` `audio/opus`.
@@ -777,6 +811,17 @@ class AsyncRawTextToSpeechClient:
                     await _response.aread()
                     if _response.status_code == 400:
                         raise BadRequestError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Any,
+                                parse_obj_as(
+                                    type_=typing.Any,  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 402:
+                        raise PaymentRequiredError(
                             headers=dict(_response.headers),
                             body=typing.cast(
                                 typing.Any,

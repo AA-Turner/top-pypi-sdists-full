@@ -15,11 +15,13 @@ from __future__ import annotations
 import abc
 import asyncio
 import warnings
+from collections.abc import Callable
+from typing import Optional
 
-from aiocoap.pipe import Pipe
 from aiocoap.numbers.constants import MAX_REGULAR_BLOCK_SIZE_EXP
+from aiocoap.pipe import Pipe
 
-from typing import Optional, Callable
+from .util import DeprecationWarning
 
 
 class MessageInterface(metaclass=abc.ABCMeta):
@@ -44,6 +46,10 @@ class MessageInterface(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def send(self, message):
         """Send a given :class:`Message` object"""
+
+    @abc.abstractmethod
+    async def recognize_remote(self, remote):
+        """Return True if the remote is one belonging to this transport"""
 
     @abc.abstractmethod
     async def determine_remote(self, message):
@@ -253,12 +259,28 @@ class TokenInterface(metaclass=abc.ABCMeta):
         Currently, it is up to the TokenInterface to unset the no_response
         option in response messages, and to possibly not send them."""
 
-    @abc.abstractmethod
     async def fill_or_recognize_remote(self, message):
-        """Return True if the message is recognized to already have a .remote
-        managedy by this TokenInterface, or return True and set a .remote on
-        message if it should (by its unresolved remote or Uri-* options) be
-        routed through this TokenInterface, or return False otherwise."""
+        """Deprecated; like :meth:`RequestInterface.fill_or_recognize_remote`"""
+
+        warnings.warn(
+            "fill_or_recognize_remote has been split into recognize_remote and determine_remote",
+            DeprecationWarning,
+        )
+        if self.recognize_remote(message):
+            return True
+        remote = self.determine_remote(message)
+        if remote is not None:
+            message.remote = remote
+            return True
+        return False
+
+    @abc.abstractmethod
+    async def recognize_remote(self, message):
+        """Like :meth:`RequestInterface.recognize_remote`"""
+
+    @abc.abstractmethod
+    async def determine_remote(self, message):
+        """Like :meth:`RequestInterface.determine_remote`"""
 
 
 class TokenManager(metaclass=abc.ABCMeta):
@@ -267,13 +289,46 @@ class TokenManager(metaclass=abc.ABCMeta):
 
 
 class RequestInterface(metaclass=abc.ABCMeta):
-    @abc.abstractmethod
+    """A transport of CoAP."""
+
     async def fill_or_recognize_remote(self, message):
-        pass
+        """Deprecated method to perform
+        :meth:`RequestInterface.recognize_remote` and
+        :meth:`RequestInterface.determine_remote` in one go.
+
+        The implementation is only provided for compatibility, and will be
+        removed after the next release.
+
+        Return True if the message is recognized to already have a .remote
+        managedy by this TokenInterface, or return True and set a .remote on
+        message if it should (by its unresolved remote or Uri-* options) be
+        routed through this TokenInterface, or return False otherwise."""
+
+        warnings.warn(
+            "fill_or_recognize_remote has been split into recognize_remote and determine_remote",
+            DeprecationWarning,
+        )
+        if self.recognize_remote(message):
+            return True
+        remote = self.determine_remote(message)
+        if remote is not None:
+            message.remote = remote
+            return True
+        return False
 
     @abc.abstractmethod
     def request(self, request: Pipe):
         pass
+
+    @abc.abstractmethod
+    async def recognize_remote(self, message):
+        """Return True if the remote of this message is currently expected to
+        be usable with this transport."""
+
+    @abc.abstractmethod
+    async def determine_remote(self, message):
+        """Return a remote if the transport expects to be able to deliver the
+        request based on its URI components."""
 
 
 class RequestProvider(metaclass=abc.ABCMeta):
@@ -326,6 +381,22 @@ class Resource(metaclass=abc.ABCMeta):
     """Interface that is expected by a :class:`.protocol.Context` to be present
     on the serversite, which renders all requests to that context."""
 
+    MAX_BLOCK1_SPOOL_ITEMS = 10
+    """Maximum number of incomplete Block1 requests that are retained until timed out."""
+    MAX_BLOCK2_CACHE_ITEMS = 10
+    """Maximum number of rendered Block2 responses that are reatined until timed out."""
+
+    MAX_BLOCK1_BODY_SIZE = 1024 * 1024
+    """Maximum size of that will be retained to assemble into a Block1
+    request.
+
+    (The actual request may be up to a single request's payload beyond what is
+    retained).
+
+    When set on the :class:`OscoreSiteWrapper` resource, this is
+    MAX_UNFRAGMENTED_SIZE; resource that are only accessible to authenticated
+    clients may set this to a larger value."""
+
     def __init__(self):
         super().__init__()
 
@@ -337,8 +408,8 @@ class Resource(metaclass=abc.ABCMeta):
 
         from .blockwise import Block1Spool, Block2Cache
 
-        self._block1 = Block1Spool()
-        self._block2 = Block2Cache()
+        self._block1 = Block1Spool(self.MAX_BLOCK1_SPOOL_ITEMS)
+        self._block2 = Block2Cache(self.MAX_BLOCK2_CACHE_ITEMS)
 
     @abc.abstractmethod
     async def render(self, request):
@@ -376,7 +447,7 @@ class Resource(metaclass=abc.ABCMeta):
         req = pipe.request
 
         if await self.needs_blockwise_assembly(req):
-            req = self._block1.feed_and_take(req)
+            req = self._block1.feed_and_take(req, size_limit=self.MAX_BLOCK1_BODY_SIZE)
 
             # Note that unless the lambda gets called, we're not fully
             # accessing req any more -- we're just looking at its block2

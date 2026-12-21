@@ -1,7 +1,7 @@
 r'''
 # `aws_mailmanager_traffic_policy`
 
-Refer to the Terraform Registry for docs: [`aws_mailmanager_traffic_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy).
+Refer to the Terraform Registry for docs: [`aws_mailmanager_traffic_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class MailmanagerTrafficPolicy(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicy",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy aws_mailmanager_traffic_policy}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy aws_mailmanager_traffic_policy}.'''
 
     def __init__(
         self,
@@ -69,16 +69,16 @@ class MailmanagerTrafficPolicy(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy aws_mailmanager_traffic_policy} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy aws_mailmanager_traffic_policy} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param default_action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#default_action MailmanagerTrafficPolicy#default_action}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#name MailmanagerTrafficPolicy#name}.
-        :param max_message_size_bytes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#max_message_size_bytes MailmanagerTrafficPolicy#max_message_size_bytes}.
-        :param policy_statement: policy_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#policy_statement MailmanagerTrafficPolicy#policy_statement}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#region MailmanagerTrafficPolicy#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#tags MailmanagerTrafficPolicy#tags}.
+        :param default_action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#default_action MailmanagerTrafficPolicy#default_action}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#name MailmanagerTrafficPolicy#name}.
+        :param max_message_size_bytes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#max_message_size_bytes MailmanagerTrafficPolicy#max_message_size_bytes}.
+        :param policy_statement: policy_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#policy_statement MailmanagerTrafficPolicy#policy_statement}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#region MailmanagerTrafficPolicy#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#tags MailmanagerTrafficPolicy#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -122,7 +122,7 @@ class MailmanagerTrafficPolicy(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the MailmanagerTrafficPolicy to import.
-        :param import_from_id: The id of the existing MailmanagerTrafficPolicy that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing MailmanagerTrafficPolicy that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the MailmanagerTrafficPolicy to import is found.
         '''
         if __debug__:
@@ -344,12 +344,12 @@ class MailmanagerTrafficPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param default_action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#default_action MailmanagerTrafficPolicy#default_action}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#name MailmanagerTrafficPolicy#name}.
-        :param max_message_size_bytes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#max_message_size_bytes MailmanagerTrafficPolicy#max_message_size_bytes}.
-        :param policy_statement: policy_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#policy_statement MailmanagerTrafficPolicy#policy_statement}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#region MailmanagerTrafficPolicy#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#tags MailmanagerTrafficPolicy#tags}.
+        :param default_action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#default_action MailmanagerTrafficPolicy#default_action}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#name MailmanagerTrafficPolicy#name}.
+        :param max_message_size_bytes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#max_message_size_bytes MailmanagerTrafficPolicy#max_message_size_bytes}.
+        :param policy_statement: policy_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#policy_statement MailmanagerTrafficPolicy#policy_statement}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#region MailmanagerTrafficPolicy#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#tags MailmanagerTrafficPolicy#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -463,21 +463,21 @@ class MailmanagerTrafficPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def default_action(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#default_action MailmanagerTrafficPolicy#default_action}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#default_action MailmanagerTrafficPolicy#default_action}.'''
         result = self._values.get("default_action")
         assert result is not None, "Required property 'default_action' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#name MailmanagerTrafficPolicy#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#name MailmanagerTrafficPolicy#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def max_message_size_bytes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#max_message_size_bytes MailmanagerTrafficPolicy#max_message_size_bytes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#max_message_size_bytes MailmanagerTrafficPolicy#max_message_size_bytes}.'''
         result = self._values.get("max_message_size_bytes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -487,7 +487,7 @@ class MailmanagerTrafficPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatement"]]]:
         '''policy_statement block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#policy_statement MailmanagerTrafficPolicy#policy_statement}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#policy_statement MailmanagerTrafficPolicy#policy_statement}
         '''
         result = self._values.get("policy_statement")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatement"]]], result)
@@ -496,14 +496,14 @@ class MailmanagerTrafficPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#region MailmanagerTrafficPolicy#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#region MailmanagerTrafficPolicy#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#tags MailmanagerTrafficPolicy#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#tags MailmanagerTrafficPolicy#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -532,8 +532,8 @@ class MailmanagerTrafficPolicyPolicyStatement:
         condition: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerTrafficPolicyPolicyStatementCondition", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#action MailmanagerTrafficPolicy#action}.
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#condition MailmanagerTrafficPolicy#condition}
+        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#action MailmanagerTrafficPolicy#action}.
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#condition MailmanagerTrafficPolicy#condition}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f20af98fe7aafd341fd03b1112429fc195683043f02649e3541a7cbd041bbef7)
@@ -547,7 +547,7 @@ class MailmanagerTrafficPolicyPolicyStatement:
 
     @builtins.property
     def action(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#action MailmanagerTrafficPolicy#action}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#action MailmanagerTrafficPolicy#action}.'''
         result = self._values.get("action")
         assert result is not None, "Required property 'action' is missing"
         return typing.cast(builtins.str, result)
@@ -558,7 +558,7 @@ class MailmanagerTrafficPolicyPolicyStatement:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementCondition"]]]:
         '''condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#condition MailmanagerTrafficPolicy#condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#condition MailmanagerTrafficPolicy#condition}
         '''
         result = self._values.get("condition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementCondition"]]], result)
@@ -597,11 +597,11 @@ class MailmanagerTrafficPolicyPolicyStatementCondition:
         tls_expression: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerTrafficPolicyPolicyStatementConditionTlsExpression", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param boolean_expression: boolean_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#boolean_expression MailmanagerTrafficPolicy#boolean_expression}
-        :param ip_expression: ip_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#ip_expression MailmanagerTrafficPolicy#ip_expression}
-        :param ipv6_expression: ipv6_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#ipv6_expression MailmanagerTrafficPolicy#ipv6_expression}
-        :param string_expression: string_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#string_expression MailmanagerTrafficPolicy#string_expression}
-        :param tls_expression: tls_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#tls_expression MailmanagerTrafficPolicy#tls_expression}
+        :param boolean_expression: boolean_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#boolean_expression MailmanagerTrafficPolicy#boolean_expression}
+        :param ip_expression: ip_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#ip_expression MailmanagerTrafficPolicy#ip_expression}
+        :param ipv6_expression: ipv6_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#ipv6_expression MailmanagerTrafficPolicy#ipv6_expression}
+        :param string_expression: string_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#string_expression MailmanagerTrafficPolicy#string_expression}
+        :param tls_expression: tls_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#tls_expression MailmanagerTrafficPolicy#tls_expression}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1c3afd6bea6b9c43fd5f6739776e76277cb20827c46e672b75b2e6ed26dc6a58)
@@ -628,7 +628,7 @@ class MailmanagerTrafficPolicyPolicyStatementCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpression"]]]:
         '''boolean_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#boolean_expression MailmanagerTrafficPolicy#boolean_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#boolean_expression MailmanagerTrafficPolicy#boolean_expression}
         '''
         result = self._values.get("boolean_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpression"]]], result)
@@ -639,7 +639,7 @@ class MailmanagerTrafficPolicyPolicyStatementCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpExpression"]]]:
         '''ip_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#ip_expression MailmanagerTrafficPolicy#ip_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#ip_expression MailmanagerTrafficPolicy#ip_expression}
         '''
         result = self._values.get("ip_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpExpression"]]], result)
@@ -650,7 +650,7 @@ class MailmanagerTrafficPolicyPolicyStatementCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression"]]]:
         '''ipv6_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#ipv6_expression MailmanagerTrafficPolicy#ipv6_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#ipv6_expression MailmanagerTrafficPolicy#ipv6_expression}
         '''
         result = self._values.get("ipv6_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression"]]], result)
@@ -661,7 +661,7 @@ class MailmanagerTrafficPolicyPolicyStatementCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionStringExpression"]]]:
         '''string_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#string_expression MailmanagerTrafficPolicy#string_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#string_expression MailmanagerTrafficPolicy#string_expression}
         '''
         result = self._values.get("string_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionStringExpression"]]], result)
@@ -672,7 +672,7 @@ class MailmanagerTrafficPolicyPolicyStatementCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionTlsExpression"]]]:
         '''tls_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#tls_expression MailmanagerTrafficPolicy#tls_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#tls_expression MailmanagerTrafficPolicy#tls_expression}
         '''
         result = self._values.get("tls_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionTlsExpression"]]], result)
@@ -702,8 +702,8 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__135af0513de04ee44900660ccc0d0b082292b738748e72f98ac50cbba49d4f24)
@@ -717,7 +717,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
@@ -728,7 +728,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluate"]]], result)
@@ -758,8 +758,8 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluate:
         is_in_address_list: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateIsInAddressListStruct", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#analysis MailmanagerTrafficPolicy#analysis}
-        :param is_in_address_list: is_in_address_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#is_in_address_list MailmanagerTrafficPolicy#is_in_address_list}
+        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#analysis MailmanagerTrafficPolicy#analysis}
+        :param is_in_address_list: is_in_address_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#is_in_address_list MailmanagerTrafficPolicy#is_in_address_list}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__797b5a9b44ae755cb9196f95f692b0f3301725fa69e28dddeb6d2def7080d5b9)
@@ -777,7 +777,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis"]]]:
         '''analysis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#analysis MailmanagerTrafficPolicy#analysis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#analysis MailmanagerTrafficPolicy#analysis}
         '''
         result = self._values.get("analysis")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis"]]], result)
@@ -788,7 +788,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateIsInAddressListStruct"]]]:
         '''is_in_address_list block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#is_in_address_list MailmanagerTrafficPolicy#is_in_address_list}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#is_in_address_list MailmanagerTrafficPolicy#is_in_address_list}
         '''
         result = self._values.get("is_in_address_list")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateIsInAddressListStruct"]]], result)
@@ -813,8 +813,8 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluate:
 class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis:
     def __init__(self, *, analyzer: builtins.str, result_field: builtins.str) -> None:
         '''
-        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#analyzer MailmanagerTrafficPolicy#analyzer}.
-        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#result_field MailmanagerTrafficPolicy#result_field}.
+        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#analyzer MailmanagerTrafficPolicy#analyzer}.
+        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#result_field MailmanagerTrafficPolicy#result_field}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d527464ae01c1b9f3e078b8b4c6d02269fc3df7a7f5865f2f05089d52a4a7a01)
@@ -827,14 +827,14 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateA
 
     @builtins.property
     def analyzer(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#analyzer MailmanagerTrafficPolicy#analyzer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#analyzer MailmanagerTrafficPolicy#analyzer}.'''
         result = self._values.get("analyzer")
         assert result is not None, "Required property 'analyzer' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def result_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#result_field MailmanagerTrafficPolicy#result_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#result_field MailmanagerTrafficPolicy#result_field}.'''
         result = self._values.get("result_field")
         assert result is not None, "Required property 'result_field' is missing"
         return typing.cast(builtins.str, result)
@@ -851,138 +851,6 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateA
         )
 
 
-class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2727f535fabcf4e8c4d9db1ab7f3f9738028ee731edb175304b62497aea324aa)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9dd2ee8fd35c6d34ec56c172da7d30422877734cb086effcc818e78e4be89c50)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__378c98f9ea67871e30c8f951c6078771d4a9bc117ba5737d401dcd6c773a558c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c77b91317e355d5b70357b71a8fa4e49a39e0dc1ea207c9c8960c2c16aa85dad)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzerInput")
-    def analyzer_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "analyzerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resultFieldInput")
-    def result_field_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resultFieldInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzer")
-    def analyzer(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "analyzer"))
-
-    @analyzer.setter
-    def analyzer(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__59f2d1a400d607d9fe6cfc7c4500c98d498e9faf0eb4deb5aef626fd8f02fb27)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "analyzer", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="resultField")
-    def result_field(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resultField"))
-
-    @result_field.setter
-    def result_field(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__29d776aa5ef9a3c506404f3351b62dbeb0163c541ddab0f1aa78993a99f5cc5a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resultField", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8592d52dee5f10541c37483574223fb8bebc80dedb73f321549bdc6fd7e8d955)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateIsInAddressListStruct",
     jsii_struct_bases=[],
@@ -996,8 +864,8 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateI
         attribute: builtins.str,
     ) -> None:
         '''
-        :param address_lists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#address_lists MailmanagerTrafficPolicy#address_lists}.
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
+        :param address_lists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#address_lists MailmanagerTrafficPolicy#address_lists}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0b089af748afd136f6b8231611a03eb4ac4abe964936473854bed32dd73f390b)
@@ -1010,14 +878,14 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateI
 
     @builtins.property
     def address_lists(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#address_lists MailmanagerTrafficPolicy#address_lists}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#address_lists MailmanagerTrafficPolicy#address_lists}.'''
         result = self._values.get("address_lists")
         assert result is not None, "Required property 'address_lists' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -1284,8 +1152,8 @@ class MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateO
     @jsii.member(jsii_name="analysis")
     def analysis(
         self,
-    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisList":
-        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisList", jsii.get(self, "analysis"))
+    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluateAnalysisList":
+        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluateAnalysisList", jsii.get(self, "analysis"))
 
     @builtins.property
     @jsii.member(jsii_name="isInAddressList")
@@ -1486,9 +1354,9 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e071fc475fc920d5528581110890ce8329a227068e07f98168a32f94e6620b5c)
@@ -1504,14 +1372,14 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -1522,7 +1390,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionEvaluate"]]], result)
@@ -1547,7 +1415,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpExpression:
 class MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionEvaluate:
     def __init__(self, *, attribute: builtins.str) -> None:
         '''
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1f18e656dbd16df62b34f7fa6669d135efa8ce6a5924b8be66d3165379dd711b)
@@ -1558,7 +1426,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionEvaluate:
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -1867,9 +1735,9 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3183bd632710b213db025e0dbdc74376a80aadabbef4fab7054c848cb1c0246c)
@@ -1885,14 +1753,14 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -1903,7 +1771,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]]], result)
@@ -1928,7 +1796,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression:
 class MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate:
     def __init__(self, *, attribute: builtins.str) -> None:
         '''
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f20cf16656ed88c98c61ef790bba2b82bcca288ff317049dee04bdc8c0a40781)
@@ -1939,7 +1807,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate:
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -1954,284 +1822,6 @@ class MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate:
         return "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e7e0429d08d528563f11e2ed14a28ab2a577d9a16485fbd4112ace65769602b7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9dafa585ec347a97387b46da80a64db16f413ff9a82c1713e90dd3e405bdbb26)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d8a8bbd7b9aa78dcaab0df2a2e22cf7ce1df7148f7d2fa55badaac796c7308ea)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bd56ff815cf12a182cefc7ffc685909046d7be927367fd427da976e41381e010)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeInput")
-    def attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "attributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attribute")
-    def attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "attribute"))
-
-    @attribute.setter
-    def attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__85796697fb971558582e4992090e5a1e5a1e7c43bb093dc7c2c8c12b2371ce9b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1adda2561bfca2876dbe2e43ca410d4d7b7b87e99a11f4e617941c2a41cf6805)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf4b505cc5879882e6684e3ac5cea4f06a7793f848aadf9aa6b7eff8ca4735ca)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee758c699ccabf73bb66e66e3032990a2303976105a090282febe5b2ab5039eb)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0cf9ba209e9286e4408639ba8b848e2ca28676c461545ef7280e97546b5ba123)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b857c441c120392ee86675630c362ae4924106294d42963d0ec8de7fbe6270f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putEvaluate")
-    def put_evaluate(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30b9c51f23459d9c1ae028b2bec75ea8f36e13a37176e3fc1a59f66450a25da9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putEvaluate", [value]))
-
-    @jsii.member(jsii_name="resetEvaluate")
-    def reset_evaluate(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEvaluate", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluate")
-    def evaluate(
-        self,
-    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateList":
-        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateList", jsii.get(self, "evaluate"))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluateInput")
-    def evaluate_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate"]]], jsii.get(self, "evaluateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operatorInput")
-    def operator_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "operatorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valuesInput")
-    def values_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "valuesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operator")
-    def operator(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "operator"))
-
-    @operator.setter
-    def operator(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd57223628e4826e1f4838f6e9f0f9514ec93c9802b83a6e2fbdfae224adf5d0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "operator", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "values"))
-
-    @values.setter
-    def values(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5828800fd91606113bd83e71a57f1260f6ccc75172b85df5296011ca122f0434)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "values", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__93adfe926f0591b9656e8cb9b17e93f07187a19013a11912cbc8fcd09d579783)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class MailmanagerTrafficPolicyPolicyStatementConditionList(
@@ -2417,8 +2007,8 @@ class MailmanagerTrafficPolicyPolicyStatementConditionOutputReference(
     @jsii.member(jsii_name="ipv6Expression")
     def ipv6_expression(
         self,
-    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionList":
-        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionList", jsii.get(self, "ipv6Expression"))
+    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionList":
+        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionList", jsii.get(self, "ipv6Expression"))
 
     @builtins.property
     @jsii.member(jsii_name="stringExpression")
@@ -2501,9 +2091,9 @@ class MailmanagerTrafficPolicyPolicyStatementConditionStringExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d349bac9e265886431ba915a3a9c71e392ef77c97bf46aba64a071a210239e92)
@@ -2519,14 +2109,14 @@ class MailmanagerTrafficPolicyPolicyStatementConditionStringExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#values MailmanagerTrafficPolicy#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2537,7 +2127,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionStringExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluate"]]], result)
@@ -2567,8 +2157,8 @@ class MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluate:
         attribute: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#analysis MailmanagerTrafficPolicy#analysis}
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
+        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#analysis MailmanagerTrafficPolicy#analysis}
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a560a4da7f9627a31922f475814c75f9f11d1c5f67a1db2c69e42b9c1dde1716)
@@ -2586,14 +2176,14 @@ class MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluateAnalysis"]]]:
         '''analysis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#analysis MailmanagerTrafficPolicy#analysis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#analysis MailmanagerTrafficPolicy#analysis}
         '''
         result = self._values.get("analysis")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluateAnalysis"]]], result)
 
     @builtins.property
     def attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
         result = self._values.get("attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2617,8 +2207,8 @@ class MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluate:
 class MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluateAnalysis:
     def __init__(self, *, analyzer: builtins.str, result_field: builtins.str) -> None:
         '''
-        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#analyzer MailmanagerTrafficPolicy#analyzer}.
-        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#result_field MailmanagerTrafficPolicy#result_field}.
+        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#analyzer MailmanagerTrafficPolicy#analyzer}.
+        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#result_field MailmanagerTrafficPolicy#result_field}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4b3c00aa090f01c21b6c4cafd5a9cf1d945f527fe6336059a133cd273c3387b1)
@@ -2631,14 +2221,14 @@ class MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionEvaluateAn
 
     @builtins.property
     def analyzer(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#analyzer MailmanagerTrafficPolicy#analyzer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#analyzer MailmanagerTrafficPolicy#analyzer}.'''
         result = self._values.get("analyzer")
         assert result is not None, "Required property 'analyzer' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def result_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#result_field MailmanagerTrafficPolicy#result_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#result_field MailmanagerTrafficPolicy#result_field}.'''
         result = self._values.get("result_field")
         assert result is not None, "Required property 'result_field' is missing"
         return typing.cast(builtins.str, result)
@@ -3114,9 +2704,9 @@ class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#value MailmanagerTrafficPolicy#value}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#value MailmanagerTrafficPolicy#value}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a85a0c954d78c66438971c255666d00365123fa29bb64de334c111157fd7f114)
@@ -3132,14 +2722,14 @@ class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#operator MailmanagerTrafficPolicy#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#value MailmanagerTrafficPolicy#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#value MailmanagerTrafficPolicy#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -3150,7 +2740,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#evaluate MailmanagerTrafficPolicy#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate"]]], result)
@@ -3175,7 +2765,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpression:
 class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate:
     def __init__(self, *, attribute: builtins.str) -> None:
         '''
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fee290b50ee1867a86be3fac6a80ecae3a883704c1e29336d9e004a95b48a295)
@@ -3186,7 +2776,7 @@ class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate:
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_traffic_policy#attribute MailmanagerTrafficPolicy#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -3201,121 +2791,6 @@ class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate:
         return "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f193f69117418562c1cea9f57f4836c3cd0233d2c9a613d7598dd40ca9e0cabf)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4c85b7ef18a32fb37448b05bbeea1c19059dd47149acc88e23226037a92f78d8)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9721ef494064a019ad4fc597e9b668b023a3d1620a510868025f3c65f937d42f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerTrafficPolicy.MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1ca4327549f4303fbf5def0fca4bf5dbaefffd3c0af0fe6eae6294f368e64d44)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeInput")
-    def attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "attributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attribute")
-    def attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "attribute"))
-
-    @attribute.setter
-    def attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a3c5f16ea8b25d823fcd1b123509a0978dfb8dd01eb0c3f4168c305f6091797)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7489bd081e40307fb476ca3e8d26cc80fbf44c4804f5df90f10fc3841e898cd4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionList(
@@ -3419,8 +2894,8 @@ class MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionOutputReferen
     @jsii.member(jsii_name="evaluate")
     def evaluate(
         self,
-    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateList":
-        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateList", jsii.get(self, "evaluate"))
+    ) -> "MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionEvaluateList":
+        return typing.cast("MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionEvaluateList", jsii.get(self, "evaluate"))
 
     @builtins.property
     @jsii.member(jsii_name="evaluateInput")
@@ -3633,8 +3108,6 @@ __all__ = [
     "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpression",
     "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluate",
     "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis",
-    "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisList",
-    "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysisOutputReference",
     "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateIsInAddressListStruct",
     "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateIsInAddressListStructList",
     "MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateIsInAddressListStructOutputReference",
@@ -3650,10 +3123,6 @@ __all__ = [
     "MailmanagerTrafficPolicyPolicyStatementConditionIpExpressionOutputReference",
     "MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression",
     "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate",
-    "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateList",
-    "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluateOutputReference",
-    "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionList",
-    "MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionOutputReference",
     "MailmanagerTrafficPolicyPolicyStatementConditionList",
     "MailmanagerTrafficPolicyPolicyStatementConditionOutputReference",
     "MailmanagerTrafficPolicyPolicyStatementConditionStringExpression",
@@ -3667,8 +3136,6 @@ __all__ = [
     "MailmanagerTrafficPolicyPolicyStatementConditionStringExpressionOutputReference",
     "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpression",
     "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate",
-    "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateList",
-    "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluateOutputReference",
     "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionList",
     "MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionOutputReference",
     "MailmanagerTrafficPolicyPolicyStatementList",
@@ -3801,53 +3268,6 @@ def _typecheckingstub__d527464ae01c1b9f3e078b8b4c6d02269fc3df7a7f5865f2f05089d52
     *,
     analyzer: builtins.str,
     result_field: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2727f535fabcf4e8c4d9db1ab7f3f9738028ee731edb175304b62497aea324aa(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9dd2ee8fd35c6d34ec56c172da7d30422877734cb086effcc818e78e4be89c50(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__378c98f9ea67871e30c8f951c6078771d4a9bc117ba5737d401dcd6c773a558c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c77b91317e355d5b70357b71a8fa4e49a39e0dc1ea207c9c8960c2c16aa85dad(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__59f2d1a400d607d9fe6cfc7c4500c98d498e9faf0eb4deb5aef626fd8f02fb27(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__29d776aa5ef9a3c506404f3351b62dbeb0163c541ddab0f1aa78993a99f5cc5a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8592d52dee5f10541c37483574223fb8bebc80dedb73f321549bdc6fd7e8d955(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerTrafficPolicyPolicyStatementConditionBooleanExpressionEvaluateAnalysis]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -4127,100 +3547,6 @@ def _typecheckingstub__f20cf16656ed88c98c61ef790bba2b82bcca288ff317049dee04bdc8c
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__e7e0429d08d528563f11e2ed14a28ab2a577d9a16485fbd4112ace65769602b7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9dafa585ec347a97387b46da80a64db16f413ff9a82c1713e90dd3e405bdbb26(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d8a8bbd7b9aa78dcaab0df2a2e22cf7ce1df7148f7d2fa55badaac796c7308ea(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bd56ff815cf12a182cefc7ffc685909046d7be927367fd427da976e41381e010(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__85796697fb971558582e4992090e5a1e5a1e7c43bb093dc7c2c8c12b2371ce9b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1adda2561bfca2876dbe2e43ca410d4d7b7b87e99a11f4e617941c2a41cf6805(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf4b505cc5879882e6684e3ac5cea4f06a7793f848aadf9aa6b7eff8ca4735ca(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ee758c699ccabf73bb66e66e3032990a2303976105a090282febe5b2ab5039eb(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0cf9ba209e9286e4408639ba8b848e2ca28676c461545ef7280e97546b5ba123(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b857c441c120392ee86675630c362ae4924106294d42963d0ec8de7fbe6270f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30b9c51f23459d9c1ae028b2bec75ea8f36e13a37176e3fc1a59f66450a25da9(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerTrafficPolicyPolicyStatementConditionIpv6ExpressionEvaluate, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd57223628e4826e1f4838f6e9f0f9514ec93c9802b83a6e2fbdfae224adf5d0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5828800fd91606113bd83e71a57f1260f6ccc75172b85df5296011ca122f0434(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__93adfe926f0591b9656e8cb9b17e93f07187a19013a11912cbc8fcd09d579783(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerTrafficPolicyPolicyStatementConditionIpv6Expression]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__00a53c0dc12c0a08aaa65634feae740899c2bfa01e6f98c529479c2767154beb(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -4470,47 +3796,6 @@ def _typecheckingstub__a85a0c954d78c66438971c255666d00365123fa29bb64de334c111157
 def _typecheckingstub__fee290b50ee1867a86be3fac6a80ecae3a883704c1e29336d9e004a95b48a295(
     *,
     attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f193f69117418562c1cea9f57f4836c3cd0233d2c9a613d7598dd40ca9e0cabf(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4c85b7ef18a32fb37448b05bbeea1c19059dd47149acc88e23226037a92f78d8(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9721ef494064a019ad4fc597e9b668b023a3d1620a510868025f3c65f937d42f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1ca4327549f4303fbf5def0fca4bf5dbaefffd3c0af0fe6eae6294f368e64d44(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a3c5f16ea8b25d823fcd1b123509a0978dfb8dd01eb0c3f4168c305f6091797(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7489bd081e40307fb476ca3e8d26cc80fbf44c4804f5df90f10fc3841e898cd4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerTrafficPolicyPolicyStatementConditionTlsExpressionEvaluate]],
 ) -> None:
     """Type checking stubs"""
     pass

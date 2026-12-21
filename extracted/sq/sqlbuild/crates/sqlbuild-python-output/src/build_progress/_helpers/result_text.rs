@@ -20,10 +20,10 @@ use sqlbuild_core::progress::models::ExpectationStep;
 use sqlbuild_core::test_command::main::parameterized_test_label::parameterized_test_label;
 use sqlbuild_core::test_command::models::TestParameter;
 use sqlbuild_host::models::{
-    AuditEvaluationMode, AuditExecutionResult, BuildExecutionResult, ExecutionStatus,
-    FunctionExecutionResult, HookExecutionResult, HookPhase, LifeCycleEvent, LifeCycleEventKind,
-    LoadExecutionResult, LogLevel, MeasuredValue, ModelExecutionResult, SeedExecutionResult,
-    SqlTestExecutionResult, StepResult,
+    AuditEvaluationMode, AuditExecutionResult, BuildExecutionResult, ExecutionResourceKind,
+    ExecutionStatus, FunctionExecutionResult, HookExecutionResult, HookPhase, LifeCycleEvent,
+    LifeCycleEventKind, LoadExecutionResult, LogLevel, MeasuredValue, ModelExecutionResult,
+    SeedExecutionResult, SqlTestExecutionResult, StepResult,
 };
 use sqlbuild_host::types::ResultEnum;
 
@@ -121,6 +121,7 @@ fn hook_text(hook: &HookExecutionResult) -> HookResultText {
     }
 }
 
+/// The model's cursor range as `start` and inclusive end, `None` for an empty window `[start, start)`, which has no inclusive end, or for empty inputs.
 fn cursor_range(
     py: Python<'_>,
     model: &ModelExecutionResult<Bound<'_, PyAny>>,
@@ -128,7 +129,7 @@ fn cursor_range(
     let (Some(start), Some(end)) = (&model.cursor_range_start, &model.cursor_range_end) else {
         return Ok(None);
     };
-    if !model.empty_cursor_inputs.is_empty() {
+    if !model.empty_cursor_inputs.is_empty() || start == end {
         return Ok(None);
     }
     let start = start.into_bound_py_any(py)?;
@@ -252,6 +253,8 @@ pub(crate) fn load_result_text(load: &LoadExecutionResult<Bound<'_, PyAny>>) -> 
             .failure
             .as_ref()
             .and_then(|failure| failure.code.clone()),
+        destination: (load.resource_kind == ExecutionResourceKind::Sink)
+            .then(|| load.target.clone()),
         warnings: load.warning_messages.clone(),
     }
 }

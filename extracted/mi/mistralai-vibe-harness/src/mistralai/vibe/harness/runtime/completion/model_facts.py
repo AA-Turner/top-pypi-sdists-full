@@ -25,6 +25,13 @@ class ModelFactSettings(BaseModel):
     # The kinds of input the model reads, such as ["text", "image"]. The model gets
     # only those its adapter can also send; text always.
     input_modalities: list[InputModality] | None = Field(default=None, exclude_if=_unset)
+    # The most images one request may hold. It wins over the model card, the known-model
+    # table and the wire format's default; set it when the provider takes another count.
+    # At most 2**32 - 1, the largest count Core reads (a u32): `MAXIMUM_IMAGE_LIMIT` in
+    # `profile.types`.
+    max_images: Annotated[int | None, Field(gt=0, le=2**32 - 1)] = Field(
+        default=None, exclude_if=_unset
+    )
 
     def configured_reasoning(self) -> str | None:
         """The reasoning setting as written: a standard one or the provider's own name."""

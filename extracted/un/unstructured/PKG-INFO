@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: unstructured
-Version: 0.27.39
+Version: 0.27.40
 Summary: A library that prepares raw documents for downstream ML tasks.
 Project-URL: Homepage, https://github.com/Unstructured-IO/unstructured
 Author-email: Unstructured Technologies <devops@unstructuredai.io>
@@ -58,7 +58,7 @@ Requires-Dist: pi-heif<2.0.0,>=1.2.0; extra == 'all-docs'
 Requires-Dist: pikepdf<11.0.0,>=10.3.0; extra == 'all-docs'
 Requires-Dist: pypandoc-binary<2.0.0,>=1.16.2; (platform_system != 'Windows') and extra == 'all-docs'
 Requires-Dist: pypandoc-binary<2.0.0,>=1.16.2; (platform_system == 'Windows' and python_version < '3.13') and extra == 'all-docs'
-Requires-Dist: pypdf<7.0.0,>=6.9.1; extra == 'all-docs'
+Requires-Dist: pypdf<8.0.0,>=6.21.4; extra == 'all-docs'
 Requires-Dist: python-docx<2.0.0,>=1.2.0; extra == 'all-docs'
 Requires-Dist: python-pptx<2.0.0,>=1.0.2; extra == 'all-docs'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows' and python_version < '3.14') and extra == 'all-docs'
@@ -90,7 +90,7 @@ Requires-Dist: pdf2image<2.0.0,>=1.17.0; extra == 'image'
 Requires-Dist: pdfminer-six<20270000,>=20251230; extra == 'image'
 Requires-Dist: pi-heif<2.0.0,>=1.2.0; extra == 'image'
 Requires-Dist: pikepdf<11.0.0,>=10.3.0; extra == 'image'
-Requires-Dist: pypdf<7.0.0,>=6.9.1; extra == 'image'
+Requires-Dist: pypdf<8.0.0,>=6.21.4; extra == 'image'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows' and python_version < '3.14') and extra == 'image'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system == 'Windows' and python_version >= '3.12' and python_version < '3.13') and extra == 'image'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.19; (platform_system != 'Windows' and python_version >= '3.14') and extra == 'image'
@@ -111,7 +111,7 @@ Requires-Dist: pi-heif<2.0.0,>=1.2.0; extra == 'local-inference'
 Requires-Dist: pikepdf<11.0.0,>=10.3.0; extra == 'local-inference'
 Requires-Dist: pypandoc-binary<2.0.0,>=1.16.2; (platform_system != 'Windows') and extra == 'local-inference'
 Requires-Dist: pypandoc-binary<2.0.0,>=1.16.2; (platform_system == 'Windows' and python_version < '3.13') and extra == 'local-inference'
-Requires-Dist: pypdf<7.0.0,>=6.9.1; extra == 'local-inference'
+Requires-Dist: pypdf<8.0.0,>=6.21.4; extra == 'local-inference'
 Requires-Dist: python-docx<2.0.0,>=1.2.0; extra == 'local-inference'
 Requires-Dist: python-pptx<2.0.0,>=1.0.2; extra == 'local-inference'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows' and python_version < '3.14') and extra == 'local-inference'
@@ -138,7 +138,7 @@ Requires-Dist: pdf2image<2.0.0,>=1.17.0; extra == 'pdf'
 Requires-Dist: pdfminer-six<20270000,>=20251230; extra == 'pdf'
 Requires-Dist: pi-heif<2.0.0,>=1.2.0; extra == 'pdf'
 Requires-Dist: pikepdf<11.0.0,>=10.3.0; extra == 'pdf'
-Requires-Dist: pypdf<7.0.0,>=6.9.1; extra == 'pdf'
+Requires-Dist: pypdf<8.0.0,>=6.21.4; extra == 'pdf'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows' and python_version < '3.14') and extra == 'pdf'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system == 'Windows' and python_version >= '3.12' and python_version < '3.13') and extra == 'pdf'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.19; (platform_system != 'Windows' and python_version >= '3.14') and extra == 'pdf'
@@ -246,13 +246,10 @@ docker run -dt --name unstructured downloads.unstructured.io/unstructured-io/uns
 docker exec -it unstructured bash
 ```
 
-You can also build your own Docker image. Note that the base image is `wolfi-base`, which is
-updated regularly. If you are building the image locally, it is possible `docker-build` could
-fail due to upstream changes in `wolfi-base`.
-
-If you only plan on parsing one type of data you can speed up building the image by commenting out some
-of the packages/requirements necessary for other data types. See Dockerfile to know which lines are necessary
-for your use case.
+You can also build your own Docker image. `Dockerfile` builds from a pinned system dependency
+image (Wolfi with Tesseract, Poppler, LibreOffice and libmagic), so local builds get the same system
+packages as CI and published images. To change those packages, edit `docker/system-deps.Dockerfile`
+and follow [docker/README-system-deps.md](docker/README-system-deps.md).
 
 ```bash
 make docker-build

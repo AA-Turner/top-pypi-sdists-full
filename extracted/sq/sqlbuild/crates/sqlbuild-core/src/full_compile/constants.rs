@@ -40,6 +40,10 @@ pub const OUTPUT_FORMAT_CHANGED: FullCompileReason = FullCompileReason::expected
 );
 pub const RULES_CACHE_OFF: FullCompileReason =
     FullCompileReason::expected("rules_cache_off", "the Rules cache is off");
+pub const SEMANTIC_EXPORTS: FullCompileReason = FullCompileReason::expected(
+    "semantic_exports",
+    "the project exports semantic views, which SQLMetric plans over every model",
+);
 pub const EDIT_VERIFICATION: FullCompileReason =
     FullCompileReason::expected("edit_verification", "the delta compile is being verified");
 pub const NO_PREVIOUS_COMPILE: FullCompileReason =
@@ -155,6 +159,10 @@ pub const COLUMNS_READ_CHANGED: FullCompileReason = FullCompileReason::expected(
     "columns_read_changed",
     "model {} changed the columns it declares, which a macro reads",
 );
+pub const COLUMNS_INFERRED_CHANGED: FullCompileReason = FullCompileReason::expected(
+    "columns_inferred_changed",
+    "model {} decides the inferred columns a macro reads",
+);
 pub const COLUMNS_OUTSIDE_DELTA: FullCompileReason = FullCompileReason::expected(
     "columns_outside_delta",
     "a macro read the declared columns of {}, which the edit does not recompile",
@@ -263,6 +271,7 @@ pub const FULL_COMPILE_REASONS: &[FullCompileReason] = &[
     PROFILING_FLAG,
     OUTPUT_FORMAT_CHANGED,
     RULES_CACHE_OFF,
+    SEMANTIC_EXPORTS,
     EDIT_VERIFICATION,
     NO_PREVIOUS_COMPILE,
     PREVIOUS_COMPILE_ERRORS,
@@ -301,6 +310,7 @@ pub const FULL_COMPILE_REASONS: &[FullCompileReason] = &[
     CROSS_MODEL_RULE,
     COLUMN_FAMILIES_CHANGED,
     COLUMNS_READ_CHANGED,
+    COLUMNS_INFERRED_CHANGED,
     COLUMNS_OUTSIDE_DELTA,
     LOAD_READS_PROJECT,
     NO_FILE_CHANGED,

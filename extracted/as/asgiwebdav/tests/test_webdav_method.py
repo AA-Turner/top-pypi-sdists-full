@@ -71,6 +71,32 @@ PROPPATCH_REMOVE_MISSING_BODY = (
     b"<D:remove><D:prop><Z:never-existed/></D:prop></D:remove>"
     b"</D:propertyupdate>"
 )
+PROPPATCH_MICROSOFT_SET_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:">'
+    b"<D:set><D:prop><Z:Win32LastModifiedTime>value</Z:Win32LastModifiedTime>"
+    b"</D:prop></D:set></D:propertyupdate>"
+)
+PROPPATCH_MICROSOFT_REMOVE_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:">'
+    b"<D:remove><D:prop><Z:Win32LastModifiedTime/></D:prop></D:remove>"
+    b"</D:propertyupdate>"
+)
+PROPFIND_MICROSOFT_EXTRA_KEYS_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<D:propfind xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:">'
+    b"<D:prop><Z:Win32LastModifiedTime/></D:prop>"
+    b"</D:propfind>"
+)
+LOCK_BODY = (
+    b'<?xml version="1.0" encoding="utf-8" ?>'
+    b'<D:lockinfo xmlns:D="DAV:">'
+    b"<D:lockscope><D:exclusive/></D:lockscope>"
+    b"<D:locktype><D:write/></D:locktype>"
+    b"<D:owner>owner</D:owner>"
+    b"</D:lockinfo>"
+)
 
 
 # ---- helpers ----
@@ -251,6 +277,7 @@ def get_test_scope(
     depth: str | None = None,
     overwrite: str | None = None,
     if_header: str | None = None,
+    timeout: str | None = None,
 ) -> tuple[HTTPScope, ASGIReceiveCallable]:
     headers = {
         "authorization": "Basic dXNlcm5hbWU6cGFzc3dvcmQ=",
@@ -264,6 +291,8 @@ def get_test_scope(
         headers.update({"overwrite": overwrite})
     if if_header is not None:
         headers.update({"if": if_header})
+    if timeout is not None:
+        headers.update({"timeout": timeout})
 
     scope = create_asgiref_http_scope_object(
         method=method, path=src_path, headers=headers
@@ -280,6 +309,22 @@ async def get_response_content(response: DAVResponse) -> bytes:
             break
 
     return content
+
+
+async def lock_resource(server: DAVApp, target: str) -> str:
+    scope, receive = get_test_scope("LOCK", LOCK_BODY, target, timeout="Second-600")
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 200
+    return response.headers[b"Lock-Token"].decode("utf-8")
+
+
+async def assert_no_active_lock(server: DAVApp, target: str) -> None:
+    scope, receive = get_test_scope("PROPFIND", b"", target, depth="0")
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"<D:lockdiscovery/>" in content
+    assert b"activelock" not in content
 
 
 @pytest_asyncio.fixture
@@ -445,6 +490,9 @@ async def test_method_proppatch_set_and_remove(
     assert response.status == 207
     content = await get_response_content(response)
     assert b"200 OK" in content
+    assert b'xmlns:ns1="http://example.com/ns"' in content
+    assert b"<ns1:author/>" in content
+    assert b"<ns1:status/>" in content
 
     # the property is readable via PROPFIND with named extra keys
     scope, receive = get_test_scope(
@@ -461,6 +509,7 @@ async def test_method_proppatch_set_and_remove(
     assert response.status == 207
     content = await get_response_content(response)
     assert b"200 OK" in content
+    assert b"<ns1:author/>" in content
 
     scope, receive = get_test_scope(
         "PROPFIND", PROPFIND_EXTRA_KEYS_BODY, target, depth="0"
@@ -489,6 +538,51 @@ async def test_method_proppatch_remove_missing_is_ok(
     scope, receive = get_test_scope("PROPPATCH", PROPPATCH_REMOVE_MISSING_BODY, target)
     _, response = await server.handle(scope, receive, fake_send)
     assert response.status == 207
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_name", PROVIDER_NAMES)
+async def test_method_proppatch_microsoft_namespace_roundtrip(
+    setup: tuple[DAVApp, str], provider_name: str
+) -> None:
+    server, base_path = setup
+    target = f"{base_path}/prop_microsoft"
+
+    scope, receive = get_test_scope("PUT", b"data", target)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 201
+
+    scope, receive = get_test_scope("PROPPATCH", PROPPATCH_MICROSOFT_SET_BODY, target)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b'xmlns:ns1="urn:schemas-microsoft-com:"' in content
+    assert b"<ns1:Win32LastModifiedTime/>" in content
+
+    scope, receive = get_test_scope(
+        "PROPFIND", PROPFIND_MICROSOFT_EXTRA_KEYS_BODY, target, depth="0"
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"value" in content
+
+    scope, receive = get_test_scope(
+        "PROPPATCH", PROPPATCH_MICROSOFT_REMOVE_BODY, target
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"<ns1:Win32LastModifiedTime/>" in content
+
+    scope, receive = get_test_scope(
+        "PROPFIND", PROPFIND_MICROSOFT_EXTRA_KEYS_BODY, target, depth="0"
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"value" not in content
+    assert b"404" in content
 
 
 # ---- RFC 4918 §9.3 MKCOL ----
@@ -1284,6 +1378,93 @@ async def test_method_delete_collection(
     scope, receive = get_test_scope("GET", b"", f"{base_path}/del_dir/file")
     _, response = await server.handle(scope, receive, fake_send)
     assert response.status == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_name", PROVIDER_NAMES)
+async def test_method_delete_locked_file(
+    setup: tuple[DAVApp, str], provider_name: str
+) -> None:
+    server, base_path = setup
+    target = f"{base_path}/locked_file"
+
+    scope, receive = get_test_scope("PUT", b"data", target)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 201
+    lock_token = await lock_resource(server, target)
+
+    # no token -> 423
+    scope, receive = get_test_scope("DELETE", b"", target)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 423
+
+    # wrong token -> 423
+    scope, receive = get_test_scope(
+        "DELETE",
+        b"",
+        target,
+        if_header=f"(<opaquelocktoken:{uuid4()}>)",
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 423
+
+    # correct token -> 204
+    scope, receive = get_test_scope(
+        "DELETE", b"", target, if_header=f"(<{lock_token}>)"
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 204
+
+    scope, receive = get_test_scope("GET", b"", target)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 404
+
+    # recreate and verify the deleted resource's lock is gone
+    scope, receive = get_test_scope("PUT", b"data", target)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 201
+    await assert_no_active_lock(server, target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_name", PROVIDER_NAMES)
+async def test_method_delete_collection_member_lock(
+    setup: tuple[DAVApp, str], provider_name: str
+) -> None:
+    server, base_path = setup
+    collection = f"{base_path}/locked_coll"
+    member = f"{collection}/member"
+
+    scope, receive = get_test_scope("MKCOL", b"", collection)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 201
+    scope, receive = get_test_scope("PUT", b"data", member)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 201
+    lock_token = await lock_resource(server, member)
+
+    # untagged If only matches Request-URI (collection), not member -> 423
+    scope, receive = get_test_scope(
+        "DELETE", b"", collection, if_header=f"(<{lock_token}>)"
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 423
+
+    # tagged If pointing to locked member -> 204
+    scope, receive = get_test_scope(
+        "DELETE", b"", collection, if_header=f"<{member}>(<{lock_token}>)"
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 204
+
+    # deleted collection releases member lock: recreate and check discovery
+    scope, receive = get_test_scope("MKCOL", b"", collection)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 201
+    scope, receive = get_test_scope("PUT", b"data", member)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 201
+    await assert_no_active_lock(server, member)
 
 
 # ---- RFC 4918 §9.8 COPY ----

@@ -9,6 +9,7 @@ import structlog
 from pydantic.types import JsonValue
 
 from mistralai.evaluations import _tool_guard
+from mistralai.evaluations._progress import RunProgressTracker
 from mistralai.evaluations._score_value import score_value_error
 from mistralai.evaluations.models import (
     EvaluationRun,
@@ -651,7 +652,14 @@ async def _score_record(
 
 
 async def _generate_and_score_record(
-    run: EvaluationRun, run_record: EvaluationRunRecord, *, pass_system: bool, slot: Slot, concurrent: bool
+    run: EvaluationRun,
+    run_record: EvaluationRunRecord,
+    *,
+    record_index: int,
+    pass_system: bool,
+    slot: Slot,
+    concurrent: bool,
+    progress_tracker: RunProgressTracker | None = None,
 ) -> None:
     """Produce and score the generations of a record, each inside its own ``slot``.
 
@@ -659,16 +667,39 @@ async def _generate_and_score_record(
     (see ``_redo_failed_generations``). Any other record is produced whole.
     """
     if run_record.generations and len(run_record.generations) == run.num_generations:
-        await _redo_failed_generations(run, run_record, pass_system=pass_system, slot=slot, concurrent=concurrent)
+        await _redo_failed_generations(
+            run,
+            run_record,
+            record_index=record_index,
+            pass_system=pass_system,
+            slot=slot,
+            concurrent=concurrent,
+            progress_tracker=progress_tracker,
+        )
     else:
         # Missing generations leave no trace of their index: the record runs again whole.
         run_record.generations = []
-        await _produce_generations(run, run_record, pass_system=pass_system, slot=slot, concurrent=concurrent)
+        await _produce_generations(
+            run,
+            run_record,
+            record_index=record_index,
+            pass_system=pass_system,
+            slot=slot,
+            concurrent=concurrent,
+            progress_tracker=progress_tracker,
+        )
     _finalize_record_statistics(run, run_record)
 
 
 async def _redo_failed_generations(
-    run: EvaluationRun, run_record: EvaluationRunRecord, *, pass_system: bool, slot: Slot, concurrent: bool
+    run: EvaluationRun,
+    run_record: EvaluationRunRecord,
+    *,
+    record_index: int,
+    pass_system: bool,
+    slot: Slot,
+    concurrent: bool,
+    progress_tracker: RunProgressTracker | None = None,
 ) -> None:
     """Produce again, at its own index, a generation whose task failed, and score again one where only a
     score failed; keep the others. An expensive task call is not repeated for a flaky scorer."""
@@ -679,21 +710,37 @@ async def _redo_failed_generations(
         if not _generation_failed(generation, num_scores):
             return
         async with slot():
-            if generation.status != "error":
-                # Only the failed evaluators: a good score is not drawn again from a non-deterministic judge.
-                failed = _failed_evaluators(generation, num_scores)
-                await _score_generation(run, run_record, generation, index, evaluator_names=failed)
-                return
-            generation = await _generate(run, run_record.input_record, index, pass_system=pass_system)
-            run_record.generations[index] = generation
-            if generation.status != "error":
-                await _score_generation(run, run_record, generation, index)
+            if progress_tracker is not None:
+                progress_tracker.generation_started(record_index)
+            failed = True
+            try:
+                if generation.status != "error":
+                    # Only the failed evaluators: a good score is not drawn again from a non-deterministic judge.
+                    failed_evals = _failed_evaluators(generation, num_scores)
+                    await _score_generation(run, run_record, generation, index, evaluator_names=failed_evals)
+                    failed = _generation_failed(generation, num_scores)
+                    return
+                generation = await _generate(run, run_record.input_record, index, pass_system=pass_system)
+                run_record.generations[index] = generation
+                if generation.status != "error":
+                    await _score_generation(run, run_record, generation, index)
+                failed = _generation_failed(generation, num_scores)
+            finally:
+                if progress_tracker is not None:
+                    progress_tracker.generation_finished(record_index, failed=failed)
 
     await _for_each_index(run.num_generations, redo, concurrent=concurrent)
 
 
 async def _produce_generations(
-    run: EvaluationRun, run_record: EvaluationRunRecord, *, pass_system: bool, slot: Slot, concurrent: bool
+    run: EvaluationRun,
+    run_record: EvaluationRunRecord,
+    *,
+    record_index: int,
+    pass_system: bool,
+    slot: Slot,
+    concurrent: bool,
+    progress_tracker: RunProgressTracker | None = None,
 ) -> None:
     """Produce and score every generation of a record that has none.
 
@@ -701,15 +748,24 @@ async def _produce_generations(
     ``concurrent``, but ``run_record.generations`` keeps them in index order.
     """
     produced: list[Generation | None] = [None] * run.num_generations
+    num_scores = {evaluator.name: evaluator.num_scores for evaluator in run.evaluators}
 
     async def generate_and_score(index: int) -> None:
         async with slot():
-            generation = await _generate(run, run_record.input_record, index, pass_system=pass_system)
-            produced[index] = generation
-            position = sum(1 for earlier in produced[:index] if earlier is not None)
-            run_record.generations.insert(position, generation)
-            if generation.status != "error":
-                await _score_generation(run, run_record, generation, index)
+            if progress_tracker is not None:
+                progress_tracker.generation_started(record_index)
+            failed = True
+            try:
+                generation = await _generate(run, run_record.input_record, index, pass_system=pass_system)
+                produced[index] = generation
+                position = sum(1 for earlier in produced[:index] if earlier is not None)
+                run_record.generations.insert(position, generation)
+                if generation.status != "error":
+                    await _score_generation(run, run_record, generation, index)
+                failed = _generation_failed(generation, num_scores)
+            finally:
+                if progress_tracker is not None:
+                    progress_tracker.generation_finished(record_index, failed=failed)
 
     await _for_each_index(run.num_generations, generate_and_score, concurrent=concurrent)
 
@@ -745,6 +801,7 @@ async def _process_record(
     generation_slot: Slot = _no_slot,
     record_slot: Slot = _no_slot,
     concurrent: bool = False,
+    progress_tracker: RunProgressTracker | None = None,
 ) -> None:
     input_record = run_record.input_record
     logger.debug(
@@ -754,7 +811,13 @@ async def _process_record(
     )
 
     await _generate_and_score_record(
-        run, run_record, pass_system=pass_system, slot=generation_slot, concurrent=concurrent
+        run,
+        run_record,
+        record_index=record_index,
+        pass_system=pass_system,
+        slot=generation_slot,
+        concurrent=concurrent,
+        progress_tracker=progress_tracker,
     )
 
     async with record_slot():
@@ -764,6 +827,8 @@ async def _process_record(
 
         if on_record_complete is not None:
             await on_record_complete(record_index, run_record)
+        if progress_tracker is not None:
+            progress_tracker.record_finished(record_index)
 
 
 def _semaphore_slot(max_concurrency: int) -> Slot:
@@ -776,6 +841,7 @@ async def execute_evaluation_in_place(
     on_record_complete: OnRecordComplete | None = None,
     max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
     record_metadata: RecordMetadataFunction | None = None,
+    progress_tracker: RunProgressTracker | None = None,
 ) -> None:
     """Produce, score and complete every record of ``run`` in place.
 
@@ -788,7 +854,7 @@ async def execute_evaluation_in_place(
     if any(record.generations for record in run.output_records):
         logger.warning("Evaluation run already contains results; skipping re-execution")
         return
-    await _execute_records(run, on_record_complete, max_concurrency, record_metadata)
+    await _execute_records(run, on_record_complete, max_concurrency, record_metadata, progress_tracker=progress_tracker)
 
 
 async def retry_records_in_place(
@@ -806,6 +872,7 @@ async def _execute_records(
     on_record_complete: OnRecordComplete | None,
     max_concurrency: int,
     record_metadata: RecordMetadataFunction | None,
+    progress_tracker: RunProgressTracker | None = None,
 ) -> None:
     logger.debug(
         "Starting evaluation run",
@@ -843,6 +910,7 @@ async def _execute_records(
                 pass_system=pass_system,
                 on_record_complete=on_record_complete,
                 record_metadata=record_metadata,
+                progress_tracker=progress_tracker,
             )
     else:
         generation_slot = _semaphore_slot(max_concurrency)
@@ -860,6 +928,7 @@ async def _execute_records(
                 generation_slot=generation_slot,
                 record_slot=record_slot,
                 concurrent=True,
+                progress_tracker=progress_tracker,
             )
             for i, run_record in enumerate(run.output_records)
         )

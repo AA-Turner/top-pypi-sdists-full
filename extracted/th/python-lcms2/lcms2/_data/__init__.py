@@ -53,6 +53,7 @@ def _cmyk_spaces() -> dict[str, dict]:
         out[r["name"]] = {
             "primaries": {ink: tuple(float(v) for v in r[ink].split()) for ink in _INKS},
             "tvi": tuple(float(v) for v in r["tvi"].split()),
+            "yule_nielsen": float(r["yule_nielsen"]),
             "tac": float(r["tac"]),
             "gcr": float(r["gcr"]),
             "black_start": float(r["black_start"]),
@@ -66,11 +67,12 @@ def _cmyk_spaces() -> dict[str, dict]:
 WHITE_POINTS = _illuminants()
 
 #: ``RGB_SPACES[name]`` -> ``{"white_point", "primaries", "curve"}``; curve is a LittleCMS
-#: parametric ``(type, params)`` pair.
-RGB_SPACES = _rgb_spaces()
+#: parametric ``(type, params)`` pair. Private entries (``"_sRGB"``) are only in `ALL_RGB_SPACES`.
+ALL_RGB_SPACES = _rgb_spaces()
+RGB_SPACES = {name: spec for name, spec in ALL_RGB_SPACES.items() if not name.startswith("_")}
 
-#: ``CMYK_SPACES[name]`` -> ``{"primaries", "tvi", "tac", "gcr", "black_start", "black_max",
+#: ``CMYK_SPACES[name]`` -> ``{"primaries", "tvi", "yule_nielsen", "tac", "gcr", "black_start", "black_max",
 #: "description"}``; primaries map paper, solids and overprints to absolute D50 Lab.
 CMYK_SPACES = _cmyk_spaces()
 
-__all__ = ["CMYK_SPACES", "RGB_SPACES", "WHITE_POINTS"]
+__all__ = ["ALL_RGB_SPACES", "CMYK_SPACES", "RGB_SPACES", "WHITE_POINTS"]

@@ -1,7 +1,7 @@
 r'''
 # `data_aws_vpc_endpoint_associations`
 
-Refer to the Terraform Registry for docs: [`data_aws_vpc_endpoint_associations`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations).
+Refer to the Terraform Registry for docs: [`data_aws_vpc_endpoint_associations`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsVpcEndpointAssociations(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsVpcEndpointAssociations.DataAwsVpcEndpointAssociations",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations aws_vpc_endpoint_associations}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations aws_vpc_endpoint_associations}.'''
 
     def __init__(
         self,
@@ -65,12 +65,12 @@ class DataAwsVpcEndpointAssociations(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations aws_vpc_endpoint_associations} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations aws_vpc_endpoint_associations} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param vpc_endpoint_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations#vpc_endpoint_id DataAwsVpcEndpointAssociations#vpc_endpoint_id}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations#region DataAwsVpcEndpointAssociations#region}
+        :param vpc_endpoint_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations#vpc_endpoint_id DataAwsVpcEndpointAssociations#vpc_endpoint_id}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations#region DataAwsVpcEndpointAssociations#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -110,7 +110,7 @@ class DataAwsVpcEndpointAssociations(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsVpcEndpointAssociations to import.
-        :param import_from_id: The id of the existing DataAwsVpcEndpointAssociations that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsVpcEndpointAssociations that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsVpcEndpointAssociations to import is found.
         '''
         if __debug__:
@@ -399,8 +399,8 @@ class DataAwsVpcEndpointAssociationsAssociationsOutputReference(
     @jsii.member(jsii_name="privateDnsEntry")
     def private_dns_entry(
         self,
-    ) -> "DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryList":
-        return typing.cast("DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryList", jsii.get(self, "privateDnsEntry"))
+    ) -> "DataAwsVpcEndpointAssociationsAssociationsDnsEntryList":
+        return typing.cast("DataAwsVpcEndpointAssociationsAssociationsDnsEntryList", jsii.get(self, "privateDnsEntry"))
 
     @builtins.property
     @jsii.member(jsii_name="resourceConfigurationGroupArn")
@@ -461,97 +461,6 @@ class DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntry:
         )
 
 
-class DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsVpcEndpointAssociations.DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ffb7bde3ebda968c4c2df2a1ee90b2c3a8c712ff20a0a9a9c5ce93d51284e737)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a1782f74525c38c7fe3db98205a84da310d71f60a836f17fc51a667229792a68)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsVpcEndpointAssociations.DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__16753213f8a8475421cee04ca39b9d29bf0530e2619505dad16dbb443117085f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="dnsName")
-    def dns_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "dnsName"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hostedZoneId")
-    def hosted_zone_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "hostedZoneId"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntry"]:
-        return typing.cast(typing.Optional["DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntry"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntry"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4b5a7659f5072f966d10504f5d63e1ad8b50ecfcf95ee1b8b5de5cc650c4e9f1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsVpcEndpointAssociations.DataAwsVpcEndpointAssociationsConfig",
     jsii_struct_bases=[_cdktn_78ede62e.TerraformMetaArguments],
@@ -589,8 +498,8 @@ class DataAwsVpcEndpointAssociationsConfig(_cdktn_78ede62e.TerraformMetaArgument
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param vpc_endpoint_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations#vpc_endpoint_id DataAwsVpcEndpointAssociations#vpc_endpoint_id}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations#region DataAwsVpcEndpointAssociations#region}
+        :param vpc_endpoint_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations#vpc_endpoint_id DataAwsVpcEndpointAssociations#vpc_endpoint_id}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations#region DataAwsVpcEndpointAssociations#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -693,7 +602,7 @@ class DataAwsVpcEndpointAssociationsConfig(_cdktn_78ede62e.TerraformMetaArgument
 
     @builtins.property
     def vpc_endpoint_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations#vpc_endpoint_id DataAwsVpcEndpointAssociations#vpc_endpoint_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations#vpc_endpoint_id DataAwsVpcEndpointAssociations#vpc_endpoint_id}.'''
         result = self._values.get("vpc_endpoint_id")
         assert result is not None, "Required property 'vpc_endpoint_id' is missing"
         return typing.cast(builtins.str, result)
@@ -702,7 +611,7 @@ class DataAwsVpcEndpointAssociationsConfig(_cdktn_78ede62e.TerraformMetaArgument
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/vpc_endpoint_associations#region DataAwsVpcEndpointAssociations#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/vpc_endpoint_associations#region DataAwsVpcEndpointAssociations#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -728,8 +637,6 @@ __all__ = [
     "DataAwsVpcEndpointAssociationsAssociationsList",
     "DataAwsVpcEndpointAssociationsAssociationsOutputReference",
     "DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntry",
-    "DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryList",
-    "DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntryOutputReference",
     "DataAwsVpcEndpointAssociationsConfig",
 ]
 
@@ -827,35 +734,6 @@ def _typecheckingstub__d766ceace48d1d6d69dcfae1258e19d6a792a1b68197b51580a584496
 
 def _typecheckingstub__1d68ffb8b98a496622c42078b63b49373df7e2856fcbb7abe17769deae867a7a(
     value: typing.Optional[DataAwsVpcEndpointAssociationsAssociations],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ffb7bde3ebda968c4c2df2a1ee90b2c3a8c712ff20a0a9a9c5ce93d51284e737(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a1782f74525c38c7fe3db98205a84da310d71f60a836f17fc51a667229792a68(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__16753213f8a8475421cee04ca39b9d29bf0530e2619505dad16dbb443117085f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4b5a7659f5072f966d10504f5d63e1ad8b50ecfcf95ee1b8b5de5cc650c4e9f1(
-    value: typing.Optional[DataAwsVpcEndpointAssociationsAssociationsPrivateDnsEntry],
 ) -> None:
     """Type checking stubs"""
     pass

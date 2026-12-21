@@ -310,7 +310,8 @@ def check_own_service_first() -> None:
     NFS home one machine's revoke stops every node). Not under a PROBE_SERVICE_ROOT someone named. Once per process;
     with no hello answer (a back-off, a caller's deadline) it asks again once per SILENT_BACKOFF_S. Never raises."""
     global _is_first_checked, _check_again_at
-    from . import paths, start, transports
+    # `start_budget` too: `_connect` reads it on a write's thread, where an import could wait on a frozen home.
+    from . import paths, start, start_budget, transports  # noqa: F401
 
     with transports.hold_by_deadline(_check_lock) as is_held:  # a second caller waits at most its own deadline
         if not is_held or _is_first_checked or _own_root or time.monotonic() < _check_again_at:

@@ -1,13 +1,13 @@
 Metadata-Version: 2.4
 Name: pyexasol
-Version: 4.1.0
+Version: 4.2.0
 Summary: Exasol python driver with extra features
 License-Expression: MIT
 License-File: LICENSE.txt
 Keywords: exasol,sql,database,performance,websocket,import,export
 Author: Vitaly Markov
 Author-email: wild.desu@gmail.com
-Requires-Python: >=3.11,<3.15
+Requires-Python: >=3.11.5,<3.15
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
@@ -76,7 +76,7 @@ PyExasol is the officially supported Python connector for [Exasol](https://www.e
 
 You may expect significant performance improvement over ODBC in a single process scenario involving pandas, parquet, or polars.
 
-PyExasol provides an [API](https://exasol.github.io/pyexasol/master/api.html) to read & write multiple data streams in parallel using separate processes, which is necessary to fully utilize hardware and achieve linear scalability. With PyExasol you are no longer limited to a single CPU core.
+PyExasol provides an [API](https://exasol.github.io/pyexasol/master/api/index.html) to read & write multiple data streams in parallel using separate processes, which is necessary to fully utilize hardware and achieve linear scalability. With PyExasol you are no longer limited to a single CPU core.
 
 ---
 * Documentation: [https://exasol.github.io/pyexasol/](https://exasol.github.io/pyexasol/index.html)
@@ -94,7 +94,7 @@ PyExasol provides an [API](https://exasol.github.io/pyexasol/master/api.html) to
 ## System Requirements
 
 - Exasol >= 8
-- Python >= 3.11
+- Python >= 3.11.5
 
 ## Getting Started
 

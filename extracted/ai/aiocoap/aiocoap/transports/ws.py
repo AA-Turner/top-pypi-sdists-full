@@ -63,20 +63,20 @@ which utilizes the browser's WebSocket API.
 
 from __future__ import annotations
 
-from typing import Dict, List
-from collections import namedtuple
 import asyncio
 import functools
 import http
 import weakref
+from collections import namedtuple
 
-from aiocoap import Message, interfaces, ABORT, util, error
+from aiocoap import ABORT, Message, error, interfaces, util
 from aiocoap.transports import rfc8323common
+
+from .. import defaults
 from ..credentials import CredentialsMap
-from ..defaults import is_pyodide
 from ..message import Direction
 
-if not is_pyodide:
+if not defaults.is_pyodide:
     import websockets.asyncio.connection
     import websockets.asyncio.server
 else:
@@ -123,6 +123,18 @@ def _serialize(msg: Message) -> bytes:
 
 
 PoolKey = namedtuple("PoolKey", ("scheme", "hostinfo"))
+
+
+class InvalidStatus(error.NetworkError):
+    def __str__(self):
+        return str(self.__cause__)
+
+    def extra_help(self, hints={}):
+        return (
+            "This indicates that while an HTTP server was reached, "
+            "it is not offering CoAP-over-WebSockets at the standard-defined location "
+            "/.well-known/coap."
+        )
 
 
 class WSRemote(rfc8323common.RFC8323Remote, interfaces.EndpointAddress):
@@ -218,10 +230,10 @@ class WSRemote(rfc8323common.RFC8323Remote, interfaces.EndpointAddress):
 
 
 class WSPool(interfaces.TokenInterface):
-    _outgoing_starting: Dict[PoolKey, asyncio.Task]
-    _pool: Dict[PoolKey, WSRemote]
+    _outgoing_starting: dict[PoolKey, asyncio.Task]
+    _pool: dict[PoolKey, WSRemote]
 
-    _servers: List[websockets.asyncio.server.Server]
+    _servers: list[websockets.asyncio.server.Server]
 
     def __init__(self, tman, log, loop) -> None:
         self.loop = loop
@@ -270,6 +282,7 @@ class WSPool(interfaces.TokenInterface):
                 subprotocols=["coap"],  # type: ignore[list-item]
                 process_request=self._process_request,
                 ping_interval=None,  # "SHOULD NOT be used"
+                reuse_port=defaults.has_reuse_port(),
             )
             self._servers.append(server)
 
@@ -342,7 +355,7 @@ class WSPool(interfaces.TokenInterface):
                     "An SSL context was provided for a remote accessed via a plaintext websockets."
                 )
             if ws_scheme == "wss":
-                if is_pyodide:
+                if defaults.is_pyodide:
                     if ssl_context is not None:
                         raise ValueError(
                             "The pyodide websocket implementation can't be configured with a non-default context -- connections created in a browser will always use the browser's CA set."
@@ -356,13 +369,16 @@ class WSPool(interfaces.TokenInterface):
 
                         ssl_context = ssl.create_default_context()
 
-            websocket = await websockets.connect(
-                "%s://%s/.well-known/coap" % (ws_scheme, key.hostinfo),
-                # Ignoring type: Documentation says strings are OK
-                subprotocols=["coap"],  # type: ignore[list-item]
-                ping_interval=None,
-                ssl=ssl_context,
-            )
+            try:
+                websocket = await websockets.connect(
+                    "%s://%s/.well-known/coap" % (ws_scheme, key.hostinfo),
+                    # Ignoring type: Documentation says strings are OK
+                    subprotocols=["coap"],  # type: ignore[list-item]
+                    ping_interval=None,
+                    ssl=ssl_context,
+                )
+            except websockets.exceptions.InvalidStatus as e:
+                raise InvalidStatus from e
 
             remote = WSRemote(
                 self,
@@ -386,29 +402,25 @@ class WSPool(interfaces.TokenInterface):
 
     # Implementation of TokenInterface
 
-    async def fill_or_recognize_remote(self, message):
-        if isinstance(message.remote, WSRemote) and message.remote._pool() is self:
-            return True
+    async def recognize_remote(self, message):
+        return isinstance(message.remote, WSRemote) and message.remote._pool() is self
 
+    async def determine_remote(self, message):
         if message.requested_scheme in ("coap+ws", "coaps+ws"):
             key = PoolKey(message.requested_scheme, message.remote.hostinfo)
 
             if key in self._pool:
-                message.remote = self._pool[key]
                 # It would have handled the ConnectionClosed on recv and
                 # removed itself if it was not live.
-                return True
+                return self._pool[key]
 
             if key not in self._outgoing_starting:
                 self._connect(key)
             # It's a bit unorthodox to wait for an (at least partially)
-            # established connection in fill_or_recognize_remote, but it's
+            # established connection in determine_remote, but it's
             # not completely off off either, and it makes it way easier to
             # not have partially initialized remotes around
-            message.remote = await self._outgoing_starting[key]
-            return True
-
-        return False
+            return await self._outgoing_starting[key]
 
     def send_message(self, message, messageerror_monitor):
         # Ignoring messageerror_monitor: CoAP over reliable transports has no

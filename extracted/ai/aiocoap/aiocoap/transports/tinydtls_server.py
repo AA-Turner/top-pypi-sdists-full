@@ -29,26 +29,25 @@ listed explicitly in AIOCOAP_SERVER_TRANSPORT.
 # more convenient here.
 
 import asyncio
+import time
 from collections import OrderedDict
 
-import time
-
-from ..numbers import COAPS_PORT, constants
-from .generic_udp import GenericMessageInterface
 from .. import error, interfaces
+from ..numbers import COAPS_PORT, constants
 from . import simplesocketserver
+from .generic_udp import GenericMessageInterface
 from .simplesocketserver import _DatagramServerSocketSimple
-
 from .tinydtls import (
-    LEVEL_NOALERT,
-    LEVEL_FATAL,
+    CODE_CLOSE_NOTIFY,
+    DTLS_CLOCK_OFFSET,
     DTLS_EVENT_CONNECT,
     DTLS_EVENT_CONNECTED,
-    CODE_CLOSE_NOTIFY,
-    CloseNotifyReceived,
     DTLS_TICKS_PER_SECOND,
-    DTLS_CLOCK_OFFSET,
+    LEVEL_FATAL,
+    LEVEL_NOALERT,
+    CloseNotifyReceived,
     FatalDTLSError,
+    level_names,
 )
 
 # tinyDTLS passes address information around in its session data, but the way
@@ -75,7 +74,7 @@ class _AddressDTLS(interfaces.EndpointAddress):
 
         self._dtls_socket = None
 
-        self._psk_store = SecurityStore(protocol._server_credentials)
+        self._psk_store = SecurityStore(protocol._server_credentials, protocol.log)
 
         self._dtls_socket = dtls.DTLS(
             # FIXME: Use accessors like tinydtls (but are they needed? maybe shutdown sequence is just already better here...)
@@ -147,7 +146,12 @@ class _AddressDTLS(interfaces.EndpointAddress):
         elif level == LEVEL_FATAL:
             self._inject_error(FatalDTLSError(code))
         else:
-            self.log.warning("Unhandled alert level %d code %d", level, code)
+            self.log.warning(
+                "Unhandled alert level %d (%s) code %d",
+                level,
+                level_names.get(level, "unknown"),
+                code,
+            )
 
     # own helpers copied and adjusted from tinydtls
 
@@ -186,7 +190,7 @@ class _DatagramServerSocketSimpleDTLS(_DatagramServerSocketSimple):
 
     def __init__(self, *args, **kwargs):
         self._connections = OrderedDict()  # analogous to simple6's _sockets
-        return super().__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     async def connect(self, sockaddr):
         # Even if we opened a connection, it wouldn't have the same security
@@ -256,10 +260,12 @@ class SecurityStore:
     security store.
     """
 
-    def __init__(self, server_credentials):
+    def __init__(self, server_credentials, log):
         self._server_credentials = server_credentials
 
         self._claims = None
+
+        self._log = log
 
     def keys(self):
         return self
@@ -269,6 +275,10 @@ class SecurityStore:
             self._server_credentials.find_dtls_psk(key)
             return True
         except KeyError:
+            self._log.warning(
+                "Client attempted authentication as %s, which is not a known client identity.",
+                key,
+            )
             return False
 
     def __getitem__(self, key):

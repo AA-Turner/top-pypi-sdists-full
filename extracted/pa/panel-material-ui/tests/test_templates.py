@@ -14,6 +14,7 @@ from panel.io.resources import CDN_DIST
 from panel.io.state import state
 from panel.util import edit_readonly
 from panel_material_ui.base import _env
+from panel_material_ui.template.base import Meta
 from panel_material_ui.theme import PANEL_DESIGN_HOOKS
 
 STATIC_PATH = pathlib.Path(__file__).parent.parent / "doc" / "_static"
@@ -227,12 +228,41 @@ def test_page_header_color_and_rail_defaults():
     page = pmui.Page()
     assert page.header_color == "primary"
     assert page.rail == []
+    assert page.rail_open is True
+    assert page.rail_collapse_button is True
     assert page.rail_width == 80
 
 
 def test_page_header_color_rejects_unknown_value():
     with pytest.raises(ValueError):
         pmui.Page(header_color="secondary")
+
+
+def test_page_pending_scope_and_slots(document, comm):
+    """A scoped swap is independent of the whole-page loading overlay."""
+    nav = pmui.Button(label="Tables")
+    retry = pmui.Button(label="Retry")
+    page = pmui.Page(main_sidebar=[nav], pending_slow=[retry])
+    model = page.get_root(document, comm=comm)
+    assert model.data.pending is None
+    assert model.data.pending_delay == 300
+    assert model.data.pending_slow_delay == 15000
+    assert model.data.main_sidebar == [nav._models[model.id][0]]
+    assert model.data.pending_slow == [retry._models[model.id][0]]
+
+    with page.param.update(pending="main"):
+        with page.param.update(loading=True):
+            assert model.data.pending == "main"
+        assert model.data.pending == "main"
+        page.pending = "section"
+        assert model.data.pending == "section"
+    assert model.data.pending is None
+
+
+@pytest.mark.parametrize("delay", ["pending_delay", "pending_slow_delay"])
+def test_page_pending_rejects_negative_delay(delay):
+    with pytest.raises(ValueError, match=delay):
+        pmui.Page(**{delay: -1})
 
 
 def test_page_rail_children_synced(document, comm):
@@ -246,3 +276,114 @@ def test_page_rail_children_synced(document, comm):
 
     page.rail = []
     assert model.data.rail == []
+
+
+def test_page_rail_open_synced_both_ways(document, comm):
+    page = pmui.Page(rail=[pmui.NavigationRail(items=["Home"])], rail_open=False)
+    model = page.get_root(document, comm=comm)
+    assert model.data.rail_open is False
+
+    page.rail_open = True
+    assert model.data.rail_open is True
+
+    model.data.rail_open = False
+    assert page.rail_open is False
+    assert page.sidebar_open is True
+
+
+def test_apple_touch_icon():
+    html = _render_page(apple_touch_icon=STATIC_PATH / "icons" / "icon-16x16.png")
+    assert """<link rel="apple-touch-icon" href="data:image/png;""" in html
+
+    html_override = _render_page(
+        apple_touch_icon="https://example.com/page-touch.png",
+        meta_apple_touch_icon="https://example.com/meta-touch.png",
+    )
+    assert '<link rel="apple-touch-icon" href="https://example.com/page-touch.png">' in html_override
+
+
+def test_favicon_and_apple_touch_icon_synced(document, comm):
+    icon_path = STATIC_PATH / "icons" / "icon-16x16.png"
+    page = pmui.Page(favicon=icon_path, apple_touch_icon="https://example.com/touch.png")
+    model = page.get_root(document, comm=comm)
+    assert model.data.favicon.startswith("data:image/png;")
+    assert model.data.apple_touch_icon == "https://example.com/touch.png"
+
+    page.favicon = "https://example.com/new.ico"
+    assert model.data.favicon == "https://example.com/new.ico"
+
+    page.apple_touch_icon = icon_path
+    assert model.data.apple_touch_icon.startswith("data:image/png;")
+
+    page.favicon = None
+    page.apple_touch_icon = None
+    assert model.data.favicon is None
+    assert model.data.apple_touch_icon is None
+
+
+def test_page_leave_confirmation_synced(document, comm):
+    page = pmui.Page()
+    assert page.leave_confirmation is False
+    model = page.get_root(document, comm=comm)
+    assert model.data.leave_confirmation is False
+
+    page.leave_confirmation = True
+    assert model.data.leave_confirmation is True
+
+    page.leave_confirmation = False
+    assert model.data.leave_confirmation is False
+
+
+def test_page_breakpoint_readonly_and_watchable(document, comm):
+    page = pmui.Page()
+    assert page.breakpoint is None
+    with pytest.raises(TypeError):
+        page.breakpoint = "md"
+
+    seen = []
+    page.param.watch(lambda event: seen.append(event.new), "breakpoint")
+    model = page.get_root(document, comm=comm)
+    assert model.data.breakpoint is None
+
+    page._process_events({"breakpoint": "lg"})
+    assert page.breakpoint == "lg"
+    assert seen == ["lg"]
+
+    page._process_events({"breakpoint": "xs"})
+    assert page.breakpoint == "xs"
+    assert seen == ["lg", "xs"]
+
+
+@pytest.mark.parametrize("icon_param", ["favicon", "apple_touch_icon", "logo"])
+def test_page_icons_not_writable_from_client(document, comm, icon_param, tmp_path):
+    icon_path = tmp_path / "secret.png"
+    icon_path.write_bytes((STATIC_PATH / "icons" / "icon-16x16.png").read_bytes())
+    page = pmui.Page(**{icon_param: "https://example.com/icon.png"})
+    model = page.get_root(document, comm=comm)
+
+    page._process_events({icon_param: str(icon_path)})
+
+    assert getattr(page, icon_param) == "https://example.com/icon.png"
+    assert getattr(model.data, icon_param) == "https://example.com/icon.png"
+
+
+def test_page_cleared_icons_fall_back_to_meta(document, comm):
+    page = pmui.Page(
+        meta_icon="https://example.com/meta.ico",
+        meta_apple_touch_icon="https://example.com/meta-touch.png",
+    )
+    model = page.get_root(document, comm=comm)
+    assert model.data.favicon == "https://example.com/meta.ico"
+    assert model.data.apple_touch_icon == "https://example.com/meta-touch.png"
+
+    page.param.update(favicon="https://example.com/new.ico", apple_touch_icon="https://example.com/touch.png")
+    assert model.data.favicon == "https://example.com/new.ico"
+    assert model.data.apple_touch_icon == "https://example.com/touch.png"
+
+    page.param.update(favicon=None, apple_touch_icon=None)
+    assert model.data.favicon == "https://example.com/meta.ico"
+    assert model.data.apple_touch_icon == "https://example.com/meta-touch.png"
+
+    page.meta = Meta(icon="https://example.com/other.ico")
+    assert model.data.favicon == "https://example.com/other.ico"
+    assert model.data.apple_touch_icon is None

@@ -26,8 +26,8 @@ classifiers = [
 ]
 dynamic = ["version", "description"]
 dependencies = [
-  "arviz-base >=1.3.1,<1.4.0",
-  "arviz-stats[xarray] >=1.3.3,<1.4.0",
+  "arviz-base >=1.4.0",
+  "arviz-stats[xarray] >=1.4.0",
 ]
 
 [tool.flit.module]
@@ -41,7 +41,7 @@ funding = "https://opencollective.com/arviz"
 
 [project.optional-dependencies]
 matplotlib = ["matplotlib>=3.9"]
-bokeh = ["bokeh>=3.4"]
+bokeh = ["bokeh>=3.4,<4"]
 plotly = ["plotly>=5.19", "webcolors"]
 test = [
     "hypothesis",
@@ -57,7 +57,7 @@ doc = [
     "sphinx-copybutton",
     "numpydoc",
     "sphinx>=6",
-    "sphinx-design",
+    "sphinx-design>=0.8",
     "jupyter-sphinx",
     "h5netcdf[h5py]",
     "plotly<6",

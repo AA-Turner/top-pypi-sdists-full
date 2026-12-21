@@ -400,9 +400,10 @@ def _is_test_path(rel: str) -> bool:
         return True
     if name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")):
         return True
+    if not name.endswith((".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".go", ".rs", ".java", ".kt", ".php", ".cs", ".rb", ".swift")):
+        return False
     parts = rel.split("/")[:-1]
     return any(part in _TEST_DIR_PARTS for part in parts)
-
 
 def _rel_under(workspace: str, path: str) -> Optional[str]:
     abs_path = os.path.abspath(os.path.join(workspace, str(path)))
@@ -511,6 +512,7 @@ _PROJECT_MARKERS = (
     "package.json", "pyproject.toml", "setup.py", "setup.cfg", "pytest.ini", "tox.ini",
     "noxfile.py", "conftest.py", "go.mod", "Cargo.toml", "composer.json", "pom.xml",
     "build.gradle", "build.gradle.kts", "Makefile", "makefile", "uv.lock", "poetry.lock",
+    "project.godot",
 )
 
 
@@ -732,6 +734,16 @@ def resolve(workspace: str, kind: str = TEST, files: Optional[Sequence[str]] = N
     dotnet = _dotnet_command(ws, kind)
     if dotnet:
         return dotnet
+
+    if kind == TEST and os.path.isfile(os.path.join(ws, "project.godot")):
+        godot_bin = shutil.which("godot") or shutil.which("godot4")
+        if not godot_bin:
+            return ResolvedCommand(None, "project", "project.godot exists, but 'godot' is not on PATH")
+        return ResolvedCommand(
+            [os.path.basename(godot_bin), "--headless", "--path", ".", "--quit"],
+            "project",
+            "project.godot",
+        )
 
     note = f"no declared test command found; set commands.{kind} in .tokensafe/oumv.json"
     if kind == TEST:

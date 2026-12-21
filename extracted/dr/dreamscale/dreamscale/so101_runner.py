@@ -33,6 +33,7 @@ from dreamscale.policy.deployment import runs_robot_deployments
 from dreamscale.policy.exported_deployments import exported_base
 from dreamscale.policy.remote import aconnect
 from dreamscale.policy.runtime.action_smoothing import resolve_action_smoothing
+from dreamscale.policy.runtime.savgol import resolve_savgol
 
 SO101_RUN_MODELS = SO101.policy_models
 COMMAND = "dreamscale run so101"
@@ -162,6 +163,7 @@ def run_so101(
     smoothing_correction_steps: int | None = None,
     smoothing_reference_speed: float | None = None,
     smoothing_time_scale: float | None = None,
+    savgol: bool = False,
     trace_dir=None,
     trace_images: bool = False,
     hud: bool = False,
@@ -193,8 +195,10 @@ def run_so101(
         smoothing_correction_steps=smoothing_correction_steps,
         smoothing_reference_speed=smoothing_reference_speed,
         smoothing_time_scale=smoothing_time_scale,
+        savgol=savgol,
     )
     resolve_action_smoothing(strategy, contract)
+    resolve_savgol(strategy.savgol, contract, allow_preview=True)
     from dreamscale.homing import _valid_pose
 
     config = load_config()

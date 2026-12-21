@@ -11,7 +11,16 @@ from pydantic import ValidationError
 from muxtower.runtimes.concierge_config import ConciergeConfig
 from muxtower.runtimes.kinds import shipped_only
 from muxtower.runtimes.merging import Merging, Report, at, put
-from muxtower.runtimes.spec import Runtime, RuntimeConfig, ServerConfig, StopConfig, _checked_launch, check_submit
+from muxtower.runtimes.spec import (
+    Runtime,
+    RuntimeConfig,
+    ServerConfig,
+    StopConfig,
+    _checked_choice_lines,
+    _checked_launch,
+    check_submit,
+    without_bad_ghost,
+)
 from muxtower.sources.linked import LINKED_PROTOCOLS, pins_loopback
 from muxtower.tokens.spec import checked_usage
 
@@ -77,6 +86,10 @@ def check_tables(merged: dict[str, Any], shipped: dict[str, Any], user: dict[str
             merged.pop(key, None)
 
     if isinstance(merged.get("submit"), dict) and "submit" in user:
+        if isinstance(user["submit"], dict) and "ghost" in user["submit"]:
+            shipped_submit = shipped.get("submit")
+            fallback = shipped_submit.get("ghost") if isinstance(shipped_submit, dict) else None
+            without_bad_ghost(merged["submit"], m.file, fallback)
         try:
             check_submit(merged["submit"])
         except ValueError:
@@ -150,7 +163,7 @@ def compiled(
     """The merged runtime with its patterns compiled; a pattern of the owner's that does not compile is dropped,
     the shipped value kept (D10: it failed the whole file before)."""
     for _ in range(100):
-        config = _checked_launch(validated(merged, shipped_data, user, m), m.file)
+        config = _checked_launch(_checked_choice_lines(validated(merged, shipped_data, user, m), m.file), m.file)
         try:
             runtime = Runtime(config, f"{shipped.source}+user:{m.file}", icon, origins(config, m.report))
             runtime.shipped = shipped.config

@@ -53,11 +53,23 @@ class SandboxBase:
         return self.__envd_access_token
 
     def _set_envd_access_token(self, token: Optional[str]) -> None:
-        """Update URL signing and the headers used by existing envd RPC clients."""
+        """Adopt an envd access token reported by connect or reset.
+
+        Updates the value used for URL signing and the shared sandbox headers
+        the RPC clients hold by reference. ``None``/empty keeps the current
+        token, since a response that omits the field says nothing about it.
+        """
+        # A generated client reports a missing field as the Unset sentinel
+        # rather than None, so require a real string here.
         if not isinstance(token, str) or not token:
             return
         self.__envd_access_token = token
         self.connection_config.set_envd_access_token(token)
+        # The HTTP client is built by the sync/async subclass and holds its own
+        # header copy, so update it too when it already exists.
+        envd_api = getattr(self, "_envd_api", None)
+        if envd_api is not None:
+            envd_api.headers["X-Access-Token"] = token
 
     @property
     def _mcp_token(self) -> Optional[str]:
@@ -80,6 +92,16 @@ class SandboxBase:
         return self.__traffic_access_token
 
     def _set_traffic_access_token(self, token: Optional[str]) -> None:
+        """Adopt a traffic access token reported by connect or reset.
+
+        ``None`` keeps the current token: the backend may turn public traffic
+        on while resuming, but a response that omits the field is not a report
+        that the sandbox has no token.
+        """
+        # A generated client reports a missing field as the Unset sentinel
+        # rather than None, so require a real string here.
+        if not isinstance(token, str):
+            return
         self.__traffic_access_token = token
 
     @property

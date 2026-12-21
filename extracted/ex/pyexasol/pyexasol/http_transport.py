@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-import hashlib
 import os
-import socket
 import socketserver
-import struct
-import sys
 import threading
 import zlib
-from collections.abc import Iterable
+from collections.abc import (
+    Iterable,
+    Iterator,
+)
+from contextlib import contextmanager
 from dataclasses import dataclass
-from ssl import SSLContext
 from typing import TYPE_CHECKING
+from warnings import warn
 
 from .query_builders.base_builder import QueryBuilder
 from .query_builders.csv.builders import (
@@ -22,13 +22,50 @@ from .query_builders.csv.builders import (
     ImportBuilder,
     Trim,
 )
+from .transport.tunnel_server import ExaTunnelServer
+from .warnings import PyexasolDeprecationWarning
 
 if TYPE_CHECKING:
     from pyexasol import ExaConnection
 
 
+_internal_use = threading.local()
+
+
+@contextmanager
+def _suppress_deprecation_warnings() -> Iterator[None]:
+    """
+    Silence deprecation warnings for internal use of deprecated classes in the
+    current thread only (``warnings.catch_warnings`` is not thread-safe).
+    """
+    previous = getattr(_internal_use, "active", False)
+    _internal_use.active = True
+    try:
+        yield
+    finally:
+        _internal_use.active = previous
+
+
+def _warn_deprecated(name: str, replacement: str, stacklevel: int = 3) -> None:
+    if getattr(_internal_use, "active", False):
+        return
+    # Repetition is limited by the stdlib per-call-site warnings registry
+    warn(
+        f"{name} is deprecated and will be removed in the future. "
+        f"Use {replacement} instead.",
+        PyexasolDeprecationWarning,
+        stacklevel=stacklevel,
+    )
+
+
 @dataclass
 class SqlQuery:
+    """
+    Base class for the import and export query dataclasses.
+
+    Deprecated: use ``ImportBuilder`` or ``ExportBuilder`` from ``pyexasol.query_builders.csv.builders`` instead.
+    """
+
     connection: ExaConnection
     compression: bool
     # set these values in param dictionary to ExaConnection
@@ -42,9 +79,25 @@ class SqlQuery:
     null: str | None = None
     row_separator: str | None = None
 
+    def __post_init__(self):
+        replacement = {
+            "ImportQuery": "pyexasol.query_builders.csv.builders.ImportBuilder",
+            "ExportQuery": "pyexasol.query_builders.csv.builders.ExportBuilder",
+        }.get(
+            type(self).__name__,
+            "ImportBuilder or ExportBuilder from pyexasol.query_builders.csv.builders",
+        )
+        _warn_deprecated(type(self).__name__, replacement, stacklevel=4)
+
 
 @dataclass
 class ImportQuery(SqlQuery):
+    """
+    Validate import parameters and build an IMPORT query.
+
+    Deprecated: use ``pyexasol.query_builders.csv.builders.ImportBuilder`` instead.
+    """
+
     # set these values in param dictionary to ExaConnection
     skip: str | int | None = None
     trim: Trim | None = None
@@ -92,6 +145,12 @@ class ImportQuery(SqlQuery):
 
 @dataclass
 class ExportQuery(SqlQuery):
+    """
+    Validate export parameters and build an EXPORT query.
+
+    Deprecated: use ``pyexasol.query_builders.csv.builders.ExportBuilder`` instead.
+    """
+
     # set these values in param dictionary to ExaConnection
     delimit: Delimit | None = None
     with_column_names: bool = False
@@ -177,7 +236,7 @@ class ExaSQLThread(threading.Thread):
     def run(self):
         try:
             self.run_sql()
-        except BaseException as e:
+        except BaseException as e:  # NOSONAR(S5754) re-raised by join_with_exc()
             self.exc = e
 
             # In case of SQL error stop HTTP server, close pipes and interrupt I/O in callback function
@@ -207,6 +266,8 @@ class ExaSQLExportThread(ExaSQLThread):
     """
     Build and run EXPORT query into separate thread
     Main thread is busy outputting data in callbacks
+
+    Deprecated: use ``ExaSQLThread`` with an ``ExportBuilder`` as ``query_builder`` instead.
     """
 
     def __init__(
@@ -217,6 +278,10 @@ class ExaSQLExportThread(ExaSQLThread):
         export_params: dict,
         worker_finished_event: threading.Event | None = None,
     ):
+        _warn_deprecated(
+            "ExaSQLExportThread",
+            "ExaSQLThread with an ExportBuilder as query_builder",
+        )
         super().__init__(
             connection, compression, worker_finished_event=worker_finished_event
         )
@@ -225,12 +290,16 @@ class ExaSQLExportThread(ExaSQLThread):
         self.params = export_params
 
     def run_sql(self):
-        export_query = ExportQuery.load_from_dict(
-            connection=self.connection, compression=self.compression, params=self.params
-        ).build_query(
-            table=self.query_or_table,
-            exa_address_list=self.exa_address_list,
-        )
+        # The thread class already warned on construction
+        with _suppress_deprecation_warnings():
+            export_query = ExportQuery.load_from_dict(
+                connection=self.connection,
+                compression=self.compression,
+                params=self.params,
+            ).build_query(
+                table=self.query_or_table,
+                exa_address_list=self.exa_address_list,
+            )
         self.connection.execute(export_query)
 
 
@@ -238,6 +307,8 @@ class ExaSQLImportThread(ExaSQLThread):
     """
     Build and run IMPORT query into separate thread
     Main thread is busy parsing results in callbacks
+
+    Deprecated: use ``ExaSQLThread`` with an ``ImportBuilder`` as ``query_builder`` instead.
     """
 
     def __init__(
@@ -248,6 +319,10 @@ class ExaSQLImportThread(ExaSQLThread):
         import_params: dict,
         worker_finished_event: threading.Event | None = None,
     ):
+        _warn_deprecated(
+            "ExaSQLImportThread",
+            "ExaSQLThread with an ImportBuilder as query_builder",
+        )
         super().__init__(
             connection, compression, worker_finished_event=worker_finished_event
         )
@@ -256,9 +331,13 @@ class ExaSQLImportThread(ExaSQLThread):
         self.params = import_params
 
     def run_sql(self):
-        import_query = ImportQuery.load_from_dict(
-            connection=self.connection, compression=self.compression, params=self.params
-        ).build_query(table=self.table, exa_address_list=self.exa_address_list)
+        # The thread class already warned on construction
+        with _suppress_deprecation_warnings():
+            import_query = ImportQuery.load_from_dict(
+                connection=self.connection,
+                compression=self.compression,
+                params=self.params,
+            ).build_query(table=self.table, exa_address_list=self.exa_address_list)
         self.connection.execute(import_query)
 
 
@@ -296,18 +375,14 @@ class ExaHttpThread(threading.Thread):
 
     @property
     def exa_address(self) -> str:
-        address = f"{self.server.exa_address_ipaddr}:{self.server.exa_address_port}"
-        if public_key := self.server.exa_address_public_key:
-            address = f"{address}/{public_key}"
-        return address
+        return self.server.exa_address
 
     def run(self):
         try:
             # Handle exactly one HTTP request
             # Exit loop if thread was explicitly terminated prior to receiving HTTP request
-            while self.server.total_clients == 0 and not self.server.is_terminated:
-                self.server.handle_request()
-        except BaseException as e:
+            self.server.serve_first_client()
+        except BaseException as e:  # NOSONAR(S5754) re-raised by join_with_exc()
             self.exc = e
         finally:
             self.server.server_close()
@@ -460,19 +535,11 @@ class ExaHTTPTransportWrapper:
         return f"<{self.__class__.__name__} exa_address={self.exa_address}>"
 
 
-class ExaTCPServer(socketserver.TCPServer):
-    exa_address_ipaddr: str
-    exa_address_port: int
-    exa_address_public_key: str | None = None
-
-    total_clients: int = 0
-    is_terminated: bool = False
-
-    timeout: int | None = 1
+class ExaTCPServer(ExaTunnelServer):
+    """Tunnel server for CSV transfers, which stream data through a pipe."""
 
     def __init__(self, *args, **kwargs) -> None:
         self.compression: bool = kwargs.pop("compression", False)
-        self.encryption: bool = kwargs.pop("encryption", True)
 
         r_fd, w_fd = os.pipe()
 
@@ -491,150 +558,6 @@ class ExaTCPServer(socketserver.TCPServer):
         self.can_finish_get = threading.Event()
 
         super().__init__(*args, **kwargs)
-
-    def server_bind(self):
-        self.set_sock_opts()
-
-        """ Special Exasol packet to establish tunneling and return an internal Exasol address, which can be used in a query """
-        self.socket.connect(self.server_address)
-        self.socket.sendall(struct.pack("iii", 0x02212102, 1, 1))
-        _, port, ipaddr = struct.unpack("ii16s", self.socket.recv(24))
-
-        self.exa_address_ipaddr = ipaddr.replace(b"\x00", b"").decode()
-        self.exa_address_port = port
-
-        if self.encryption:
-            context, public_key_sha = self.generate_adhoc_ssl_context()
-            self.socket = context.wrap_socket(
-                self.socket, server_side=True, do_handshake_on_connect=False
-            )
-            self.exa_address_public_key = public_key_sha
-
-    def server_activate(self):
-        pass
-
-    def get_request(self):
-        return self.socket, self.server_address
-
-    def shutdown_request(self, request):
-        pass
-
-    def close_request(self, request):
-        pass
-
-    def set_sock_opts(self):
-        # only large packets are expected for HTTP transport
-        self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-
-        # default keep-alive once a minute, 5 probes
-        keepidle = 60
-        keepintvl = 60
-        keepcnt = 5
-
-        if sys.platform.startswith("linux"):
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, keepidle)
-            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, keepintvl)
-            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, keepcnt)
-
-        elif sys.platform.startswith("darwin"):
-            # TCP_KEEPALIVE = 0x10
-            # https://bugs.python.org/issue34932
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-            self.socket.setsockopt(socket.IPPROTO_TCP, 0x10, keepidle)
-            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, keepintvl)
-            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, keepcnt)
-
-        elif sys.platform.startswith("win"):
-            self.socket.ioctl(
-                socket.SIO_KEEPALIVE_VALS, (1, keepidle * 1000, keepintvl * 1000)
-            )
-
-    @staticmethod
-    def generate_adhoc_ssl_context() -> tuple[SSLContext, str]:
-        """
-        Create temporary self-signed certificate for encrypted HTTP transport
-        Exasol does not check validity of certificates
-        """
-        from base64 import b64encode
-        from datetime import (
-            datetime,
-            timedelta,
-            timezone,
-        )
-        from pathlib import Path
-        from ssl import (
-            CERT_NONE,
-            PROTOCOL_TLS_SERVER,
-        )
-        from tempfile import TemporaryDirectory
-
-        from cryptography import x509
-        from cryptography.hazmat.primitives import (
-            hashes,
-            serialization,
-        )
-        from cryptography.hazmat.primitives.asymmetric import rsa
-        from cryptography.x509.oid import NameOID
-
-        key_pair = rsa.generate_private_key(
-            public_exponent=65537,
-            key_size=2048,
-        )
-
-        # For a self-signed certificate, subject and issuer are identical.
-        subject = issuer = x509.Name(
-            [
-                x509.NameAttribute(NameOID.COUNTRY_NAME, "DE"),
-                x509.NameAttribute(NameOID.STATE_OR_PROVINCE_NAME, "Franconia"),
-                x509.NameAttribute(NameOID.LOCALITY_NAME, "Nuremberg"),
-                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Exasol AG"),
-                x509.NameAttribute(NameOID.COMMON_NAME, "exasol.com"),
-            ]
-        )
-        today = datetime.now(timezone.utc)
-        cert = (
-            x509.CertificateBuilder()
-            .subject_name(subject)
-            .issuer_name(issuer)
-            .public_key(key_pair.public_key())
-            .serial_number(x509.random_serial_number())
-            .not_valid_before(today)
-            .not_valid_after(today + timedelta(days=365))
-            .sign(key_pair, hashes.SHA256())
-        )
-
-        der_data = key_pair.public_key().public_bytes(
-            encoding=serialization.Encoding.DER,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        )
-        sha256_hash = hashlib.sha256(der_data).digest()
-        base64_encoded = b64encode(sha256_hash)
-        public_key_sha256 = base64_encoded.decode("utf-8")
-
-        # TemporaryDirectory is used instead of NamedTemporaryFile for compatibility with Windows
-        with TemporaryDirectory(prefix="pyexasol_ssl_") as tempdir:
-            directory = Path(tempdir)
-
-            cert_file = open(directory / "cert", "wb")
-            cert_file.write(cert.public_bytes(serialization.Encoding.PEM))
-            cert_file.close()
-
-            key_file = open(directory / "key", "wb")
-            key_file.write(
-                key_pair.private_bytes(
-                    encoding=serialization.Encoding.PEM,
-                    format=serialization.PrivateFormat.TraditionalOpenSSL,
-                    encryption_algorithm=serialization.NoEncryption(),
-                )
-            )
-            key_file.close()
-
-            context = SSLContext(PROTOCOL_TLS_SERVER)
-            context.verify_mode = CERT_NONE
-            context.load_cert_chain(certfile=cert_file.name, keyfile=key_file.name)
-
-            return context, public_key_sha256
 
 
 class ExaHttpRequestHandler(socketserver.StreamRequestHandler):

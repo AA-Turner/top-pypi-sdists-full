@@ -1,7 +1,8 @@
 """The sandbox helpers' private state directories of the effective user.
 
 Background processes and the records of running `bash` calls each keep one; a host that
-gives background processes a root of its own moves only theirs.
+gives background processes a root of its own moves only theirs. The sandbox drivers' host
+folders follow the same rule for a private directory: `open_private_directory`.
 """
 
 import contextlib
@@ -12,6 +13,16 @@ import tempfile
 from pathlib import Path
 
 STATE_ROOT_NAME = "mistralai-vibe-harness"
+
+
+class PrivateDirectoryError(PermissionError):
+    """A directory left as it was: it is not private to the effective user, and cannot be made so.
+
+    `filename` is the directory, and `strerror` says what is wrong with it.
+    """
+
+    def __init__(self, path: Path, problem: str) -> None:
+        super().__init__(errno.EACCES, problem, str(path))
 
 
 def open_user_state_root(name: str) -> tuple[Path, int | None, bool]:
@@ -41,21 +52,64 @@ def open_managed_state_root(path: Path) -> int | None:
     on Windows, where the directory's access list is restricted instead."""
 
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return open_private_directory(path)
+
+
+def make_private_directory(path: Path) -> None:
+    """`open_private_directory`, for a caller that needs the directory but not its descriptor."""
+
+    descriptor = open_private_directory(path)
+    if descriptor is not None:
+        os.close(descriptor)
+
+
+def open_private_directory(path: Path) -> int | None:
+    """Create the directory `path` private to the effective user, or make the user's existing
+    directory private; return its open descriptor, or None on Windows.
+
+    On POSIX, an existing directory is checked and changed through that descriptor, so it cannot
+    be swapped in between. `PrivateDirectoryError` refuses, unchanged, a link, a file, a
+    directory the user cannot open or that another user owns, and a directory group or others
+    can write to, where files could have been planted. On Windows, `mkdir` would turn a POSIX
+    mode into an access list for the token's default owner, the Administrators group in an
+    elevated process, which the same user cannot open unelevated: the directory gets the
+    default access list, then an owner and an access list that name the user alone, and
+    `PrivateDirectoryError` refuses a file, a reparse point, and a directory the user cannot make
+    private, such as one whose access list the user may not change.
+    """
+
     if os.name == "nt":
-        path.mkdir(exist_ok=True, mode=0o700)
+        try:
+            path.mkdir(exist_ok=True)
+        except FileExistsError as error:
+            raise PrivateDirectoryError(path, "is not a folder") from error
         # Here, not at the top: `processes` imports this module through its store, and a `bash`
         # call would load the whole process client for its record.
         from .processes.windows import protect_state_directory  # noqa: PLC0415
 
-        protect_state_directory(path)
+        try:
+            protect_state_directory(path)
+        except PermissionError as error:
+            raise PrivateDirectoryError(path, "cannot be made private by this user") from error
+        except OSError as error:
+            if error.errno != errno.ELOOP:
+                raise
+            raise PrivateDirectoryError(path, "is a reparse point, not a folder") from error
         return None
 
     with contextlib.suppress(FileExistsError):
         os.mkdir(path, mode=0o700)
-    descriptor = os.open(
-        path,
-        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-    )
+    try:
+        descriptor = os.open(
+            path,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+    except PermissionError as error:
+        raise PrivateDirectoryError(path, "cannot be opened by this user") from error
+    except OSError as error:
+        if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+            raise
+        raise PrivateDirectoryError(path, "is not a folder") from error
     try:
         secure_posix_directory(descriptor, path)
     except BaseException:
@@ -65,16 +119,25 @@ def open_managed_state_root(path: Path) -> int | None:
 
 
 def secure_posix_directory(descriptor: int, path: Path) -> None:
-    """Check that the directory open as `descriptor` is owned by the effective user, and make it
-    private to that user."""
+    """Make the directory open as `descriptor` private to the effective user, or refuse it.
+
+    `PrivateDirectoryError` refuses it unchanged when it is not a directory, when another user
+    owns it, when group or others can write to it, or when this user cannot change its mode. One
+    they could only read or enter is made private.
+    """
 
     status = os.fstat(descriptor)
-    if not stat.S_ISDIR(status.st_mode) or status.st_uid != os.geteuid():
-        raise PermissionError(
-            errno.EACCES,
-            "helper state directory must be owned by the effective user",
-            path,
-        )
-    os.fchmod(descriptor, 0o700)
-    if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o700:
-        raise PermissionError(errno.EACCES, "helper state directory is not private", path)
+    if not stat.S_ISDIR(status.st_mode):
+        raise PrivateDirectoryError(path, "is not a folder")
+    if status.st_uid != os.geteuid():
+        raise PrivateDirectoryError(path, f"belongs to user id {status.st_uid}, not to this user")
+    mode = stat.S_IMODE(status.st_mode)
+    if mode & 0o022:
+        raise PrivateDirectoryError(path, f"is writable by group or others (mode {mode:#o})")
+    try:
+        os.fchmod(descriptor, 0o700)
+    except PermissionError as error:
+        raise PrivateDirectoryError(path, "cannot be made private by this user") from error
+    mode = stat.S_IMODE(os.fstat(descriptor).st_mode)
+    if mode != 0o700:
+        raise PrivateDirectoryError(path, f"cannot be made private (mode {mode:#o})")

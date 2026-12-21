@@ -56,8 +56,8 @@ use tensor_grep_rs::index::TrigramIndex;
 use tensor_grep_rs::index_mmap::{mmap_index_path, LoadedIndex, MmapIndex};
 use tensor_grep_rs::native_search::{
     defaulted_scope_fields, emit_index_binary_match_warning, native_json_text_fields,
-    native_search_pattern_compiles, run_native_search, smart_case_pattern_is_case_insensitive,
-    NativeSearchConfig, SearchStats,
+    native_search_pattern_compiles, run_native_search,
+    smart_case_pattern_is_case_insensitive_for_mode, NativeSearchConfig, SearchStats,
 };
 use tensor_grep_rs::python_sidecar::{
     execute_python_passthrough_command, execute_python_passthrough_command_captured,
@@ -1163,7 +1163,8 @@ pub(crate) fn run_index_query(
         // in index.rs -- for the resolved case. This single chokepoint covers BOTH explicit
         // --index and warm auto-routing (both reach run_index_query).
         let ignore_case = args.ignore_case
-            || (args.smart_case && smart_case_pattern_is_case_insensitive(pattern));
+            || (args.smart_case
+                && smart_case_pattern_is_case_insensitive_for_mode(pattern, args.fixed_strings));
         let (results, binary) =
             index.search_with_binary_matches(pattern, ignore_case, args.fixed_strings)?;
         for (path, offset) in binary {
@@ -1204,9 +1205,11 @@ pub(crate) fn run_index_query(
     }
 
     let binary_match_files = (!binary_matches.is_empty()).then_some(binary_matches.len());
+    let has_matches = !matches.is_empty() || !binary_matches.is_empty();
+    let incomplete_paths = None;
 
     if args.json {
-        return emit_json_search_results(
+        emit_json_search_results(
             RoutingDecision::warm_index(),
             query,
             request.primary_path(),
@@ -1214,16 +1217,23 @@ pub(crate) fn run_index_query(
             matches,
             // Task 276: this route observed no walk of its own, so it cannot report a
             // count. `None` means "cannot report", NEVER "complete".
-            None,
+            incomplete_paths,
             request.path_was_implicit,
             binary_match_files,
             None,
             false,
-        );
+        )?;
+        if walk_was_incomplete(incomplete_paths) {
+            std::process::exit(2);
+        }
+        if !has_matches {
+            std::process::exit(1);
+        }
+        return Ok(());
     }
 
     if args.ndjson {
-        return emit_ndjson_search_results(
+        emit_ndjson_search_results(
             RoutingDecision::warm_index(),
             query,
             request.primary_path(),
@@ -1232,10 +1242,17 @@ pub(crate) fn run_index_query(
             matches,
             // Task 276: this route observed no walk of its own, so it cannot report a
             // count. `None` means "cannot report", NEVER "complete".
-            None,
+            incomplete_paths,
             request.path_was_implicit,
             binary_match_files,
-        );
+        )?;
+        if walk_was_incomplete(incomplete_paths) {
+            std::process::exit(2);
+        }
+        if !has_matches {
+            std::process::exit(1);
+        }
+        return Ok(());
     }
 
     let with_filename = Path::new(request.primary_path()).is_dir()

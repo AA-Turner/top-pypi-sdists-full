@@ -783,6 +783,7 @@ def _hook_point_from_agent_hook(hook_type: str) -> core_protocol.HookPoint:
         "pre_agent_turn",
         "pre_llm_call",
         "post_llm_call",
+        "post_compaction",
         "post_agent_turn",
         "pre_tool_call",
         "post_tool_call",

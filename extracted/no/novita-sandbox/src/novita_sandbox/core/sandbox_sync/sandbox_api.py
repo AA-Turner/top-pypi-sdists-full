@@ -1,6 +1,7 @@
 import datetime
 import json
 from typing import Any, Dict, List, Optional, Tuple, cast
+from urllib.parse import quote
 
 from packaging.version import Version
 from typing_extensions import Unpack
@@ -38,7 +39,7 @@ from novita_sandbox.core.sandbox.main import SandboxBase
 from novita_sandbox.core.sandbox.sandbox_api import (
     SandboxLifecycle,
     legacy_create_network_config,
-    get_auto_resume_enabled,
+    normalize_lifecycle,
     McpServer,
     SandboxInfo,
     SandboxMetrics,
@@ -168,6 +169,30 @@ class SandboxApi(SandboxBase):
         return SandboxInfo._from_sandbox_detail(res.parsed)
 
     @classmethod
+    def _cls_rotate_token(
+        cls, sandbox_id: str, scope: str, **opts: Unpack[ApiParams]
+    ) -> str:
+        config = ConnectionConfig(**opts)
+        client = get_api_client(config).get_httpx_client()
+        res = client.post(
+            f"/sandboxes/{quote(sandbox_id, safe='')}/rotate-token",
+            json={"scope": scope},
+        )
+        if res.status_code == 404:
+            raise SandboxNotFoundException(f"Sandbox {sandbox_id} not found")
+        if res.status_code >= 300:
+            raise handle_api_exception(res)
+
+        try:
+            data = res.json()
+        except ValueError:
+            raise SandboxException("Invalid token rotation response") from None
+        token = data.get(f"{scope}AccessToken") if isinstance(data, dict) else None
+        if not isinstance(token, str) or not token:
+            raise SandboxException(f"Missing {scope} access token in rotation response")
+        return token
+
+    @classmethod
     def _cls_kill(
         cls,
         sandbox_id: str,
@@ -206,6 +231,10 @@ class SandboxApi(SandboxBase):
             # Skip setting timeout in debug mode
             return
 
+        info = cls._cls_get_info(sandbox_id, **opts)
+        if info.lifecycle and info.lifecycle.get("long_running") is True:
+            raise SandboxException("set_timeout is not available for a long-running sandbox")
+
         api_client = get_api_client(config)
         res = post_sandboxes_sandbox_id_timeout.sync_detailed(
             sandbox_id,
@@ -230,7 +259,7 @@ class SandboxApi(SandboxBase):
         allow_public_traffic: Optional[bool] = None,
         **opts: Unpack[ApiParams],
     ) -> bool:
-        success, _ = cls._cls_reset_with_token(
+        success, _, _ = cls._cls_reset_with_tokens(
             sandbox_id=sandbox_id,
             resume=resume,
             secure=secure,
@@ -240,28 +269,6 @@ class SandboxApi(SandboxBase):
             **opts,
         )
         return success
-
-    @classmethod
-    def _cls_reset_with_token(
-        cls,
-        sandbox_id: str,
-        resume: Optional[bool] = None,
-        secure: Optional[bool] = None,
-        network: Optional[SandboxNetworkOpts] = None,
-        timeout: Optional[int] = None,
-        allow_public_traffic: Optional[bool] = None,
-        **opts: Unpack[ApiParams],
-    ) -> Tuple[bool, Optional[str]]:
-        success, traffic_access_token, _ = cls._cls_reset_with_tokens(
-            sandbox_id=sandbox_id,
-            resume=resume,
-            secure=secure,
-            network=network,
-            timeout=timeout,
-            allow_public_traffic=allow_public_traffic,
-            **opts,
-        )
-        return success, traffic_access_token
 
     @classmethod
     def _cls_reset_with_tokens(
@@ -308,18 +315,40 @@ class SandboxApi(SandboxBase):
         if getattr(res, "content", b""):
             try:
                 data = res.json()
-                token = (
-                    data.get("trafficAccessToken") if isinstance(data, dict) else None
-                )
-                if isinstance(token, str):
-                    traffic_access_token = token
-                envd_token = data.get("envdAccessToken") if isinstance(data, dict) else None
-                if isinstance(envd_token, str) and envd_token:
-                    envd_access_token = envd_token
+                if isinstance(data, dict):
+                    token = data.get("trafficAccessToken")
+                    if isinstance(token, str):
+                        traffic_access_token = token
+                    envd_token = data.get("envdAccessToken")
+                    if isinstance(envd_token, str):
+                        envd_access_token = envd_token
             except ValueError:
                 pass
 
         return True, traffic_access_token, envd_access_token
+
+    @classmethod
+    def _cls_reset_with_token(
+        cls,
+        sandbox_id: str,
+        resume: Optional[bool] = None,
+        secure: Optional[bool] = None,
+        network: Optional[SandboxNetworkOpts] = None,
+        timeout: Optional[int] = None,
+        allow_public_traffic: Optional[bool] = None,
+        **opts: Unpack[ApiParams],
+    ) -> Tuple[bool, Optional[str]]:
+        """Backward-compatible wrapper that drops the envd token."""
+        success, traffic_access_token, _ = cls._cls_reset_with_tokens(
+            sandbox_id=sandbox_id,
+            resume=resume,
+            secure=secure,
+            network=network,
+            timeout=timeout,
+            allow_public_traffic=allow_public_traffic,
+            **opts,
+        )
+        return success, traffic_access_token
 
     @classmethod
     def _cls_set_network(
@@ -473,7 +502,7 @@ class SandboxApi(SandboxBase):
     def _create_sandbox(
         cls,
         template: str,
-        timeout: int,
+        timeout: Optional[int],
         auto_pause: Optional[bool],
         allow_internet_access: bool,
         metadata: Optional[Dict[str, str]],
@@ -488,14 +517,14 @@ class SandboxApi(SandboxBase):
         resources: Optional[SandboxResourceTargets] = None,
         **opts: Unpack[ApiParams],
     ) -> SandboxCreateResponse:
-        resolved_secure = True if secure is None else bool(secure)
+        secure = True if secure is None else bool(secure)
         config = ConnectionConfig(**opts)
         resources_body = (
             resource_targets_to_api(resources) if resources is not None else None
         )
-        long_running = metadata is not None and metadata.get("long_running") == "true"
-        if long_running:
-            metadata = dict(metadata or {})
+        resolved_lifecycle = normalize_lifecycle(lifecycle, timeout, metadata, auto_pause)
+        long_running = resolved_lifecycle["longRunning"]
+        timeout = resolved_lifecycle.get("timeout")
 
         if should_use_legacy(opts):
             if mcp is not None:
@@ -508,11 +537,16 @@ class SandboxApi(SandboxBase):
 
             body: Dict[str, Any] = {
                 "templateID": template,
-                "autoPause": bool(auto_pause),
-                "metadata": metadata or {},
+                "autoPause": resolved_lifecycle["onTimeout"] == "pause",
+                "metadata": {
+                    **(metadata or {}),
+                    **({"long_running": str(long_running).lower()} if long_running or "long_running" in (metadata or {}) else {}),
+                    **({"idle_timeout": str(resolved_lifecycle["idleTimeout"])} if "idleTimeout" in resolved_lifecycle else {}),
+                    **({"auto_resume": "true"} if resolved_lifecycle["autoResume"] else {}),
+                },
                 **({} if long_running else {"timeout": timeout}),
                 "envVars": env_vars or {},
-                "secure": resolved_secure,
+                "secure": secure,
                 **({"network": legacy_network} if legacy_network is not None else {}),
                 "allowInternetAccess": allow_internet_access,
             }
@@ -535,24 +569,24 @@ class SandboxApi(SandboxBase):
                 )
             return sandbox_create_response_from_dict(data)
 
-        should_auto_pause = (
-            lifecycle["on_timeout"] == "pause" if lifecycle is not None else auto_pause
-        )
-        auto_resume_enabled = get_auto_resume_enabled(lifecycle)
         body = NewSandbox(
             template_id=template,
-            auto_pause=(should_auto_pause if should_auto_pause is not None else UNSET),
-            metadata=metadata or {},
-            timeout=UNSET if long_running else timeout,
+            auto_pause=resolved_lifecycle["onTimeout"] == "pause",
+            auto_resume=(
+                SandboxAutoResumeConfig(enabled=resolved_lifecycle["autoResume"])
+                if resolved_lifecycle["onTimeout"] == "pause" else UNSET
+            ),
+            long_running=long_running,
+            idle_timeout=resolved_lifecycle.get("idleTimeout", UNSET),
+            metadata={key: value for key, value in (metadata or {}).items() if key not in ("long_running", "idle_timeout", "auto_resume")},
+            timeout=timeout if timeout is not None else UNSET,
             env_vars=env_vars or {},
+            secure=secure,
             mcp=cast(Any, mcp) or UNSET,
-            secure=resolved_secure,
             allow_internet_access=allow_internet_access,
             network=network_config_to_api(network) if network else UNSET,
             volume_mounts=volume_mounts if volume_mounts else UNSET,
         )
-        if auto_resume_enabled is not None:
-            body.auto_resume = SandboxAutoResumeConfig(enabled=auto_resume_enabled)
         validated_secret_envs = validate_secret_envs(secret_envs, env_vars)
         if validated_secret_envs:
             body.additional_properties["secrets"] = validated_secret_envs
@@ -684,8 +718,7 @@ class SandboxApi(SandboxBase):
         allow_public_traffic: Optional[bool] = None,
         **opts: Unpack[ApiParams],
     ) -> Sandbox:
-        timeout = timeout or SandboxBase.default_sandbox_timeout
-
+        timeout = timeout if timeout is not None else SandboxBase.default_sandbox_timeout
         config = ConnectionConfig(
             **{
                 key: value
@@ -693,12 +726,13 @@ class SandboxApi(SandboxBase):
                 if key not in {"secure", "network", "allow_public_traffic"}
             }
         )
-
         if should_use_legacy(opts):
             api_client = get_api_client(config)
-            payload: Dict[str, Any] = {"timeout": timeout, "autoPause": False}
+            payload: Dict[str, object] = {"autoPause": False}
             if secure is not None:
                 payload["secure"] = bool(secure)
+            if timeout is not None:
+                payload["timeout"] = timeout
             if allow_public_traffic is not None:
                 payload["allowPublicTraffic"] = bool(allow_public_traffic)
             elif network is not None:
@@ -720,9 +754,10 @@ class SandboxApi(SandboxBase):
                 "Novita-Sandbox-Port": str(config.envd_port),
             },
         )
-        body = ConnectSandbox(timeout=timeout)
-        if secure is not None:
-            body.secure = bool(secure)
+        body = ConnectSandbox(
+            timeout=timeout if timeout is not None else UNSET,
+            secure=bool(secure) if secure is not None else UNSET,
+        )
         if allow_public_traffic is not None:
             body.allow_public_traffic = bool(allow_public_traffic)
         elif network is not None:

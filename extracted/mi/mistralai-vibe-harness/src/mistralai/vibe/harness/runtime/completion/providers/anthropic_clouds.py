@@ -25,6 +25,7 @@ import httpx
 from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from ....session_values import EXPERIMENTAL
+from ...http import shown_origin
 from ...http_pool import HttpTransportPool
 from ...model import RuntimeModel
 from ..credentials import ProviderCredentialProvider
@@ -153,15 +154,17 @@ class BedrockAnthropicCompletionConfig(_CloudAnthropicSettings):
         match = _BEDROCK_REGIONAL_HOST.match(parts.hostname or "")
         if match is None:
             return self
+        # The URL by its origin only: its user part or query may hold a key.
+        endpoint = shown_origin(self.base_url)
         if parts.path.rstrip("/") != _BEDROCK_MESSAGES_PATH:
             raise ValueError(
-                f"base_url {self.base_url} is a regional Bedrock endpoint without the "
+                f"base_url {endpoint} is a regional Bedrock endpoint without the "
                 f"{_BEDROCK_MESSAGES_PATH} path, where Bedrock serves the Messages API"
             )
         if match.group(1) != self.region:
             raise ValueError(
-                f"region {self.region!r} does not match the {match.group(1)!r} region of "
-                f"base_url {self.base_url}; requests would be signed for the wrong region"
+                f"region does not match the {match.group(1)!r} region of "
+                f"base_url {endpoint}; requests would be signed for the wrong region"
             )
         return self
 

@@ -1,7 +1,7 @@
 r'''
 # `aws_mailmanager_rule_set`
 
-Refer to the Terraform Registry for docs: [`aws_mailmanager_rule_set`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set).
+Refer to the Terraform Registry for docs: [`aws_mailmanager_rule_set`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class MailmanagerRuleSet(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSet",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set aws_mailmanager_rule_set}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set aws_mailmanager_rule_set}.'''
 
     def __init__(
         self,
@@ -67,14 +67,14 @@ class MailmanagerRuleSet(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set aws_mailmanager_rule_set} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set aws_mailmanager_rule_set} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#region MailmanagerRuleSet#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#rule MailmanagerRuleSet#rule}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#tags MailmanagerRuleSet#tags}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#region MailmanagerRuleSet#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#rule MailmanagerRuleSet#rule}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#tags MailmanagerRuleSet#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -116,7 +116,7 @@ class MailmanagerRuleSet(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the MailmanagerRuleSet to import.
-        :param import_from_id: The id of the existing MailmanagerRuleSet that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing MailmanagerRuleSet that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the MailmanagerRuleSet to import is found.
         '''
         if __debug__:
@@ -296,10 +296,10 @@ class MailmanagerRuleSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#region MailmanagerRuleSet#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#rule MailmanagerRuleSet#rule}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#tags MailmanagerRuleSet#tags}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#region MailmanagerRuleSet#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#rule MailmanagerRuleSet#rule}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#tags MailmanagerRuleSet#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -408,7 +408,7 @@ class MailmanagerRuleSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -417,7 +417,7 @@ class MailmanagerRuleSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#region MailmanagerRuleSet#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#region MailmanagerRuleSet#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -428,14 +428,14 @@ class MailmanagerRuleSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRule"]]]:
         '''rule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#rule MailmanagerRuleSet#rule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#rule MailmanagerRuleSet#rule}
         '''
         result = self._values.get("rule")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRule"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#tags MailmanagerRuleSet#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#tags MailmanagerRuleSet#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -471,10 +471,10 @@ class MailmanagerRuleSetRule:
         unless: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleUnless", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action MailmanagerRuleSet#action}
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#condition MailmanagerRuleSet#condition}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.
-        :param unless: unless block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#unless MailmanagerRuleSet#unless}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action MailmanagerRuleSet#action}
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#condition MailmanagerRuleSet#condition}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.
+        :param unless: unless block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#unless MailmanagerRuleSet#unless}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5a5984a91003aa2fc391cc617ae9f3166e68fb5491703ab4471c8aa43fd47b42)
@@ -498,7 +498,7 @@ class MailmanagerRuleSetRule:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleAction"]]]:
         '''action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action MailmanagerRuleSet#action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action MailmanagerRuleSet#action}
         '''
         result = self._values.get("action")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleAction"]]], result)
@@ -509,14 +509,14 @@ class MailmanagerRuleSetRule:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleCondition"]]]:
         '''condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#condition MailmanagerRuleSet#condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#condition MailmanagerRuleSet#condition}
         '''
         result = self._values.get("condition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleCondition"]]], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#name MailmanagerRuleSet#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -526,7 +526,7 @@ class MailmanagerRuleSetRule:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnless"]]]:
         '''unless block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#unless MailmanagerRuleSet#unless}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#unless MailmanagerRuleSet#unless}
         '''
         result = self._values.get("unless")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnless"]]], result)
@@ -579,18 +579,18 @@ class MailmanagerRuleSetRuleAction:
         write_to_s3: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleActionWriteToS3", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param add_header: add_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#add_header MailmanagerRuleSet#add_header}
-        :param archive: archive block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#archive MailmanagerRuleSet#archive}
-        :param bounce: bounce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#bounce MailmanagerRuleSet#bounce}
-        :param deliver_to_mailbox: deliver_to_mailbox block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#deliver_to_mailbox MailmanagerRuleSet#deliver_to_mailbox}
-        :param deliver_to_q_business: deliver_to_q_business block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#deliver_to_q_business MailmanagerRuleSet#deliver_to_q_business}
-        :param drop: drop block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#drop MailmanagerRuleSet#drop}
-        :param invoke_lambda: invoke_lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#invoke_lambda MailmanagerRuleSet#invoke_lambda}
-        :param publish_to_sns: publish_to_sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#publish_to_sns MailmanagerRuleSet#publish_to_sns}
-        :param relay: relay block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#relay MailmanagerRuleSet#relay}
-        :param replace_recipient: replace_recipient block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#replace_recipient MailmanagerRuleSet#replace_recipient}
-        :param send: send block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#send MailmanagerRuleSet#send}
-        :param write_to_s3: write_to_s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#write_to_s3 MailmanagerRuleSet#write_to_s3}
+        :param add_header: add_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#add_header MailmanagerRuleSet#add_header}
+        :param archive: archive block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#archive MailmanagerRuleSet#archive}
+        :param bounce: bounce block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#bounce MailmanagerRuleSet#bounce}
+        :param deliver_to_mailbox: deliver_to_mailbox block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#deliver_to_mailbox MailmanagerRuleSet#deliver_to_mailbox}
+        :param deliver_to_q_business: deliver_to_q_business block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#deliver_to_q_business MailmanagerRuleSet#deliver_to_q_business}
+        :param drop: drop block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#drop MailmanagerRuleSet#drop}
+        :param invoke_lambda: invoke_lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#invoke_lambda MailmanagerRuleSet#invoke_lambda}
+        :param publish_to_sns: publish_to_sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#publish_to_sns MailmanagerRuleSet#publish_to_sns}
+        :param relay: relay block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#relay MailmanagerRuleSet#relay}
+        :param replace_recipient: replace_recipient block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#replace_recipient MailmanagerRuleSet#replace_recipient}
+        :param send: send block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#send MailmanagerRuleSet#send}
+        :param write_to_s3: write_to_s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#write_to_s3 MailmanagerRuleSet#write_to_s3}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e6db7e1c0dd8103293d5f9b2d2f97e4d19b178701a0afa7049a242e15fe5826f)
@@ -638,7 +638,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionAddHeader"]]]:
         '''add_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#add_header MailmanagerRuleSet#add_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#add_header MailmanagerRuleSet#add_header}
         '''
         result = self._values.get("add_header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionAddHeader"]]], result)
@@ -649,7 +649,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionArchive"]]]:
         '''archive block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#archive MailmanagerRuleSet#archive}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#archive MailmanagerRuleSet#archive}
         '''
         result = self._values.get("archive")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionArchive"]]], result)
@@ -660,7 +660,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionBounce"]]]:
         '''bounce block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#bounce MailmanagerRuleSet#bounce}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#bounce MailmanagerRuleSet#bounce}
         '''
         result = self._values.get("bounce")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionBounce"]]], result)
@@ -671,7 +671,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionDeliverToMailbox"]]]:
         '''deliver_to_mailbox block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#deliver_to_mailbox MailmanagerRuleSet#deliver_to_mailbox}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#deliver_to_mailbox MailmanagerRuleSet#deliver_to_mailbox}
         '''
         result = self._values.get("deliver_to_mailbox")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionDeliverToMailbox"]]], result)
@@ -682,7 +682,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionDeliverToQBusiness"]]]:
         '''deliver_to_q_business block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#deliver_to_q_business MailmanagerRuleSet#deliver_to_q_business}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#deliver_to_q_business MailmanagerRuleSet#deliver_to_q_business}
         '''
         result = self._values.get("deliver_to_q_business")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionDeliverToQBusiness"]]], result)
@@ -693,7 +693,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionDrop"]]]:
         '''drop block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#drop MailmanagerRuleSet#drop}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#drop MailmanagerRuleSet#drop}
         '''
         result = self._values.get("drop")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionDrop"]]], result)
@@ -704,7 +704,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionInvokeLambda"]]]:
         '''invoke_lambda block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#invoke_lambda MailmanagerRuleSet#invoke_lambda}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#invoke_lambda MailmanagerRuleSet#invoke_lambda}
         '''
         result = self._values.get("invoke_lambda")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionInvokeLambda"]]], result)
@@ -715,7 +715,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionPublishToSns"]]]:
         '''publish_to_sns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#publish_to_sns MailmanagerRuleSet#publish_to_sns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#publish_to_sns MailmanagerRuleSet#publish_to_sns}
         '''
         result = self._values.get("publish_to_sns")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionPublishToSns"]]], result)
@@ -726,7 +726,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionRelay"]]]:
         '''relay block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#relay MailmanagerRuleSet#relay}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#relay MailmanagerRuleSet#relay}
         '''
         result = self._values.get("relay")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionRelay"]]], result)
@@ -737,7 +737,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionReplaceRecipient"]]]:
         '''replace_recipient block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#replace_recipient MailmanagerRuleSet#replace_recipient}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#replace_recipient MailmanagerRuleSet#replace_recipient}
         '''
         result = self._values.get("replace_recipient")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionReplaceRecipient"]]], result)
@@ -748,7 +748,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionSend"]]]:
         '''send block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#send MailmanagerRuleSet#send}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#send MailmanagerRuleSet#send}
         '''
         result = self._values.get("send")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionSend"]]], result)
@@ -759,7 +759,7 @@ class MailmanagerRuleSetRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionWriteToS3"]]]:
         '''write_to_s3 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#write_to_s3 MailmanagerRuleSet#write_to_s3}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#write_to_s3 MailmanagerRuleSet#write_to_s3}
         '''
         result = self._values.get("write_to_s3")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleActionWriteToS3"]]], result)
@@ -789,8 +789,8 @@ class MailmanagerRuleSetRuleActionAddHeader:
         header_value: builtins.str,
     ) -> None:
         '''
-        :param header_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#header_name MailmanagerRuleSet#header_name}.
-        :param header_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#header_value MailmanagerRuleSet#header_value}.
+        :param header_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#header_name MailmanagerRuleSet#header_name}.
+        :param header_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#header_value MailmanagerRuleSet#header_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__55cf51b1b8bd4d66c9d2494fa1d294d547507281a99e2ae1978c29872182955e)
@@ -803,14 +803,14 @@ class MailmanagerRuleSetRuleActionAddHeader:
 
     @builtins.property
     def header_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#header_name MailmanagerRuleSet#header_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#header_name MailmanagerRuleSet#header_name}.'''
         result = self._values.get("header_name")
         assert result is not None, "Required property 'header_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def header_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#header_value MailmanagerRuleSet#header_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#header_value MailmanagerRuleSet#header_value}.'''
         result = self._values.get("header_value")
         assert result is not None, "Required property 'header_value' is missing"
         return typing.cast(builtins.str, result)
@@ -975,8 +975,8 @@ class MailmanagerRuleSetRuleActionArchive:
         action_failure_policy: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param target_archive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#target_archive MailmanagerRuleSet#target_archive}.
-        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
+        :param target_archive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#target_archive MailmanagerRuleSet#target_archive}.
+        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a4074d7e16bae93738ff032cd65a89dc073c8e1c853da1b73506652b917c6869)
@@ -990,14 +990,14 @@ class MailmanagerRuleSetRuleActionArchive:
 
     @builtins.property
     def target_archive(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#target_archive MailmanagerRuleSet#target_archive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#target_archive MailmanagerRuleSet#target_archive}.'''
         result = self._values.get("target_archive")
         assert result is not None, "Required property 'target_archive' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def action_failure_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
         result = self._values.get("action_failure_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1175,13 +1175,13 @@ class MailmanagerRuleSetRuleActionBounce:
         message: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param diagnostic_message: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#diagnostic_message MailmanagerRuleSet#diagnostic_message}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
-        :param sender: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#sender MailmanagerRuleSet#sender}.
-        :param smtp_reply_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#smtp_reply_code MailmanagerRuleSet#smtp_reply_code}.
-        :param status_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#status_code MailmanagerRuleSet#status_code}.
-        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
-        :param message: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#message MailmanagerRuleSet#message}.
+        :param diagnostic_message: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#diagnostic_message MailmanagerRuleSet#diagnostic_message}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
+        :param sender: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#sender MailmanagerRuleSet#sender}.
+        :param smtp_reply_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#smtp_reply_code MailmanagerRuleSet#smtp_reply_code}.
+        :param status_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#status_code MailmanagerRuleSet#status_code}.
+        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
+        :param message: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#message MailmanagerRuleSet#message}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7dc79d39d2120557a50d9281fad1342f831c328e9c06d062544d5cba76cc9b64)
@@ -1206,48 +1206,48 @@ class MailmanagerRuleSetRuleActionBounce:
 
     @builtins.property
     def diagnostic_message(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#diagnostic_message MailmanagerRuleSet#diagnostic_message}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#diagnostic_message MailmanagerRuleSet#diagnostic_message}.'''
         result = self._values.get("diagnostic_message")
         assert result is not None, "Required property 'diagnostic_message' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def sender(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#sender MailmanagerRuleSet#sender}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#sender MailmanagerRuleSet#sender}.'''
         result = self._values.get("sender")
         assert result is not None, "Required property 'sender' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def smtp_reply_code(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#smtp_reply_code MailmanagerRuleSet#smtp_reply_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#smtp_reply_code MailmanagerRuleSet#smtp_reply_code}.'''
         result = self._values.get("smtp_reply_code")
         assert result is not None, "Required property 'smtp_reply_code' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def status_code(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#status_code MailmanagerRuleSet#status_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#status_code MailmanagerRuleSet#status_code}.'''
         result = self._values.get("status_code")
         assert result is not None, "Required property 'status_code' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def action_failure_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
         result = self._values.get("action_failure_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def message(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#message MailmanagerRuleSet#message}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#message MailmanagerRuleSet#message}.'''
         result = self._values.get("message")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1506,9 +1506,9 @@ class MailmanagerRuleSetRuleActionDeliverToMailbox:
         action_failure_policy: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param mailbox_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#mailbox_arn MailmanagerRuleSet#mailbox_arn}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
-        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
+        :param mailbox_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#mailbox_arn MailmanagerRuleSet#mailbox_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
+        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a7a1a841af99701d56988f13b3f4aefb3550f34ee526406dd3e942cf334e8c62)
@@ -1524,21 +1524,21 @@ class MailmanagerRuleSetRuleActionDeliverToMailbox:
 
     @builtins.property
     def mailbox_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#mailbox_arn MailmanagerRuleSet#mailbox_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#mailbox_arn MailmanagerRuleSet#mailbox_arn}.'''
         result = self._values.get("mailbox_arn")
         assert result is not None, "Required property 'mailbox_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def action_failure_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
         result = self._values.get("action_failure_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1727,10 +1727,10 @@ class MailmanagerRuleSetRuleActionDeliverToQBusiness:
         action_failure_policy: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param application_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#application_id MailmanagerRuleSet#application_id}.
-        :param index_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#index_id MailmanagerRuleSet#index_id}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
-        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
+        :param application_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#application_id MailmanagerRuleSet#application_id}.
+        :param index_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#index_id MailmanagerRuleSet#index_id}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
+        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__efd7f7d1149cc924b1bedd951494a368cfb7c172345fb32e80e76e2f3c1847ff)
@@ -1748,28 +1748,28 @@ class MailmanagerRuleSetRuleActionDeliverToQBusiness:
 
     @builtins.property
     def application_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#application_id MailmanagerRuleSet#application_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#application_id MailmanagerRuleSet#application_id}.'''
         result = self._values.get("application_id")
         assert result is not None, "Required property 'application_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def index_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#index_id MailmanagerRuleSet#index_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#index_id MailmanagerRuleSet#index_id}.'''
         result = self._values.get("index_id")
         assert result is not None, "Required property 'index_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def action_failure_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
         result = self._values.get("action_failure_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2096,11 +2096,11 @@ class MailmanagerRuleSetRuleActionInvokeLambda:
         retry_time_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#function_arn MailmanagerRuleSet#function_arn}.
-        :param invocation_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#invocation_type MailmanagerRuleSet#invocation_type}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
-        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
-        :param retry_time_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#retry_time_minutes MailmanagerRuleSet#retry_time_minutes}.
+        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#function_arn MailmanagerRuleSet#function_arn}.
+        :param invocation_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#invocation_type MailmanagerRuleSet#invocation_type}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
+        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
+        :param retry_time_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#retry_time_minutes MailmanagerRuleSet#retry_time_minutes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a8201f0f8926966659a6db7b976f68a69efef5572181f6ae1e6c9784a448894d)
@@ -2121,34 +2121,34 @@ class MailmanagerRuleSetRuleActionInvokeLambda:
 
     @builtins.property
     def function_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#function_arn MailmanagerRuleSet#function_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#function_arn MailmanagerRuleSet#function_arn}.'''
         result = self._values.get("function_arn")
         assert result is not None, "Required property 'function_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def invocation_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#invocation_type MailmanagerRuleSet#invocation_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#invocation_type MailmanagerRuleSet#invocation_type}.'''
         result = self._values.get("invocation_type")
         assert result is not None, "Required property 'invocation_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def action_failure_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
         result = self._values.get("action_failure_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def retry_time_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#retry_time_minutes MailmanagerRuleSet#retry_time_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#retry_time_minutes MailmanagerRuleSet#retry_time_minutes}.'''
         result = self._values.get("retry_time_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2822,11 +2822,11 @@ class MailmanagerRuleSetRuleActionPublishToSns:
         payload_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
-        :param topic_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#topic_arn MailmanagerRuleSet#topic_arn}.
-        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
-        :param encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#encoding MailmanagerRuleSet#encoding}.
-        :param payload_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#payload_type MailmanagerRuleSet#payload_type}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
+        :param topic_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#topic_arn MailmanagerRuleSet#topic_arn}.
+        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
+        :param encoding: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#encoding MailmanagerRuleSet#encoding}.
+        :param payload_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#payload_type MailmanagerRuleSet#payload_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__16ed4e20951522dacdb2525b95496ab8f40417334ca09c2e1d73d17336eec82d)
@@ -2848,33 +2848,33 @@ class MailmanagerRuleSetRuleActionPublishToSns:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def topic_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#topic_arn MailmanagerRuleSet#topic_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#topic_arn MailmanagerRuleSet#topic_arn}.'''
         result = self._values.get("topic_arn")
         assert result is not None, "Required property 'topic_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def action_failure_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
         result = self._values.get("action_failure_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def encoding(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#encoding MailmanagerRuleSet#encoding}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#encoding MailmanagerRuleSet#encoding}.'''
         result = self._values.get("encoding")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def payload_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#payload_type MailmanagerRuleSet#payload_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#payload_type MailmanagerRuleSet#payload_type}.'''
         result = self._values.get("payload_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3103,9 +3103,9 @@ class MailmanagerRuleSetRuleActionRelay:
         mail_from: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param relay: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#relay MailmanagerRuleSet#relay}.
-        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
-        :param mail_from: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#mail_from MailmanagerRuleSet#mail_from}.
+        :param relay: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#relay MailmanagerRuleSet#relay}.
+        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
+        :param mail_from: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#mail_from MailmanagerRuleSet#mail_from}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fed64ab1120ab76daeb664468469782bf4f6d200994cb302159ceb02557458c1)
@@ -3122,20 +3122,20 @@ class MailmanagerRuleSetRuleActionRelay:
 
     @builtins.property
     def relay(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#relay MailmanagerRuleSet#relay}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#relay MailmanagerRuleSet#relay}.'''
         result = self._values.get("relay")
         assert result is not None, "Required property 'relay' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def action_failure_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
         result = self._values.get("action_failure_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def mail_from(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#mail_from MailmanagerRuleSet#mail_from}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#mail_from MailmanagerRuleSet#mail_from}.'''
         result = self._values.get("mail_from")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3320,7 +3320,7 @@ class MailmanagerRuleSetRuleActionReplaceRecipient:
         replace_with: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param replace_with: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#replace_with MailmanagerRuleSet#replace_with}.
+        :param replace_with: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#replace_with MailmanagerRuleSet#replace_with}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4d42cb128bf4adfdee17c72d86e9c869e7643f6c67ed2adaf0077083cd8ff6a5)
@@ -3331,7 +3331,7 @@ class MailmanagerRuleSetRuleActionReplaceRecipient:
 
     @builtins.property
     def replace_with(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#replace_with MailmanagerRuleSet#replace_with}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#replace_with MailmanagerRuleSet#replace_with}.'''
         result = self._values.get("replace_with")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -3482,8 +3482,8 @@ class MailmanagerRuleSetRuleActionSend:
         action_failure_policy: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
-        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
+        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a551c47442c0e992728952faa0215c15fd9c420c07e2f13392ce31c0ad25e366)
@@ -3497,14 +3497,14 @@ class MailmanagerRuleSetRuleActionSend:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def action_failure_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
         result = self._values.get("action_failure_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3678,11 +3678,11 @@ class MailmanagerRuleSetRuleActionWriteToS3:
         s3_sse_kms_key_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
-        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#s3_bucket MailmanagerRuleSet#s3_bucket}.
-        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
-        :param s3_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#s3_prefix MailmanagerRuleSet#s3_prefix}.
-        :param s3_sse_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#s3_sse_kms_key_id MailmanagerRuleSet#s3_sse_kms_key_id}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.
+        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#s3_bucket MailmanagerRuleSet#s3_bucket}.
+        :param action_failure_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.
+        :param s3_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#s3_prefix MailmanagerRuleSet#s3_prefix}.
+        :param s3_sse_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#s3_sse_kms_key_id MailmanagerRuleSet#s3_sse_kms_key_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__360fcaeae505dac673a2dc849195a3d8acce0fa2e91e89233325ec89f0ecc356)
@@ -3704,33 +3704,33 @@ class MailmanagerRuleSetRuleActionWriteToS3:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#role_arn MailmanagerRuleSet#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_bucket(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#s3_bucket MailmanagerRuleSet#s3_bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#s3_bucket MailmanagerRuleSet#s3_bucket}.'''
         result = self._values.get("s3_bucket")
         assert result is not None, "Required property 's3_bucket' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def action_failure_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#action_failure_policy MailmanagerRuleSet#action_failure_policy}.'''
         result = self._values.get("action_failure_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#s3_prefix MailmanagerRuleSet#s3_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#s3_prefix MailmanagerRuleSet#s3_prefix}.'''
         result = self._values.get("s3_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_sse_kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#s3_sse_kms_key_id MailmanagerRuleSet#s3_sse_kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#s3_sse_kms_key_id MailmanagerRuleSet#s3_sse_kms_key_id}.'''
         result = self._values.get("s3_sse_kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3965,12 +3965,12 @@ class MailmanagerRuleSetRuleCondition:
         verdict_expression: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionVerdictExpression", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param boolean_expression: boolean_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#boolean_expression MailmanagerRuleSet#boolean_expression}
-        :param dmarc_expression: dmarc_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#dmarc_expression MailmanagerRuleSet#dmarc_expression}
-        :param ip_expression: ip_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#ip_expression MailmanagerRuleSet#ip_expression}
-        :param number_expression: number_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#number_expression MailmanagerRuleSet#number_expression}
-        :param string_expression: string_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#string_expression MailmanagerRuleSet#string_expression}
-        :param verdict_expression: verdict_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#verdict_expression MailmanagerRuleSet#verdict_expression}
+        :param boolean_expression: boolean_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#boolean_expression MailmanagerRuleSet#boolean_expression}
+        :param dmarc_expression: dmarc_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#dmarc_expression MailmanagerRuleSet#dmarc_expression}
+        :param ip_expression: ip_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#ip_expression MailmanagerRuleSet#ip_expression}
+        :param number_expression: number_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#number_expression MailmanagerRuleSet#number_expression}
+        :param string_expression: string_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#string_expression MailmanagerRuleSet#string_expression}
+        :param verdict_expression: verdict_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#verdict_expression MailmanagerRuleSet#verdict_expression}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__11828be71f199548dbe624182060e1ea18bf728eaf29d190b22c119d5a222910)
@@ -4000,7 +4000,7 @@ class MailmanagerRuleSetRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpression"]]]:
         '''boolean_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#boolean_expression MailmanagerRuleSet#boolean_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#boolean_expression MailmanagerRuleSet#boolean_expression}
         '''
         result = self._values.get("boolean_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpression"]]], result)
@@ -4011,7 +4011,7 @@ class MailmanagerRuleSetRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionDmarcExpression"]]]:
         '''dmarc_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#dmarc_expression MailmanagerRuleSet#dmarc_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#dmarc_expression MailmanagerRuleSet#dmarc_expression}
         '''
         result = self._values.get("dmarc_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionDmarcExpression"]]], result)
@@ -4022,7 +4022,7 @@ class MailmanagerRuleSetRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpression"]]]:
         '''ip_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#ip_expression MailmanagerRuleSet#ip_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#ip_expression MailmanagerRuleSet#ip_expression}
         '''
         result = self._values.get("ip_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpression"]]], result)
@@ -4033,7 +4033,7 @@ class MailmanagerRuleSetRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpression"]]]:
         '''number_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#number_expression MailmanagerRuleSet#number_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#number_expression MailmanagerRuleSet#number_expression}
         '''
         result = self._values.get("number_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpression"]]], result)
@@ -4044,7 +4044,7 @@ class MailmanagerRuleSetRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpression"]]]:
         '''string_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#string_expression MailmanagerRuleSet#string_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#string_expression MailmanagerRuleSet#string_expression}
         '''
         result = self._values.get("string_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpression"]]], result)
@@ -4055,7 +4055,7 @@ class MailmanagerRuleSetRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpression"]]]:
         '''verdict_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#verdict_expression MailmanagerRuleSet#verdict_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#verdict_expression MailmanagerRuleSet#verdict_expression}
         '''
         result = self._values.get("verdict_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpression"]]], result)
@@ -4085,8 +4085,8 @@ class MailmanagerRuleSetRuleConditionBooleanExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fc231388a89350b676278b798a4c94e887e22c3aaf87f8cf403377d365b01f7d)
@@ -4100,7 +4100,7 @@ class MailmanagerRuleSetRuleConditionBooleanExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
@@ -4111,7 +4111,7 @@ class MailmanagerRuleSetRuleConditionBooleanExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]]], result)
@@ -4146,9 +4146,9 @@ class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate:
         is_in_address_list: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
-        :param is_in_address_list: is_in_address_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#is_in_address_list MailmanagerRuleSet#is_in_address_list}
+        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param is_in_address_list: is_in_address_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#is_in_address_list MailmanagerRuleSet#is_in_address_list}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__73503fda5199879a5053026cc5d9b4b1f11a47f2176e7f147ea1fc5b90cda4d7)
@@ -4169,14 +4169,14 @@ class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]]]:
         '''analysis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
         '''
         result = self._values.get("analysis")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]]], result)
 
     @builtins.property
     def attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4186,7 +4186,7 @@ class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]]]:
         '''is_in_address_list block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#is_in_address_list MailmanagerRuleSet#is_in_address_list}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#is_in_address_list MailmanagerRuleSet#is_in_address_list}
         '''
         result = self._values.get("is_in_address_list")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]]], result)
@@ -4211,8 +4211,8 @@ class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate:
 class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis:
     def __init__(self, *, analyzer: builtins.str, result_field: builtins.str) -> None:
         '''
-        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
-        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
+        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
+        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f8a14efac2da51ed1a8abff56665e0785bb325c4d2711ad7ab8fccd1c1caa262)
@@ -4225,14 +4225,14 @@ class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis:
 
     @builtins.property
     def analyzer(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
         result = self._values.get("analyzer")
         assert result is not None, "Required property 'analyzer' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def result_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
         result = self._values.get("result_field")
         assert result is not None, "Required property 'result_field' is missing"
         return typing.cast(builtins.str, result)
@@ -4249,138 +4249,6 @@ class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis:
         )
 
 
-class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6319dd3f7f967edbfb3edbeb6636274dd48fd2d446816c178cc2e0a722462192)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d7cbd4a4fc23deaf52d32f61058d4beb570b6c691272501bc5f9bbe0af32105)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3b0bcc4b69ce31e9208dfa491c5baa4e0fddad3b9fe7e8bf3eed830a0965f112)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4831111cca5edb496060c78953f5b698ceed5ec7278cd2ebd1f32652240706c1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzerInput")
-    def analyzer_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "analyzerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resultFieldInput")
-    def result_field_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resultFieldInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzer")
-    def analyzer(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "analyzer"))
-
-    @analyzer.setter
-    def analyzer(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8dd6ecabf9a76bb2166d412d02d55e7338d1ef648c64eae9f968a24e13fef149)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "analyzer", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="resultField")
-    def result_field(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resultField"))
-
-    @result_field.setter
-    def result_field(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b4f5149921280bc46eec9287bbad1abdf1203bb4b73ebb9a0ef1e47bd62f4e9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resultField", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__10b361368d542d973999b514e6df2dafa36bb958555010b2251ccd62c8cdfbbb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct",
     jsii_struct_bases=[],
@@ -4394,8 +4262,8 @@ class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStr
         attribute: builtins.str,
     ) -> None:
         '''
-        :param address_lists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#address_lists MailmanagerRuleSet#address_lists}.
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param address_lists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#address_lists MailmanagerRuleSet#address_lists}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f9ad4eb02f90c28d7c143e615f091b52615a49afb3ae1aea92771fe09ed6e64c)
@@ -4408,14 +4276,14 @@ class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStr
 
     @builtins.property
     def address_lists(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#address_lists MailmanagerRuleSet#address_lists}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#address_lists MailmanagerRuleSet#address_lists}.'''
         result = self._values.get("address_lists")
         assert result is not None, "Required property 'address_lists' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -4432,465 +4300,6 @@ class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStr
         )
 
 
-class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5f91e9ddefd5e2d9d28c7955ec4e53d0589da1b9397959f492a79e4132744bb1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a13b55bcb7af4babc0edc8fc3cea4d68b679b2f0881e0f63381bc4d6940f088)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__55ef93180d2ed5aa7999661990e5ebc54db621c0b288cf18c68dccdf91b026ea)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__464e2e5abcb2dc447273cd972639c753a74a6fbd24f76d57972ff1e4353c8dd8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="addressListsInput")
-    def address_lists_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "addressListsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeInput")
-    def attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "attributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="addressLists")
-    def address_lists(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "addressLists"))
-
-    @address_lists.setter
-    def address_lists(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f4448178c069f9bbfc8b28c45957ea2266caf167fd816f7469c2264b63598604)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "addressLists", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="attribute")
-    def attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "attribute"))
-
-    @attribute.setter
-    def attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__291794a14e226936e9b70b0997825975625400f1a2dc3dad633385ef5299b237)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0980e5f40a9ff9e3e07f8075d42ed00d508ffbd86cf2e14c0aca16ee4964bbf2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d4370fa1fdba048e6e153993e9d16c070234d8b37e5f7089fc7203e7ceb7771)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__92359f50a21de572c173424e9b15786fe2e86520001f313caf5398173d721a36)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__39b61ef8b3982638d22ed59f83b3d768cbbeee7db13e708708393a4f0ac8aa08)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0ba5a2f506d441ecb90ed11f86efb15b03eee84a64d9e74f22cfab2c1f933496)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAnalysis")
-    def put_analysis(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ef15687f45478e1929caf5341b1c8ea3f80915183109989bb32e13ec60b12044)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAnalysis", [value]))
-
-    @jsii.member(jsii_name="putIsInAddressList")
-    def put_is_in_address_list(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__56eea95147884370d045f6f576cbb59a9e60b9fa501b3b52e6b81918f62d5c92)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putIsInAddressList", [value]))
-
-    @jsii.member(jsii_name="resetAnalysis")
-    def reset_analysis(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAnalysis", []))
-
-    @jsii.member(jsii_name="resetAttribute")
-    def reset_attribute(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAttribute", []))
-
-    @jsii.member(jsii_name="resetIsInAddressList")
-    def reset_is_in_address_list(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIsInAddressList", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="analysis")
-    def analysis(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisList":
-        return typing.cast("MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisList", jsii.get(self, "analysis"))
-
-    @builtins.property
-    @jsii.member(jsii_name="isInAddressList")
-    def is_in_address_list(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructList":
-        return typing.cast("MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructList", jsii.get(self, "isInAddressList"))
-
-    @builtins.property
-    @jsii.member(jsii_name="analysisInput")
-    def analysis_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis"]]], jsii.get(self, "analysisInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeInput")
-    def attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "attributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="isInAddressListInput")
-    def is_in_address_list_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct"]]], jsii.get(self, "isInAddressListInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attribute")
-    def attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "attribute"))
-
-    @attribute.setter
-    def attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f649de6be4d8f28ff428bf6773553d7a44319f45b92aa413c420ff7f3f8a1cb7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__207ebee2f83d75fdb544bd496d2e498ad5fdf6533b63b961610feefdb9df2ce3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionBooleanExpressionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionBooleanExpressionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__adbcfb5ae22325899137ebdd7f74dd11b70756bee4d7301635ea688201f1f104)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionBooleanExpressionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ca4ab767a6812ca798f6ffc44d7bf8af0cf2b3f1807649613e4ead040bbe694)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionBooleanExpressionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpression"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpression"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c2434a751547e9e37cb1efefbbfa0d34abc59962eb4afec011cbaa1b8a79b458)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionBooleanExpressionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionBooleanExpressionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__55ab21efb1f2acef4bb61d8157f1be8215f22d4283aac3e4eddc355adbfbe949)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putEvaluate")
-    def put_evaluate(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__48fe1246722b5ea8b68e75f1bbd0921cc98702cb88ff01226fada159a2a1fee6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putEvaluate", [value]))
-
-    @jsii.member(jsii_name="resetEvaluate")
-    def reset_evaluate(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEvaluate", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluate")
-    def evaluate(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateList":
-        return typing.cast("MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateList", jsii.get(self, "evaluate"))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluateInput")
-    def evaluate_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate"]]], jsii.get(self, "evaluateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operatorInput")
-    def operator_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "operatorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operator")
-    def operator(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "operator"))
-
-    @operator.setter
-    def operator(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2c74e4377bbc2ab25d900e64f6ac0e91b0ced7928735a5d1769b3da43d4d6685)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "operator", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpression"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpression"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionBooleanExpression"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__43d9023e584ec64ae3a69baabee2e90d326e8a9ff943f7af1c6119dc29baa732)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionDmarcExpression",
     jsii_struct_bases=[],
@@ -4904,8 +4313,8 @@ class MailmanagerRuleSetRuleConditionDmarcExpression:
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__03621a590416d636af32ab707ac4dfd477a4da727faa77bb779ed68551a42c0f)
@@ -4918,14 +4327,14 @@ class MailmanagerRuleSetRuleConditionDmarcExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -4942,138 +4351,6 @@ class MailmanagerRuleSetRuleConditionDmarcExpression:
         )
 
 
-class MailmanagerRuleSetRuleConditionDmarcExpressionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionDmarcExpressionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__79432700cd0c961256a05f4bec47ff56b55d48b912535f9c7b0554ba3dbbc1fc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionDmarcExpressionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab694da65ec97d88eac9ac6589f7195a4e9efa7a9f307be8062ad6897171f8a5)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionDmarcExpressionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionDmarcExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionDmarcExpression"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionDmarcExpression"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a8f41c2bae5a206d0334e3f07c8476c149fa73b23a61e13815f73905ae9c3ed6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionDmarcExpressionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionDmarcExpressionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0a2740a3802cedeb8883528da319d1b01aa6d53ef54c4cfc6533765f2d04aea6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="operatorInput")
-    def operator_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "operatorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valuesInput")
-    def values_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "valuesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operator")
-    def operator(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "operator"))
-
-    @operator.setter
-    def operator(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__42640f6fd6699d28d8c8a081202ce2a06d729fda1d4316f3f8ce5e53712b00bc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "operator", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "values"))
-
-    @values.setter
-    def values(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e4e4724b2f3695e155545157f85b9e32b91f8024dacea37f9af1ba269cc14112)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "values", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionDmarcExpression"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionDmarcExpression"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionDmarcExpression"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b75e794e745a9e56e9972ba54171b83bb4efc82dfad79c2a75486bea287f636)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionIpExpression",
     jsii_struct_bases=[],
@@ -5088,9 +4365,9 @@ class MailmanagerRuleSetRuleConditionIpExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionIpExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__34d4ccd226b2e4109ddfc5e40647a0a4270023bd002136f76f1e78dc0705c503)
@@ -5106,14 +4383,14 @@ class MailmanagerRuleSetRuleConditionIpExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -5124,7 +4401,7 @@ class MailmanagerRuleSetRuleConditionIpExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]]], result)
@@ -5149,7 +4426,7 @@ class MailmanagerRuleSetRuleConditionIpExpression:
 class MailmanagerRuleSetRuleConditionIpExpressionEvaluate:
     def __init__(self, *, attribute: builtins.str) -> None:
         '''
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__de8af9e1824be9438d25fe585e025aec4fa39c296bfc94e3568ac06c37533d33)
@@ -5160,7 +4437,7 @@ class MailmanagerRuleSetRuleConditionIpExpressionEvaluate:
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -5177,336 +4454,6 @@ class MailmanagerRuleSetRuleConditionIpExpressionEvaluate:
         )
 
 
-class MailmanagerRuleSetRuleConditionIpExpressionEvaluateList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionIpExpressionEvaluateList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7e989cd1883079b1c18b4036c8ce1ae863989c370f26cff9a389606c13d849dc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionIpExpressionEvaluateOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a625b64755f0b87b88e7c18722b0e3b7fa1dc86ec0dc9cdae145ae116af32d9c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionIpExpressionEvaluateOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f57d30e077f3bc331ed9e49b79f136c4be33d8d32bd1001b94df5d1d0a5b6b2b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionIpExpressionEvaluateOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionIpExpressionEvaluateOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d9a0f9203f42e4d6348e3629c70d1fe9574e6def98dc803d3dffa6409a4f509)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeInput")
-    def attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "attributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attribute")
-    def attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "attribute"))
-
-    @attribute.setter
-    def attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ba9808b74875fa89dec08a975717542c0ccb9e110b7341bafa72b0037fce012c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d742f8de7391adcb5cd5a2580aa1969bdd386813b5c6bca035716eda3a1575b7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionIpExpressionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionIpExpressionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dd3e18c8d689cde6de5d2148695850f6e0c412e63272e6ed1b30bce1b4ead799)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionIpExpressionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f45e5ad679879e0ecaa264f2bd319a72a6fa61bc503012d5aced95051c03f5f7)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionIpExpressionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpression"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpression"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a1bf375d1feab87cc76e9dbf5ff19b2ceecb2564c28e42b12071bd80685b13a7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionIpExpressionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionIpExpressionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__05d310f5f42a5c2816a17e87388c9544fc3bef53d21055c6497cefd7790de76a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putEvaluate")
-    def put_evaluate(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionIpExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90af0b57b903c902bb61db35ca112a67e4fbd8ac3df6c6ef740cd7dbf56f8c24)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putEvaluate", [value]))
-
-    @jsii.member(jsii_name="resetEvaluate")
-    def reset_evaluate(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEvaluate", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluate")
-    def evaluate(self) -> "MailmanagerRuleSetRuleConditionIpExpressionEvaluateList":
-        return typing.cast("MailmanagerRuleSetRuleConditionIpExpressionEvaluateList", jsii.get(self, "evaluate"))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluateInput")
-    def evaluate_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpressionEvaluate"]]], jsii.get(self, "evaluateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operatorInput")
-    def operator_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "operatorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valuesInput")
-    def values_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "valuesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operator")
-    def operator(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "operator"))
-
-    @operator.setter
-    def operator(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9fd0547d0765894843091841d0d9a5c91a37c0012b2d29d9e6f8ba7d7070a627)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "operator", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "values"))
-
-    @values.setter
-    def values(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__05ba4f0dfb2c8179139c7cb8d4af81c5b97eaf9ef6a609ca5f49c9df410085de)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "values", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionIpExpression"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionIpExpression"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionIpExpression"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f6508b273c2addf8f6bb6648f2b2e6453ed76ba55eb2e8e21ee204e1c531fbe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5f845ebd6e571d821f382f262d79a18bb4e2c546ebd92ef3f831aec26796e3e9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7aef7ef4c77a5412f4397bd8fdfdf11978549e7dbe82a9aff46df2eef8cb45b6)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleCondition"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleCondition"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleCondition"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d9e369bdde3609a01a633bb7a2f8920092c19b631bff5b5642c2cd9e85c287a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionNumberExpression",
     jsii_struct_bases=[],
@@ -5521,9 +4468,9 @@ class MailmanagerRuleSetRuleConditionNumberExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionNumberExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#value MailmanagerRuleSet#value}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#value MailmanagerRuleSet#value}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__02456a00d580e590fca657c052f9d91dd6e9984e7404e5cb25b08049fba700d1)
@@ -5539,14 +4486,14 @@ class MailmanagerRuleSetRuleConditionNumberExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#value MailmanagerRuleSet#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#value MailmanagerRuleSet#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -5557,7 +4504,7 @@ class MailmanagerRuleSetRuleConditionNumberExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]]], result)
@@ -5582,7 +4529,7 @@ class MailmanagerRuleSetRuleConditionNumberExpression:
 class MailmanagerRuleSetRuleConditionNumberExpressionEvaluate:
     def __init__(self, *, attribute: builtins.str) -> None:
         '''
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d14419f8754c85eef5dff5fcc5872179b65fdb5f7d39c0aa6bcb2b6408390138)
@@ -5593,7 +4540,7 @@ class MailmanagerRuleSetRuleConditionNumberExpressionEvaluate:
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -5610,508 +4557,6 @@ class MailmanagerRuleSetRuleConditionNumberExpressionEvaluate:
         )
 
 
-class MailmanagerRuleSetRuleConditionNumberExpressionEvaluateList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionNumberExpressionEvaluateList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a3ac680dee22e890bbc3eb51df25952805f723fb52c68ec019138913657e945d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionNumberExpressionEvaluateOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bd241c9639b2c8374aaca6ad1805acad16c099ed1021c36565b30f28da9888be)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionNumberExpressionEvaluateOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__360dcbe7656c003d5f21f22d1ef7f629b6a1b3d2d2259b667ee12b8c87d3e813)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionNumberExpressionEvaluateOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionNumberExpressionEvaluateOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__955a99b272b282453c987b993d7eb41d316c769e37e697c17bf1e27bc16fec4c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeInput")
-    def attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "attributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attribute")
-    def attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "attribute"))
-
-    @attribute.setter
-    def attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d8cedd99d247f26dafc1f89bafc1438716509e7d615a0c57e6742e63b492d22f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1a5a5a6da137291576068ca714bf0d9085893aaa38737942b737802dd8c6f441)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionNumberExpressionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionNumberExpressionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__439563cd1bb91b60dbe91ab1246e15188a3f2f89be0bda38adaf54ff4457a7b6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionNumberExpressionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f3fcfcf77267019b4df280c37170ec8af1b3b5bf207c110246c2fec514776c08)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionNumberExpressionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpression"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpression"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__195874549f331463b63d7c60fc1837f7414da32555647a7eee928b05eecabd86)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionNumberExpressionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionNumberExpressionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24d1090ceaba8030d25ac8289fc2c2f7b3ed6cc43b839b65d949931ebab5017e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putEvaluate")
-    def put_evaluate(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionNumberExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f90bc4523d6116ebe9218cb0cffc5b58911d3327889299e61985a57a92084612)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putEvaluate", [value]))
-
-    @jsii.member(jsii_name="resetEvaluate")
-    def reset_evaluate(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEvaluate", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluate")
-    def evaluate(self) -> "MailmanagerRuleSetRuleConditionNumberExpressionEvaluateList":
-        return typing.cast("MailmanagerRuleSetRuleConditionNumberExpressionEvaluateList", jsii.get(self, "evaluate"))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluateInput")
-    def evaluate_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpressionEvaluate"]]], jsii.get(self, "evaluateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operatorInput")
-    def operator_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "operatorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operator")
-    def operator(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "operator"))
-
-    @operator.setter
-    def operator(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d3f4f305bdc402214aa6ea8b5f8ff7023c45abc19748d59055b117b2e3987f22)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "operator", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc930e3aadac706646a6412fc7fa9371712bf350e8da1929ae13bf93cf53aac5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionNumberExpression"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionNumberExpression"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionNumberExpression"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__471ffab84512f48a666d1796e63548f4a84ce35189573a9bc49d8ff4ae78902c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__60a1f0605e10ec7fdc50dc92a52216867cfb1a5a29519adff6241fc82945790c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putBooleanExpression")
-    def put_boolean_expression(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionBooleanExpression", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f5bfa8e606d263806077a74603abd5fa952b0b60ff7420b96854bcb6a1fba5f2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putBooleanExpression", [value]))
-
-    @jsii.member(jsii_name="putDmarcExpression")
-    def put_dmarc_expression(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionDmarcExpression", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c2547f50350e52918beafdf365e5dc9766d75511f90c3763ce864bc8b4380405)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putDmarcExpression", [value]))
-
-    @jsii.member(jsii_name="putIpExpression")
-    def put_ip_expression(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionIpExpression", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__139d36b5456cd9df603364661831959a068d4a1bbe1c4fbeab84a4c0364c0f56)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putIpExpression", [value]))
-
-    @jsii.member(jsii_name="putNumberExpression")
-    def put_number_expression(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionNumberExpression", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0801c61c48b8b63d0c707c9ac3828fccf7e2370efd99192cf032510920979afb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putNumberExpression", [value]))
-
-    @jsii.member(jsii_name="putStringExpression")
-    def put_string_expression(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionStringExpression", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d7147d22c39d6c582bd6d7c941ca09ec75309f5de520ba37a1023919b1160308)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putStringExpression", [value]))
-
-    @jsii.member(jsii_name="putVerdictExpression")
-    def put_verdict_expression(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionVerdictExpression", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__33bcf00df0c706e70b5e90f9fd9c0a9536cd0d96efe1deee4065780e44e182b9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putVerdictExpression", [value]))
-
-    @jsii.member(jsii_name="resetBooleanExpression")
-    def reset_boolean_expression(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBooleanExpression", []))
-
-    @jsii.member(jsii_name="resetDmarcExpression")
-    def reset_dmarc_expression(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDmarcExpression", []))
-
-    @jsii.member(jsii_name="resetIpExpression")
-    def reset_ip_expression(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIpExpression", []))
-
-    @jsii.member(jsii_name="resetNumberExpression")
-    def reset_number_expression(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetNumberExpression", []))
-
-    @jsii.member(jsii_name="resetStringExpression")
-    def reset_string_expression(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStringExpression", []))
-
-    @jsii.member(jsii_name="resetVerdictExpression")
-    def reset_verdict_expression(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVerdictExpression", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="booleanExpression")
-    def boolean_expression(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionBooleanExpressionList":
-        return typing.cast("MailmanagerRuleSetRuleConditionBooleanExpressionList", jsii.get(self, "booleanExpression"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dmarcExpression")
-    def dmarc_expression(self) -> "MailmanagerRuleSetRuleConditionDmarcExpressionList":
-        return typing.cast("MailmanagerRuleSetRuleConditionDmarcExpressionList", jsii.get(self, "dmarcExpression"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipExpression")
-    def ip_expression(self) -> "MailmanagerRuleSetRuleConditionIpExpressionList":
-        return typing.cast("MailmanagerRuleSetRuleConditionIpExpressionList", jsii.get(self, "ipExpression"))
-
-    @builtins.property
-    @jsii.member(jsii_name="numberExpression")
-    def number_expression(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionNumberExpressionList":
-        return typing.cast("MailmanagerRuleSetRuleConditionNumberExpressionList", jsii.get(self, "numberExpression"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stringExpression")
-    def string_expression(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionStringExpressionList":
-        return typing.cast("MailmanagerRuleSetRuleConditionStringExpressionList", jsii.get(self, "stringExpression"))
-
-    @builtins.property
-    @jsii.member(jsii_name="verdictExpression")
-    def verdict_expression(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionVerdictExpressionList":
-        return typing.cast("MailmanagerRuleSetRuleConditionVerdictExpressionList", jsii.get(self, "verdictExpression"))
-
-    @builtins.property
-    @jsii.member(jsii_name="booleanExpressionInput")
-    def boolean_expression_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionBooleanExpression"]]], jsii.get(self, "booleanExpressionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dmarcExpressionInput")
-    def dmarc_expression_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionDmarcExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionDmarcExpression"]]], jsii.get(self, "dmarcExpressionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipExpressionInput")
-    def ip_expression_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionIpExpression"]]], jsii.get(self, "ipExpressionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="numberExpressionInput")
-    def number_expression_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionNumberExpression"]]], jsii.get(self, "numberExpressionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stringExpressionInput")
-    def string_expression_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpression"]]], jsii.get(self, "stringExpressionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="verdictExpressionInput")
-    def verdict_expression_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpression"]]], jsii.get(self, "verdictExpressionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleCondition"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleCondition"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleCondition"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9367fbda8398e4656d261d32e1c36cc9ffa0df234ec3b4e7a74eed1a74c018c0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionStringExpression",
     jsii_struct_bases=[],
@@ -6126,9 +4571,9 @@ class MailmanagerRuleSetRuleConditionStringExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionStringExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0770875deb546badc1639ad489491b1c1462461720440549fa98240f9261d5b3)
@@ -6144,14 +4589,14 @@ class MailmanagerRuleSetRuleConditionStringExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -6162,7 +4607,7 @@ class MailmanagerRuleSetRuleConditionStringExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]]], result)
@@ -6199,10 +4644,10 @@ class MailmanagerRuleSetRuleConditionStringExpressionEvaluate:
         mime_header_attribute: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
-        :param client_certificate_attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#client_certificate_attribute MailmanagerRuleSet#client_certificate_attribute}.
-        :param mime_header_attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#mime_header_attribute MailmanagerRuleSet#mime_header_attribute}.
+        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param client_certificate_attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#client_certificate_attribute MailmanagerRuleSet#client_certificate_attribute}.
+        :param mime_header_attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#mime_header_attribute MailmanagerRuleSet#mime_header_attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__39a78e1c9946ae7dcbb63bcffe2e12efe0b9a90de97c9297e7c615a15e714d69)
@@ -6226,26 +4671,26 @@ class MailmanagerRuleSetRuleConditionStringExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]]]:
         '''analysis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
         '''
         result = self._values.get("analysis")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]]], result)
 
     @builtins.property
     def attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def client_certificate_attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#client_certificate_attribute MailmanagerRuleSet#client_certificate_attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#client_certificate_attribute MailmanagerRuleSet#client_certificate_attribute}.'''
         result = self._values.get("client_certificate_attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def mime_header_attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#mime_header_attribute MailmanagerRuleSet#mime_header_attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#mime_header_attribute MailmanagerRuleSet#mime_header_attribute}.'''
         result = self._values.get("mime_header_attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6269,8 +4714,8 @@ class MailmanagerRuleSetRuleConditionStringExpressionEvaluate:
 class MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis:
     def __init__(self, *, analyzer: builtins.str, result_field: builtins.str) -> None:
         '''
-        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
-        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
+        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
+        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6908bff72330f5b114d4889a88e20677f6f834058932bb242d084aa92cbbb0c7)
@@ -6283,14 +4728,14 @@ class MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis:
 
     @builtins.property
     def analyzer(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
         result = self._values.get("analyzer")
         assert result is not None, "Required property 'analyzer' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def result_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
         result = self._values.get("result_field")
         assert result is not None, "Required property 'result_field' is missing"
         return typing.cast(builtins.str, result)
@@ -6307,491 +4752,6 @@ class MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis:
         )
 
 
-class MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78e1d0d36906fa0baf655437b73dab4e3946b432b34af354e5f3cebd317307eb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bb68c43a9cb7fd45e20bdcc6217ec825102671da2cecae56762759a973597e1e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ec267d435b38f463ae923145a84b0440d38dda63d8e18eb335d0eeba6f05cf58)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b0c18c084bc71f8d464da537b7abc169c73cccd8c7a51f4fb7fe33233341843b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzerInput")
-    def analyzer_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "analyzerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resultFieldInput")
-    def result_field_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resultFieldInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzer")
-    def analyzer(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "analyzer"))
-
-    @analyzer.setter
-    def analyzer(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a58bc23de76805269cb1ed93e18d419be38a98fd4905bf6db08a2d5c8d6e442)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "analyzer", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="resultField")
-    def result_field(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resultField"))
-
-    @result_field.setter
-    def result_field(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2bfa97f5475bc9bf3ece22352317002c24a4ca750c3845167edd54845de3eaf4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resultField", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f4acd3a990f161011d7631679f2518ad92564585b74de3f35019e1bf3bdd171c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionStringExpressionEvaluateList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionStringExpressionEvaluateList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__11753250b92456c871490bc4f541386a1e1db75b9bbe56040920f8aabf8e7a7f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionStringExpressionEvaluateOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__13a3c0b4e9a2af4fa03a3c79a9fbc8d87811984421522999dd23aeafb6708e84)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionStringExpressionEvaluateOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0d9369ca5ea05e18b4a749390caf3b05c5ef66cd4193b4c9c1d07594ac72367e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionStringExpressionEvaluateOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionStringExpressionEvaluateOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a3e843bd010854b33c6a33376086af3137f0661583e772fdaccd8e86203e9192)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAnalysis")
-    def put_analysis(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c42e4fa052e8a8ec24b0e485e5526a3884f410583a76bf10fc99d7a22011bf4b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAnalysis", [value]))
-
-    @jsii.member(jsii_name="resetAnalysis")
-    def reset_analysis(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAnalysis", []))
-
-    @jsii.member(jsii_name="resetAttribute")
-    def reset_attribute(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAttribute", []))
-
-    @jsii.member(jsii_name="resetClientCertificateAttribute")
-    def reset_client_certificate_attribute(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetClientCertificateAttribute", []))
-
-    @jsii.member(jsii_name="resetMimeHeaderAttribute")
-    def reset_mime_header_attribute(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMimeHeaderAttribute", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="analysis")
-    def analysis(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisList":
-        return typing.cast("MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisList", jsii.get(self, "analysis"))
-
-    @builtins.property
-    @jsii.member(jsii_name="analysisInput")
-    def analysis_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis"]]], jsii.get(self, "analysisInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeInput")
-    def attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "attributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="clientCertificateAttributeInput")
-    def client_certificate_attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "clientCertificateAttributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="mimeHeaderAttributeInput")
-    def mime_header_attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "mimeHeaderAttributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attribute")
-    def attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "attribute"))
-
-    @attribute.setter
-    def attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8a598d7828d9c01af4282ca37eefce385e07dbd3c22b5de90e8e1cbb30b1a255)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="clientCertificateAttribute")
-    def client_certificate_attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "clientCertificateAttribute"))
-
-    @client_certificate_attribute.setter
-    def client_certificate_attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7a891d04947b9726ffaccc64522065be598fed4dfcbe40d0b3a501666ab0746e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "clientCertificateAttribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="mimeHeaderAttribute")
-    def mime_header_attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "mimeHeaderAttribute"))
-
-    @mime_header_attribute.setter
-    def mime_header_attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__559a22057ad56e58db7a60b7b039bfc8b9ac9e9cfa77f7a3a1d77bd9b5fbce91)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "mimeHeaderAttribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c6eea9926bb488297d7d76cf5402c5dbe6cc2fdcbac7a1b4678bbd80e8496c1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionStringExpressionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionStringExpressionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c3dc273f8d03892ca34dbd3d76e94b5c28714fab84655562d7a1c813b8aa503)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionStringExpressionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__429be218c0c896a153246fbd0fd0b6eed61fa19897fe99619992e4b98f4a8764)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionStringExpressionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpression"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpression"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7e3cebac592293ff90bc31428164941a2329f33cad38fd8ca72050d6ab40a5b1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionStringExpressionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionStringExpressionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b8a89d6be59e1e8c1eabc2aab3423d73464799988663681d19c8e7d39a7cb004)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putEvaluate")
-    def put_evaluate(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionStringExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c154dcba05d4d3072207946f68a97283e561419c8cc441a8178be9e638a68b34)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putEvaluate", [value]))
-
-    @jsii.member(jsii_name="resetEvaluate")
-    def reset_evaluate(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEvaluate", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluate")
-    def evaluate(self) -> "MailmanagerRuleSetRuleConditionStringExpressionEvaluateList":
-        return typing.cast("MailmanagerRuleSetRuleConditionStringExpressionEvaluateList", jsii.get(self, "evaluate"))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluateInput")
-    def evaluate_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionStringExpressionEvaluate"]]], jsii.get(self, "evaluateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operatorInput")
-    def operator_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "operatorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valuesInput")
-    def values_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "valuesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operator")
-    def operator(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "operator"))
-
-    @operator.setter
-    def operator(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__61864853a03f28137ce55925919099932b17bbb69d79044db915af8296e63889)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "operator", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "values"))
-
-    @values.setter
-    def values(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__feaed2b1fede094ef9c8dcf3fdaffa1827bc13d50eead9cbe5382d360b95b018)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "values", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionStringExpression"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionStringExpression"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionStringExpression"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a04b3947919884fc9775c855f83002d50a9d159f46cabe6bd8ff0dc9e06cf12f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionVerdictExpression",
     jsii_struct_bases=[],
@@ -6806,9 +4766,9 @@ class MailmanagerRuleSetRuleConditionVerdictExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dec482c447b8b2960177b722487efe315996a7ff3bf7d40c04396b2f3c800bf5)
@@ -6824,14 +4784,14 @@ class MailmanagerRuleSetRuleConditionVerdictExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -6842,7 +4802,7 @@ class MailmanagerRuleSetRuleConditionVerdictExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]]], result)
@@ -6872,8 +4832,8 @@ class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate:
         attribute: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e1b9cb5514796fdf8bafb0b198212a40c8c2733e575ed5fe000788b80025e96d)
@@ -6891,14 +4851,14 @@ class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]]]:
         '''analysis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
         '''
         result = self._values.get("analysis")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]]], result)
 
     @builtins.property
     def attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6922,8 +4882,8 @@ class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate:
 class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis:
     def __init__(self, *, analyzer: builtins.str, result_field: builtins.str) -> None:
         '''
-        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
-        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
+        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
+        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d037bb96a38d780e81336769f6e38fbb1cd6c8567de6ce3e9a439f2eb376d0b9)
@@ -6936,14 +4896,14 @@ class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis:
 
     @builtins.property
     def analyzer(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
         result = self._values.get("analyzer")
         assert result is not None, "Required property 'analyzer' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def result_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
         result = self._values.get("result_field")
         assert result is not None, "Required property 'result_field' is missing"
         return typing.cast(builtins.str, result)
@@ -6958,451 +4918,6 @@ class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis:
         return "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__677816db75b893669c547b9fcdebbb8a6ea60de30f3deb5af09c594f2261fbf1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e6c7fdbe48b787a914c0fa714782afa728563b48e4870ff1b43797676e23eb52)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c68d53dfeca25c2761e06051caba763bd9ecc2e536f616339ba623c8e215628b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b37c5273385f1af49db68fc3efc347e28000349437c083c4a7bf3c01f40a71cc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzerInput")
-    def analyzer_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "analyzerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resultFieldInput")
-    def result_field_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resultFieldInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzer")
-    def analyzer(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "analyzer"))
-
-    @analyzer.setter
-    def analyzer(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__29c9cf75704c566b36f16276a684efd03a663e070bdd990e5aca7bd87ac79f29)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "analyzer", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="resultField")
-    def result_field(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resultField"))
-
-    @result_field.setter
-    def result_field(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3638d51e9c366123de6ba17769a620611b7c3ba200f499d352a2a5ea42b452f8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resultField", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f53ddf75c517c05f5a8584efaae99326ec03db45c5c6f595193368e00f5c16c5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4441384257ba15fdc1db38531dd7e17e30d473fdbb0935717bf77c93e711207d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3966e3f6f1a8b7e2b6bcbaa1c0964770b0797fe8d3c27efce50e525e49baef69)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f31f38197a690ee490e289cd885d50cb7f49a7eff4e28e17805ae6dac3d956f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a39f697814014a00a258867a20ad26274e7a6c038a5f13690368bbe63a6a6b6a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAnalysis")
-    def put_analysis(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc6cdc3fcd10de6c8eaaf2d909134526d81855be88bcae1f7e9d4b16ab67b6a9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAnalysis", [value]))
-
-    @jsii.member(jsii_name="resetAnalysis")
-    def reset_analysis(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAnalysis", []))
-
-    @jsii.member(jsii_name="resetAttribute")
-    def reset_attribute(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAttribute", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="analysis")
-    def analysis(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisList":
-        return typing.cast("MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisList", jsii.get(self, "analysis"))
-
-    @builtins.property
-    @jsii.member(jsii_name="analysisInput")
-    def analysis_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis"]]], jsii.get(self, "analysisInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeInput")
-    def attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "attributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attribute")
-    def attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "attribute"))
-
-    @attribute.setter
-    def attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a3e7d650480450f0b6aa4a5628a7640eefd6d8240b32d4dcf97e2602fa1a6e4d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e55f3588e3fe19910dd513561e6c2ecba56b12a5289c3ad234a8cb32f23589d2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionVerdictExpressionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionVerdictExpressionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3fd47e2592afa9fcd3f94b05b9c5038e40834b8b8db47aef3ce214e274e1cea4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleConditionVerdictExpressionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cad37a50eb4e62f7b4c7d472134237ddcaa5092215b13b0ecdd957ea202984eb)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleConditionVerdictExpressionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpression"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpression"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e315a068c1dce73a8308c101efd4f729b13a3851cc1d9f75bf638e15016c6822)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleConditionVerdictExpressionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleConditionVerdictExpressionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9174c69f69acdde302572432324ec1a4ff2e98c5903a778a9035ffb2acc89b0c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putEvaluate")
-    def put_evaluate(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be7f9a49549fa91e876d85be6a67db3c47758ca1b486c92ea88787d6b816f421)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putEvaluate", [value]))
-
-    @jsii.member(jsii_name="resetEvaluate")
-    def reset_evaluate(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEvaluate", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluate")
-    def evaluate(
-        self,
-    ) -> "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateList":
-        return typing.cast("MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateList", jsii.get(self, "evaluate"))
-
-    @builtins.property
-    @jsii.member(jsii_name="evaluateInput")
-    def evaluate_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate"]]], jsii.get(self, "evaluateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operatorInput")
-    def operator_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "operatorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valuesInput")
-    def values_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "valuesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operator")
-    def operator(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "operator"))
-
-    @operator.setter
-    def operator(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f76bb8ae8c4de8ace1166988d5fe9022bdd8033e06035c91607270b2b7276e51)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "operator", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "values"))
-
-    @values.setter
-    def values(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e21fa51f98ff6dbdf2eeed296091458b49929b64021935a3ed46f04e0f9b52f7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "values", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionVerdictExpression"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionVerdictExpression"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleConditionVerdictExpression"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7cc7370a0e8a8886f8f5c08556da2b038da50a77cdd20e818d1c509e71cb5e10)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class MailmanagerRuleSetRuleList(
@@ -7544,8 +5059,8 @@ class MailmanagerRuleSetRuleOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="condition")
-    def condition(self) -> "MailmanagerRuleSetRuleConditionList":
-        return typing.cast("MailmanagerRuleSetRuleConditionList", jsii.get(self, "condition"))
+    def condition(self) -> "MailmanagerRuleSetRuleUnlessList":
+        return typing.cast("MailmanagerRuleSetRuleUnlessList", jsii.get(self, "condition"))
 
     @builtins.property
     @jsii.member(jsii_name="unless")
@@ -7632,12 +5147,12 @@ class MailmanagerRuleSetRuleUnless:
         verdict_expression: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleUnlessVerdictExpression", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param boolean_expression: boolean_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#boolean_expression MailmanagerRuleSet#boolean_expression}
-        :param dmarc_expression: dmarc_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#dmarc_expression MailmanagerRuleSet#dmarc_expression}
-        :param ip_expression: ip_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#ip_expression MailmanagerRuleSet#ip_expression}
-        :param number_expression: number_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#number_expression MailmanagerRuleSet#number_expression}
-        :param string_expression: string_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#string_expression MailmanagerRuleSet#string_expression}
-        :param verdict_expression: verdict_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#verdict_expression MailmanagerRuleSet#verdict_expression}
+        :param boolean_expression: boolean_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#boolean_expression MailmanagerRuleSet#boolean_expression}
+        :param dmarc_expression: dmarc_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#dmarc_expression MailmanagerRuleSet#dmarc_expression}
+        :param ip_expression: ip_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#ip_expression MailmanagerRuleSet#ip_expression}
+        :param number_expression: number_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#number_expression MailmanagerRuleSet#number_expression}
+        :param string_expression: string_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#string_expression MailmanagerRuleSet#string_expression}
+        :param verdict_expression: verdict_expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#verdict_expression MailmanagerRuleSet#verdict_expression}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1b56d28b677637bda10c193aee1a9365efba124658e172ac195069fe8a441740)
@@ -7667,7 +5182,7 @@ class MailmanagerRuleSetRuleUnless:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpression"]]]:
         '''boolean_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#boolean_expression MailmanagerRuleSet#boolean_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#boolean_expression MailmanagerRuleSet#boolean_expression}
         '''
         result = self._values.get("boolean_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpression"]]], result)
@@ -7678,7 +5193,7 @@ class MailmanagerRuleSetRuleUnless:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessDmarcExpression"]]]:
         '''dmarc_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#dmarc_expression MailmanagerRuleSet#dmarc_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#dmarc_expression MailmanagerRuleSet#dmarc_expression}
         '''
         result = self._values.get("dmarc_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessDmarcExpression"]]], result)
@@ -7689,7 +5204,7 @@ class MailmanagerRuleSetRuleUnless:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessIpExpression"]]]:
         '''ip_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#ip_expression MailmanagerRuleSet#ip_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#ip_expression MailmanagerRuleSet#ip_expression}
         '''
         result = self._values.get("ip_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessIpExpression"]]], result)
@@ -7700,7 +5215,7 @@ class MailmanagerRuleSetRuleUnless:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessNumberExpression"]]]:
         '''number_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#number_expression MailmanagerRuleSet#number_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#number_expression MailmanagerRuleSet#number_expression}
         '''
         result = self._values.get("number_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessNumberExpression"]]], result)
@@ -7711,7 +5226,7 @@ class MailmanagerRuleSetRuleUnless:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessStringExpression"]]]:
         '''string_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#string_expression MailmanagerRuleSet#string_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#string_expression MailmanagerRuleSet#string_expression}
         '''
         result = self._values.get("string_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessStringExpression"]]], result)
@@ -7722,7 +5237,7 @@ class MailmanagerRuleSetRuleUnless:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessVerdictExpression"]]]:
         '''verdict_expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#verdict_expression MailmanagerRuleSet#verdict_expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#verdict_expression MailmanagerRuleSet#verdict_expression}
         '''
         result = self._values.get("verdict_expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessVerdictExpression"]]], result)
@@ -7752,8 +5267,8 @@ class MailmanagerRuleSetRuleUnlessBooleanExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8f1dcab6f32c577e48a260e33fef4f717b668a87ad72490fc6772ac8a56bab81)
@@ -7767,7 +5282,7 @@ class MailmanagerRuleSetRuleUnlessBooleanExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
@@ -7778,7 +5293,7 @@ class MailmanagerRuleSetRuleUnlessBooleanExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluate"]]], result)
@@ -7813,9 +5328,9 @@ class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluate:
         is_in_address_list: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateIsInAddressListStruct", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
-        :param is_in_address_list: is_in_address_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#is_in_address_list MailmanagerRuleSet#is_in_address_list}
+        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param is_in_address_list: is_in_address_list block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#is_in_address_list MailmanagerRuleSet#is_in_address_list}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5c68583ef15142119d25169bb38e8c7cfa984abbffde80e6f7c4c322311af235)
@@ -7836,14 +5351,14 @@ class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis"]]]:
         '''analysis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
         '''
         result = self._values.get("analysis")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis"]]], result)
 
     @builtins.property
     def attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7853,7 +5368,7 @@ class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateIsInAddressListStruct"]]]:
         '''is_in_address_list block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#is_in_address_list MailmanagerRuleSet#is_in_address_list}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#is_in_address_list MailmanagerRuleSet#is_in_address_list}
         '''
         result = self._values.get("is_in_address_list")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateIsInAddressListStruct"]]], result)
@@ -7878,8 +5393,8 @@ class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluate:
 class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis:
     def __init__(self, *, analyzer: builtins.str, result_field: builtins.str) -> None:
         '''
-        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
-        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
+        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
+        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ab5e9961a4518fb03dbe1be6aa852574f631f909caad36e13f1d6df5ad5cd20e)
@@ -7892,14 +5407,14 @@ class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis:
 
     @builtins.property
     def analyzer(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
         result = self._values.get("analyzer")
         assert result is not None, "Required property 'analyzer' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def result_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
         result = self._values.get("result_field")
         assert result is not None, "Required property 'result_field' is missing"
         return typing.cast(builtins.str, result)
@@ -7916,138 +5431,6 @@ class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis:
         )
 
 
-class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9c82245b04d6127585c28b7039a51843163eb0d4b4890b512b72c423604db752)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__39de1ffee7dba04c6d160d4c316464c57325e57a4cee507c82ee8db8895d0d27)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f2973411e8f8a9accd9accd515ea514338a32248e1ccf3c75f6fa9b1f356bbd4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4a34207c3b34d152bf028dc59cc067c79c3981084970614d908d2b253f04747c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzerInput")
-    def analyzer_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "analyzerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resultFieldInput")
-    def result_field_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resultFieldInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzer")
-    def analyzer(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "analyzer"))
-
-    @analyzer.setter
-    def analyzer(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fff243f45f572d695a5ccfc81e3d2fdd9de3e9eb59cb629874e2e43e9a485f44)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "analyzer", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="resultField")
-    def result_field(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resultField"))
-
-    @result_field.setter
-    def result_field(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7303429ffe915fa8447efc985db92f581a5c74e3388f1cfc0e0d970f2f784617)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resultField", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fab64b9e0d54d6e30ff2e2f9285af6580676ecc1396e0aa9fe64332bcdcf0692)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateIsInAddressListStruct",
     jsii_struct_bases=[],
@@ -8061,8 +5444,8 @@ class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateIsInAddressListStruct
         attribute: builtins.str,
     ) -> None:
         '''
-        :param address_lists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#address_lists MailmanagerRuleSet#address_lists}.
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param address_lists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#address_lists MailmanagerRuleSet#address_lists}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__89935c9caa9cb884bfaf509cd397cf57bb89662ab4e24724b22770bf610aaa4d)
@@ -8075,14 +5458,14 @@ class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateIsInAddressListStruct
 
     @builtins.property
     def address_lists(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#address_lists MailmanagerRuleSet#address_lists}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#address_lists MailmanagerRuleSet#address_lists}.'''
         result = self._values.get("address_lists")
         assert result is not None, "Required property 'address_lists' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -8353,8 +5736,8 @@ class MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateOutputReference(
     @jsii.member(jsii_name="analysis")
     def analysis(
         self,
-    ) -> "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisList":
-        return typing.cast("MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisList", jsii.get(self, "analysis"))
+    ) -> "MailmanagerRuleSetRuleUnlessStringExpressionEvaluateAnalysisList":
+        return typing.cast("MailmanagerRuleSetRuleUnlessStringExpressionEvaluateAnalysisList", jsii.get(self, "analysis"))
 
     @builtins.property
     @jsii.member(jsii_name="isInAddressList")
@@ -8569,8 +5952,8 @@ class MailmanagerRuleSetRuleUnlessDmarcExpression:
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1384f3fca7b039e82f7c1df2c15375ab8bea8b3a57a9349a1563bd80a8b60bb0)
@@ -8583,14 +5966,14 @@ class MailmanagerRuleSetRuleUnlessDmarcExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -8753,9 +6136,9 @@ class MailmanagerRuleSetRuleUnlessIpExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleUnlessIpExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0019912348a9ed7f2bd4007f1541a38499c74a3698f2b1af8b4872336f6ac4ff)
@@ -8771,14 +6154,14 @@ class MailmanagerRuleSetRuleUnlessIpExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -8789,7 +6172,7 @@ class MailmanagerRuleSetRuleUnlessIpExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessIpExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessIpExpressionEvaluate"]]], result)
@@ -8814,7 +6197,7 @@ class MailmanagerRuleSetRuleUnlessIpExpression:
 class MailmanagerRuleSetRuleUnlessIpExpressionEvaluate:
     def __init__(self, *, attribute: builtins.str) -> None:
         '''
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7fd610c966dcf49288322fb19b0789e56aefb624ee6bf82a3656131fd2b01abf)
@@ -8825,7 +6208,7 @@ class MailmanagerRuleSetRuleUnlessIpExpressionEvaluate:
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -9183,9 +6566,9 @@ class MailmanagerRuleSetRuleUnlessNumberExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#value MailmanagerRuleSet#value}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#value MailmanagerRuleSet#value}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e52ef66513be5e059b1639003ce26658efc4ab02d85020e96d44a04c8bf62ec4)
@@ -9201,14 +6584,14 @@ class MailmanagerRuleSetRuleUnlessNumberExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#value MailmanagerRuleSet#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#value MailmanagerRuleSet#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -9219,7 +6602,7 @@ class MailmanagerRuleSetRuleUnlessNumberExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate"]]], result)
@@ -9244,7 +6627,7 @@ class MailmanagerRuleSetRuleUnlessNumberExpression:
 class MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate:
     def __init__(self, *, attribute: builtins.str) -> None:
         '''
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3d2d738df225376f4d3b7eba62aa3a7ca509d0025d7235c2ff5b80562313d3e3)
@@ -9255,7 +6638,7 @@ class MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate:
 
     @builtins.property
     def attribute(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         assert result is not None, "Required property 'attribute' is missing"
         return typing.cast(builtins.str, result)
@@ -9270,121 +6653,6 @@ class MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate:
         return "MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8b8c896fcf17c1f09915e7c6449e1cd513af6d792866b6abc9270d3eb5fc0b7b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d7762d2cabf079144a36e6bd4e9bf2affe74043ac853b7d9840fe5c0e0d40b0a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__21dbf2868758c2e13de60c5421f6712b31b2a0fc7b2818a3f38a279816af8f2e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d012f44dd8f2f7df6088cb659217b13736f7d10a9a99d755b2b73086f1dc0e86)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeInput")
-    def attribute_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "attributeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attribute")
-    def attribute(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "attribute"))
-
-    @attribute.setter
-    def attribute(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7aff0598cee7a6b882916cf99a3a7f9f3161913056c04931bef5c44d17585e70)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attribute", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__85c5bda03601caa38010ff25cecfa5a6df3ec1cd0b9c97e43dabe71ae3b9029c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class MailmanagerRuleSetRuleUnlessNumberExpressionList(
@@ -9486,8 +6754,8 @@ class MailmanagerRuleSetRuleUnlessNumberExpressionOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="evaluate")
-    def evaluate(self) -> "MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateList":
-        return typing.cast("MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateList", jsii.get(self, "evaluate"))
+    def evaluate(self) -> "MailmanagerRuleSetRuleUnlessIpExpressionEvaluateList":
+        return typing.cast("MailmanagerRuleSetRuleUnlessIpExpressionEvaluateList", jsii.get(self, "evaluate"))
 
     @builtins.property
     @jsii.member(jsii_name="evaluateInput")
@@ -9780,9 +7048,9 @@ class MailmanagerRuleSetRuleUnlessStringExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleUnlessStringExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f3f89ee79e2687e9ba9288a110d14552369615a4dce892b7c68e7798db2071fe)
@@ -9798,14 +7066,14 @@ class MailmanagerRuleSetRuleUnlessStringExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -9816,7 +7084,7 @@ class MailmanagerRuleSetRuleUnlessStringExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessStringExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessStringExpressionEvaluate"]]], result)
@@ -9853,10 +7121,10 @@ class MailmanagerRuleSetRuleUnlessStringExpressionEvaluate:
         mime_header_attribute: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
-        :param client_certificate_attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#client_certificate_attribute MailmanagerRuleSet#client_certificate_attribute}.
-        :param mime_header_attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#mime_header_attribute MailmanagerRuleSet#mime_header_attribute}.
+        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param client_certificate_attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#client_certificate_attribute MailmanagerRuleSet#client_certificate_attribute}.
+        :param mime_header_attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#mime_header_attribute MailmanagerRuleSet#mime_header_attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d62019d52eeb71231a9cbe40b294843a4e2d3e6d73466ff322f40b80b475cdf0)
@@ -9880,26 +7148,26 @@ class MailmanagerRuleSetRuleUnlessStringExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessStringExpressionEvaluateAnalysis"]]]:
         '''analysis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
         '''
         result = self._values.get("analysis")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessStringExpressionEvaluateAnalysis"]]], result)
 
     @builtins.property
     def attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def client_certificate_attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#client_certificate_attribute MailmanagerRuleSet#client_certificate_attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#client_certificate_attribute MailmanagerRuleSet#client_certificate_attribute}.'''
         result = self._values.get("client_certificate_attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def mime_header_attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#mime_header_attribute MailmanagerRuleSet#mime_header_attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#mime_header_attribute MailmanagerRuleSet#mime_header_attribute}.'''
         result = self._values.get("mime_header_attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -9923,8 +7191,8 @@ class MailmanagerRuleSetRuleUnlessStringExpressionEvaluate:
 class MailmanagerRuleSetRuleUnlessStringExpressionEvaluateAnalysis:
     def __init__(self, *, analyzer: builtins.str, result_field: builtins.str) -> None:
         '''
-        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
-        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
+        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
+        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4d0ccf28b3517c5cf0db1d7e979b96e81750292ebeb72fc5e5256a993bd44f0b)
@@ -9937,14 +7205,14 @@ class MailmanagerRuleSetRuleUnlessStringExpressionEvaluateAnalysis:
 
     @builtins.property
     def analyzer(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
         result = self._values.get("analyzer")
         assert result is not None, "Required property 'analyzer' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def result_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
         result = self._values.get("result_field")
         assert result is not None, "Required property 'result_field' is missing"
         return typing.cast(builtins.str, result)
@@ -10460,9 +7728,9 @@ class MailmanagerRuleSetRuleUnlessVerdictExpression:
         evaluate: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
-        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.
+        :param evaluate: evaluate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f42805945036f97b38695d27f65b055dbde2197e602474249307828201091731)
@@ -10478,14 +7746,14 @@ class MailmanagerRuleSetRuleUnlessVerdictExpression:
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#operator MailmanagerRuleSet#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#values MailmanagerRuleSet#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -10496,7 +7764,7 @@ class MailmanagerRuleSetRuleUnlessVerdictExpression:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluate"]]]:
         '''evaluate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#evaluate MailmanagerRuleSet#evaluate}
         '''
         result = self._values.get("evaluate")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluate"]]], result)
@@ -10526,8 +7794,8 @@ class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluate:
         attribute: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
-        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
+        :param analysis: analysis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        :param attribute: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8e01dc9c19bac6d00a80bbe022fe40d989cdd74f10070676e27ee054a6a24b14)
@@ -10545,14 +7813,14 @@ class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluate:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis"]]]:
         '''analysis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analysis MailmanagerRuleSet#analysis}
         '''
         result = self._values.get("analysis")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis"]]], result)
 
     @builtins.property
     def attribute(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#attribute MailmanagerRuleSet#attribute}.'''
         result = self._values.get("attribute")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -10576,8 +7844,8 @@ class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluate:
 class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis:
     def __init__(self, *, analyzer: builtins.str, result_field: builtins.str) -> None:
         '''
-        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
-        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
+        :param analyzer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.
+        :param result_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__187f021f24ec165241b152540d842ea3a3c65016e1a6392f12e41ac599f0355a)
@@ -10590,14 +7858,14 @@ class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis:
 
     @builtins.property
     def analyzer(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#analyzer MailmanagerRuleSet#analyzer}.'''
         result = self._values.get("analyzer")
         assert result is not None, "Required property 'analyzer' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def result_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mailmanager_rule_set#result_field MailmanagerRuleSet#result_field}.'''
         result = self._values.get("result_field")
         assert result is not None, "Required property 'result_field' is missing"
         return typing.cast(builtins.str, result)
@@ -10612,138 +7880,6 @@ class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis:
         return "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8830a5339b30d24ddd3e8582b493c3c6181b1478ab7ba5a2fe2cd56c8d790730)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ed69a55154f6502b6bfb4fd66f126eff1cd8516c91858a7a3e9f765e4d477658)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1632555843b7969809e4cb82ef644fe4c6dfe0116b04817155bcb9401a95692f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mailmanagerRuleSet.MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fb257fdc82492f4f84b6de0c20e60887b304981957191094bf6c89353081163d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzerInput")
-    def analyzer_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "analyzerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resultFieldInput")
-    def result_field_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resultFieldInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="analyzer")
-    def analyzer(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "analyzer"))
-
-    @analyzer.setter
-    def analyzer(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fde4297910fe693e704493e631bbb1a7ecc7fcbbd2092b16128ef6a7cb6c43a2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "analyzer", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="resultField")
-    def result_field(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resultField"))
-
-    @result_field.setter
-    def result_field(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be50692aef4bbe883043d23d3b27254cc9c8f9f1b0f7156c5ab2cb93833bac26)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "resultField", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd976bd3fb72836a0c16d1b56e80714a38e9d530cf1688a76dfd53d5457ccc79)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateList(
@@ -10851,8 +7987,8 @@ class MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateOutputReference(
     @jsii.member(jsii_name="analysis")
     def analysis(
         self,
-    ) -> "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisList":
-        return typing.cast("MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisList", jsii.get(self, "analysis"))
+    ) -> "MailmanagerRuleSetRuleUnlessStringExpressionEvaluateAnalysisList":
+        return typing.cast("MailmanagerRuleSetRuleUnlessStringExpressionEvaluateAnalysisList", jsii.get(self, "analysis"))
 
     @builtins.property
     @jsii.member(jsii_name="analysisInput")
@@ -11104,58 +8240,24 @@ __all__ = [
     "MailmanagerRuleSetRuleConditionBooleanExpression",
     "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate",
     "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis",
-    "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisList",
-    "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysisOutputReference",
     "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct",
-    "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructList",
-    "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStructOutputReference",
-    "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateList",
-    "MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateOutputReference",
-    "MailmanagerRuleSetRuleConditionBooleanExpressionList",
-    "MailmanagerRuleSetRuleConditionBooleanExpressionOutputReference",
     "MailmanagerRuleSetRuleConditionDmarcExpression",
-    "MailmanagerRuleSetRuleConditionDmarcExpressionList",
-    "MailmanagerRuleSetRuleConditionDmarcExpressionOutputReference",
     "MailmanagerRuleSetRuleConditionIpExpression",
     "MailmanagerRuleSetRuleConditionIpExpressionEvaluate",
-    "MailmanagerRuleSetRuleConditionIpExpressionEvaluateList",
-    "MailmanagerRuleSetRuleConditionIpExpressionEvaluateOutputReference",
-    "MailmanagerRuleSetRuleConditionIpExpressionList",
-    "MailmanagerRuleSetRuleConditionIpExpressionOutputReference",
-    "MailmanagerRuleSetRuleConditionList",
     "MailmanagerRuleSetRuleConditionNumberExpression",
     "MailmanagerRuleSetRuleConditionNumberExpressionEvaluate",
-    "MailmanagerRuleSetRuleConditionNumberExpressionEvaluateList",
-    "MailmanagerRuleSetRuleConditionNumberExpressionEvaluateOutputReference",
-    "MailmanagerRuleSetRuleConditionNumberExpressionList",
-    "MailmanagerRuleSetRuleConditionNumberExpressionOutputReference",
-    "MailmanagerRuleSetRuleConditionOutputReference",
     "MailmanagerRuleSetRuleConditionStringExpression",
     "MailmanagerRuleSetRuleConditionStringExpressionEvaluate",
     "MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis",
-    "MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisList",
-    "MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysisOutputReference",
-    "MailmanagerRuleSetRuleConditionStringExpressionEvaluateList",
-    "MailmanagerRuleSetRuleConditionStringExpressionEvaluateOutputReference",
-    "MailmanagerRuleSetRuleConditionStringExpressionList",
-    "MailmanagerRuleSetRuleConditionStringExpressionOutputReference",
     "MailmanagerRuleSetRuleConditionVerdictExpression",
     "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate",
     "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis",
-    "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisList",
-    "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysisOutputReference",
-    "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateList",
-    "MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateOutputReference",
-    "MailmanagerRuleSetRuleConditionVerdictExpressionList",
-    "MailmanagerRuleSetRuleConditionVerdictExpressionOutputReference",
     "MailmanagerRuleSetRuleList",
     "MailmanagerRuleSetRuleOutputReference",
     "MailmanagerRuleSetRuleUnless",
     "MailmanagerRuleSetRuleUnlessBooleanExpression",
     "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluate",
     "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis",
-    "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisList",
-    "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysisOutputReference",
     "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateIsInAddressListStruct",
     "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateIsInAddressListStructList",
     "MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateIsInAddressListStructOutputReference",
@@ -11175,8 +8277,6 @@ __all__ = [
     "MailmanagerRuleSetRuleUnlessList",
     "MailmanagerRuleSetRuleUnlessNumberExpression",
     "MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate",
-    "MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateList",
-    "MailmanagerRuleSetRuleUnlessNumberExpressionEvaluateOutputReference",
     "MailmanagerRuleSetRuleUnlessNumberExpressionList",
     "MailmanagerRuleSetRuleUnlessNumberExpressionOutputReference",
     "MailmanagerRuleSetRuleUnlessOutputReference",
@@ -11192,8 +8292,6 @@ __all__ = [
     "MailmanagerRuleSetRuleUnlessVerdictExpression",
     "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluate",
     "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis",
-    "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisList",
-    "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysisOutputReference",
     "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateList",
     "MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateOutputReference",
     "MailmanagerRuleSetRuleUnlessVerdictExpressionList",
@@ -12202,53 +9300,6 @@ def _typecheckingstub__f8a14efac2da51ed1a8abff56665e0785bb325c4d2711ad7ab8fccd1c
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__6319dd3f7f967edbfb3edbeb6636274dd48fd2d446816c178cc2e0a722462192(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d7cbd4a4fc23deaf52d32f61058d4beb570b6c691272501bc5f9bbe0af32105(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3b0bcc4b69ce31e9208dfa491c5baa4e0fddad3b9fe7e8bf3eed830a0965f112(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4831111cca5edb496060c78953f5b698ceed5ec7278cd2ebd1f32652240706c1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8dd6ecabf9a76bb2166d412d02d55e7338d1ef648c64eae9f968a24e13fef149(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b4f5149921280bc46eec9287bbad1abdf1203bb4b73ebb9a0ef1e47bd62f4e9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__10b361368d542d973999b514e6df2dafa36bb958555010b2251ccd62c8cdfbbb(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f9ad4eb02f90c28d7c143e615f091b52615a49afb3ae1aea92771fe09ed6e64c(
     *,
     address_lists: typing.Sequence[builtins.str],
@@ -12257,204 +9308,10 @@ def _typecheckingstub__f9ad4eb02f90c28d7c143e615f091b52615a49afb3ae1aea92771fe09
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__5f91e9ddefd5e2d9d28c7955ec4e53d0589da1b9397959f492a79e4132744bb1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9a13b55bcb7af4babc0edc8fc3cea4d68b679b2f0881e0f63381bc4d6940f088(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__55ef93180d2ed5aa7999661990e5ebc54db621c0b288cf18c68dccdf91b026ea(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__464e2e5abcb2dc447273cd972639c753a74a6fbd24f76d57972ff1e4353c8dd8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f4448178c069f9bbfc8b28c45957ea2266caf167fd816f7469c2264b63598604(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__291794a14e226936e9b70b0997825975625400f1a2dc3dad633385ef5299b237(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0980e5f40a9ff9e3e07f8075d42ed00d508ffbd86cf2e14c0aca16ee4964bbf2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3d4370fa1fdba048e6e153993e9d16c070234d8b37e5f7089fc7203e7ceb7771(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__92359f50a21de572c173424e9b15786fe2e86520001f313caf5398173d721a36(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__39b61ef8b3982638d22ed59f83b3d768cbbeee7db13e708708393a4f0ac8aa08(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0ba5a2f506d441ecb90ed11f86efb15b03eee84a64d9e74f22cfab2c1f933496(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ef15687f45478e1929caf5341b1c8ea3f80915183109989bb32e13ec60b12044(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateAnalysis, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__56eea95147884370d045f6f576cbb59a9e60b9fa501b3b52e6b81918f62d5c92(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionBooleanExpressionEvaluateIsInAddressListStruct, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f649de6be4d8f28ff428bf6773553d7a44319f45b92aa413c420ff7f3f8a1cb7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__207ebee2f83d75fdb544bd496d2e498ad5fdf6533b63b961610feefdb9df2ce3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__adbcfb5ae22325899137ebdd7f74dd11b70756bee4d7301635ea688201f1f104(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ca4ab767a6812ca798f6ffc44d7bf8af0cf2b3f1807649613e4ead040bbe694(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c2434a751547e9e37cb1efefbbfa0d34abc59962eb4afec011cbaa1b8a79b458(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionBooleanExpression]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__55ab21efb1f2acef4bb61d8157f1be8215f22d4283aac3e4eddc355adbfbe949(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__48fe1246722b5ea8b68e75f1bbd0921cc98702cb88ff01226fada159a2a1fee6(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionBooleanExpressionEvaluate, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2c74e4377bbc2ab25d900e64f6ac0e91b0ced7928735a5d1769b3da43d4d6685(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__43d9023e584ec64ae3a69baabee2e90d326e8a9ff943f7af1c6119dc29baa732(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionBooleanExpression]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__03621a590416d636af32ab707ac4dfd477a4da727faa77bb779ed68551a42c0f(
     *,
     operator: builtins.str,
     values: typing.Sequence[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__79432700cd0c961256a05f4bec47ff56b55d48b912535f9c7b0554ba3dbbc1fc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ab694da65ec97d88eac9ac6589f7195a4e9efa7a9f307be8062ad6897171f8a5(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a8f41c2bae5a206d0334e3f07c8476c149fa73b23a61e13815f73905ae9c3ed6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionDmarcExpression]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0a2740a3802cedeb8883528da319d1b01aa6d53ef54c4cfc6533765f2d04aea6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__42640f6fd6699d28d8c8a081202ce2a06d729fda1d4316f3f8ce5e53712b00bc(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e4e4724b2f3695e155545157f85b9e32b91f8024dacea37f9af1ba269cc14112(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b75e794e745a9e56e9972ba54171b83bb4efc82dfad79c2a75486bea287f636(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionDmarcExpression]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12475,120 +9332,6 @@ def _typecheckingstub__de8af9e1824be9438d25fe585e025aec4fa39c296bfc94e3568ac06c3
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__7e989cd1883079b1c18b4036c8ce1ae863989c370f26cff9a389606c13d849dc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a625b64755f0b87b88e7c18722b0e3b7fa1dc86ec0dc9cdae145ae116af32d9c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f57d30e077f3bc331ed9e49b79f136c4be33d8d32bd1001b94df5d1d0a5b6b2b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionIpExpressionEvaluate]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d9a0f9203f42e4d6348e3629c70d1fe9574e6def98dc803d3dffa6409a4f509(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ba9808b74875fa89dec08a975717542c0ccb9e110b7341bafa72b0037fce012c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d742f8de7391adcb5cd5a2580aa1969bdd386813b5c6bca035716eda3a1575b7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionIpExpressionEvaluate]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dd3e18c8d689cde6de5d2148695850f6e0c412e63272e6ed1b30bce1b4ead799(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f45e5ad679879e0ecaa264f2bd319a72a6fa61bc503012d5aced95051c03f5f7(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a1bf375d1feab87cc76e9dbf5ff19b2ceecb2564c28e42b12071bd80685b13a7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionIpExpression]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__05d310f5f42a5c2816a17e87388c9544fc3bef53d21055c6497cefd7790de76a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90af0b57b903c902bb61db35ca112a67e4fbd8ac3df6c6ef740cd7dbf56f8c24(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionIpExpressionEvaluate, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9fd0547d0765894843091841d0d9a5c91a37c0012b2d29d9e6f8ba7d7070a627(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__05ba4f0dfb2c8179139c7cb8d4af81c5b97eaf9ef6a609ca5f49c9df410085de(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3f6508b273c2addf8f6bb6648f2b2e6453ed76ba55eb2e8e21ee204e1c531fbe(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionIpExpression]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5f845ebd6e571d821f382f262d79a18bb4e2c546ebd92ef3f831aec26796e3e9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7aef7ef4c77a5412f4397bd8fdfdf11978549e7dbe82a9aff46df2eef8cb45b6(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d9e369bdde3609a01a633bb7a2f8920092c19b631bff5b5642c2cd9e85c287a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleCondition]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__02456a00d580e590fca657c052f9d91dd6e9984e7404e5cb25b08049fba700d1(
     *,
     operator: builtins.str,
@@ -12601,151 +9344,6 @@ def _typecheckingstub__02456a00d580e590fca657c052f9d91dd6e9984e7404e5cb25b08049f
 def _typecheckingstub__d14419f8754c85eef5dff5fcc5872179b65fdb5f7d39c0aa6bcb2b6408390138(
     *,
     attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a3ac680dee22e890bbc3eb51df25952805f723fb52c68ec019138913657e945d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bd241c9639b2c8374aaca6ad1805acad16c099ed1021c36565b30f28da9888be(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__360dcbe7656c003d5f21f22d1ef7f629b6a1b3d2d2259b667ee12b8c87d3e813(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionNumberExpressionEvaluate]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__955a99b272b282453c987b993d7eb41d316c769e37e697c17bf1e27bc16fec4c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d8cedd99d247f26dafc1f89bafc1438716509e7d615a0c57e6742e63b492d22f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1a5a5a6da137291576068ca714bf0d9085893aaa38737942b737802dd8c6f441(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionNumberExpressionEvaluate]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__439563cd1bb91b60dbe91ab1246e15188a3f2f89be0bda38adaf54ff4457a7b6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f3fcfcf77267019b4df280c37170ec8af1b3b5bf207c110246c2fec514776c08(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__195874549f331463b63d7c60fc1837f7414da32555647a7eee928b05eecabd86(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionNumberExpression]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__24d1090ceaba8030d25ac8289fc2c2f7b3ed6cc43b839b65d949931ebab5017e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f90bc4523d6116ebe9218cb0cffc5b58911d3327889299e61985a57a92084612(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionNumberExpressionEvaluate, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d3f4f305bdc402214aa6ea8b5f8ff7023c45abc19748d59055b117b2e3987f22(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dc930e3aadac706646a6412fc7fa9371712bf350e8da1929ae13bf93cf53aac5(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__471ffab84512f48a666d1796e63548f4a84ce35189573a9bc49d8ff4ae78902c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionNumberExpression]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__60a1f0605e10ec7fdc50dc92a52216867cfb1a5a29519adff6241fc82945790c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f5bfa8e606d263806077a74603abd5fa952b0b60ff7420b96854bcb6a1fba5f2(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionBooleanExpression, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c2547f50350e52918beafdf365e5dc9766d75511f90c3763ce864bc8b4380405(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionDmarcExpression, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__139d36b5456cd9df603364661831959a068d4a1bbe1c4fbeab84a4c0364c0f56(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionIpExpression, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0801c61c48b8b63d0c707c9ac3828fccf7e2370efd99192cf032510920979afb(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionNumberExpression, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d7147d22c39d6c582bd6d7c941ca09ec75309f5de520ba37a1023919b1160308(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionStringExpression, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__33bcf00df0c706e70b5e90f9fd9c0a9536cd0d96efe1deee4065780e44e182b9(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionVerdictExpression, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9367fbda8398e4656d261d32e1c36cc9ffa0df234ec3b4e7a74eed1a74c018c0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleCondition]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12777,165 +9375,6 @@ def _typecheckingstub__6908bff72330f5b114d4889a88e20677f6f834058932bb242d084aa92
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__78e1d0d36906fa0baf655437b73dab4e3946b432b34af354e5f3cebd317307eb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bb68c43a9cb7fd45e20bdcc6217ec825102671da2cecae56762759a973597e1e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ec267d435b38f463ae923145a84b0440d38dda63d8e18eb335d0eeba6f05cf58(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b0c18c084bc71f8d464da537b7abc169c73cccd8c7a51f4fb7fe33233341843b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a58bc23de76805269cb1ed93e18d419be38a98fd4905bf6db08a2d5c8d6e442(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2bfa97f5475bc9bf3ece22352317002c24a4ca750c3845167edd54845de3eaf4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f4acd3a990f161011d7631679f2518ad92564585b74de3f35019e1bf3bdd171c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__11753250b92456c871490bc4f541386a1e1db75b9bbe56040920f8aabf8e7a7f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__13a3c0b4e9a2af4fa03a3c79a9fbc8d87811984421522999dd23aeafb6708e84(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0d9369ca5ea05e18b4a749390caf3b05c5ef66cd4193b4c9c1d07594ac72367e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionStringExpressionEvaluate]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a3e843bd010854b33c6a33376086af3137f0661583e772fdaccd8e86203e9192(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c42e4fa052e8a8ec24b0e485e5526a3884f410583a76bf10fc99d7a22011bf4b(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionStringExpressionEvaluateAnalysis, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8a598d7828d9c01af4282ca37eefce385e07dbd3c22b5de90e8e1cbb30b1a255(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7a891d04947b9726ffaccc64522065be598fed4dfcbe40d0b3a501666ab0746e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__559a22057ad56e58db7a60b7b039bfc8b9ac9e9cfa77f7a3a1d77bd9b5fbce91(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c6eea9926bb488297d7d76cf5402c5dbe6cc2fdcbac7a1b4678bbd80e8496c1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionStringExpressionEvaluate]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c3dc273f8d03892ca34dbd3d76e94b5c28714fab84655562d7a1c813b8aa503(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__429be218c0c896a153246fbd0fd0b6eed61fa19897fe99619992e4b98f4a8764(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7e3cebac592293ff90bc31428164941a2329f33cad38fd8ca72050d6ab40a5b1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionStringExpression]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b8a89d6be59e1e8c1eabc2aab3423d73464799988663681d19c8e7d39a7cb004(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c154dcba05d4d3072207946f68a97283e561419c8cc441a8178be9e638a68b34(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionStringExpressionEvaluate, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__61864853a03f28137ce55925919099932b17bbb69d79044db915af8296e63889(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__feaed2b1fede094ef9c8dcf3fdaffa1827bc13d50eead9cbe5382d360b95b018(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a04b3947919884fc9775c855f83002d50a9d159f46cabe6bd8ff0dc9e06cf12f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionStringExpression]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__dec482c447b8b2960177b722487efe315996a7ff3bf7d40c04396b2f3c800bf5(
     *,
     operator: builtins.str,
@@ -12957,153 +9396,6 @@ def _typecheckingstub__d037bb96a38d780e81336769f6e38fbb1cd6c8567de6ce3e9a439f2eb
     *,
     analyzer: builtins.str,
     result_field: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__677816db75b893669c547b9fcdebbb8a6ea60de30f3deb5af09c594f2261fbf1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e6c7fdbe48b787a914c0fa714782afa728563b48e4870ff1b43797676e23eb52(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c68d53dfeca25c2761e06051caba763bd9ecc2e536f616339ba623c8e215628b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b37c5273385f1af49db68fc3efc347e28000349437c083c4a7bf3c01f40a71cc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__29c9cf75704c566b36f16276a684efd03a663e070bdd990e5aca7bd87ac79f29(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3638d51e9c366123de6ba17769a620611b7c3ba200f499d352a2a5ea42b452f8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f53ddf75c517c05f5a8584efaae99326ec03db45c5c6f595193368e00f5c16c5(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4441384257ba15fdc1db38531dd7e17e30d473fdbb0935717bf77c93e711207d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3966e3f6f1a8b7e2b6bcbaa1c0964770b0797fe8d3c27efce50e525e49baef69(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3f31f38197a690ee490e289cd885d50cb7f49a7eff4e28e17805ae6dac3d956f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a39f697814014a00a258867a20ad26274e7a6c038a5f13690368bbe63a6a6b6a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dc6cdc3fcd10de6c8eaaf2d909134526d81855be88bcae1f7e9d4b16ab67b6a9(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionVerdictExpressionEvaluateAnalysis, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a3e7d650480450f0b6aa4a5628a7640eefd6d8240b32d4dcf97e2602fa1a6e4d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e55f3588e3fe19910dd513561e6c2ecba56b12a5289c3ad234a8cb32f23589d2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3fd47e2592afa9fcd3f94b05b9c5038e40834b8b8db47aef3ce214e274e1cea4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cad37a50eb4e62f7b4c7d472134237ddcaa5092215b13b0ecdd957ea202984eb(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e315a068c1dce73a8308c101efd4f729b13a3851cc1d9f75bf638e15016c6822(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleConditionVerdictExpression]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9174c69f69acdde302572432324ec1a4ff2e98c5903a778a9035ffb2acc89b0c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be7f9a49549fa91e876d85be6a67db3c47758ca1b486c92ea88787d6b816f421(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[MailmanagerRuleSetRuleConditionVerdictExpressionEvaluate, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f76bb8ae8c4de8ace1166988d5fe9022bdd8033e06035c91607270b2b7276e51(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e21fa51f98ff6dbdf2eeed296091458b49929b64021935a3ed46f04e0f9b52f7(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7cc7370a0e8a8886f8f5c08556da2b038da50a77cdd20e818d1c509e71cb5e10(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleConditionVerdictExpression]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13200,53 +9492,6 @@ def _typecheckingstub__ab5e9961a4518fb03dbe1be6aa852574f631f909caad36e13f1d6df5a
     *,
     analyzer: builtins.str,
     result_field: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9c82245b04d6127585c28b7039a51843163eb0d4b4890b512b72c423604db752(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__39de1ffee7dba04c6d160d4c316464c57325e57a4cee507c82ee8db8895d0d27(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f2973411e8f8a9accd9accd515ea514338a32248e1ccf3c75f6fa9b1f356bbd4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4a34207c3b34d152bf028dc59cc067c79c3981084970614d908d2b253f04747c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fff243f45f572d695a5ccfc81e3d2fdd9de3e9eb59cb629874e2e43e9a485f44(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7303429ffe915fa8447efc985db92f581a5c74e3388f1cfc0e0d970f2f784617(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fab64b9e0d54d6e30ff2e2f9285af6580676ecc1396e0aa9fe64332bcdcf0692(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleUnlessBooleanExpressionEvaluateAnalysis]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13607,47 +9852,6 @@ def _typecheckingstub__3d2d738df225376f4d3b7eba62aa3a7ca509d0025d7235c2ff5b80562
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__8b8c896fcf17c1f09915e7c6449e1cd513af6d792866b6abc9270d3eb5fc0b7b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d7762d2cabf079144a36e6bd4e9bf2affe74043ac853b7d9840fe5c0e0d40b0a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__21dbf2868758c2e13de60c5421f6712b31b2a0fc7b2818a3f38a279816af8f2e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d012f44dd8f2f7df6088cb659217b13736f7d10a9a99d755b2b73086f1dc0e86(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7aff0598cee7a6b882916cf99a3a7f9f3161913056c04931bef5c44d17585e70(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__85c5bda03601caa38010ff25cecfa5a6df3ec1cd0b9c97e43dabe71ae3b9029c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleUnlessNumberExpressionEvaluate]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__14d505e7b5ef761a049e1fdc8f0e978d53b809769c5bec18b98a5694e687e940(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -13959,53 +10163,6 @@ def _typecheckingstub__187f021f24ec165241b152540d842ea3a3c65016e1a6392f12e41ac59
     *,
     analyzer: builtins.str,
     result_field: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8830a5339b30d24ddd3e8582b493c3c6181b1478ab7ba5a2fe2cd56c8d790730(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ed69a55154f6502b6bfb4fd66f126eff1cd8516c91858a7a3e9f765e4d477658(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1632555843b7969809e4cb82ef644fe4c6dfe0116b04817155bcb9401a95692f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fb257fdc82492f4f84b6de0c20e60887b304981957191094bf6c89353081163d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fde4297910fe693e704493e631bbb1a7ecc7fcbbd2092b16128ef6a7cb6c43a2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be50692aef4bbe883043d23d3b27254cc9c8f9f1b0f7156c5ab2cb93833bac26(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd976bd3fb72836a0c16d1b56e80714a38e9d530cf1688a76dfd53d5457ccc79(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MailmanagerRuleSetRuleUnlessVerdictExpressionEvaluateAnalysis]],
 ) -> None:
     """Type checking stubs"""
     pass

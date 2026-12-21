@@ -1,7 +1,7 @@
 r'''
 # `aws_sagemaker_hyper_parameter_tuning_job`
 
-Refer to the Terraform Registry for docs: [`aws_sagemaker_hyper_parameter_tuning_job`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job).
+Refer to the Terraform Registry for docs: [`aws_sagemaker_hyper_parameter_tuning_job`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SagemakerHyperParameterTuningJob(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJob",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job aws_sagemaker_hyper_parameter_tuning_job}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job aws_sagemaker_hyper_parameter_tuning_job}.'''
 
     def __init__(
         self,
@@ -72,19 +72,19 @@ class SagemakerHyperParameterTuningJob(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job aws_sagemaker_hyper_parameter_tuning_job} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job aws_sagemaker_hyper_parameter_tuning_job} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param autotune: autotune block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#autotune SagemakerHyperParameterTuningJob#autotune}
-        :param config: config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#config SagemakerHyperParameterTuningJob#config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#region SagemakerHyperParameterTuningJob#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tags SagemakerHyperParameterTuningJob#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#timeouts SagemakerHyperParameterTuningJob#timeouts}
-        :param training_job_definition: training_job_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definition SagemakerHyperParameterTuningJob#training_job_definition}
-        :param training_job_definitions: training_job_definitions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definitions SagemakerHyperParameterTuningJob#training_job_definitions}
-        :param warm_start_config: warm_start_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_config SagemakerHyperParameterTuningJob#warm_start_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param autotune: autotune block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#autotune SagemakerHyperParameterTuningJob#autotune}
+        :param config: config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#config SagemakerHyperParameterTuningJob#config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#region SagemakerHyperParameterTuningJob#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tags SagemakerHyperParameterTuningJob#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#timeouts SagemakerHyperParameterTuningJob#timeouts}
+        :param training_job_definition: training_job_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definition SagemakerHyperParameterTuningJob#training_job_definition}
+        :param training_job_definitions: training_job_definitions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definitions SagemakerHyperParameterTuningJob#training_job_definitions}
+        :param warm_start_config: warm_start_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_config SagemakerHyperParameterTuningJob#warm_start_config}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -131,7 +131,7 @@ class SagemakerHyperParameterTuningJob(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the SagemakerHyperParameterTuningJob to import.
-        :param import_from_id: The id of the existing SagemakerHyperParameterTuningJob that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing SagemakerHyperParameterTuningJob that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the SagemakerHyperParameterTuningJob to import is found.
         '''
         if __debug__:
@@ -176,8 +176,8 @@ class SagemakerHyperParameterTuningJob(
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#create SagemakerHyperParameterTuningJob#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#delete SagemakerHyperParameterTuningJob#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#create SagemakerHyperParameterTuningJob#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#delete SagemakerHyperParameterTuningJob#delete}
         '''
         value = SagemakerHyperParameterTuningJobTimeouts(create=create, delete=delete)
 
@@ -314,8 +314,8 @@ class SagemakerHyperParameterTuningJob(
     @jsii.member(jsii_name="trainingJobDefinitions")
     def training_job_definitions(
         self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsList", jsii.get(self, "trainingJobDefinitions"))
+    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionList":
+        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionList", jsii.get(self, "trainingJobDefinitions"))
 
     @builtins.property
     @jsii.member(jsii_name="warmStartConfig")
@@ -426,7 +426,7 @@ class SagemakerHyperParameterTuningJob(
 class SagemakerHyperParameterTuningJobAutotune:
     def __init__(self, *, mode: builtins.str) -> None:
         '''
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#mode SagemakerHyperParameterTuningJob#mode}.
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#mode SagemakerHyperParameterTuningJob#mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__be571498678b836a4331162033dd00602bc7f059c465016e7db16a15e7e0993e)
@@ -437,7 +437,7 @@ class SagemakerHyperParameterTuningJobAutotune:
 
     @builtins.property
     def mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#mode SagemakerHyperParameterTuningJob#mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#mode SagemakerHyperParameterTuningJob#mode}.'''
         result = self._values.get("mode")
         assert result is not None, "Required property 'mode' is missing"
         return typing.cast(builtins.str, result)
@@ -620,15 +620,15 @@ class SagemakerHyperParameterTuningJobConfig(_cdktn_78ede62e.TerraformMetaArgume
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param autotune: autotune block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#autotune SagemakerHyperParameterTuningJob#autotune}
-        :param config: config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#config SagemakerHyperParameterTuningJob#config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#region SagemakerHyperParameterTuningJob#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tags SagemakerHyperParameterTuningJob#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#timeouts SagemakerHyperParameterTuningJob#timeouts}
-        :param training_job_definition: training_job_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definition SagemakerHyperParameterTuningJob#training_job_definition}
-        :param training_job_definitions: training_job_definitions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definitions SagemakerHyperParameterTuningJob#training_job_definitions}
-        :param warm_start_config: warm_start_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_config SagemakerHyperParameterTuningJob#warm_start_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param autotune: autotune block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#autotune SagemakerHyperParameterTuningJob#autotune}
+        :param config: config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#config SagemakerHyperParameterTuningJob#config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#region SagemakerHyperParameterTuningJob#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tags SagemakerHyperParameterTuningJob#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#timeouts SagemakerHyperParameterTuningJob#timeouts}
+        :param training_job_definition: training_job_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definition SagemakerHyperParameterTuningJob#training_job_definition}
+        :param training_job_definitions: training_job_definitions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definitions SagemakerHyperParameterTuningJob#training_job_definitions}
+        :param warm_start_config: warm_start_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_config SagemakerHyperParameterTuningJob#warm_start_config}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -754,7 +754,7 @@ class SagemakerHyperParameterTuningJobConfig(_cdktn_78ede62e.TerraformMetaArgume
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -765,7 +765,7 @@ class SagemakerHyperParameterTuningJobConfig(_cdktn_78ede62e.TerraformMetaArgume
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobAutotune"]]]:
         '''autotune block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#autotune SagemakerHyperParameterTuningJob#autotune}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#autotune SagemakerHyperParameterTuningJob#autotune}
         '''
         result = self._values.get("autotune")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobAutotune"]]], result)
@@ -776,7 +776,7 @@ class SagemakerHyperParameterTuningJobConfig(_cdktn_78ede62e.TerraformMetaArgume
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigA"]]]:
         '''config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#config SagemakerHyperParameterTuningJob#config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#config SagemakerHyperParameterTuningJob#config}
         '''
         result = self._values.get("config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigA"]]], result)
@@ -785,14 +785,14 @@ class SagemakerHyperParameterTuningJobConfig(_cdktn_78ede62e.TerraformMetaArgume
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#region SagemakerHyperParameterTuningJob#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#region SagemakerHyperParameterTuningJob#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tags SagemakerHyperParameterTuningJob#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tags SagemakerHyperParameterTuningJob#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -800,7 +800,7 @@ class SagemakerHyperParameterTuningJobConfig(_cdktn_78ede62e.TerraformMetaArgume
     def timeouts(self) -> typing.Optional["SagemakerHyperParameterTuningJobTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#timeouts SagemakerHyperParameterTuningJob#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#timeouts SagemakerHyperParameterTuningJob#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["SagemakerHyperParameterTuningJobTimeouts"], result)
@@ -811,7 +811,7 @@ class SagemakerHyperParameterTuningJobConfig(_cdktn_78ede62e.TerraformMetaArgume
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinition"]]]:
         '''training_job_definition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definition SagemakerHyperParameterTuningJob#training_job_definition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definition SagemakerHyperParameterTuningJob#training_job_definition}
         '''
         result = self._values.get("training_job_definition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinition"]]], result)
@@ -822,7 +822,7 @@ class SagemakerHyperParameterTuningJobConfig(_cdktn_78ede62e.TerraformMetaArgume
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitions"]]]:
         '''training_job_definitions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definitions SagemakerHyperParameterTuningJob#training_job_definitions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_definitions SagemakerHyperParameterTuningJob#training_job_definitions}
         '''
         result = self._values.get("training_job_definitions")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitions"]]], result)
@@ -833,7 +833,7 @@ class SagemakerHyperParameterTuningJobConfig(_cdktn_78ede62e.TerraformMetaArgume
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobWarmStartConfig"]]]:
         '''warm_start_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_config SagemakerHyperParameterTuningJob#warm_start_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_config SagemakerHyperParameterTuningJob#warm_start_config}
         '''
         result = self._values.get("warm_start_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobWarmStartConfig"]]], result)
@@ -878,14 +878,14 @@ class SagemakerHyperParameterTuningJobConfigA:
         tuning_job_completion_criteria: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteria", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#strategy SagemakerHyperParameterTuningJob#strategy}.
-        :param objective: objective block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#objective SagemakerHyperParameterTuningJob#objective}
-        :param parameter_ranges: parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#parameter_ranges SagemakerHyperParameterTuningJob#parameter_ranges}
-        :param random_seed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#random_seed SagemakerHyperParameterTuningJob#random_seed}.
-        :param resource_limits: resource_limits block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_limits SagemakerHyperParameterTuningJob#resource_limits}
-        :param strategy_config: strategy_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#strategy_config SagemakerHyperParameterTuningJob#strategy_config}
-        :param training_job_early_stopping_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_early_stopping_type SagemakerHyperParameterTuningJob#training_job_early_stopping_type}.
-        :param tuning_job_completion_criteria: tuning_job_completion_criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_job_completion_criteria SagemakerHyperParameterTuningJob#tuning_job_completion_criteria}
+        :param strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#strategy SagemakerHyperParameterTuningJob#strategy}.
+        :param objective: objective block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#objective SagemakerHyperParameterTuningJob#objective}
+        :param parameter_ranges: parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#parameter_ranges SagemakerHyperParameterTuningJob#parameter_ranges}
+        :param random_seed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#random_seed SagemakerHyperParameterTuningJob#random_seed}.
+        :param resource_limits: resource_limits block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_limits SagemakerHyperParameterTuningJob#resource_limits}
+        :param strategy_config: strategy_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#strategy_config SagemakerHyperParameterTuningJob#strategy_config}
+        :param training_job_early_stopping_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_early_stopping_type SagemakerHyperParameterTuningJob#training_job_early_stopping_type}.
+        :param tuning_job_completion_criteria: tuning_job_completion_criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_job_completion_criteria SagemakerHyperParameterTuningJob#tuning_job_completion_criteria}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2031b968d6aafc0120e2730bb79392f48d002311380978f04e808517fe8ef56f)
@@ -917,7 +917,7 @@ class SagemakerHyperParameterTuningJobConfigA:
 
     @builtins.property
     def strategy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#strategy SagemakerHyperParameterTuningJob#strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#strategy SagemakerHyperParameterTuningJob#strategy}.'''
         result = self._values.get("strategy")
         assert result is not None, "Required property 'strategy' is missing"
         return typing.cast(builtins.str, result)
@@ -928,7 +928,7 @@ class SagemakerHyperParameterTuningJobConfigA:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigObjective"]]]:
         '''objective block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#objective SagemakerHyperParameterTuningJob#objective}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#objective SagemakerHyperParameterTuningJob#objective}
         '''
         result = self._values.get("objective")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigObjective"]]], result)
@@ -939,14 +939,14 @@ class SagemakerHyperParameterTuningJobConfigA:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRanges"]]]:
         '''parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#parameter_ranges SagemakerHyperParameterTuningJob#parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#parameter_ranges SagemakerHyperParameterTuningJob#parameter_ranges}
         '''
         result = self._values.get("parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRanges"]]], result)
 
     @builtins.property
     def random_seed(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#random_seed SagemakerHyperParameterTuningJob#random_seed}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#random_seed SagemakerHyperParameterTuningJob#random_seed}.'''
         result = self._values.get("random_seed")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -956,7 +956,7 @@ class SagemakerHyperParameterTuningJobConfigA:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigResourceLimits"]]]:
         '''resource_limits block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_limits SagemakerHyperParameterTuningJob#resource_limits}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_limits SagemakerHyperParameterTuningJob#resource_limits}
         '''
         result = self._values.get("resource_limits")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigResourceLimits"]]], result)
@@ -967,14 +967,14 @@ class SagemakerHyperParameterTuningJobConfigA:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigStrategyConfig"]]]:
         '''strategy_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#strategy_config SagemakerHyperParameterTuningJob#strategy_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#strategy_config SagemakerHyperParameterTuningJob#strategy_config}
         '''
         result = self._values.get("strategy_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigStrategyConfig"]]], result)
 
     @builtins.property
     def training_job_early_stopping_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_early_stopping_type SagemakerHyperParameterTuningJob#training_job_early_stopping_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_job_early_stopping_type SagemakerHyperParameterTuningJob#training_job_early_stopping_type}.'''
         result = self._values.get("training_job_early_stopping_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -984,7 +984,7 @@ class SagemakerHyperParameterTuningJobConfigA:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteria"]]]:
         '''tuning_job_completion_criteria block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_job_completion_criteria SagemakerHyperParameterTuningJob#tuning_job_completion_criteria}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_job_completion_criteria SagemakerHyperParameterTuningJob#tuning_job_completion_criteria}
         '''
         result = self._values.get("tuning_job_completion_criteria")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteria"]]], result)
@@ -1319,8 +1319,8 @@ class SagemakerHyperParameterTuningJobConfigAOutputReference(
 class SagemakerHyperParameterTuningJobConfigObjective:
     def __init__(self, *, metric_name: builtins.str, type: builtins.str) -> None:
         '''
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__18672f68b5b73c0de14dfd8ea7d87eefdbca7228b9701abac7b147a671c1eed6)
@@ -1333,14 +1333,14 @@ class SagemakerHyperParameterTuningJobConfigObjective:
 
     @builtins.property
     def metric_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.'''
         result = self._values.get("metric_name")
         assert result is not None, "Required property 'metric_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -1509,10 +1509,10 @@ class SagemakerHyperParameterTuningJobConfigParameterRanges:
         integer_parameter_ranges: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRanges", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param auto_parameters: auto_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
-        :param categorical_parameter_ranges: categorical_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
-        :param continuous_parameter_ranges: continuous_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
-        :param integer_parameter_ranges: integer_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
+        :param auto_parameters: auto_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
+        :param categorical_parameter_ranges: categorical_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
+        :param continuous_parameter_ranges: continuous_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
+        :param integer_parameter_ranges: integer_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b77d216febbd8fd4296a50ec85e451f0f9d5daae48218c9c722b63f7542ac8d8)
@@ -1536,7 +1536,7 @@ class SagemakerHyperParameterTuningJobConfigParameterRanges:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesAutoParameters"]]]:
         '''auto_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
         '''
         result = self._values.get("auto_parameters")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesAutoParameters"]]], result)
@@ -1547,7 +1547,7 @@ class SagemakerHyperParameterTuningJobConfigParameterRanges:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesCategoricalParameterRanges"]]]:
         '''categorical_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
         '''
         result = self._values.get("categorical_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesCategoricalParameterRanges"]]], result)
@@ -1558,7 +1558,7 @@ class SagemakerHyperParameterTuningJobConfigParameterRanges:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges"]]]:
         '''continuous_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
         '''
         result = self._values.get("continuous_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges"]]], result)
@@ -1569,7 +1569,7 @@ class SagemakerHyperParameterTuningJobConfigParameterRanges:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRanges"]]]:
         '''integer_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
         '''
         result = self._values.get("integer_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRanges"]]], result)
@@ -1594,8 +1594,8 @@ class SagemakerHyperParameterTuningJobConfigParameterRanges:
 class SagemakerHyperParameterTuningJobConfigParameterRangesAutoParameters:
     def __init__(self, *, name: builtins.str, value_hint: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param value_hint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param value_hint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__385ef4a5ac080013455aa0a94732d24fa37a691b81963fc1d6a9243140008789)
@@ -1608,14 +1608,14 @@ class SagemakerHyperParameterTuningJobConfigParameterRangesAutoParameters:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value_hint(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.'''
         result = self._values.get("value_hint")
         assert result is not None, "Required property 'value_hint' is missing"
         return typing.cast(builtins.str, result)
@@ -1777,8 +1777,8 @@ class SagemakerHyperParameterTuningJobConfigParameterRangesCategoricalParameterR
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cda28d55b6b13a9bdc6c6d4556efbd14552bc49dba5f06cfd89a8b305472a0a0)
@@ -1791,14 +1791,14 @@ class SagemakerHyperParameterTuningJobConfigParameterRangesCategoricalParameterR
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -1967,10 +1967,10 @@ class SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRa
         scaling_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
-        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
+        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
+        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4b1c35a66fd0dc870d48013e7fe0a28a21964a5ea4e5ece69bf6a8f3a9c7a3e0)
@@ -1988,28 +1988,28 @@ class SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRa
 
     @builtins.property
     def max_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
         result = self._values.get("max_value")
         assert result is not None, "Required property 'max_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def min_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
         result = self._values.get("min_value")
         assert result is not None, "Required property 'min_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def scaling_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
         result = self._values.get("scaling_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2023,176 +2023,6 @@ class SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRa
         return "SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__66af4971fa04bdf99dc949a7e08aa2db772c5ce68f7740a9960cbe293d748bdc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dd9bf97574c1d7ee3fc5195bb789afbe8107f44efc05361c9cc42950d552dabd)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9db4456c930c0798ed22669a3199218ae80025e2ce2acfb4c8b878ed6a14df8d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f60151d35dc9534298ca8261064adc05c09fb5dea8f838b7dafd4f33dec7337)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetScalingType")
-    def reset_scaling_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScalingType", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValueInput")
-    def max_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "maxValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minValueInput")
-    def min_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "minValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingTypeInput")
-    def scaling_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "scalingTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValue")
-    def max_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "maxValue"))
-
-    @max_value.setter
-    def max_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fb4edc206c12e6b5b5460506edc337e8f16d2f5f5440c10406afee395925f45a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minValue")
-    def min_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "minValue"))
-
-    @min_value.setter
-    def min_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ea49d4ae563c4340fc9b76865e0671522db0e84c64485a2565c9eaff37321ccd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1c7a39c88b57ef1056ee1e52cd268bfd48d5fe2184bf776b856ecab7c7fac736)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingType")
-    def scaling_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scalingType"))
-
-    @scaling_type.setter
-    def scaling_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__47ab3d88af951edb9cf23c095f0195b227d9ba81a99158300d481dbd7f76b9f1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scalingType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__09da31f130fde597ef37d910dd1dc95e4a190096ed7500f94bf9e23fbcc35df8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2215,10 +2045,10 @@ class SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRange
         scaling_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
-        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
+        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
+        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c6a25c7f99e7aa922e5b51a3463d603ad8489ca1f193a17ce6647669d3e08c5e)
@@ -2236,28 +2066,28 @@ class SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRange
 
     @builtins.property
     def max_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
         result = self._values.get("max_value")
         assert result is not None, "Required property 'max_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def min_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
         result = self._values.get("min_value")
         assert result is not None, "Required property 'min_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def scaling_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
         result = self._values.get("scaling_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2609,8 +2439,8 @@ class SagemakerHyperParameterTuningJobConfigParameterRangesOutputReference(
     @jsii.member(jsii_name="continuousParameterRanges")
     def continuous_parameter_ranges(
         self,
-    ) -> "SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesList":
-        return typing.cast("SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesList", jsii.get(self, "continuousParameterRanges"))
+    ) -> "SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRangesList":
+        return typing.cast("SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRangesList", jsii.get(self, "continuousParameterRanges"))
 
     @builtins.property
     @jsii.member(jsii_name="integerParameterRanges")
@@ -2683,9 +2513,9 @@ class SagemakerHyperParameterTuningJobConfigResourceLimits:
         max_runtime_in_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_parallel_training_jobs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_parallel_training_jobs SagemakerHyperParameterTuningJob#max_parallel_training_jobs}.
-        :param max_number_of_training_jobs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_number_of_training_jobs SagemakerHyperParameterTuningJob#max_number_of_training_jobs}.
-        :param max_runtime_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.
+        :param max_parallel_training_jobs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_parallel_training_jobs SagemakerHyperParameterTuningJob#max_parallel_training_jobs}.
+        :param max_number_of_training_jobs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_number_of_training_jobs SagemakerHyperParameterTuningJob#max_number_of_training_jobs}.
+        :param max_runtime_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b37fa10788a9d9b4f8fad135f4cc4a61c48d0b0e0a6b9be4baa26ffb6c1534b7)
@@ -2702,20 +2532,20 @@ class SagemakerHyperParameterTuningJobConfigResourceLimits:
 
     @builtins.property
     def max_parallel_training_jobs(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_parallel_training_jobs SagemakerHyperParameterTuningJob#max_parallel_training_jobs}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_parallel_training_jobs SagemakerHyperParameterTuningJob#max_parallel_training_jobs}.'''
         result = self._values.get("max_parallel_training_jobs")
         assert result is not None, "Required property 'max_parallel_training_jobs' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def max_number_of_training_jobs(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_number_of_training_jobs SagemakerHyperParameterTuningJob#max_number_of_training_jobs}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_number_of_training_jobs SagemakerHyperParameterTuningJob#max_number_of_training_jobs}.'''
         result = self._values.get("max_number_of_training_jobs")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_runtime_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.'''
         result = self._values.get("max_runtime_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2900,7 +2730,7 @@ class SagemakerHyperParameterTuningJobConfigStrategyConfig:
         hyperband_strategy_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobConfigStrategyConfigHyperbandStrategyConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param hyperband_strategy_config: hyperband_strategy_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyperband_strategy_config SagemakerHyperParameterTuningJob#hyperband_strategy_config}
+        :param hyperband_strategy_config: hyperband_strategy_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyperband_strategy_config SagemakerHyperParameterTuningJob#hyperband_strategy_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b275226464cee24b39b4899998c7e6e6cedd2431e0de9874a413bfe46eaf750e)
@@ -2915,7 +2745,7 @@ class SagemakerHyperParameterTuningJobConfigStrategyConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigStrategyConfigHyperbandStrategyConfig"]]]:
         '''hyperband_strategy_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyperband_strategy_config SagemakerHyperParameterTuningJob#hyperband_strategy_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyperband_strategy_config SagemakerHyperParameterTuningJob#hyperband_strategy_config}
         '''
         result = self._values.get("hyperband_strategy_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigStrategyConfigHyperbandStrategyConfig"]]], result)
@@ -2945,8 +2775,8 @@ class SagemakerHyperParameterTuningJobConfigStrategyConfigHyperbandStrategyConfi
         min_resource: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_resource SagemakerHyperParameterTuningJob#max_resource}.
-        :param min_resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_resource SagemakerHyperParameterTuningJob#min_resource}.
+        :param max_resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_resource SagemakerHyperParameterTuningJob#max_resource}.
+        :param min_resource: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_resource SagemakerHyperParameterTuningJob#min_resource}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7eb7ffca6daf65755c4168a2f9a9167d3013fcce51cdacb1d475103b3aaa1cf9)
@@ -2960,13 +2790,13 @@ class SagemakerHyperParameterTuningJobConfigStrategyConfigHyperbandStrategyConfi
 
     @builtins.property
     def max_resource(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_resource SagemakerHyperParameterTuningJob#max_resource}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_resource SagemakerHyperParameterTuningJob#max_resource}.'''
         result = self._values.get("max_resource")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def min_resource(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_resource SagemakerHyperParameterTuningJob#min_resource}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_resource SagemakerHyperParameterTuningJob#min_resource}.'''
         result = self._values.get("min_resource")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3269,9 +3099,9 @@ class SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteria:
         target_objective_metric_value: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param best_objective_not_improving: best_objective_not_improving block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#best_objective_not_improving SagemakerHyperParameterTuningJob#best_objective_not_improving}
-        :param convergence_detected: convergence_detected block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#convergence_detected SagemakerHyperParameterTuningJob#convergence_detected}
-        :param target_objective_metric_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#target_objective_metric_value SagemakerHyperParameterTuningJob#target_objective_metric_value}.
+        :param best_objective_not_improving: best_objective_not_improving block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#best_objective_not_improving SagemakerHyperParameterTuningJob#best_objective_not_improving}
+        :param convergence_detected: convergence_detected block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#convergence_detected SagemakerHyperParameterTuningJob#convergence_detected}
+        :param target_objective_metric_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#target_objective_metric_value SagemakerHyperParameterTuningJob#target_objective_metric_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3dff5eb2deb2c40a992238f113fe9a4bf6ecb2e7b79374b4e9740ca5f1727766)
@@ -3292,7 +3122,7 @@ class SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteriaBestObjectiveNotImproving"]]]:
         '''best_objective_not_improving block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#best_objective_not_improving SagemakerHyperParameterTuningJob#best_objective_not_improving}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#best_objective_not_improving SagemakerHyperParameterTuningJob#best_objective_not_improving}
         '''
         result = self._values.get("best_objective_not_improving")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteriaBestObjectiveNotImproving"]]], result)
@@ -3303,14 +3133,14 @@ class SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteriaConvergenceDetected"]]]:
         '''convergence_detected block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#convergence_detected SagemakerHyperParameterTuningJob#convergence_detected}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#convergence_detected SagemakerHyperParameterTuningJob#convergence_detected}
         '''
         result = self._values.get("convergence_detected")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteriaConvergenceDetected"]]], result)
 
     @builtins.property
     def target_objective_metric_value(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#target_objective_metric_value SagemakerHyperParameterTuningJob#target_objective_metric_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#target_objective_metric_value SagemakerHyperParameterTuningJob#target_objective_metric_value}.'''
         result = self._values.get("target_objective_metric_value")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3340,7 +3170,7 @@ class SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteriaBestObjec
         max_number_of_training_jobs_not_improving: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_number_of_training_jobs_not_improving: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_number_of_training_jobs_not_improving SagemakerHyperParameterTuningJob#max_number_of_training_jobs_not_improving}.
+        :param max_number_of_training_jobs_not_improving: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_number_of_training_jobs_not_improving SagemakerHyperParameterTuningJob#max_number_of_training_jobs_not_improving}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__50cf8abfe6748ae87447ccae392ac34f1d4a7bc5a0499d52cd452cb8e6fef370)
@@ -3351,7 +3181,7 @@ class SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteriaBestObjec
 
     @builtins.property
     def max_number_of_training_jobs_not_improving(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_number_of_training_jobs_not_improving SagemakerHyperParameterTuningJob#max_number_of_training_jobs_not_improving}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_number_of_training_jobs_not_improving SagemakerHyperParameterTuningJob#max_number_of_training_jobs_not_improving}.'''
         result = self._values.get("max_number_of_training_jobs_not_improving")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3500,7 +3330,7 @@ class SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteriaConvergen
         complete_on_convergence: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param complete_on_convergence: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#complete_on_convergence SagemakerHyperParameterTuningJob#complete_on_convergence}.
+        :param complete_on_convergence: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#complete_on_convergence SagemakerHyperParameterTuningJob#complete_on_convergence}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1caf00218afeeeec95ebb86eeee965a4b9968e4eb735eff53a0f810fe9af587e)
@@ -3511,7 +3341,7 @@ class SagemakerHyperParameterTuningJobConfigTuningJobCompletionCriteriaConvergen
 
     @builtins.property
     def complete_on_convergence(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#complete_on_convergence SagemakerHyperParameterTuningJob#complete_on_convergence}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#complete_on_convergence SagemakerHyperParameterTuningJob#complete_on_convergence}.'''
         result = self._values.get("complete_on_convergence")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3840,8 +3670,8 @@ class SagemakerHyperParameterTuningJobTimeouts:
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#create SagemakerHyperParameterTuningJob#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#delete SagemakerHyperParameterTuningJob#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#create SagemakerHyperParameterTuningJob#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#delete SagemakerHyperParameterTuningJob#delete}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e3cc08c6668619d6aa3e3877e39f52350e2809e76b375c3e9e73f5c85d458a49)
@@ -3857,7 +3687,7 @@ class SagemakerHyperParameterTuningJobTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#create SagemakerHyperParameterTuningJob#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#create SagemakerHyperParameterTuningJob#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -3866,7 +3696,7 @@ class SagemakerHyperParameterTuningJobTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#delete SagemakerHyperParameterTuningJob#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#delete SagemakerHyperParameterTuningJob#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4011,24 +3841,24 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
         vpc_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionVpcConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#role_arn SagemakerHyperParameterTuningJob#role_arn}.
-        :param algorithm_specification: algorithm_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_specification SagemakerHyperParameterTuningJob#algorithm_specification}
-        :param checkpoint_config: checkpoint_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#checkpoint_config SagemakerHyperParameterTuningJob#checkpoint_config}
-        :param definition_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#definition_name SagemakerHyperParameterTuningJob#definition_name}.
-        :param enable_inter_container_traffic_encryption: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_inter_container_traffic_encryption SagemakerHyperParameterTuningJob#enable_inter_container_traffic_encryption}.
-        :param enable_managed_spot_training: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_managed_spot_training SagemakerHyperParameterTuningJob#enable_managed_spot_training}.
-        :param enable_network_isolation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_network_isolation SagemakerHyperParameterTuningJob#enable_network_isolation}.
-        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#environment SagemakerHyperParameterTuningJob#environment}.
-        :param hyper_parameter_ranges: hyper_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_ranges SagemakerHyperParameterTuningJob#hyper_parameter_ranges}
-        :param hyper_parameter_tuning_resource_config: hyper_parameter_tuning_resource_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_tuning_resource_config SagemakerHyperParameterTuningJob#hyper_parameter_tuning_resource_config}
-        :param input_data_config: input_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_data_config SagemakerHyperParameterTuningJob#input_data_config}
-        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#output_data_config SagemakerHyperParameterTuningJob#output_data_config}
-        :param resource_config: resource_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_config SagemakerHyperParameterTuningJob#resource_config}
-        :param retry_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#retry_strategy SagemakerHyperParameterTuningJob#retry_strategy}.
-        :param static_hyper_parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#static_hyper_parameters SagemakerHyperParameterTuningJob#static_hyper_parameters}.
-        :param stopping_condition: stopping_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#stopping_condition SagemakerHyperParameterTuningJob#stopping_condition}
-        :param tuning_objective: tuning_objective block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_objective SagemakerHyperParameterTuningJob#tuning_objective}
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#vpc_config SagemakerHyperParameterTuningJob#vpc_config}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#role_arn SagemakerHyperParameterTuningJob#role_arn}.
+        :param algorithm_specification: algorithm_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_specification SagemakerHyperParameterTuningJob#algorithm_specification}
+        :param checkpoint_config: checkpoint_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#checkpoint_config SagemakerHyperParameterTuningJob#checkpoint_config}
+        :param definition_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#definition_name SagemakerHyperParameterTuningJob#definition_name}.
+        :param enable_inter_container_traffic_encryption: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_inter_container_traffic_encryption SagemakerHyperParameterTuningJob#enable_inter_container_traffic_encryption}.
+        :param enable_managed_spot_training: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_managed_spot_training SagemakerHyperParameterTuningJob#enable_managed_spot_training}.
+        :param enable_network_isolation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_network_isolation SagemakerHyperParameterTuningJob#enable_network_isolation}.
+        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#environment SagemakerHyperParameterTuningJob#environment}.
+        :param hyper_parameter_ranges: hyper_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_ranges SagemakerHyperParameterTuningJob#hyper_parameter_ranges}
+        :param hyper_parameter_tuning_resource_config: hyper_parameter_tuning_resource_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_tuning_resource_config SagemakerHyperParameterTuningJob#hyper_parameter_tuning_resource_config}
+        :param input_data_config: input_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_data_config SagemakerHyperParameterTuningJob#input_data_config}
+        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#output_data_config SagemakerHyperParameterTuningJob#output_data_config}
+        :param resource_config: resource_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_config SagemakerHyperParameterTuningJob#resource_config}
+        :param retry_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#retry_strategy SagemakerHyperParameterTuningJob#retry_strategy}.
+        :param static_hyper_parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#static_hyper_parameters SagemakerHyperParameterTuningJob#static_hyper_parameters}.
+        :param stopping_condition: stopping_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#stopping_condition SagemakerHyperParameterTuningJob#stopping_condition}
+        :param tuning_objective: tuning_objective block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_objective SagemakerHyperParameterTuningJob#tuning_objective}
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#vpc_config SagemakerHyperParameterTuningJob#vpc_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__27dd7165edf77b9ac78b41044cb72228d19109027de97cb24dd5aed8195d5ca9)
@@ -4090,7 +3920,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#role_arn SagemakerHyperParameterTuningJob#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#role_arn SagemakerHyperParameterTuningJob#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -4101,7 +3931,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecification"]]]:
         '''algorithm_specification block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_specification SagemakerHyperParameterTuningJob#algorithm_specification}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_specification SagemakerHyperParameterTuningJob#algorithm_specification}
         '''
         result = self._values.get("algorithm_specification")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecification"]]], result)
@@ -4112,14 +3942,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionCheckpointConfig"]]]:
         '''checkpoint_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#checkpoint_config SagemakerHyperParameterTuningJob#checkpoint_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#checkpoint_config SagemakerHyperParameterTuningJob#checkpoint_config}
         '''
         result = self._values.get("checkpoint_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionCheckpointConfig"]]], result)
 
     @builtins.property
     def definition_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#definition_name SagemakerHyperParameterTuningJob#definition_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#definition_name SagemakerHyperParameterTuningJob#definition_name}.'''
         result = self._values.get("definition_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4127,7 +3957,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     def enable_inter_container_traffic_encryption(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_inter_container_traffic_encryption SagemakerHyperParameterTuningJob#enable_inter_container_traffic_encryption}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_inter_container_traffic_encryption SagemakerHyperParameterTuningJob#enable_inter_container_traffic_encryption}.'''
         result = self._values.get("enable_inter_container_traffic_encryption")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4135,7 +3965,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     def enable_managed_spot_training(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_managed_spot_training SagemakerHyperParameterTuningJob#enable_managed_spot_training}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_managed_spot_training SagemakerHyperParameterTuningJob#enable_managed_spot_training}.'''
         result = self._values.get("enable_managed_spot_training")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4143,7 +3973,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     def enable_network_isolation(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_network_isolation SagemakerHyperParameterTuningJob#enable_network_isolation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_network_isolation SagemakerHyperParameterTuningJob#enable_network_isolation}.'''
         result = self._values.get("enable_network_isolation")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4151,7 +3981,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     def environment(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#environment SagemakerHyperParameterTuningJob#environment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#environment SagemakerHyperParameterTuningJob#environment}.'''
         result = self._values.get("environment")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -4161,7 +3991,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges"]]]:
         '''hyper_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_ranges SagemakerHyperParameterTuningJob#hyper_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_ranges SagemakerHyperParameterTuningJob#hyper_parameter_ranges}
         '''
         result = self._values.get("hyper_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges"]]], result)
@@ -4172,7 +4002,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningResourceConfig"]]]:
         '''hyper_parameter_tuning_resource_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_tuning_resource_config SagemakerHyperParameterTuningJob#hyper_parameter_tuning_resource_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_tuning_resource_config SagemakerHyperParameterTuningJob#hyper_parameter_tuning_resource_config}
         '''
         result = self._values.get("hyper_parameter_tuning_resource_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningResourceConfig"]]], result)
@@ -4183,7 +4013,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfig"]]]:
         '''input_data_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_data_config SagemakerHyperParameterTuningJob#input_data_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_data_config SagemakerHyperParameterTuningJob#input_data_config}
         '''
         result = self._values.get("input_data_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfig"]]], result)
@@ -4194,7 +4024,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionOutputDataConfig"]]]:
         '''output_data_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#output_data_config SagemakerHyperParameterTuningJob#output_data_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#output_data_config SagemakerHyperParameterTuningJob#output_data_config}
         '''
         result = self._values.get("output_data_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionOutputDataConfig"]]], result)
@@ -4205,7 +4035,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfig"]]]:
         '''resource_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_config SagemakerHyperParameterTuningJob#resource_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_config SagemakerHyperParameterTuningJob#resource_config}
         '''
         result = self._values.get("resource_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfig"]]], result)
@@ -4214,7 +4044,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     def retry_strategy(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionRetryStrategy"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#retry_strategy SagemakerHyperParameterTuningJob#retry_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#retry_strategy SagemakerHyperParameterTuningJob#retry_strategy}.'''
         result = self._values.get("retry_strategy")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionRetryStrategy"]]], result)
 
@@ -4222,7 +4052,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     def static_hyper_parameters(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#static_hyper_parameters SagemakerHyperParameterTuningJob#static_hyper_parameters}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#static_hyper_parameters SagemakerHyperParameterTuningJob#static_hyper_parameters}.'''
         result = self._values.get("static_hyper_parameters")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -4232,7 +4062,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionStoppingCondition"]]]:
         '''stopping_condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#stopping_condition SagemakerHyperParameterTuningJob#stopping_condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#stopping_condition SagemakerHyperParameterTuningJob#stopping_condition}
         '''
         result = self._values.get("stopping_condition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionStoppingCondition"]]], result)
@@ -4243,7 +4073,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective"]]]:
         '''tuning_objective block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_objective SagemakerHyperParameterTuningJob#tuning_objective}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_objective SagemakerHyperParameterTuningJob#tuning_objective}
         '''
         result = self._values.get("tuning_objective")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective"]]], result)
@@ -4254,7 +4084,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionVpcConfig"]]]:
         '''vpc_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#vpc_config SagemakerHyperParameterTuningJob#vpc_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#vpc_config SagemakerHyperParameterTuningJob#vpc_config}
         '''
         result = self._values.get("vpc_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionVpcConfig"]]], result)
@@ -4291,10 +4121,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecificatio
         training_image: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param training_input_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_input_mode SagemakerHyperParameterTuningJob#training_input_mode}.
-        :param algorithm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_name SagemakerHyperParameterTuningJob#algorithm_name}.
-        :param metric_definitions: metric_definitions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_definitions SagemakerHyperParameterTuningJob#metric_definitions}
-        :param training_image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_image SagemakerHyperParameterTuningJob#training_image}.
+        :param training_input_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_input_mode SagemakerHyperParameterTuningJob#training_input_mode}.
+        :param algorithm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_name SagemakerHyperParameterTuningJob#algorithm_name}.
+        :param metric_definitions: metric_definitions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_definitions SagemakerHyperParameterTuningJob#metric_definitions}
+        :param training_image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_image SagemakerHyperParameterTuningJob#training_image}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__650a37db60117dc920941b32d77432c83bfeb2b261cfdafb30d8a247d98ae809)
@@ -4314,14 +4144,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecificatio
 
     @builtins.property
     def training_input_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_input_mode SagemakerHyperParameterTuningJob#training_input_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_input_mode SagemakerHyperParameterTuningJob#training_input_mode}.'''
         result = self._values.get("training_input_mode")
         assert result is not None, "Required property 'training_input_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def algorithm_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_name SagemakerHyperParameterTuningJob#algorithm_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_name SagemakerHyperParameterTuningJob#algorithm_name}.'''
         result = self._values.get("algorithm_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4331,14 +4161,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecificatio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecificationMetricDefinitions"]]]:
         '''metric_definitions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_definitions SagemakerHyperParameterTuningJob#metric_definitions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_definitions SagemakerHyperParameterTuningJob#metric_definitions}
         '''
         result = self._values.get("metric_definitions")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecificationMetricDefinitions"]]], result)
 
     @builtins.property
     def training_image(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_image SagemakerHyperParameterTuningJob#training_image}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_image SagemakerHyperParameterTuningJob#training_image}.'''
         result = self._values.get("training_image")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4416,8 +4246,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecificatio
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecificationMetricDefinitions:
     def __init__(self, *, name: builtins.str, regex: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#regex SagemakerHyperParameterTuningJob#regex}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#regex SagemakerHyperParameterTuningJob#regex}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d83a0e7c96853764da47ef6e4644071656d98304d34b8349dd3c8f1096238457)
@@ -4430,14 +4260,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionAlgorithmSpecificatio
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def regex(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#regex SagemakerHyperParameterTuningJob#regex}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#regex SagemakerHyperParameterTuningJob#regex}.'''
         result = self._values.get("regex")
         assert result is not None, "Required property 'regex' is missing"
         return typing.cast(builtins.str, result)
@@ -4733,8 +4563,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionCheckpointConfig:
         local_path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.
-        :param local_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#local_path SagemakerHyperParameterTuningJob#local_path}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.
+        :param local_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#local_path SagemakerHyperParameterTuningJob#local_path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__257b04d421146ef76b1cd02449154f41725dc31db93a08b7abd1282f4afac962)
@@ -4748,14 +4578,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionCheckpointConfig:
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def local_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#local_path SagemakerHyperParameterTuningJob#local_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#local_path SagemakerHyperParameterTuningJob#local_path}.'''
         result = self._values.get("local_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4927,10 +4757,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges:
         integer_parameter_ranges: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param auto_parameters: auto_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
-        :param categorical_parameter_ranges: categorical_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
-        :param continuous_parameter_ranges: continuous_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
-        :param integer_parameter_ranges: integer_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
+        :param auto_parameters: auto_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
+        :param categorical_parameter_ranges: categorical_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
+        :param continuous_parameter_ranges: continuous_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
+        :param integer_parameter_ranges: integer_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__de1ee5adac5c7d9d64f81c3775bf8531ef69c244fc924c2cee25c70c0d4dec8c)
@@ -4954,7 +4784,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]]]:
         '''auto_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
         '''
         result = self._values.get("auto_parameters")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]]], result)
@@ -4965,7 +4795,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]]]:
         '''categorical_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
         '''
         result = self._values.get("categorical_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]]], result)
@@ -4976,7 +4806,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]]]:
         '''continuous_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
         '''
         result = self._values.get("continuous_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]]], result)
@@ -4987,7 +4817,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]]]:
         '''integer_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
         '''
         result = self._values.get("integer_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]]], result)
@@ -5012,8 +4842,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges:
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters:
     def __init__(self, *, name: builtins.str, value_hint: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param value_hint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param value_hint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__40ff340744a7d8201ce346126d18f63c345104426ccb04fbd1b09fd8c2b0035f)
@@ -5026,14 +4856,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesA
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value_hint(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.'''
         result = self._values.get("value_hint")
         assert result is not None, "Required property 'value_hint' is missing"
         return typing.cast(builtins.str, result)
@@ -5050,138 +4880,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesA
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__58d4add9066a24cef65ba6181e616f18075e1569b57e1df15dd9440c2bd458c0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24602fe934829f6942529194494f8b2da0fa64fcf08e9fa8bb933552dcda2e0e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78385ffe566a6005c0ea10756b7314b311f9f0508bd2b5c62626b97657504479)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2cf2aa52968f259cf3d685269ca641bb0c273b55901e309f0d076b7685cbf53b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueHintInput")
-    def value_hint_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueHintInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1746790fde654a05d017291edbaf6ce50e0ed014f7846cedeafa25c57ab167bb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="valueHint")
-    def value_hint(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "valueHint"))
-
-    @value_hint.setter
-    def value_hint(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__33d0170df906e628ade79763804468dcf90816a4aed2e0d404a1fe8502167093)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "valueHint", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e919227f03208ae91f23836c767be10441438cb92ec0845cacfc3dc4673c5f70)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges",
     jsii_struct_bases=[],
@@ -5195,8 +4893,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesC
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6958dbcbb825b515efd18dce8e2b43ed7ccf5ec6aea29a7cf24e902e5f644e28)
@@ -5209,14 +4907,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesC
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -5231,138 +4929,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesC
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1381979d8cdbfb4d85769225a9aabdfa74098341e0f68bddcdb93401a4a650b8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__97485924e460192caa169926a02b0427bac426cb842126396da6c77dd1eea55a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b26b01872d6a1ccbede35561905603de670874e813e27957853f66da690ff90c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d7834593c220865e72293c328bcea7f5637fbf941253e3046fc811c67fc72e9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valuesInput")
-    def values_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "valuesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__28a1ebdd2b66a59f46b2c6fc60e4d69f0e372d2c0fce75ffff3fc6d788cf5188)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "values"))
-
-    @values.setter
-    def values(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__310464d9cc2096e31e9c62fb003c8e6e456162f536e08bdbb53eb1a90723a696)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "values", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0f92a92671c5f7bb87c756641d4ed4e7284b6681822560844602bf47f84b3465)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -5385,10 +4951,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesC
         scaling_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
-        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
+        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
+        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3a1d0ce69f9cfbca29c375000ffce3e7dabe23e1ea4a13ac31633fb9e93a44a4)
@@ -5406,28 +4972,28 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesC
 
     @builtins.property
     def max_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
         result = self._values.get("max_value")
         assert result is not None, "Required property 'max_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def min_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
         result = self._values.get("min_value")
         assert result is not None, "Required property 'min_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def scaling_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
         result = self._values.get("scaling_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5441,176 +5007,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesC
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a11d3faffe63e2b7bb015ac17c609cde9234eb6a70461ff1a6ffd4dd5028b8cf)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d771bf27a132a91dd184df34cacdc2b72a241f4a09b64b66a6ee37972d4f3ebb)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__831a9025dc2f556203a4524f6551c48a3b29298b874450300de6959f9f59646b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b469ea12fea67921cc0e37750c9e1002bfb85c060fcbfd33c644473bed21a205)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetScalingType")
-    def reset_scaling_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScalingType", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValueInput")
-    def max_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "maxValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minValueInput")
-    def min_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "minValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingTypeInput")
-    def scaling_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "scalingTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValue")
-    def max_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "maxValue"))
-
-    @max_value.setter
-    def max_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__628749ba3a03a56fa8949c43a402145bb13211436ab0dfda5713ddd56cd244f1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minValue")
-    def min_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "minValue"))
-
-    @min_value.setter
-    def min_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__260f90779e5154fba951e9228671a27dd90ee63965047111133af4fd6fd8455e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2a2caebed9d8a64a1c23e6616b9945de5da2c0fe6d809e069683f079179ecf48)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingType")
-    def scaling_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scalingType"))
-
-    @scaling_type.setter
-    def scaling_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4c3804ec7f32229c6e3397ea9473c31ed613b73f864efdd05df4cd606cc07138)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scalingType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5e23d4ae6a335a0682eebe79ad27cd39e039457b6fcc3e2264a2e2219b4dce8f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -5633,10 +5029,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesI
         scaling_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
-        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
+        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
+        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__def31b0fde4a7b14c4e990583e7d4d6c8519eadcadcb02c98303a03816ffb091)
@@ -5654,28 +5050,28 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesI
 
     @builtins.property
     def max_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
         result = self._values.get("max_value")
         assert result is not None, "Required property 'max_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def min_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
         result = self._values.get("min_value")
         assert result is not None, "Required property 'min_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def scaling_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
         result = self._values.get("scaling_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5689,398 +5085,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesI
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d6238b97d8be3d757a59c67febe760c3e791aeba3de46be42a039ec07dbe1f2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fb80f50eeae694d2c690d729c7f3fa3e4f9fd33614b4ad3ec033942aaebbade8)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1b573ab17fc283587d98866733c46b12826f08728e49bf61a6cd8c6487532123)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ef5b1bf193e252a4b13290c2173d1a724f24abd12f6dea0143a39227248eb645)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetScalingType")
-    def reset_scaling_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScalingType", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValueInput")
-    def max_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "maxValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minValueInput")
-    def min_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "minValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingTypeInput")
-    def scaling_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "scalingTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValue")
-    def max_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "maxValue"))
-
-    @max_value.setter
-    def max_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__02ec01c8a46b0f0bdebe3309af21f0778cabea535d3af53fd78e253ab7bcab56)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minValue")
-    def min_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "minValue"))
-
-    @min_value.setter
-    def min_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d12867b48c5372e9ba241428968c0df241c125e3fa4477e6b64720109cf90b87)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8ce895e677bc2a13f8a5c33e78ab8737aec4c1c7403c802476915445494d60f0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingType")
-    def scaling_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scalingType"))
-
-    @scaling_type.setter
-    def scaling_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d48dd8678551345bc3ab70261dd86d68b1ca623602c56c1edb8c20824852735f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scalingType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__360c1bd47d310a03ae520ca09961283c3ed33226cddaa2a35ff0406fa38db350)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c6880995a781a103b4779fe14d59ddea24c90cc71e7cef92850c71e0e8e2fda9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af68c660575f326f4fd520043307348a9089b4cb8f78286a24d87aae094990e3)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__68087dc7f8e20aae1c12934ce57f4d66f2bc82d1af6c7d701a0c02d15b68f320)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__948d0b47d79ae4ef6d5581e9b92264c554a82ea62b5a88146c850d190d177205)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAutoParameters")
-    def put_auto_parameters(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__71355a9d5b02235114fb11ced77e953913770e7705f0c996912e4a45ae2c9021)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAutoParameters", [value]))
-
-    @jsii.member(jsii_name="putCategoricalParameterRanges")
-    def put_categorical_parameter_ranges(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__851a2e4524d414a1674790c8fab11ca9bbafeeb5ada58cea3a0ed3c901cf49bb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putCategoricalParameterRanges", [value]))
-
-    @jsii.member(jsii_name="putContinuousParameterRanges")
-    def put_continuous_parameter_ranges(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b89371b52382eaabd499f8dcf9e666e1737534a44124aa4c7d5e6e922a0922af)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putContinuousParameterRanges", [value]))
-
-    @jsii.member(jsii_name="putIntegerParameterRanges")
-    def put_integer_parameter_ranges(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__56c8128994af2cad2be54e19d77d5a8b2b7ecadc85915cacd885f55aa76b4c01)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putIntegerParameterRanges", [value]))
-
-    @jsii.member(jsii_name="resetAutoParameters")
-    def reset_auto_parameters(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAutoParameters", []))
-
-    @jsii.member(jsii_name="resetCategoricalParameterRanges")
-    def reset_categorical_parameter_ranges(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCategoricalParameterRanges", []))
-
-    @jsii.member(jsii_name="resetContinuousParameterRanges")
-    def reset_continuous_parameter_ranges(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContinuousParameterRanges", []))
-
-    @jsii.member(jsii_name="resetIntegerParameterRanges")
-    def reset_integer_parameter_ranges(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIntegerParameterRanges", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="autoParameters")
-    def auto_parameters(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersList", jsii.get(self, "autoParameters"))
-
-    @builtins.property
-    @jsii.member(jsii_name="categoricalParameterRanges")
-    def categorical_parameter_ranges(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesList", jsii.get(self, "categoricalParameterRanges"))
-
-    @builtins.property
-    @jsii.member(jsii_name="continuousParameterRanges")
-    def continuous_parameter_ranges(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesList", jsii.get(self, "continuousParameterRanges"))
-
-    @builtins.property
-    @jsii.member(jsii_name="integerParameterRanges")
-    def integer_parameter_ranges(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesList", jsii.get(self, "integerParameterRanges"))
-
-    @builtins.property
-    @jsii.member(jsii_name="autoParametersInput")
-    def auto_parameters_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters"]]], jsii.get(self, "autoParametersInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="categoricalParameterRangesInput")
-    def categorical_parameter_ranges_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges"]]], jsii.get(self, "categoricalParameterRangesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="continuousParameterRangesInput")
-    def continuous_parameter_ranges_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges"]]], jsii.get(self, "continuousParameterRangesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="integerParameterRangesInput")
-    def integer_parameter_ranges_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges"]]], jsii.get(self, "integerParameterRangesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6350de56f22576b8a0b5f82ca00300319eb4df9ac8dea2c1697108abb170162a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6107,12 +5111,12 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningR
         volume_size_in_gb: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#allocation_strategy SagemakerHyperParameterTuningJob#allocation_strategy}.
-        :param instance_configs: instance_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_configs SagemakerHyperParameterTuningJob#instance_configs}
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
-        :param volume_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.
-        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
+        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#allocation_strategy SagemakerHyperParameterTuningJob#allocation_strategy}.
+        :param instance_configs: instance_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_configs SagemakerHyperParameterTuningJob#instance_configs}
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
+        :param volume_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.
+        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__036e02a3b955ef859fcbde16f20af7b4969180f3690bb6add65706d26586207b)
@@ -6138,7 +5142,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningR
 
     @builtins.property
     def allocation_strategy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#allocation_strategy SagemakerHyperParameterTuningJob#allocation_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#allocation_strategy SagemakerHyperParameterTuningJob#allocation_strategy}.'''
         result = self._values.get("allocation_strategy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6148,32 +5152,32 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningR
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningResourceConfigInstanceConfigs"]]]:
         '''instance_configs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_configs SagemakerHyperParameterTuningJob#instance_configs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_configs SagemakerHyperParameterTuningJob#instance_configs}
         '''
         result = self._values.get("instance_configs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningResourceConfigInstanceConfigs"]]], result)
 
     @builtins.property
     def instance_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.'''
         result = self._values.get("volume_kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_size_in_gb(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
         result = self._values.get("volume_size_in_gb")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -6207,9 +5211,9 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningR
         volume_size_in_gb: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
-        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
+        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ec4a1ce929b9cdbc8569baf1f30457cff1be3564bbdd92f432a9ce5b7419ab3e)
@@ -6226,19 +5230,19 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningR
 
     @builtins.property
     def instance_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_size_in_gb(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
         result = self._values.get("volume_size_in_gb")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -6675,13 +5679,13 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfig:
         shuffle_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigShuffleConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#channel_name SagemakerHyperParameterTuningJob#channel_name}.
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.
-        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#content_type SagemakerHyperParameterTuningJob#content_type}.
-        :param data_source: data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#data_source SagemakerHyperParameterTuningJob#data_source}
-        :param input_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_mode SagemakerHyperParameterTuningJob#input_mode}.
-        :param record_wrapper_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#record_wrapper_type SagemakerHyperParameterTuningJob#record_wrapper_type}.
-        :param shuffle_config: shuffle_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#shuffle_config SagemakerHyperParameterTuningJob#shuffle_config}
+        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#channel_name SagemakerHyperParameterTuningJob#channel_name}.
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.
+        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#content_type SagemakerHyperParameterTuningJob#content_type}.
+        :param data_source: data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#data_source SagemakerHyperParameterTuningJob#data_source}
+        :param input_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_mode SagemakerHyperParameterTuningJob#input_mode}.
+        :param record_wrapper_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#record_wrapper_type SagemakerHyperParameterTuningJob#record_wrapper_type}.
+        :param shuffle_config: shuffle_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#shuffle_config SagemakerHyperParameterTuningJob#shuffle_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3937c3f613b205cd1852fc92d110aa9a7552e2c3e5d9c6f17b5877d9a9b304ee)
@@ -6710,20 +5714,20 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfig:
 
     @builtins.property
     def channel_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#channel_name SagemakerHyperParameterTuningJob#channel_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#channel_name SagemakerHyperParameterTuningJob#channel_name}.'''
         result = self._values.get("channel_name")
         assert result is not None, "Required property 'channel_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def compression_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.'''
         result = self._values.get("compression_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def content_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#content_type SagemakerHyperParameterTuningJob#content_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#content_type SagemakerHyperParameterTuningJob#content_type}.'''
         result = self._values.get("content_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6733,20 +5737,20 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSource"]]]:
         '''data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#data_source SagemakerHyperParameterTuningJob#data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#data_source SagemakerHyperParameterTuningJob#data_source}
         '''
         result = self._values.get("data_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSource"]]], result)
 
     @builtins.property
     def input_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_mode SagemakerHyperParameterTuningJob#input_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_mode SagemakerHyperParameterTuningJob#input_mode}.'''
         result = self._values.get("input_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def record_wrapper_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#record_wrapper_type SagemakerHyperParameterTuningJob#record_wrapper_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#record_wrapper_type SagemakerHyperParameterTuningJob#record_wrapper_type}.'''
         result = self._values.get("record_wrapper_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6756,7 +5760,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigShuffleConfig"]]]:
         '''shuffle_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#shuffle_config SagemakerHyperParameterTuningJob#shuffle_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#shuffle_config SagemakerHyperParameterTuningJob#shuffle_config}
         '''
         result = self._values.get("shuffle_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigShuffleConfig"]]], result)
@@ -6789,8 +5793,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
         s3_data_source: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param file_system_data_source: file_system_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_data_source SagemakerHyperParameterTuningJob#file_system_data_source}
-        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_source SagemakerHyperParameterTuningJob#s3_data_source}
+        :param file_system_data_source: file_system_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_data_source SagemakerHyperParameterTuningJob#file_system_data_source}
+        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_source SagemakerHyperParameterTuningJob#s3_data_source}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__af33ccbdf2bae79227efb9af23f2a2275be9579fd8ef5196692582b4ae3bf287)
@@ -6808,7 +5812,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceFileSystemDataSource"]]]:
         '''file_system_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_data_source SagemakerHyperParameterTuningJob#file_system_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_data_source SagemakerHyperParameterTuningJob#file_system_data_source}
         '''
         result = self._values.get("file_system_data_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceFileSystemDataSource"]]], result)
@@ -6819,7 +5823,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceS3DataSource"]]]:
         '''s3_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_source SagemakerHyperParameterTuningJob#s3_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_source SagemakerHyperParameterTuningJob#s3_data_source}
         '''
         result = self._values.get("s3_data_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceS3DataSource"]]], result)
@@ -6856,10 +5860,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
         file_system_type: builtins.str,
     ) -> None:
         '''
-        :param directory_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#directory_path SagemakerHyperParameterTuningJob#directory_path}.
-        :param file_system_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_access_mode SagemakerHyperParameterTuningJob#file_system_access_mode}.
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_id SagemakerHyperParameterTuningJob#file_system_id}.
-        :param file_system_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_type SagemakerHyperParameterTuningJob#file_system_type}.
+        :param directory_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#directory_path SagemakerHyperParameterTuningJob#directory_path}.
+        :param file_system_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_access_mode SagemakerHyperParameterTuningJob#file_system_access_mode}.
+        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_id SagemakerHyperParameterTuningJob#file_system_id}.
+        :param file_system_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_type SagemakerHyperParameterTuningJob#file_system_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a8496d60bb08722cff1e10adb8d47046fd8740b2dd1c72b202e26451c7414b41)
@@ -6876,28 +5880,28 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
 
     @builtins.property
     def directory_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#directory_path SagemakerHyperParameterTuningJob#directory_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#directory_path SagemakerHyperParameterTuningJob#directory_path}.'''
         result = self._values.get("directory_path")
         assert result is not None, "Required property 'directory_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def file_system_access_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_access_mode SagemakerHyperParameterTuningJob#file_system_access_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_access_mode SagemakerHyperParameterTuningJob#file_system_access_mode}.'''
         result = self._values.get("file_system_access_mode")
         assert result is not None, "Required property 'file_system_access_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def file_system_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_id SagemakerHyperParameterTuningJob#file_system_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_id SagemakerHyperParameterTuningJob#file_system_id}.'''
         result = self._values.get("file_system_id")
         assert result is not None, "Required property 'file_system_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def file_system_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_type SagemakerHyperParameterTuningJob#file_system_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_type SagemakerHyperParameterTuningJob#file_system_type}.'''
         result = self._values.get("file_system_type")
         assert result is not None, "Required property 'file_system_type' is missing"
         return typing.cast(builtins.str, result)
@@ -7266,13 +6270,13 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
         s3_data_distribution_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_type SagemakerHyperParameterTuningJob#s3_data_type}.
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.
-        :param attribute_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#attribute_names SagemakerHyperParameterTuningJob#attribute_names}.
-        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_access_config SagemakerHyperParameterTuningJob#hub_access_config}
-        :param instance_group_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_names SagemakerHyperParameterTuningJob#instance_group_names}.
-        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#model_access_config SagemakerHyperParameterTuningJob#model_access_config}
-        :param s3_data_distribution_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_distribution_type SagemakerHyperParameterTuningJob#s3_data_distribution_type}.
+        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_type SagemakerHyperParameterTuningJob#s3_data_type}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.
+        :param attribute_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#attribute_names SagemakerHyperParameterTuningJob#attribute_names}.
+        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_access_config SagemakerHyperParameterTuningJob#hub_access_config}
+        :param instance_group_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_names SagemakerHyperParameterTuningJob#instance_group_names}.
+        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#model_access_config SagemakerHyperParameterTuningJob#model_access_config}
+        :param s3_data_distribution_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_distribution_type SagemakerHyperParameterTuningJob#s3_data_distribution_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1da0c301aa2522b414a1e281e6fcd33d81048b6b7b8951d50c13c6904a5ed5d2)
@@ -7300,21 +6304,21 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
 
     @builtins.property
     def s3_data_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_type SagemakerHyperParameterTuningJob#s3_data_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_type SagemakerHyperParameterTuningJob#s3_data_type}.'''
         result = self._values.get("s3_data_type")
         assert result is not None, "Required property 's3_data_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def attribute_names(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#attribute_names SagemakerHyperParameterTuningJob#attribute_names}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#attribute_names SagemakerHyperParameterTuningJob#attribute_names}.'''
         result = self._values.get("attribute_names")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -7324,14 +6328,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]]:
         '''hub_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_access_config SagemakerHyperParameterTuningJob#hub_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_access_config SagemakerHyperParameterTuningJob#hub_access_config}
         '''
         result = self._values.get("hub_access_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]], result)
 
     @builtins.property
     def instance_group_names(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_names SagemakerHyperParameterTuningJob#instance_group_names}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_names SagemakerHyperParameterTuningJob#instance_group_names}.'''
         result = self._values.get("instance_group_names")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -7341,14 +6345,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]]:
         '''model_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#model_access_config SagemakerHyperParameterTuningJob#model_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#model_access_config SagemakerHyperParameterTuningJob#model_access_config}
         '''
         result = self._values.get("model_access_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]], result)
 
     @builtins.property
     def s3_data_distribution_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_distribution_type SagemakerHyperParameterTuningJob#s3_data_distribution_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_distribution_type SagemakerHyperParameterTuningJob#s3_data_distribution_type}.'''
         result = self._values.get("s3_data_distribution_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7372,7 +6376,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSourceS3DataSourceHubAccessConfig:
     def __init__(self, *, hub_content_arn: builtins.str) -> None:
         '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_content_arn SagemakerHyperParameterTuningJob#hub_content_arn}.
+        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_content_arn SagemakerHyperParameterTuningJob#hub_content_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d2e33d2e1ae76db79befcdc7eff3271c0b81e18f468aa2599df2a7278816635c)
@@ -7383,7 +6387,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
 
     @builtins.property
     def hub_content_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_content_arn SagemakerHyperParameterTuningJob#hub_content_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_content_arn SagemakerHyperParameterTuningJob#hub_content_arn}.'''
         result = self._values.get("hub_content_arn")
         assert result is not None, "Required property 'hub_content_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -7581,7 +6585,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
         accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#accept_eula SagemakerHyperParameterTuningJob#accept_eula}.
+        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#accept_eula SagemakerHyperParameterTuningJob#accept_eula}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cda586db8082688a3420fbb574bd16d87f257e4e10d3b84057547d758d490eaa)
@@ -7592,7 +6596,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigDataSo
 
     @builtins.property
     def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#accept_eula SagemakerHyperParameterTuningJob#accept_eula}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#accept_eula SagemakerHyperParameterTuningJob#accept_eula}.'''
         result = self._values.get("accept_eula")
         assert result is not None, "Required property 'accept_eula' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -8201,7 +7205,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigOutput
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigShuffleConfig:
     def __init__(self, *, seed: jsii.Number) -> None:
         '''
-        :param seed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#seed SagemakerHyperParameterTuningJob#seed}.
+        :param seed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#seed SagemakerHyperParameterTuningJob#seed}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b94794506d1c7b6630abb0cd07164fe68c3d5e730cfa24cc93ed85985789ffe3)
@@ -8212,7 +7216,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionInputDataConfigShuffl
 
     @builtins.property
     def seed(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#seed SagemakerHyperParameterTuningJob#seed}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#seed SagemakerHyperParameterTuningJob#seed}.'''
         result = self._values.get("seed")
         assert result is not None, "Required property 'seed' is missing"
         return typing.cast(jsii.Number, result)
@@ -8416,9 +7420,9 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionOutputDataConfig:
         kms_key_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param s3_output_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_output_path SagemakerHyperParameterTuningJob#s3_output_path}.
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.
-        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#kms_key_id SagemakerHyperParameterTuningJob#kms_key_id}.
+        :param s3_output_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_output_path SagemakerHyperParameterTuningJob#s3_output_path}.
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.
+        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#kms_key_id SagemakerHyperParameterTuningJob#kms_key_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__59181928dadd5cab157392555273a74675161097b22b39b3582a6ef1055dc0fc)
@@ -8435,20 +7439,20 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionOutputDataConfig:
 
     @builtins.property
     def s3_output_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_output_path SagemakerHyperParameterTuningJob#s3_output_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_output_path SagemakerHyperParameterTuningJob#s3_output_path}.'''
         result = self._values.get("s3_output_path")
         assert result is not None, "Required property 's3_output_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def compression_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.'''
         result = self._values.get("compression_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#kms_key_id SagemakerHyperParameterTuningJob#kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#kms_key_id SagemakerHyperParameterTuningJob#kms_key_id}.'''
         result = self._values.get("kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -8876,8 +7880,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionOutputReference(
     @jsii.member(jsii_name="hyperParameterRanges")
     def hyper_parameter_ranges(
         self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesList", jsii.get(self, "hyperParameterRanges"))
+    ) -> "SagemakerHyperParameterTuningJobConfigParameterRangesList":
+        return typing.cast("SagemakerHyperParameterTuningJobConfigParameterRangesList", jsii.get(self, "hyperParameterRanges"))
 
     @builtins.property
     @jsii.member(jsii_name="hyperParameterTuningResourceConfig")
@@ -8923,10 +7927,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="tuningObjective")
-    def tuning_objective(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveList", jsii.get(self, "tuningObjective"))
+    def tuning_objective(self) -> "SagemakerHyperParameterTuningJobConfigObjectiveList":
+        return typing.cast("SagemakerHyperParameterTuningJobConfigObjectiveList", jsii.get(self, "tuningObjective"))
 
     @builtins.property
     @jsii.member(jsii_name="vpcConfig")
@@ -9205,14 +8207,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfig:
         volume_size_in_gb: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param instance_groups: instance_groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_groups SagemakerHyperParameterTuningJob#instance_groups}
-        :param instance_placement_config: instance_placement_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_placement_config SagemakerHyperParameterTuningJob#instance_placement_config}
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
-        :param keep_alive_period_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#keep_alive_period_in_seconds SagemakerHyperParameterTuningJob#keep_alive_period_in_seconds}.
-        :param training_plan_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_plan_arn SagemakerHyperParameterTuningJob#training_plan_arn}.
-        :param volume_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.
-        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param instance_groups: instance_groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_groups SagemakerHyperParameterTuningJob#instance_groups}
+        :param instance_placement_config: instance_placement_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_placement_config SagemakerHyperParameterTuningJob#instance_placement_config}
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
+        :param keep_alive_period_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#keep_alive_period_in_seconds SagemakerHyperParameterTuningJob#keep_alive_period_in_seconds}.
+        :param training_plan_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_plan_arn SagemakerHyperParameterTuningJob#training_plan_arn}.
+        :param volume_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.
+        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__aa4c500bed2c29246815d75b25e254e1c939b36e6f40210a3ce5c8b7d88a7bac)
@@ -9244,7 +8246,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfig:
 
     @builtins.property
     def instance_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -9254,7 +8256,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstanceGroups"]]]:
         '''instance_groups block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_groups SagemakerHyperParameterTuningJob#instance_groups}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_groups SagemakerHyperParameterTuningJob#instance_groups}
         '''
         result = self._values.get("instance_groups")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstanceGroups"]]], result)
@@ -9265,38 +8267,38 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstancePlacementConfig"]]]:
         '''instance_placement_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_placement_config SagemakerHyperParameterTuningJob#instance_placement_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_placement_config SagemakerHyperParameterTuningJob#instance_placement_config}
         '''
         result = self._values.get("instance_placement_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstancePlacementConfig"]]], result)
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def keep_alive_period_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#keep_alive_period_in_seconds SagemakerHyperParameterTuningJob#keep_alive_period_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#keep_alive_period_in_seconds SagemakerHyperParameterTuningJob#keep_alive_period_in_seconds}.'''
         result = self._values.get("keep_alive_period_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def training_plan_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_plan_arn SagemakerHyperParameterTuningJob#training_plan_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_plan_arn SagemakerHyperParameterTuningJob#training_plan_arn}.'''
         result = self._values.get("training_plan_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.'''
         result = self._values.get("volume_kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_size_in_gb(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
         result = self._values.get("volume_size_in_gb")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -9330,9 +8332,9 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstanc
         instance_type: builtins.str,
     ) -> None:
         '''
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param instance_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_name SagemakerHyperParameterTuningJob#instance_group_name}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param instance_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_name SagemakerHyperParameterTuningJob#instance_group_name}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__42b400c9486f586e2f1129bb189274f59b49d2298c7954c5dcaa6c93045f50d3)
@@ -9347,21 +8349,21 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstanc
 
     @builtins.property
     def instance_count(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         assert result is not None, "Required property 'instance_count' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def instance_group_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_name SagemakerHyperParameterTuningJob#instance_group_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_name SagemakerHyperParameterTuningJob#instance_group_name}.'''
         result = self._values.get("instance_group_name")
         assert result is not None, "Required property 'instance_group_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def instance_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
         result = self._values.get("instance_type")
         assert result is not None, "Required property 'instance_type' is missing"
         return typing.cast(builtins.str, result)
@@ -9543,8 +8545,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstanc
         placement_specifications: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstancePlacementConfigPlacementSpecifications", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param enable_multiple_jobs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_multiple_jobs SagemakerHyperParameterTuningJob#enable_multiple_jobs}.
-        :param placement_specifications: placement_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#placement_specifications SagemakerHyperParameterTuningJob#placement_specifications}
+        :param enable_multiple_jobs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_multiple_jobs SagemakerHyperParameterTuningJob#enable_multiple_jobs}.
+        :param placement_specifications: placement_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#placement_specifications SagemakerHyperParameterTuningJob#placement_specifications}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6b4a4a75fde7fbbbab69101433428afc39471bd73e86d993d9a69e80ecfdc474)
@@ -9560,7 +8562,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstanc
     def enable_multiple_jobs(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_multiple_jobs SagemakerHyperParameterTuningJob#enable_multiple_jobs}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_multiple_jobs SagemakerHyperParameterTuningJob#enable_multiple_jobs}.'''
         result = self._values.get("enable_multiple_jobs")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -9570,7 +8572,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstanc
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstancePlacementConfigPlacementSpecifications"]]]:
         '''placement_specifications block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#placement_specifications SagemakerHyperParameterTuningJob#placement_specifications}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#placement_specifications SagemakerHyperParameterTuningJob#placement_specifications}
         '''
         result = self._values.get("placement_specifications")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstancePlacementConfigPlacementSpecifications"]]], result)
@@ -9760,8 +8762,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstanc
         ultra_server_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param ultra_server_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#ultra_server_id SagemakerHyperParameterTuningJob#ultra_server_id}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param ultra_server_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#ultra_server_id SagemakerHyperParameterTuningJob#ultra_server_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2da9c40e13a0fbde578aa3481fcd1a265372da6fdd7d02183c193e1298c57d5a)
@@ -9775,14 +8777,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionResourceConfigInstanc
 
     @builtins.property
     def instance_count(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         assert result is not None, "Required property 'instance_count' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def ultra_server_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#ultra_server_id SagemakerHyperParameterTuningJob#ultra_server_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#ultra_server_id SagemakerHyperParameterTuningJob#ultra_server_id}.'''
         result = self._values.get("ultra_server_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -10232,7 +9234,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionRetryStrategy:
         maximum_retry_attempts: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param maximum_retry_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#maximum_retry_attempts SagemakerHyperParameterTuningJob#maximum_retry_attempts}.
+        :param maximum_retry_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#maximum_retry_attempts SagemakerHyperParameterTuningJob#maximum_retry_attempts}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c68e4011931c8e55cb2f274edbb0b24ba38b4ecd2bfae45c80b56e19545da716)
@@ -10243,7 +9245,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionRetryStrategy:
 
     @builtins.property
     def maximum_retry_attempts(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#maximum_retry_attempts SagemakerHyperParameterTuningJob#maximum_retry_attempts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#maximum_retry_attempts SagemakerHyperParameterTuningJob#maximum_retry_attempts}.'''
         result = self._values.get("maximum_retry_attempts")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -10396,9 +9398,9 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionStoppingCondition:
         max_wait_time_in_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_pending_time_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_pending_time_in_seconds SagemakerHyperParameterTuningJob#max_pending_time_in_seconds}.
-        :param max_runtime_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.
-        :param max_wait_time_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_wait_time_in_seconds SagemakerHyperParameterTuningJob#max_wait_time_in_seconds}.
+        :param max_pending_time_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_pending_time_in_seconds SagemakerHyperParameterTuningJob#max_pending_time_in_seconds}.
+        :param max_runtime_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.
+        :param max_wait_time_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_wait_time_in_seconds SagemakerHyperParameterTuningJob#max_wait_time_in_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c23c9b7174da9cc748902399870a80f29fe221fc88de33369f8253571f57f91e)
@@ -10415,19 +9417,19 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionStoppingCondition:
 
     @builtins.property
     def max_pending_time_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_pending_time_in_seconds SagemakerHyperParameterTuningJob#max_pending_time_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_pending_time_in_seconds SagemakerHyperParameterTuningJob#max_pending_time_in_seconds}.'''
         result = self._values.get("max_pending_time_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_runtime_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.'''
         result = self._values.get("max_runtime_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_wait_time_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_wait_time_in_seconds SagemakerHyperParameterTuningJob#max_wait_time_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_wait_time_in_seconds SagemakerHyperParameterTuningJob#max_wait_time_in_seconds}.'''
         result = self._values.get("max_wait_time_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -10612,8 +9614,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionStoppingConditionOutp
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective:
     def __init__(self, *, metric_name: builtins.str, type: builtins.str) -> None:
         '''
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d8abfb2739f2546eb3d3e653091ecda101eb2309bc1b56fa6c5e387bbe8d0828)
@@ -10626,14 +9628,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective:
 
     @builtins.property
     def metric_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.'''
         result = self._values.get("metric_name")
         assert result is not None, "Required property 'metric_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -10650,138 +9652,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective:
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__50b83f00f0e799f4ede9650ffa0d064be8588b27a7a02f75534a0fbb6c3e5c55)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__11ab4851b2538eb7554bb826ad86083a506e95a100991ba4312ab77c32afe900)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__82882772d4f9b18f99e7d73d28a0ef88a745d82a9476c6ef20c98b4bce404ae4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__23298a551274e2273a974388eb7fea5892ac9e18871b76a7b818236b7ef65a85)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="metricNameInput")
-    def metric_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "metricNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricName")
-    def metric_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "metricName"))
-
-    @metric_name.setter
-    def metric_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b874a43685fb4612bfaf862450f66ea54d979cb59465f8866bf092d0d657b336)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "metricName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d7e3569b9634703a3895fcaa9a71729d665e0f1ec28e4c72d710d7116a30c0ab)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1546a4850b36a2c5c28591873219e00d67b43eaffb942ecff89f0a691fa81755)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionVpcConfig",
     jsii_struct_bases=[],
@@ -10795,8 +9665,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionVpcConfig:
         subnets: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#security_group_ids SagemakerHyperParameterTuningJob#security_group_ids}.
-        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#subnets SagemakerHyperParameterTuningJob#subnets}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#security_group_ids SagemakerHyperParameterTuningJob#security_group_ids}.
+        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#subnets SagemakerHyperParameterTuningJob#subnets}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5e3dc94569a3afdaa021bcdcf35839f61b84c0ce127c33178c4c12f1da531955)
@@ -10809,14 +9679,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionVpcConfig:
 
     @builtins.property
     def security_group_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#security_group_ids SagemakerHyperParameterTuningJob#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#security_group_ids SagemakerHyperParameterTuningJob#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         assert result is not None, "Required property 'security_group_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def subnets(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#subnets SagemakerHyperParameterTuningJob#subnets}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#subnets SagemakerHyperParameterTuningJob#subnets}.'''
         result = self._values.get("subnets")
         assert result is not None, "Required property 'subnets' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -11013,24 +9883,24 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
         vpc_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#role_arn SagemakerHyperParameterTuningJob#role_arn}.
-        :param algorithm_specification: algorithm_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_specification SagemakerHyperParameterTuningJob#algorithm_specification}
-        :param checkpoint_config: checkpoint_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#checkpoint_config SagemakerHyperParameterTuningJob#checkpoint_config}
-        :param definition_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#definition_name SagemakerHyperParameterTuningJob#definition_name}.
-        :param enable_inter_container_traffic_encryption: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_inter_container_traffic_encryption SagemakerHyperParameterTuningJob#enable_inter_container_traffic_encryption}.
-        :param enable_managed_spot_training: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_managed_spot_training SagemakerHyperParameterTuningJob#enable_managed_spot_training}.
-        :param enable_network_isolation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_network_isolation SagemakerHyperParameterTuningJob#enable_network_isolation}.
-        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#environment SagemakerHyperParameterTuningJob#environment}.
-        :param hyper_parameter_ranges: hyper_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_ranges SagemakerHyperParameterTuningJob#hyper_parameter_ranges}
-        :param hyper_parameter_tuning_resource_config: hyper_parameter_tuning_resource_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_tuning_resource_config SagemakerHyperParameterTuningJob#hyper_parameter_tuning_resource_config}
-        :param input_data_config: input_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_data_config SagemakerHyperParameterTuningJob#input_data_config}
-        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#output_data_config SagemakerHyperParameterTuningJob#output_data_config}
-        :param resource_config: resource_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_config SagemakerHyperParameterTuningJob#resource_config}
-        :param retry_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#retry_strategy SagemakerHyperParameterTuningJob#retry_strategy}.
-        :param static_hyper_parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#static_hyper_parameters SagemakerHyperParameterTuningJob#static_hyper_parameters}.
-        :param stopping_condition: stopping_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#stopping_condition SagemakerHyperParameterTuningJob#stopping_condition}
-        :param tuning_objective: tuning_objective block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_objective SagemakerHyperParameterTuningJob#tuning_objective}
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#vpc_config SagemakerHyperParameterTuningJob#vpc_config}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#role_arn SagemakerHyperParameterTuningJob#role_arn}.
+        :param algorithm_specification: algorithm_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_specification SagemakerHyperParameterTuningJob#algorithm_specification}
+        :param checkpoint_config: checkpoint_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#checkpoint_config SagemakerHyperParameterTuningJob#checkpoint_config}
+        :param definition_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#definition_name SagemakerHyperParameterTuningJob#definition_name}.
+        :param enable_inter_container_traffic_encryption: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_inter_container_traffic_encryption SagemakerHyperParameterTuningJob#enable_inter_container_traffic_encryption}.
+        :param enable_managed_spot_training: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_managed_spot_training SagemakerHyperParameterTuningJob#enable_managed_spot_training}.
+        :param enable_network_isolation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_network_isolation SagemakerHyperParameterTuningJob#enable_network_isolation}.
+        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#environment SagemakerHyperParameterTuningJob#environment}.
+        :param hyper_parameter_ranges: hyper_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_ranges SagemakerHyperParameterTuningJob#hyper_parameter_ranges}
+        :param hyper_parameter_tuning_resource_config: hyper_parameter_tuning_resource_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_tuning_resource_config SagemakerHyperParameterTuningJob#hyper_parameter_tuning_resource_config}
+        :param input_data_config: input_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_data_config SagemakerHyperParameterTuningJob#input_data_config}
+        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#output_data_config SagemakerHyperParameterTuningJob#output_data_config}
+        :param resource_config: resource_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_config SagemakerHyperParameterTuningJob#resource_config}
+        :param retry_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#retry_strategy SagemakerHyperParameterTuningJob#retry_strategy}.
+        :param static_hyper_parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#static_hyper_parameters SagemakerHyperParameterTuningJob#static_hyper_parameters}.
+        :param stopping_condition: stopping_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#stopping_condition SagemakerHyperParameterTuningJob#stopping_condition}
+        :param tuning_objective: tuning_objective block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_objective SagemakerHyperParameterTuningJob#tuning_objective}
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#vpc_config SagemakerHyperParameterTuningJob#vpc_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2b52aa51cdee4d8bd3c286d11a972b41229cb9fb674e05d12ddb38922a328a84)
@@ -11092,7 +9962,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#role_arn SagemakerHyperParameterTuningJob#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#role_arn SagemakerHyperParameterTuningJob#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -11103,7 +9973,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]]]:
         '''algorithm_specification block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_specification SagemakerHyperParameterTuningJob#algorithm_specification}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_specification SagemakerHyperParameterTuningJob#algorithm_specification}
         '''
         result = self._values.get("algorithm_specification")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]]], result)
@@ -11114,14 +9984,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]]]:
         '''checkpoint_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#checkpoint_config SagemakerHyperParameterTuningJob#checkpoint_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#checkpoint_config SagemakerHyperParameterTuningJob#checkpoint_config}
         '''
         result = self._values.get("checkpoint_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]]], result)
 
     @builtins.property
     def definition_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#definition_name SagemakerHyperParameterTuningJob#definition_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#definition_name SagemakerHyperParameterTuningJob#definition_name}.'''
         result = self._values.get("definition_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -11129,7 +9999,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     def enable_inter_container_traffic_encryption(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_inter_container_traffic_encryption SagemakerHyperParameterTuningJob#enable_inter_container_traffic_encryption}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_inter_container_traffic_encryption SagemakerHyperParameterTuningJob#enable_inter_container_traffic_encryption}.'''
         result = self._values.get("enable_inter_container_traffic_encryption")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -11137,7 +10007,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     def enable_managed_spot_training(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_managed_spot_training SagemakerHyperParameterTuningJob#enable_managed_spot_training}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_managed_spot_training SagemakerHyperParameterTuningJob#enable_managed_spot_training}.'''
         result = self._values.get("enable_managed_spot_training")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -11145,7 +10015,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     def enable_network_isolation(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_network_isolation SagemakerHyperParameterTuningJob#enable_network_isolation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_network_isolation SagemakerHyperParameterTuningJob#enable_network_isolation}.'''
         result = self._values.get("enable_network_isolation")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -11153,7 +10023,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     def environment(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#environment SagemakerHyperParameterTuningJob#environment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#environment SagemakerHyperParameterTuningJob#environment}.'''
         result = self._values.get("environment")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -11163,7 +10033,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]]]:
         '''hyper_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_ranges SagemakerHyperParameterTuningJob#hyper_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_ranges SagemakerHyperParameterTuningJob#hyper_parameter_ranges}
         '''
         result = self._values.get("hyper_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]]], result)
@@ -11174,7 +10044,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]]]:
         '''hyper_parameter_tuning_resource_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_tuning_resource_config SagemakerHyperParameterTuningJob#hyper_parameter_tuning_resource_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hyper_parameter_tuning_resource_config SagemakerHyperParameterTuningJob#hyper_parameter_tuning_resource_config}
         '''
         result = self._values.get("hyper_parameter_tuning_resource_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]]], result)
@@ -11185,7 +10055,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]]]:
         '''input_data_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_data_config SagemakerHyperParameterTuningJob#input_data_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_data_config SagemakerHyperParameterTuningJob#input_data_config}
         '''
         result = self._values.get("input_data_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]]], result)
@@ -11196,7 +10066,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]]]:
         '''output_data_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#output_data_config SagemakerHyperParameterTuningJob#output_data_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#output_data_config SagemakerHyperParameterTuningJob#output_data_config}
         '''
         result = self._values.get("output_data_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]]], result)
@@ -11207,7 +10077,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]]]:
         '''resource_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_config SagemakerHyperParameterTuningJob#resource_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#resource_config SagemakerHyperParameterTuningJob#resource_config}
         '''
         result = self._values.get("resource_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]]], result)
@@ -11216,7 +10086,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     def retry_strategy(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#retry_strategy SagemakerHyperParameterTuningJob#retry_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#retry_strategy SagemakerHyperParameterTuningJob#retry_strategy}.'''
         result = self._values.get("retry_strategy")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]]], result)
 
@@ -11224,7 +10094,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     def static_hyper_parameters(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#static_hyper_parameters SagemakerHyperParameterTuningJob#static_hyper_parameters}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#static_hyper_parameters SagemakerHyperParameterTuningJob#static_hyper_parameters}.'''
         result = self._values.get("static_hyper_parameters")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -11234,7 +10104,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]]]:
         '''stopping_condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#stopping_condition SagemakerHyperParameterTuningJob#stopping_condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#stopping_condition SagemakerHyperParameterTuningJob#stopping_condition}
         '''
         result = self._values.get("stopping_condition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]]], result)
@@ -11245,7 +10115,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]]]:
         '''tuning_objective block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_objective SagemakerHyperParameterTuningJob#tuning_objective}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#tuning_objective SagemakerHyperParameterTuningJob#tuning_objective}
         '''
         result = self._values.get("tuning_objective")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]]], result)
@@ -11256,7 +10126,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]]]:
         '''vpc_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#vpc_config SagemakerHyperParameterTuningJob#vpc_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#vpc_config SagemakerHyperParameterTuningJob#vpc_config}
         '''
         result = self._values.get("vpc_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]]], result)
@@ -11293,10 +10163,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificati
         training_image: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param training_input_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_input_mode SagemakerHyperParameterTuningJob#training_input_mode}.
-        :param algorithm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_name SagemakerHyperParameterTuningJob#algorithm_name}.
-        :param metric_definitions: metric_definitions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_definitions SagemakerHyperParameterTuningJob#metric_definitions}
-        :param training_image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_image SagemakerHyperParameterTuningJob#training_image}.
+        :param training_input_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_input_mode SagemakerHyperParameterTuningJob#training_input_mode}.
+        :param algorithm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_name SagemakerHyperParameterTuningJob#algorithm_name}.
+        :param metric_definitions: metric_definitions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_definitions SagemakerHyperParameterTuningJob#metric_definitions}
+        :param training_image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_image SagemakerHyperParameterTuningJob#training_image}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__08bdf38f020c9a3fe149fc2bd0bc10b0318219dae40812423a3f8f47dc98841f)
@@ -11316,14 +10186,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificati
 
     @builtins.property
     def training_input_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_input_mode SagemakerHyperParameterTuningJob#training_input_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_input_mode SagemakerHyperParameterTuningJob#training_input_mode}.'''
         result = self._values.get("training_input_mode")
         assert result is not None, "Required property 'training_input_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def algorithm_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_name SagemakerHyperParameterTuningJob#algorithm_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#algorithm_name SagemakerHyperParameterTuningJob#algorithm_name}.'''
         result = self._values.get("algorithm_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -11333,14 +10203,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificati
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]]]:
         '''metric_definitions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_definitions SagemakerHyperParameterTuningJob#metric_definitions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_definitions SagemakerHyperParameterTuningJob#metric_definitions}
         '''
         result = self._values.get("metric_definitions")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]]], result)
 
     @builtins.property
     def training_image(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_image SagemakerHyperParameterTuningJob#training_image}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_image SagemakerHyperParameterTuningJob#training_image}.'''
         result = self._values.get("training_image")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -11356,60 +10226,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificati
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__10d56c66d603e432b69ad7f0ed855ae0580a3a90076b983b8c537fe1aeab018a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1dc82ca7615d472fa106e73229657f3260a41b8565cb7972aefff8d48b09fc55)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d355d47afd994f9c17814c44969e64989e0acbf9e4cefb1a54279c942d00a943)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions",
     jsii_struct_bases=[],
@@ -11418,8 +10234,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificati
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions:
     def __init__(self, *, name: builtins.str, regex: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#regex SagemakerHyperParameterTuningJob#regex}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#regex SagemakerHyperParameterTuningJob#regex}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8f96e328433efda62ec7cad90476cad0c76d46071e685620ec65033e0ac33fd5)
@@ -11432,14 +10248,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificati
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def regex(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#regex SagemakerHyperParameterTuningJob#regex}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#regex SagemakerHyperParameterTuningJob#regex}.'''
         result = self._values.get("regex")
         assert result is not None, "Required property 'regex' is missing"
         return typing.cast(builtins.str, result)
@@ -11456,272 +10272,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificati
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4c6d85f7f3f7f6af0c5f13264b330919d3ffb85731883b4bb9c75940a63815e6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bd74bb1e3e1fd4e266f8f2637ca864d4f3e1895ef7a9adc82dea1f900779816f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9bba724cfaced26df714a69ff007edbfad062b2234e94011d6ded7386e5438b2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ea747778e5d1cd163bafe4e64707e6427e47efb23149a2aa89375dc8ddb4c849)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="regexInput")
-    def regex_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "regexInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__03966f3fdf15a0513850e248a62592af07c54e426de67b305023eafebc75f653)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="regex")
-    def regex(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "regex"))
-
-    @regex.setter
-    def regex(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3c89f877889a03626a4c69323ce5512a012609b040b0d824799221d3a695f078)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "regex", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cc816daa11ba2ea4e2a100ed86b6c587ad220b3db5592528b821eb1de21e87d4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3975d806160c8c822ad13a0624b6004b80c40e9a809e35124b7ec3469725e942)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putMetricDefinitions")
-    def put_metric_definitions(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff2eb40e61eb9083989dd4fe30d445bc1d80ece82e033a30b15324003102dd15)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putMetricDefinitions", [value]))
-
-    @jsii.member(jsii_name="resetAlgorithmName")
-    def reset_algorithm_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAlgorithmName", []))
-
-    @jsii.member(jsii_name="resetMetricDefinitions")
-    def reset_metric_definitions(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMetricDefinitions", []))
-
-    @jsii.member(jsii_name="resetTrainingImage")
-    def reset_training_image(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTrainingImage", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricDefinitions")
-    def metric_definitions(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsList", jsii.get(self, "metricDefinitions"))
-
-    @builtins.property
-    @jsii.member(jsii_name="algorithmNameInput")
-    def algorithm_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "algorithmNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricDefinitionsInput")
-    def metric_definitions_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions"]]], jsii.get(self, "metricDefinitionsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="trainingImageInput")
-    def training_image_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "trainingImageInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="trainingInputModeInput")
-    def training_input_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "trainingInputModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="algorithmName")
-    def algorithm_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "algorithmName"))
-
-    @algorithm_name.setter
-    def algorithm_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__336e06bd5bab00c9a9693e9f52714be9b1c82f926a0106d6731e761680f73891)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "algorithmName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="trainingImage")
-    def training_image(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "trainingImage"))
-
-    @training_image.setter
-    def training_image(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a9619418abe16b723d7bec5c22b033da9533050e2dda3d6cbb5c55fd1f164172)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "trainingImage", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="trainingInputMode")
-    def training_input_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "trainingInputMode"))
-
-    @training_input_mode.setter
-    def training_input_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab1320161c33e8680d07e8cfbd90f0c883ae276e2a13232966dd2796d6ab3875)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "trainingInputMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6c737e7b3c86ae14c200a5e5603689fa47e708a7804cb3fc739c80f5ede0cd88)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig",
     jsii_struct_bases=[],
@@ -11735,8 +10285,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig:
         local_path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.
-        :param local_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#local_path SagemakerHyperParameterTuningJob#local_path}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.
+        :param local_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#local_path SagemakerHyperParameterTuningJob#local_path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d0783aa3101bfee9842198d85dddc9774b9880789d10fbfc87ab9946d72f39cb)
@@ -11750,14 +10300,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig:
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def local_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#local_path SagemakerHyperParameterTuningJob#local_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#local_path SagemakerHyperParameterTuningJob#local_path}.'''
         result = self._values.get("local_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -11771,142 +10321,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig:
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7b7d5da9c1bbfb25dfac2d4e4b7572928565ad6675b2352bc66d8b221258f653)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eaf57111ce7e651d32094f58ebe8530564cd2d00b01f2896709d1001262cc91a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0d47ad0ee52d9bf37e4dea5f70c83fa7847d72a1a5e3c70afa3f428a68fe23a3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3457888f861106766453865d9de5227f7c70537c2ea23dc178a2fe755012de24)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetLocalPath")
-    def reset_local_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLocalPath", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="localPathInput")
-    def local_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "localPathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3UriInput")
-    def s3_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3UriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="localPath")
-    def local_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "localPath"))
-
-    @local_path.setter
-    def local_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c3a9ea8d7603f98b3b374c9d3f7e2e4e995407652025c5803a42ab62a5cbaa3d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "localPath", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Uri")
-    def s3_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Uri"))
-
-    @s3_uri.setter
-    def s3_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ee9f3a72f44248158341a89f37970a262738852dce68e5e11c9b6fed85e48bc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1ee539e4809ac8222892e67fcdb41f2c61bbaa70cbcf88e1de8216afa4201e12)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -11929,10 +10343,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
         integer_parameter_ranges: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param auto_parameters: auto_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
-        :param categorical_parameter_ranges: categorical_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
-        :param continuous_parameter_ranges: continuous_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
-        :param integer_parameter_ranges: integer_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
+        :param auto_parameters: auto_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
+        :param categorical_parameter_ranges: categorical_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
+        :param continuous_parameter_ranges: continuous_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
+        :param integer_parameter_ranges: integer_parameter_ranges block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__10b1643a1395c67582263f1bdcaa0ab990692ef98f9bbd3b4d39d1f3b9c12db0)
@@ -11956,7 +10370,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]]]:
         '''auto_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#auto_parameters SagemakerHyperParameterTuningJob#auto_parameters}
         '''
         result = self._values.get("auto_parameters")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]]], result)
@@ -11967,7 +10381,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]]]:
         '''categorical_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#categorical_parameter_ranges SagemakerHyperParameterTuningJob#categorical_parameter_ranges}
         '''
         result = self._values.get("categorical_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]]], result)
@@ -11978,7 +10392,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]]]:
         '''continuous_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#continuous_parameter_ranges SagemakerHyperParameterTuningJob#continuous_parameter_ranges}
         '''
         result = self._values.get("continuous_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]]], result)
@@ -11989,7 +10403,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]]]:
         '''integer_parameter_ranges block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#integer_parameter_ranges SagemakerHyperParameterTuningJob#integer_parameter_ranges}
         '''
         result = self._values.get("integer_parameter_ranges")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]]], result)
@@ -12014,8 +10428,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters:
     def __init__(self, *, name: builtins.str, value_hint: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param value_hint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param value_hint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d21544c743b3ec1b88ef856f3162c33cd3023ffb85a9437fb06db58bf9c04c95)
@@ -12028,14 +10442,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value_hint(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#value_hint SagemakerHyperParameterTuningJob#value_hint}.'''
         result = self._values.get("value_hint")
         assert result is not None, "Required property 'value_hint' is missing"
         return typing.cast(builtins.str, result)
@@ -12052,138 +10466,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__981dfd5d4f6e59a5f424d7e72a4eeea8912ee2560d82b67108f29980b08e079c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d863a90481e45a3318bc01f12eb22958c1793b33a7738c2ee87d0c7f2a5077dd)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0629f012926487aea35876214325a1404b9315903429b48f1feac066605d09a6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6e9b2fd3dda48a29b5caf82c5527307c23a2c6dd7ab482771e3b79dc14c15df6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueHintInput")
-    def value_hint_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueHintInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__87e05240ad0b208f603a41b05cb9f423a22c0f5546915c4db9182e27798b5e51)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="valueHint")
-    def value_hint(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "valueHint"))
-
-    @value_hint.setter
-    def value_hint(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c592f33f40d852d6620bb0b9403bcd7176de6a97716ee4ea14368dacb0b6ee23)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "valueHint", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f7d0d2ef093c21f4867fd4855bff93a6360c94eb72f263f9a51e5d36ba36991f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges",
     jsii_struct_bases=[],
@@ -12197,8 +10479,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e2e02a6468d48c0fa8624b3dacba2ad8de202c3124f21fe6647031ef08194cf9)
@@ -12211,14 +10493,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#values SagemakerHyperParameterTuningJob#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -12233,138 +10515,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fb5bc156f3d4358aa44ee61fd58f0598793af7268eeb565e94cd5378a03f96d2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__303189863fa88470fb8f413b500eaa5d3ea44644176856bde4a54225f37add55)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__13dd3444d2610b0d633903dc73e1f8e0c62bd7032bfaef4ea60b4ab77adf7ea0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b8418bacd15cd76625d4bee837a76b037253d564498cb34e89da14cf0918b1dc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valuesInput")
-    def values_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "valuesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f90c0e04a44eba87a4602b8fb8ebe3731766fdf7bf401111175d6806fe476f75)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "values"))
-
-    @values.setter
-    def values(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a0d5d26e03465704a7b18ac3a6d3236a4f1e29e4bdeb20389a350928224d69e1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "values", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__86acc7eb6d0373c104b648c89b3cc0344366cbd0070b19432fa2b9e6145aacb2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -12387,10 +10537,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
         scaling_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
-        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
+        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
+        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7a5ce55fa502e0369c9920f0595a22c0b019d2087408150baafcb82a908bf8cb)
@@ -12408,28 +10558,28 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
 
     @builtins.property
     def max_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
         result = self._values.get("max_value")
         assert result is not None, "Required property 'max_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def min_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
         result = self._values.get("min_value")
         assert result is not None, "Required property 'min_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def scaling_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
         result = self._values.get("scaling_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -12443,176 +10593,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f098aa87fdbca4b51417b710f163721929bec513f0aa2f1e12e31299654b6bd8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab621a3908eef6920d86789343d6d53d76263e4d4cd18898c8d3dfe8c193a997)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__620a4ded93f1186f2db10479cffd28482b4a45a29938df7cb460a66435a3c132)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__472118420ca773e62c9e1d0c7b26876b6d7cf3af932399e7008c31c2ec31a118)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetScalingType")
-    def reset_scaling_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScalingType", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValueInput")
-    def max_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "maxValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minValueInput")
-    def min_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "minValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingTypeInput")
-    def scaling_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "scalingTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValue")
-    def max_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "maxValue"))
-
-    @max_value.setter
-    def max_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__345ec185973cc818e0b8abace58c38d2a635a58597141f328d2e2936a33a2033)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minValue")
-    def min_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "minValue"))
-
-    @min_value.setter
-    def min_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7bc18d75355d92d39d1677c1372d85b04fabda88d7885775da49fc6d7a0e0f33)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__96776fd022b14b73c10e22e0b52a7e4a14d00f2f19a5f73c73f93a2d7f0d2131)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingType")
-    def scaling_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scalingType"))
-
-    @scaling_type.setter
-    def scaling_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__885ac82cd1daf63e0c9571d9b73f4b82d2b282b8c46e21de0c6068b2ceeadd1a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scalingType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__80397df1bb18cf1080f852462552c4750d4e5ad7da3bf560a795213450a050f4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -12635,10 +10615,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
         scaling_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
-        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
-        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
+        :param max_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.
+        :param min_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param scaling_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8b72e54a3d808844a2eede69e3cc5e3dcae0abe7ad7827bff90fe5eaaab03bf2)
@@ -12656,28 +10636,28 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
 
     @builtins.property
     def max_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_value SagemakerHyperParameterTuningJob#max_value}.'''
         result = self._values.get("max_value")
         assert result is not None, "Required property 'max_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def min_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#min_value SagemakerHyperParameterTuningJob#min_value}.'''
         result = self._values.get("min_value")
         assert result is not None, "Required property 'min_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def scaling_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#scaling_type SagemakerHyperParameterTuningJob#scaling_type}.'''
         result = self._values.get("scaling_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -12691,398 +10671,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d35d8306b04bab0c09713d3a2ff23091953589f8a03fa50987638b083d4e51f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2b38f18d230e59b640a90d6594b5281ebb66fdbf722f54ef71dfe38c910d7f14)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4a9a65e2ef2d737aa86ea812fb7f21b744620cfa9d32c73ea69a22e32767ed12)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__da4b4d6e484602c62159a90b2281e8d7c24170d4a2287a198b573f0b182c5ca5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetScalingType")
-    def reset_scaling_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScalingType", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValueInput")
-    def max_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "maxValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minValueInput")
-    def min_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "minValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingTypeInput")
-    def scaling_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "scalingTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxValue")
-    def max_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "maxValue"))
-
-    @max_value.setter
-    def max_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ce24dcde8e64ee95f837924c45bb15165c771bf020e580a0055202fdc1e2ca6a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minValue")
-    def min_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "minValue"))
-
-    @min_value.setter
-    def min_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__95389ab96842befcd087d6766034cc7f1d49368f1721c50ab3459559a8f9a30b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__26e1c7ffbcc53a2e4332c95017271a8bb7cce78123bc2098137a3389c26097d9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scalingType")
-    def scaling_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scalingType"))
-
-    @scaling_type.setter
-    def scaling_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c34dcec7274a9d000f6fe49e79eefd7eb9f9f87803cf09d8e20400ddf66ba1e9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scalingType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8d5fdd019d08ddbc2b8175ba50fb458e5faf789ff777c45fdbdeff42786c7bc2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b2c173a216af2198c2fff62dc30d4d4d830055e247938c1a7290aedb37ff6fd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e7e3de3ac8fd85e2a372d817afc92f194f1a29e8021c86ba136b1c23ee08de2)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a38dc64f0d7fec122de756464dcd2513500d9970a4819f880a804832ef0ac845)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__daaea7e00b762153f9c8989b69495f7a4e63bfc2b02270df77fcbcd6b55eb8eb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAutoParameters")
-    def put_auto_parameters(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__25e55f32c1fbc69f367464045556370c227d790df6bda46377f0cf1290d8e887)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAutoParameters", [value]))
-
-    @jsii.member(jsii_name="putCategoricalParameterRanges")
-    def put_categorical_parameter_ranges(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__80645e7eb2852d1b62e1a9b48cc0f6ab825eee6f565d0c19ba822587065e6a81)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putCategoricalParameterRanges", [value]))
-
-    @jsii.member(jsii_name="putContinuousParameterRanges")
-    def put_continuous_parameter_ranges(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__df622166e683de5295e1b45794e4c7c94beb7986bff59b3b385db0b9e67a23dc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putContinuousParameterRanges", [value]))
-
-    @jsii.member(jsii_name="putIntegerParameterRanges")
-    def put_integer_parameter_ranges(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e57d30ee7ff6ca2906f21be975ba7b85c1864426aa512e7a36e62da7dd11959e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putIntegerParameterRanges", [value]))
-
-    @jsii.member(jsii_name="resetAutoParameters")
-    def reset_auto_parameters(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAutoParameters", []))
-
-    @jsii.member(jsii_name="resetCategoricalParameterRanges")
-    def reset_categorical_parameter_ranges(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCategoricalParameterRanges", []))
-
-    @jsii.member(jsii_name="resetContinuousParameterRanges")
-    def reset_continuous_parameter_ranges(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContinuousParameterRanges", []))
-
-    @jsii.member(jsii_name="resetIntegerParameterRanges")
-    def reset_integer_parameter_ranges(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIntegerParameterRanges", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="autoParameters")
-    def auto_parameters(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersList", jsii.get(self, "autoParameters"))
-
-    @builtins.property
-    @jsii.member(jsii_name="categoricalParameterRanges")
-    def categorical_parameter_ranges(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesList", jsii.get(self, "categoricalParameterRanges"))
-
-    @builtins.property
-    @jsii.member(jsii_name="continuousParameterRanges")
-    def continuous_parameter_ranges(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesList", jsii.get(self, "continuousParameterRanges"))
-
-    @builtins.property
-    @jsii.member(jsii_name="integerParameterRanges")
-    def integer_parameter_ranges(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesList", jsii.get(self, "integerParameterRanges"))
-
-    @builtins.property
-    @jsii.member(jsii_name="autoParametersInput")
-    def auto_parameters_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters"]]], jsii.get(self, "autoParametersInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="categoricalParameterRangesInput")
-    def categorical_parameter_ranges_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges"]]], jsii.get(self, "categoricalParameterRangesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="continuousParameterRangesInput")
-    def continuous_parameter_ranges_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges"]]], jsii.get(self, "continuousParameterRangesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="integerParameterRangesInput")
-    def integer_parameter_ranges_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges"]]], jsii.get(self, "integerParameterRangesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d009ff530969e3b182fc5169a5b9a5afc15e1adaaeeaf75be4ebe0408ad9185f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -13109,12 +10697,12 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuning
         volume_size_in_gb: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#allocation_strategy SagemakerHyperParameterTuningJob#allocation_strategy}.
-        :param instance_configs: instance_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_configs SagemakerHyperParameterTuningJob#instance_configs}
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
-        :param volume_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.
-        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
+        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#allocation_strategy SagemakerHyperParameterTuningJob#allocation_strategy}.
+        :param instance_configs: instance_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_configs SagemakerHyperParameterTuningJob#instance_configs}
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
+        :param volume_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.
+        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e4961bc7c091e908b8059093d24631eb2321dded3c80bc2ef567d26e67381df3)
@@ -13140,7 +10728,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuning
 
     @builtins.property
     def allocation_strategy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#allocation_strategy SagemakerHyperParameterTuningJob#allocation_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#allocation_strategy SagemakerHyperParameterTuningJob#allocation_strategy}.'''
         result = self._values.get("allocation_strategy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -13150,32 +10738,32 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuning
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]]]:
         '''instance_configs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_configs SagemakerHyperParameterTuningJob#instance_configs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_configs SagemakerHyperParameterTuningJob#instance_configs}
         '''
         result = self._values.get("instance_configs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]]], result)
 
     @builtins.property
     def instance_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.'''
         result = self._values.get("volume_kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_size_in_gb(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
         result = self._values.get("volume_size_in_gb")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -13209,9 +10797,9 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuning
         volume_size_in_gb: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
-        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
+        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__874625fb7c3aa76515a0deeea7c9564a522ec575076b26993642fc150477c831)
@@ -13228,19 +10816,19 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuning
 
     @builtins.property
     def instance_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_size_in_gb(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
         result = self._values.get("volume_size_in_gb")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -13254,401 +10842,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuning
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f62daaa0510372fb804f00fa550d8c51f300f7fe5e5f58d5d85245d70c79293)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aca2cb09e18d6badf88c4d8be2b8ba73be0d1d57607585d4911dd6069fcb640f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e5804feff1afaadf1fb203f05077e9282e94b06388bb253acfaf8c9a8d6431ce)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ec170da0209a9dba05b3d02f821605a9f1616d0d2b816eb6b63e3f1c0b468ecc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetInstanceCount")
-    def reset_instance_count(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceCount", []))
-
-    @jsii.member(jsii_name="resetInstanceType")
-    def reset_instance_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceType", []))
-
-    @jsii.member(jsii_name="resetVolumeSizeInGb")
-    def reset_volume_size_in_gb(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVolumeSizeInGb", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCountInput")
-    def instance_count_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "instanceCountInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeInput")
-    def instance_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeSizeInGbInput")
-    def volume_size_in_gb_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "volumeSizeInGbInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCount")
-    def instance_count(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "instanceCount"))
-
-    @instance_count.setter
-    def instance_count(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__abe6a1127b2566bc74c4a735ea11ab4229f6e2590ab94c582d51450d90e82956)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceCount", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceType")
-    def instance_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceType"))
-
-    @instance_type.setter
-    def instance_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__07a93157d585e9c535e83714763339dea2b1a98607cc63287d152df794865655)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeSizeInGb")
-    def volume_size_in_gb(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "volumeSizeInGb"))
-
-    @volume_size_in_gb.setter
-    def volume_size_in_gb(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__57f34ed8cb90df0d2ca9e116cf2fd7d2791de2ebd01cea66eb293b52d3020ad7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "volumeSizeInGb", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__50259ceee49f2212f998fa66d26d5c603c9f791a04bbef4070390e0d984c7d6e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6aba114d2b01d9445dd3f843bf18d2e8e5d14a4d69ea3a60a1495a3b6795b5ba)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3218f56471ff4bc824ead7fc879669c26e669478e9e42d32de9f7566c21e4632)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b3817c45869599457962484a6ba71559676a7ab9c6f613b34e41ed3887f3fab4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__59d609e50c83b1ce586c4ab688fb8103ce4accc52d42514670130b9e52762f25)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putInstanceConfigs")
-    def put_instance_configs(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e37dce1058ae0a8f72b87f5b0e2086aa7feb9c23baa83fa462781c482f53af41)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putInstanceConfigs", [value]))
-
-    @jsii.member(jsii_name="resetAllocationStrategy")
-    def reset_allocation_strategy(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAllocationStrategy", []))
-
-    @jsii.member(jsii_name="resetInstanceConfigs")
-    def reset_instance_configs(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceConfigs", []))
-
-    @jsii.member(jsii_name="resetInstanceCount")
-    def reset_instance_count(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceCount", []))
-
-    @jsii.member(jsii_name="resetInstanceType")
-    def reset_instance_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceType", []))
-
-    @jsii.member(jsii_name="resetVolumeKmsKeyId")
-    def reset_volume_kms_key_id(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVolumeKmsKeyId", []))
-
-    @jsii.member(jsii_name="resetVolumeSizeInGb")
-    def reset_volume_size_in_gb(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVolumeSizeInGb", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceConfigs")
-    def instance_configs(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsList", jsii.get(self, "instanceConfigs"))
-
-    @builtins.property
-    @jsii.member(jsii_name="allocationStrategyInput")
-    def allocation_strategy_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "allocationStrategyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceConfigsInput")
-    def instance_configs_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs"]]], jsii.get(self, "instanceConfigsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCountInput")
-    def instance_count_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "instanceCountInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeInput")
-    def instance_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeKmsKeyIdInput")
-    def volume_kms_key_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "volumeKmsKeyIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeSizeInGbInput")
-    def volume_size_in_gb_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "volumeSizeInGbInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="allocationStrategy")
-    def allocation_strategy(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "allocationStrategy"))
-
-    @allocation_strategy.setter
-    def allocation_strategy(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a42af49d718ef0ce96a2ffa73c2f8ffd9f1f7142e17e917b86f09f7ada8bf915)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "allocationStrategy", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCount")
-    def instance_count(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "instanceCount"))
-
-    @instance_count.setter
-    def instance_count(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__458410f00785216fc6a13319206a2102c20660d96e8043c89104909b6c4f8e70)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceCount", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceType")
-    def instance_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceType"))
-
-    @instance_type.setter
-    def instance_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__89ca5cdb7f99a6b053b8c8cec0e7f3f9760282b24f0fc6740ede49c958e940be)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeKmsKeyId")
-    def volume_kms_key_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "volumeKmsKeyId"))
-
-    @volume_kms_key_id.setter
-    def volume_kms_key_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c549aada948d9414eef090c406fc3d0009a9287fbd24d2fd09f6758308a9fea0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "volumeKmsKeyId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeSizeInGb")
-    def volume_size_in_gb(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "volumeSizeInGb"))
-
-    @volume_size_in_gb.setter
-    def volume_size_in_gb(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c594c298caf891e9263d8bd3572f0a8eb242e6178bec58454f42eea73272f8d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "volumeSizeInGb", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af5ad8da2296cdbd10d4bb4b91bd937a283263eebab5a3617086971fa9938d5c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -13677,13 +10870,13 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig:
         shuffle_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#channel_name SagemakerHyperParameterTuningJob#channel_name}.
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.
-        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#content_type SagemakerHyperParameterTuningJob#content_type}.
-        :param data_source: data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#data_source SagemakerHyperParameterTuningJob#data_source}
-        :param input_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_mode SagemakerHyperParameterTuningJob#input_mode}.
-        :param record_wrapper_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#record_wrapper_type SagemakerHyperParameterTuningJob#record_wrapper_type}.
-        :param shuffle_config: shuffle_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#shuffle_config SagemakerHyperParameterTuningJob#shuffle_config}
+        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#channel_name SagemakerHyperParameterTuningJob#channel_name}.
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.
+        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#content_type SagemakerHyperParameterTuningJob#content_type}.
+        :param data_source: data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#data_source SagemakerHyperParameterTuningJob#data_source}
+        :param input_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_mode SagemakerHyperParameterTuningJob#input_mode}.
+        :param record_wrapper_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#record_wrapper_type SagemakerHyperParameterTuningJob#record_wrapper_type}.
+        :param shuffle_config: shuffle_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#shuffle_config SagemakerHyperParameterTuningJob#shuffle_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fd7705c3dc82987c94e952d1d7cca105eb356457db05b37716428afa8ef8a4d7)
@@ -13712,20 +10905,20 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig:
 
     @builtins.property
     def channel_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#channel_name SagemakerHyperParameterTuningJob#channel_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#channel_name SagemakerHyperParameterTuningJob#channel_name}.'''
         result = self._values.get("channel_name")
         assert result is not None, "Required property 'channel_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def compression_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.'''
         result = self._values.get("compression_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def content_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#content_type SagemakerHyperParameterTuningJob#content_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#content_type SagemakerHyperParameterTuningJob#content_type}.'''
         result = self._values.get("content_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -13735,20 +10928,20 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]]]:
         '''data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#data_source SagemakerHyperParameterTuningJob#data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#data_source SagemakerHyperParameterTuningJob#data_source}
         '''
         result = self._values.get("data_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]]], result)
 
     @builtins.property
     def input_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_mode SagemakerHyperParameterTuningJob#input_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#input_mode SagemakerHyperParameterTuningJob#input_mode}.'''
         result = self._values.get("input_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def record_wrapper_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#record_wrapper_type SagemakerHyperParameterTuningJob#record_wrapper_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#record_wrapper_type SagemakerHyperParameterTuningJob#record_wrapper_type}.'''
         result = self._values.get("record_wrapper_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -13758,7 +10951,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]]]:
         '''shuffle_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#shuffle_config SagemakerHyperParameterTuningJob#shuffle_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#shuffle_config SagemakerHyperParameterTuningJob#shuffle_config}
         '''
         result = self._values.get("shuffle_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]]], result)
@@ -13791,8 +10984,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
         s3_data_source: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param file_system_data_source: file_system_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_data_source SagemakerHyperParameterTuningJob#file_system_data_source}
-        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_source SagemakerHyperParameterTuningJob#s3_data_source}
+        :param file_system_data_source: file_system_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_data_source SagemakerHyperParameterTuningJob#file_system_data_source}
+        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_source SagemakerHyperParameterTuningJob#s3_data_source}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__517f33b80bad93265b6c4e4ed1b9999383ea80b6b7547581c2f99f60589316f4)
@@ -13810,7 +11003,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]]]:
         '''file_system_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_data_source SagemakerHyperParameterTuningJob#file_system_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_data_source SagemakerHyperParameterTuningJob#file_system_data_source}
         '''
         result = self._values.get("file_system_data_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]]], result)
@@ -13821,7 +11014,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]]]:
         '''s3_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_source SagemakerHyperParameterTuningJob#s3_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_source SagemakerHyperParameterTuningJob#s3_data_source}
         '''
         result = self._values.get("s3_data_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]]], result)
@@ -13858,10 +11051,10 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
         file_system_type: builtins.str,
     ) -> None:
         '''
-        :param directory_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#directory_path SagemakerHyperParameterTuningJob#directory_path}.
-        :param file_system_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_access_mode SagemakerHyperParameterTuningJob#file_system_access_mode}.
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_id SagemakerHyperParameterTuningJob#file_system_id}.
-        :param file_system_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_type SagemakerHyperParameterTuningJob#file_system_type}.
+        :param directory_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#directory_path SagemakerHyperParameterTuningJob#directory_path}.
+        :param file_system_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_access_mode SagemakerHyperParameterTuningJob#file_system_access_mode}.
+        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_id SagemakerHyperParameterTuningJob#file_system_id}.
+        :param file_system_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_type SagemakerHyperParameterTuningJob#file_system_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dafe0a3b9842e61275c9e5a19adfa4dccb88d8dab01b49935ac89bedbd4b3af4)
@@ -13878,28 +11071,28 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
 
     @builtins.property
     def directory_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#directory_path SagemakerHyperParameterTuningJob#directory_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#directory_path SagemakerHyperParameterTuningJob#directory_path}.'''
         result = self._values.get("directory_path")
         assert result is not None, "Required property 'directory_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def file_system_access_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_access_mode SagemakerHyperParameterTuningJob#file_system_access_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_access_mode SagemakerHyperParameterTuningJob#file_system_access_mode}.'''
         result = self._values.get("file_system_access_mode")
         assert result is not None, "Required property 'file_system_access_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def file_system_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_id SagemakerHyperParameterTuningJob#file_system_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_id SagemakerHyperParameterTuningJob#file_system_id}.'''
         result = self._values.get("file_system_id")
         assert result is not None, "Required property 'file_system_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def file_system_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_type SagemakerHyperParameterTuningJob#file_system_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#file_system_type SagemakerHyperParameterTuningJob#file_system_type}.'''
         result = self._values.get("file_system_type")
         assert result is not None, "Required property 'file_system_type' is missing"
         return typing.cast(builtins.str, result)
@@ -13914,332 +11107,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__09af36bf006ffd33f994855a1e75c84bd99337de7120412dce6b811ec8ffb230)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__303cb07c9522f9bd8af13dea313f7c0141303b47e734f2206a1ec4d5c3096e1f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d431fe5da1b153815383494afdf06fea98aa0891896732a42fff78f50a51b6a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__26749ec382c233fe82bb6db4ed7da4a80c7305e18a060a55aefa0b3e32fe53eb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="directoryPathInput")
-    def directory_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "directoryPathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemAccessModeInput")
-    def file_system_access_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "fileSystemAccessModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemIdInput")
-    def file_system_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "fileSystemIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemTypeInput")
-    def file_system_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "fileSystemTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="directoryPath")
-    def directory_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "directoryPath"))
-
-    @directory_path.setter
-    def directory_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5835fbb20226a7941a1d1e04de64b444f8f3899ad91cd79e44bc33d568b25cf9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "directoryPath", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemAccessMode")
-    def file_system_access_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "fileSystemAccessMode"))
-
-    @file_system_access_mode.setter
-    def file_system_access_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d5da166d6e6f304e753052b039d5de728382ada99c3b806c73ed68234aef1da4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fileSystemAccessMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemId")
-    def file_system_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "fileSystemId"))
-
-    @file_system_id.setter
-    def file_system_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd24c37d70e46b6b985e5e1beb28b7ea8bf053299e3cd895f7e19b8f1622ae23)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fileSystemId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemType")
-    def file_system_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "fileSystemType"))
-
-    @file_system_type.setter
-    def file_system_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd0416d056dad99a3e1e56ee927a313c9d661f0765cadcca305c4ea20b998d41)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fileSystemType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d243ca93a7d05674a6d7d9abb62b23d049245d87647e3646922a00d1a38d7a71)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a010fa343fcebe987fe0d31496111cb6bd1b03cd5d2b536713bf8fe6da98e72f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__47b62b9ddfd53b19774d661835fc6d7b56cf9b541283ca28c7e348397b218e46)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__447011c6796f632963cbf7ed8c6c0976a327813d69af86bf2c0e6f6e8ac81e0f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__56257ae1a81ee41f9a23cbf79738df6eaab24da9ed148d86ed69f6a5bde48f17)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putFileSystemDataSource")
-    def put_file_system_data_source(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3cf9574320431192bb71318f167b4562618dacefae268592605cc59f029648a7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putFileSystemDataSource", [value]))
-
-    @jsii.member(jsii_name="putS3DataSource")
-    def put_s3_data_source(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2eb0c9f92c6e3ac126a753b31318cd9d70185ad492b47492904e3e4765e040ed)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putS3DataSource", [value]))
-
-    @jsii.member(jsii_name="resetFileSystemDataSource")
-    def reset_file_system_data_source(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFileSystemDataSource", []))
-
-    @jsii.member(jsii_name="resetS3DataSource")
-    def reset_s3_data_source(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3DataSource", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemDataSource")
-    def file_system_data_source(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceList", jsii.get(self, "fileSystemDataSource"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataSource")
-    def s3_data_source(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceList", jsii.get(self, "s3DataSource"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemDataSourceInput")
-    def file_system_data_source_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource"]]], jsii.get(self, "fileSystemDataSourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataSourceInput")
-    def s3_data_source_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]]], jsii.get(self, "s3DataSourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3dd508896f84723d2f5ea64185785ce42b385fcbb3e0589708fb16c8d32f5c10)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -14268,13 +11135,13 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
         s3_data_distribution_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_type SagemakerHyperParameterTuningJob#s3_data_type}.
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.
-        :param attribute_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#attribute_names SagemakerHyperParameterTuningJob#attribute_names}.
-        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_access_config SagemakerHyperParameterTuningJob#hub_access_config}
-        :param instance_group_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_names SagemakerHyperParameterTuningJob#instance_group_names}.
-        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#model_access_config SagemakerHyperParameterTuningJob#model_access_config}
-        :param s3_data_distribution_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_distribution_type SagemakerHyperParameterTuningJob#s3_data_distribution_type}.
+        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_type SagemakerHyperParameterTuningJob#s3_data_type}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.
+        :param attribute_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#attribute_names SagemakerHyperParameterTuningJob#attribute_names}.
+        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_access_config SagemakerHyperParameterTuningJob#hub_access_config}
+        :param instance_group_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_names SagemakerHyperParameterTuningJob#instance_group_names}.
+        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#model_access_config SagemakerHyperParameterTuningJob#model_access_config}
+        :param s3_data_distribution_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_distribution_type SagemakerHyperParameterTuningJob#s3_data_distribution_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1b604d2ca88f2ac2f4ea744ba3866ef24ebf756f02c662c4a1d2180595438f22)
@@ -14302,21 +11169,21 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
 
     @builtins.property
     def s3_data_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_type SagemakerHyperParameterTuningJob#s3_data_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_type SagemakerHyperParameterTuningJob#s3_data_type}.'''
         result = self._values.get("s3_data_type")
         assert result is not None, "Required property 's3_data_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_uri SagemakerHyperParameterTuningJob#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def attribute_names(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#attribute_names SagemakerHyperParameterTuningJob#attribute_names}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#attribute_names SagemakerHyperParameterTuningJob#attribute_names}.'''
         result = self._values.get("attribute_names")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -14326,14 +11193,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]]:
         '''hub_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_access_config SagemakerHyperParameterTuningJob#hub_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_access_config SagemakerHyperParameterTuningJob#hub_access_config}
         '''
         result = self._values.get("hub_access_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]], result)
 
     @builtins.property
     def instance_group_names(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_names SagemakerHyperParameterTuningJob#instance_group_names}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_names SagemakerHyperParameterTuningJob#instance_group_names}.'''
         result = self._values.get("instance_group_names")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -14343,14 +11210,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]]:
         '''model_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#model_access_config SagemakerHyperParameterTuningJob#model_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#model_access_config SagemakerHyperParameterTuningJob#model_access_config}
         '''
         result = self._values.get("model_access_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]], result)
 
     @builtins.property
     def s3_data_distribution_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_distribution_type SagemakerHyperParameterTuningJob#s3_data_distribution_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_data_distribution_type SagemakerHyperParameterTuningJob#s3_data_distribution_type}.'''
         result = self._values.get("s3_data_distribution_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -14374,7 +11241,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig:
     def __init__(self, *, hub_content_arn: builtins.str) -> None:
         '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_content_arn SagemakerHyperParameterTuningJob#hub_content_arn}.
+        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_content_arn SagemakerHyperParameterTuningJob#hub_content_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0f18bcc5c12ebc5cd641d8806019624393064a887d3a85431e84c03d337449c3)
@@ -14385,7 +11252,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
 
     @builtins.property
     def hub_content_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_content_arn SagemakerHyperParameterTuningJob#hub_content_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#hub_content_arn SagemakerHyperParameterTuningJob#hub_content_arn}.'''
         result = self._values.get("hub_content_arn")
         assert result is not None, "Required property 'hub_content_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -14402,175 +11269,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4e33df0256fc4cc2e793a954aa1ca5a390a4588a0c6c8a7198d42cae72a5c925)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3233d7a10be6eaf54e0e930c36a1f61690e29e6d3dc3c94d373e08cbffe03a25)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__61e0211ce2e906edb1525c7b7c1f987446c7a3ec926ce805a444f3472bf01e90)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__312c4c49fb5a86dfd0c36ff728d299e1969f41dce760202142faca678f600d32)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="hubContentArnInput")
-    def hub_content_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "hubContentArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubContentArn")
-    def hub_content_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "hubContentArn"))
-
-    @hub_content_arn.setter
-    def hub_content_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6d0596da5ec102f0558f7c3887842ba68e2caa29564eed7adb7076c3e0fa14e2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "hubContentArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2c20e1539b5a823a276de1caedccc9c9d7e40a3b0121827e77a304cd5a380d37)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ad60ba7d9952bfd8dd0509d944a9b51dec6656c5a05950082d856370f6115107)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__515ccb0f5db6a41b4e451d72591cecf13af645d72a095f4e413d024505fbedd4)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ad03e418609301195bf62f2bbc291a97596dab1adf598529485a4861fda2a078)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig",
     jsii_struct_bases=[],
@@ -14583,7 +11281,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
         accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#accept_eula SagemakerHyperParameterTuningJob#accept_eula}.
+        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#accept_eula SagemakerHyperParameterTuningJob#accept_eula}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__167c1db6d58d34d33c84f8fc862813ae557e06da8f4325a8554834795c36075b)
@@ -14594,7 +11292,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
 
     @builtins.property
     def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#accept_eula SagemakerHyperParameterTuningJob#accept_eula}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#accept_eula SagemakerHyperParameterTuningJob#accept_eula}.'''
         result = self._values.get("accept_eula")
         assert result is not None, "Required property 'accept_eula' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -14611,590 +11309,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataS
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cff1e29c0eacfc86d1712e4ae66e0dc01ac866b1f31e7e93c0a0354b0a4c96af)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__de7e438f213a5ce640f1b1708256395e3df2140cefc255b7e4ba31d68e84096a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ebfa335272610766a85bf8b7d9f8f35d3e1838076fc115b92f00390d27247876)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__29256660e91bc0d0dd3deeccbc9b06735cc10b43ddfa57ec1365d3b658008a1f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="acceptEulaInput")
-    def accept_eula_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "acceptEulaInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="acceptEula")
-    def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "acceptEula"))
-
-    @accept_eula.setter
-    def accept_eula(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a976cb06633ca8b9d1e7eb0344ba98b65b0391141b9fbe7ee414e356affaaba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "acceptEula", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8507e69e07adf0df1adbd94d86e8bc25e76b3d8c0b0f5885fa63c057331e1a9b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f42f2dfcda71fafd88f1e5324ceae648d28f1fe63dc265d2bf59e0f65ec5b2f8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putHubAccessConfig")
-    def put_hub_access_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cf823b8bc63e5c77e09940dee6ee6fbd60d8935eeaed452c9697bcd354a0cbbc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putHubAccessConfig", [value]))
-
-    @jsii.member(jsii_name="putModelAccessConfig")
-    def put_model_access_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d07d732b12b302cb5dce00def5a2a349f36227fc7a44c80c86d7f085824d0496)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putModelAccessConfig", [value]))
-
-    @jsii.member(jsii_name="resetAttributeNames")
-    def reset_attribute_names(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAttributeNames", []))
-
-    @jsii.member(jsii_name="resetHubAccessConfig")
-    def reset_hub_access_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetHubAccessConfig", []))
-
-    @jsii.member(jsii_name="resetInstanceGroupNames")
-    def reset_instance_group_names(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceGroupNames", []))
-
-    @jsii.member(jsii_name="resetModelAccessConfig")
-    def reset_model_access_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetModelAccessConfig", []))
-
-    @jsii.member(jsii_name="resetS3DataDistributionType")
-    def reset_s3_data_distribution_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetS3DataDistributionType", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubAccessConfig")
-    def hub_access_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigList", jsii.get(self, "hubAccessConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelAccessConfig")
-    def model_access_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigList", jsii.get(self, "modelAccessConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeNamesInput")
-    def attribute_names_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "attributeNamesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubAccessConfigInput")
-    def hub_access_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig"]]], jsii.get(self, "hubAccessConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceGroupNamesInput")
-    def instance_group_names_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "instanceGroupNamesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelAccessConfigInput")
-    def model_access_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig"]]], jsii.get(self, "modelAccessConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataDistributionTypeInput")
-    def s3_data_distribution_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3DataDistributionTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataTypeInput")
-    def s3_data_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3DataTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3UriInput")
-    def s3_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3UriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="attributeNames")
-    def attribute_names(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "attributeNames"))
-
-    @attribute_names.setter
-    def attribute_names(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fb7d3426a8edb1e359e6580201ebe602e8875aa546defadd765ccd803b9ee63b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "attributeNames", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceGroupNames")
-    def instance_group_names(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "instanceGroupNames"))
-
-    @instance_group_names.setter
-    def instance_group_names(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e70ee8db55bea4466ab42d4f12d58721aae2704e5c71fb1b71e1268f1e24f00b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceGroupNames", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataDistributionType")
-    def s3_data_distribution_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3DataDistributionType"))
-
-    @s3_data_distribution_type.setter
-    def s3_data_distribution_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5e420e3c91fafd19372543557166f2b96ac0fd181b8970d3fc57ac43ffee4c69)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3DataDistributionType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataType")
-    def s3_data_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3DataType"))
-
-    @s3_data_type.setter
-    def s3_data_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3c73bb2675434ebe22e9d32e3a778234adf8c70d682d6c0b0973b718039835ef)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3DataType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Uri")
-    def s3_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Uri"))
-
-    @s3_uri.setter
-    def s3_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab62931946395cf79f735723154929780f806bffc596b300848035d263fc1cc6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__88cde4fc8422fbdd31c5410a252ee9c0e5db2a41bc2dc0c5a95b622507f6b0c8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__addb30ee7eef706bd2e41019fc138e61b933e2b6764dd844ad7c4e5de6972233)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__00dbcf10fd665eead796821bc1f38ee86af1dcd016dde74d7f98d60291f0c4f9)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fae9f7f79e4c2180811135f618b8805168e0d3851c8675feb298d7739efe4ab8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ca7b0c43c8a1e8d25cf225e7812a7165fedce1f0518de2cde05d373a1b0b4d3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putDataSource")
-    def put_data_source(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c285c034872a20ae27f7ab18d6ec42e45c50f360b44049aa15b11618e82fb917)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putDataSource", [value]))
-
-    @jsii.member(jsii_name="putShuffleConfig")
-    def put_shuffle_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4bb981e6fa9bc5315609a6703cc3b0f557d95715a2824af5bd93b68aa7b54e63)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putShuffleConfig", [value]))
-
-    @jsii.member(jsii_name="resetCompressionType")
-    def reset_compression_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCompressionType", []))
-
-    @jsii.member(jsii_name="resetContentType")
-    def reset_content_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContentType", []))
-
-    @jsii.member(jsii_name="resetDataSource")
-    def reset_data_source(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDataSource", []))
-
-    @jsii.member(jsii_name="resetInputMode")
-    def reset_input_mode(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInputMode", []))
-
-    @jsii.member(jsii_name="resetRecordWrapperType")
-    def reset_record_wrapper_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRecordWrapperType", []))
-
-    @jsii.member(jsii_name="resetShuffleConfig")
-    def reset_shuffle_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetShuffleConfig", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataSource")
-    def data_source(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceList", jsii.get(self, "dataSource"))
-
-    @builtins.property
-    @jsii.member(jsii_name="shuffleConfig")
-    def shuffle_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigList", jsii.get(self, "shuffleConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="channelNameInput")
-    def channel_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "channelNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionTypeInput")
-    def compression_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "compressionTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentTypeInput")
-    def content_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataSourceInput")
-    def data_source_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource"]]], jsii.get(self, "dataSourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="inputModeInput")
-    def input_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "inputModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="recordWrapperTypeInput")
-    def record_wrapper_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "recordWrapperTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="shuffleConfigInput")
-    def shuffle_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]]], jsii.get(self, "shuffleConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="channelName")
-    def channel_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "channelName"))
-
-    @channel_name.setter
-    def channel_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c27d1923d3ad1fbdb6bc5ed2dd8e3f78863cd645079cb561b720805b3294552d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "channelName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionType")
-    def compression_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "compressionType"))
-
-    @compression_type.setter
-    def compression_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1e21e4837a83ae00ec0fafa5307f42892f2686d087053a294fd7baf225722c91)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "compressionType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="contentType")
-    def content_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "contentType"))
-
-    @content_type.setter
-    def content_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__612115014994df2866d70640fdd17839204d80a4649909ca7b0dc864987b78bf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "contentType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="inputMode")
-    def input_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "inputMode"))
-
-    @input_mode.setter
-    def input_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1a3a804ddba07ad53c8ad1f616341e5a262c239e5ead0253061ee22a4f5c2a41)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "inputMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="recordWrapperType")
-    def record_wrapper_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "recordWrapperType"))
-
-    @record_wrapper_type.setter
-    def record_wrapper_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9878db1fa2bf1d43cb6500c38432543e246b703f12a425c222581aa6dfc6d82e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "recordWrapperType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__14b5729941c3f7d539e70ea9d89fdb6efd54a36fd7b52dfc32b7118a02be968c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig",
     jsii_struct_bases=[],
@@ -15203,7 +11317,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigOutpu
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig:
     def __init__(self, *, seed: jsii.Number) -> None:
         '''
-        :param seed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#seed SagemakerHyperParameterTuningJob#seed}.
+        :param seed: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#seed SagemakerHyperParameterTuningJob#seed}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__19aa5812f2b93fa81650e3b19ea6d2c5694ca23e2da5205568cf3373d9a831f2)
@@ -15214,7 +11328,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuff
 
     @builtins.property
     def seed(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#seed SagemakerHyperParameterTuningJob#seed}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#seed SagemakerHyperParameterTuningJob#seed}.'''
         result = self._values.get("seed")
         assert result is not None, "Required property 'seed' is missing"
         return typing.cast(jsii.Number, result)
@@ -15229,175 +11343,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuff
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c8718b4650bf3a302cf3e3ee6b0035d7c139db22dc55d93885a621c52ff3492f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4b8d2f133977736430eb8f2408c2e7c5d76b9ef22b49bd34eda9f6e59c9ee1ee)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf1ae27a151fd7f1429408a63c524c7dd9b9193111fe3bfd2acc9e542ae0ece7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__59cb02252caaab173c214ea8950d22cbc79c9d307e59a954583bb88ca8fbdfe8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="seedInput")
-    def seed_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "seedInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="seed")
-    def seed(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "seed"))
-
-    @seed.setter
-    def seed(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__996c01040a8a159d897de3d49e8ded3b1a688f61535f6d388bd43fe63af801b0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "seed", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__780a24940a73d2e8e8aab319337c743a7f1a6ffc6bc142b156d61ed0b5641291)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__99107f6238704884473b2d74afed2f6041cdef8ae82d047e73b4f6ba23ff56d8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e5924fb6c0b3fc646bd6ab569ff7fa11820338b7c70be7e6d3feede3cf04644e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitions"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitions"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitions"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__80f00c6cd95b179e7a2f28f778cdd3f4c1e8987c05308c780009a8701dc5f876)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -15418,9 +11363,9 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig:
         kms_key_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param s3_output_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_output_path SagemakerHyperParameterTuningJob#s3_output_path}.
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.
-        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#kms_key_id SagemakerHyperParameterTuningJob#kms_key_id}.
+        :param s3_output_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_output_path SagemakerHyperParameterTuningJob#s3_output_path}.
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.
+        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#kms_key_id SagemakerHyperParameterTuningJob#kms_key_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a1700a4db7c9fd993fe85e386da5de4812bac29d5b6207115629be8766e897d3)
@@ -15437,20 +11382,20 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig:
 
     @builtins.property
     def s3_output_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_output_path SagemakerHyperParameterTuningJob#s3_output_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#s3_output_path SagemakerHyperParameterTuningJob#s3_output_path}.'''
         result = self._values.get("s3_output_path")
         assert result is not None, "Required property 's3_output_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def compression_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#compression_type SagemakerHyperParameterTuningJob#compression_type}.'''
         result = self._values.get("compression_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#kms_key_id SagemakerHyperParameterTuningJob#kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#kms_key_id SagemakerHyperParameterTuningJob#kms_key_id}.'''
         result = self._values.get("kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -15464,719 +11409,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig:
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b4f35ba7139fa133288cd55f86da4aeae8098b4609d5d250abdf2449f61ac65e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24af3d7d13478f9aa88ebaf44570b77ca46228a041fd8d0add196f99216082cc)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ef0ade8a8ddfe67bd9e744a49a94b52e5f3c900ca4da7caabb39ffcb678430ef)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__83e31a7ed263fb95a69c22f8445cb1521e1d2b8cf1f95864a8956f811534d930)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetCompressionType")
-    def reset_compression_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCompressionType", []))
-
-    @jsii.member(jsii_name="resetKmsKeyId")
-    def reset_kms_key_id(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetKmsKeyId", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionTypeInput")
-    def compression_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "compressionTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="kmsKeyIdInput")
-    def kms_key_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "kmsKeyIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3OutputPathInput")
-    def s3_output_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3OutputPathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionType")
-    def compression_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "compressionType"))
-
-    @compression_type.setter
-    def compression_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5d5e7f4d416606aac46af2ba9d130885be3d45ab8d63ad17cd17caa606daff80)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "compressionType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="kmsKeyId")
-    def kms_key_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "kmsKeyId"))
-
-    @kms_key_id.setter
-    def kms_key_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__42e86f923f194b161b965bdfaa57d6935da98381ab99d64aca6f673117d37608)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "kmsKeyId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3OutputPath")
-    def s3_output_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3OutputPath"))
-
-    @s3_output_path.setter
-    def s3_output_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aac8094fd004717c098c296db3791e4d90d420db9cf5d59a93e142652e36b4c6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3OutputPath", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd564c5aea4d9dd2b851d486d2e0b262004d52c06d955c94f727609a840e1e55)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a3292de213efcc365eecff4fd419e2fa70b6ab0e6dc6ebba1652f130dcd2012e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAlgorithmSpecification")
-    def put_algorithm_specification(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__70cb8e5d4d1d2f20500b74774e267f3a6489ab73d4e8f3ed9c2c707734399d28)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAlgorithmSpecification", [value]))
-
-    @jsii.member(jsii_name="putCheckpointConfig")
-    def put_checkpoint_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1129679c12c153b8ad3be0062dcd1b7f37a5d94554c123264340aa783cf19d7c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putCheckpointConfig", [value]))
-
-    @jsii.member(jsii_name="putHyperParameterRanges")
-    def put_hyper_parameter_ranges(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7f4499a0cd1fddd2bcbe0794003b89299cc6296b957526c907ab18995b055797)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putHyperParameterRanges", [value]))
-
-    @jsii.member(jsii_name="putHyperParameterTuningResourceConfig")
-    def put_hyper_parameter_tuning_resource_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__112b4ecb054ef6a8e5cc3f97289ad2052ad7557fe70fa6488abef2b812afcd87)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putHyperParameterTuningResourceConfig", [value]))
-
-    @jsii.member(jsii_name="putInputDataConfig")
-    def put_input_data_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a7bdeeceb0668c9b5c75a1d5a12a5b16b3d3cd8b1b3ab9e2cef6ed173590ff4a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putInputDataConfig", [value]))
-
-    @jsii.member(jsii_name="putOutputDataConfig")
-    def put_output_data_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3cb81d5f47f32a63c70c0b9f39ac6cce092274adecfca4776debbe4a58d7cfbd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putOutputDataConfig", [value]))
-
-    @jsii.member(jsii_name="putResourceConfig")
-    def put_resource_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db634acb3f25a210b5fd471607915daf45d78723b6e3f7cf3e760f3ae62173d1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putResourceConfig", [value]))
-
-    @jsii.member(jsii_name="putRetryStrategy")
-    def put_retry_strategy(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f65e1c419ec5ddac77a4c331ee8513c30fa8fee17867ab4180b45c2e71e43e13)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putRetryStrategy", [value]))
-
-    @jsii.member(jsii_name="putStoppingCondition")
-    def put_stopping_condition(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b54458a7f0de8d07a42c04eb53082f968d0144840bfd1049b99f90e509f82e94)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putStoppingCondition", [value]))
-
-    @jsii.member(jsii_name="putTuningObjective")
-    def put_tuning_objective(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff5766ffd2206c47b0b7da5f50d2fa743d3a5fa37e3e0ce78af597a843c64c57)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putTuningObjective", [value]))
-
-    @jsii.member(jsii_name="putVpcConfig")
-    def put_vpc_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b0b0c2127df8182697fbda105e6c0ff7dd0ff3291eac790704f06a06e6c8bfe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putVpcConfig", [value]))
-
-    @jsii.member(jsii_name="resetAlgorithmSpecification")
-    def reset_algorithm_specification(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAlgorithmSpecification", []))
-
-    @jsii.member(jsii_name="resetCheckpointConfig")
-    def reset_checkpoint_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCheckpointConfig", []))
-
-    @jsii.member(jsii_name="resetDefinitionName")
-    def reset_definition_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDefinitionName", []))
-
-    @jsii.member(jsii_name="resetEnableInterContainerTrafficEncryption")
-    def reset_enable_inter_container_traffic_encryption(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnableInterContainerTrafficEncryption", []))
-
-    @jsii.member(jsii_name="resetEnableManagedSpotTraining")
-    def reset_enable_managed_spot_training(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnableManagedSpotTraining", []))
-
-    @jsii.member(jsii_name="resetEnableNetworkIsolation")
-    def reset_enable_network_isolation(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnableNetworkIsolation", []))
-
-    @jsii.member(jsii_name="resetEnvironment")
-    def reset_environment(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnvironment", []))
-
-    @jsii.member(jsii_name="resetHyperParameterRanges")
-    def reset_hyper_parameter_ranges(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetHyperParameterRanges", []))
-
-    @jsii.member(jsii_name="resetHyperParameterTuningResourceConfig")
-    def reset_hyper_parameter_tuning_resource_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetHyperParameterTuningResourceConfig", []))
-
-    @jsii.member(jsii_name="resetInputDataConfig")
-    def reset_input_data_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInputDataConfig", []))
-
-    @jsii.member(jsii_name="resetOutputDataConfig")
-    def reset_output_data_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOutputDataConfig", []))
-
-    @jsii.member(jsii_name="resetResourceConfig")
-    def reset_resource_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetResourceConfig", []))
-
-    @jsii.member(jsii_name="resetRetryStrategy")
-    def reset_retry_strategy(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRetryStrategy", []))
-
-    @jsii.member(jsii_name="resetStaticHyperParameters")
-    def reset_static_hyper_parameters(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStaticHyperParameters", []))
-
-    @jsii.member(jsii_name="resetStoppingCondition")
-    def reset_stopping_condition(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStoppingCondition", []))
-
-    @jsii.member(jsii_name="resetTuningObjective")
-    def reset_tuning_objective(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTuningObjective", []))
-
-    @jsii.member(jsii_name="resetVpcConfig")
-    def reset_vpc_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVpcConfig", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="algorithmSpecification")
-    def algorithm_specification(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationList", jsii.get(self, "algorithmSpecification"))
-
-    @builtins.property
-    @jsii.member(jsii_name="checkpointConfig")
-    def checkpoint_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigList", jsii.get(self, "checkpointConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hyperParameterRanges")
-    def hyper_parameter_ranges(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesList", jsii.get(self, "hyperParameterRanges"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hyperParameterTuningResourceConfig")
-    def hyper_parameter_tuning_resource_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigList", jsii.get(self, "hyperParameterTuningResourceConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="inputDataConfig")
-    def input_data_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigList", jsii.get(self, "inputDataConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="outputDataConfig")
-    def output_data_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigList", jsii.get(self, "outputDataConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceConfig")
-    def resource_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigList", jsii.get(self, "resourceConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="retryStrategy")
-    def retry_strategy(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyList", jsii.get(self, "retryStrategy"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stoppingCondition")
-    def stopping_condition(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionList", jsii.get(self, "stoppingCondition"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tuningObjective")
-    def tuning_objective(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveList", jsii.get(self, "tuningObjective"))
-
-    @builtins.property
-    @jsii.member(jsii_name="vpcConfig")
-    def vpc_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigList", jsii.get(self, "vpcConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="algorithmSpecificationInput")
-    def algorithm_specification_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification"]]], jsii.get(self, "algorithmSpecificationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="checkpointConfigInput")
-    def checkpoint_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig"]]], jsii.get(self, "checkpointConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="definitionNameInput")
-    def definition_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "definitionNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enableInterContainerTrafficEncryptionInput")
-    def enable_inter_container_traffic_encryption_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enableInterContainerTrafficEncryptionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enableManagedSpotTrainingInput")
-    def enable_managed_spot_training_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enableManagedSpotTrainingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enableNetworkIsolationInput")
-    def enable_network_isolation_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enableNetworkIsolationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="environmentInput")
-    def environment_input(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "environmentInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hyperParameterRangesInput")
-    def hyper_parameter_ranges_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges"]]], jsii.get(self, "hyperParameterRangesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hyperParameterTuningResourceConfigInput")
-    def hyper_parameter_tuning_resource_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig"]]], jsii.get(self, "hyperParameterTuningResourceConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="inputDataConfigInput")
-    def input_data_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig"]]], jsii.get(self, "inputDataConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="outputDataConfigInput")
-    def output_data_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig"]]], jsii.get(self, "outputDataConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resourceConfigInput")
-    def resource_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]]], jsii.get(self, "resourceConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="retryStrategyInput")
-    def retry_strategy_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]]], jsii.get(self, "retryStrategyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArnInput")
-    def role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "roleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="staticHyperParametersInput")
-    def static_hyper_parameters_input(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "staticHyperParametersInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stoppingConditionInput")
-    def stopping_condition_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]]], jsii.get(self, "stoppingConditionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tuningObjectiveInput")
-    def tuning_objective_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]]], jsii.get(self, "tuningObjectiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="vpcConfigInput")
-    def vpc_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]]], jsii.get(self, "vpcConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="definitionName")
-    def definition_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "definitionName"))
-
-    @definition_name.setter
-    def definition_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90ec909b39ac36bbbee05a476c959e5096e14672595c015eed443fb3fc9b0775)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "definitionName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="enableInterContainerTrafficEncryption")
-    def enable_inter_container_traffic_encryption(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enableInterContainerTrafficEncryption"))
-
-    @enable_inter_container_traffic_encryption.setter
-    def enable_inter_container_traffic_encryption(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__29939c21bf46f70242fde07af5689cd8a32dcfe346d121c5528bf6f891e60d9b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enableInterContainerTrafficEncryption", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="enableManagedSpotTraining")
-    def enable_managed_spot_training(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enableManagedSpotTraining"))
-
-    @enable_managed_spot_training.setter
-    def enable_managed_spot_training(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2eef48bffa84daf9d5b1241ba442dde12708e86c075704fd69b1ad91f86a56e3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enableManagedSpotTraining", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="enableNetworkIsolation")
-    def enable_network_isolation(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enableNetworkIsolation"))
-
-    @enable_network_isolation.setter
-    def enable_network_isolation(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c714a86b23f8b841c69bc7ead9d6afbe1c939441b1775e3254d5b02ea3d8b65)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enableNetworkIsolation", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="environment")
-    def environment(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "environment"))
-
-    @environment.setter
-    def environment(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ae8f58e05fb1db84beab262859f900e1ee774c426976336029e2022cd1ead14)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "environment", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArn")
-    def role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "roleArn"))
-
-    @role_arn.setter
-    def role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ce1343ebb7a9bb85265325954bc027df2383a050c0c5d0391a3d9865b377cb06)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "roleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="staticHyperParameters")
-    def static_hyper_parameters(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "staticHyperParameters"))
-
-    @static_hyper_parameters.setter
-    def static_hyper_parameters(
-        self,
-        value: typing.Mapping[builtins.str, builtins.str],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__36b8a9303e493483c283782ab531fb18ade5c369eb73cc49e45b5249bc273ad4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "staticHyperParameters", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitions"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitions"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitions"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e73b7cc804f13e22def5ee16f2cabb43f970ea9ed460f4e60d6559fa08df3d21)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -16207,14 +11439,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig:
         volume_size_in_gb: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param instance_groups: instance_groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_groups SagemakerHyperParameterTuningJob#instance_groups}
-        :param instance_placement_config: instance_placement_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_placement_config SagemakerHyperParameterTuningJob#instance_placement_config}
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
-        :param keep_alive_period_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#keep_alive_period_in_seconds SagemakerHyperParameterTuningJob#keep_alive_period_in_seconds}.
-        :param training_plan_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_plan_arn SagemakerHyperParameterTuningJob#training_plan_arn}.
-        :param volume_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.
-        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param instance_groups: instance_groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_groups SagemakerHyperParameterTuningJob#instance_groups}
+        :param instance_placement_config: instance_placement_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_placement_config SagemakerHyperParameterTuningJob#instance_placement_config}
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
+        :param keep_alive_period_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#keep_alive_period_in_seconds SagemakerHyperParameterTuningJob#keep_alive_period_in_seconds}.
+        :param training_plan_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_plan_arn SagemakerHyperParameterTuningJob#training_plan_arn}.
+        :param volume_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.
+        :param volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7774d49c5c4cd62d3591e91c4cf9b382cdc41d40af5c43873b0b68f49febef0e)
@@ -16246,7 +11478,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig:
 
     @builtins.property
     def instance_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -16256,7 +11488,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]]]:
         '''instance_groups block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_groups SagemakerHyperParameterTuningJob#instance_groups}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_groups SagemakerHyperParameterTuningJob#instance_groups}
         '''
         result = self._values.get("instance_groups")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]]], result)
@@ -16267,38 +11499,38 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]]]:
         '''instance_placement_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_placement_config SagemakerHyperParameterTuningJob#instance_placement_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_placement_config SagemakerHyperParameterTuningJob#instance_placement_config}
         '''
         result = self._values.get("instance_placement_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]]], result)
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def keep_alive_period_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#keep_alive_period_in_seconds SagemakerHyperParameterTuningJob#keep_alive_period_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#keep_alive_period_in_seconds SagemakerHyperParameterTuningJob#keep_alive_period_in_seconds}.'''
         result = self._values.get("keep_alive_period_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def training_plan_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_plan_arn SagemakerHyperParameterTuningJob#training_plan_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#training_plan_arn SagemakerHyperParameterTuningJob#training_plan_arn}.'''
         result = self._values.get("training_plan_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_kms_key_id SagemakerHyperParameterTuningJob#volume_kms_key_id}.'''
         result = self._values.get("volume_kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def volume_size_in_gb(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#volume_size_in_gb SagemakerHyperParameterTuningJob#volume_size_in_gb}.'''
         result = self._values.get("volume_size_in_gb")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -16332,9 +11564,9 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
         instance_type: builtins.str,
     ) -> None:
         '''
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param instance_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_name SagemakerHyperParameterTuningJob#instance_group_name}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param instance_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_name SagemakerHyperParameterTuningJob#instance_group_name}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__302c994b2a8cd0a328d8580b4c445cd22f59da51e7402458827b03c1c8e7606a)
@@ -16349,21 +11581,21 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
 
     @builtins.property
     def instance_count(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         assert result is not None, "Required property 'instance_count' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def instance_group_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_name SagemakerHyperParameterTuningJob#instance_group_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_group_name SagemakerHyperParameterTuningJob#instance_group_name}.'''
         result = self._values.get("instance_group_name")
         assert result is not None, "Required property 'instance_group_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def instance_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_type SagemakerHyperParameterTuningJob#instance_type}.'''
         result = self._values.get("instance_type")
         assert result is not None, "Required property 'instance_type' is missing"
         return typing.cast(builtins.str, result)
@@ -16378,155 +11610,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__65082437be0f43bda96162226d92a4864bbc01952a3bbedda3ecd12c4a8564b1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e430b2adeac83c13f3bbaa6e85e9a472a5337ea514c69234b989ac5c0519810)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__582e69a51964a0c59d04ac95de0e31693f42a493ac424b433d17b68a3d653f8b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7298ec29d29ab3f8e37649999053a07ee94c804a0be26a9c5eede1ea1e325bbd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCountInput")
-    def instance_count_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "instanceCountInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceGroupNameInput")
-    def instance_group_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceGroupNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeInput")
-    def instance_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCount")
-    def instance_count(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "instanceCount"))
-
-    @instance_count.setter
-    def instance_count(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__308ef80f85659785115968eeff8fe4e1a01ba9e99ad3fcd5a9ddcafcaca0c2b5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceCount", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceGroupName")
-    def instance_group_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceGroupName"))
-
-    @instance_group_name.setter
-    def instance_group_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4b867c853da4a09d94704a7ecc72c14e6f6ea5acffe81105ee60bd79a0e6b432)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceGroupName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceType")
-    def instance_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceType"))
-
-    @instance_type.setter
-    def instance_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d8010f4ff5832702ea6e701cb26ec7f1ec25fc2c3feeebaf8dd7b27e3d80fe64)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff6a1e9ba4fe312e98b808074976271b8ec50e0bb5b5a50d37d65a467b9f2fa7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -16545,8 +11628,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
         placement_specifications: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param enable_multiple_jobs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_multiple_jobs SagemakerHyperParameterTuningJob#enable_multiple_jobs}.
-        :param placement_specifications: placement_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#placement_specifications SagemakerHyperParameterTuningJob#placement_specifications}
+        :param enable_multiple_jobs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_multiple_jobs SagemakerHyperParameterTuningJob#enable_multiple_jobs}.
+        :param placement_specifications: placement_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#placement_specifications SagemakerHyperParameterTuningJob#placement_specifications}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8e4fdd694f31d64c5f1532a4c859fd24058b6cfd0ecabca511703f1cd5325b53)
@@ -16562,7 +11645,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
     def enable_multiple_jobs(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_multiple_jobs SagemakerHyperParameterTuningJob#enable_multiple_jobs}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#enable_multiple_jobs SagemakerHyperParameterTuningJob#enable_multiple_jobs}.'''
         result = self._values.get("enable_multiple_jobs")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -16572,7 +11655,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]]]:
         '''placement_specifications block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#placement_specifications SagemakerHyperParameterTuningJob#placement_specifications}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#placement_specifications SagemakerHyperParameterTuningJob#placement_specifications}
         '''
         result = self._values.get("placement_specifications")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]]], result)
@@ -16587,163 +11670,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__32a4859119990665e740d35148f5d6dc2300967bd02e8f626e7422d6126db91d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__31fe2e40313f321a4573cf62e848aa8193c79cbce4876ed2880be57670bb7aa0)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ac0fb5a24e687c5178d56efdafbf0a4d1d49ee9ba0f13a73b1d4c641cda6ec84)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7f00fbf0ecfc8333d5e1a2f46a99c2e6c7b101c9a5a68ace11949f34a94373bd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putPlacementSpecifications")
-    def put_placement_specifications(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ef94c08700ad8f0543ab69cb3b5d97d2811f02a242ded1d449638cfe654a94bf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putPlacementSpecifications", [value]))
-
-    @jsii.member(jsii_name="resetEnableMultipleJobs")
-    def reset_enable_multiple_jobs(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnableMultipleJobs", []))
-
-    @jsii.member(jsii_name="resetPlacementSpecifications")
-    def reset_placement_specifications(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPlacementSpecifications", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="placementSpecifications")
-    def placement_specifications(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsList", jsii.get(self, "placementSpecifications"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enableMultipleJobsInput")
-    def enable_multiple_jobs_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enableMultipleJobsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="placementSpecificationsInput")
-    def placement_specifications_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]]], jsii.get(self, "placementSpecificationsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enableMultipleJobs")
-    def enable_multiple_jobs(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enableMultipleJobs"))
-
-    @enable_multiple_jobs.setter
-    def enable_multiple_jobs(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__68fcba791f7ea28c196ec8c50a5f0f4c2146cf533197c3ed729d454ae9fe9be9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enableMultipleJobs", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7c269e7d63423270be5f41dfdf35029ee7e11d59375338b662a8b277fa80adce)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -16762,8 +11688,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
         ultra_server_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
-        :param ultra_server_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#ultra_server_id SagemakerHyperParameterTuningJob#ultra_server_id}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.
+        :param ultra_server_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#ultra_server_id SagemakerHyperParameterTuningJob#ultra_server_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e52e14d69c76bd3f78de4fdebb259f6ecfa3f8ca81bd5caca36033defaa95def)
@@ -16777,14 +11703,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
 
     @builtins.property
     def instance_count(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#instance_count SagemakerHyperParameterTuningJob#instance_count}.'''
         result = self._values.get("instance_count")
         assert result is not None, "Required property 'instance_count' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def ultra_server_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#ultra_server_id SagemakerHyperParameterTuningJob#ultra_server_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#ultra_server_id SagemakerHyperParameterTuningJob#ultra_server_id}.'''
         result = self._values.get("ultra_server_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -16800,428 +11726,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstan
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__84db87c0e4081f6cee9a66d74f5c7167d19acbe919d5015c097bca3abe254199)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0d2296ef12a1e42a9ee6d512ec73af67eff219f054366cf752e7e6745df1626c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aa5e3d4f765cf0bcb1dfafa3922198c452d1878e318223a1ae33fa3be6fb1677)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__33d84b6cd2a1479c8dbfb6a8271363ecbeff308b727e8801a53730b36149d160)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetUltraServerId")
-    def reset_ultra_server_id(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetUltraServerId", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCountInput")
-    def instance_count_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "instanceCountInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ultraServerIdInput")
-    def ultra_server_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ultraServerIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCount")
-    def instance_count(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "instanceCount"))
-
-    @instance_count.setter
-    def instance_count(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__70fea4284f14ffe0dea7f742d6f6880fa5394f55e9800d53b10d6e266d87be06)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceCount", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="ultraServerId")
-    def ultra_server_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ultraServerId"))
-
-    @ultra_server_id.setter
-    def ultra_server_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8b306b54beb3ed0e0918cffd5b670f8347ad1b6015b8918ff46906b85cea5c10)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ultraServerId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd760971d34f6e3da6c1cfd24f87eda09960f73276d0a1c9fd49a3eeca8f7590)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__acafcb7909c46ef3915ac1988212ba67a33a701fb85ad068ab58a554ab0a6034)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d3a6dfb128aa542610b941c2550fac76672c894ed79a8416ecc7287fcb350ea3)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d6a6d1225a7b6ed32b9a141803580e3d6c8447668c6b249de88841a90bc308b0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ce08261d42b8410220a8cb3aa952b983d4a0352cd4f9f87371aee1e45d6a27e2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putInstanceGroups")
-    def put_instance_groups(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f495d671c179aa6c47ba2c9e6c28b5fdca9ba3dee785be1515a47b2d612db8f4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putInstanceGroups", [value]))
-
-    @jsii.member(jsii_name="putInstancePlacementConfig")
-    def put_instance_placement_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf045e993b54095d1e6ed51ca5ed8724ca360929efaf4355a46cace2b1ed075b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putInstancePlacementConfig", [value]))
-
-    @jsii.member(jsii_name="resetInstanceCount")
-    def reset_instance_count(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceCount", []))
-
-    @jsii.member(jsii_name="resetInstanceGroups")
-    def reset_instance_groups(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceGroups", []))
-
-    @jsii.member(jsii_name="resetInstancePlacementConfig")
-    def reset_instance_placement_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstancePlacementConfig", []))
-
-    @jsii.member(jsii_name="resetInstanceType")
-    def reset_instance_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceType", []))
-
-    @jsii.member(jsii_name="resetKeepAlivePeriodInSeconds")
-    def reset_keep_alive_period_in_seconds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetKeepAlivePeriodInSeconds", []))
-
-    @jsii.member(jsii_name="resetTrainingPlanArn")
-    def reset_training_plan_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTrainingPlanArn", []))
-
-    @jsii.member(jsii_name="resetVolumeKmsKeyId")
-    def reset_volume_kms_key_id(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVolumeKmsKeyId", []))
-
-    @jsii.member(jsii_name="resetVolumeSizeInGb")
-    def reset_volume_size_in_gb(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVolumeSizeInGb", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceGroups")
-    def instance_groups(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsList", jsii.get(self, "instanceGroups"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instancePlacementConfig")
-    def instance_placement_config(
-        self,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigList":
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigList", jsii.get(self, "instancePlacementConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCountInput")
-    def instance_count_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "instanceCountInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceGroupsInput")
-    def instance_groups_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups"]]], jsii.get(self, "instanceGroupsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instancePlacementConfigInput")
-    def instance_placement_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig"]]], jsii.get(self, "instancePlacementConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeInput")
-    def instance_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="keepAlivePeriodInSecondsInput")
-    def keep_alive_period_in_seconds_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "keepAlivePeriodInSecondsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="trainingPlanArnInput")
-    def training_plan_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "trainingPlanArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeKmsKeyIdInput")
-    def volume_kms_key_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "volumeKmsKeyIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeSizeInGbInput")
-    def volume_size_in_gb_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "volumeSizeInGbInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceCount")
-    def instance_count(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "instanceCount"))
-
-    @instance_count.setter
-    def instance_count(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e57a4c84460fae74fcddbda63d7c85b603b543ed60143e0ab00a2d859c24ed83)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceCount", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceType")
-    def instance_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceType"))
-
-    @instance_type.setter
-    def instance_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e63ff324c1d369ab7373a2b61557ccb0f6930fd149deecc969be73daf259d27d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="keepAlivePeriodInSeconds")
-    def keep_alive_period_in_seconds(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "keepAlivePeriodInSeconds"))
-
-    @keep_alive_period_in_seconds.setter
-    def keep_alive_period_in_seconds(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d49e5368525c3914b3cb2ca4d42b6ebda4d1251758ccd1e9d548d3b7faf707bb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "keepAlivePeriodInSeconds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="trainingPlanArn")
-    def training_plan_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "trainingPlanArn"))
-
-    @training_plan_arn.setter
-    def training_plan_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1677ae0cb8e1cb3003c828e6bafaeb59cfe02e3a8c82b23124692af0e04ddc74)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "trainingPlanArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeKmsKeyId")
-    def volume_kms_key_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "volumeKmsKeyId"))
-
-    @volume_kms_key_id.setter
-    def volume_kms_key_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7fe497858a2530af83b6245a9f7cf3463386774292a9b8e3dd1eeb20a622685a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "volumeKmsKeyId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeSizeInGb")
-    def volume_size_in_gb(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "volumeSizeInGb"))
-
-    @volume_size_in_gb.setter
-    def volume_size_in_gb(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd8bee9a1b528afc81078b29050c6c8d23d9e2bdf468b95437dc8cbb1a43b65b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "volumeSizeInGb", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ece694dd9da7c816353bfe87bf28a78432a345b8a13b4b143961721c742bb072)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy",
     jsii_struct_bases=[],
@@ -17234,7 +11738,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy:
         maximum_retry_attempts: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param maximum_retry_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#maximum_retry_attempts SagemakerHyperParameterTuningJob#maximum_retry_attempts}.
+        :param maximum_retry_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#maximum_retry_attempts SagemakerHyperParameterTuningJob#maximum_retry_attempts}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8b65b4221cd0fd093d269487b2c50e1091fe717b6d9f161633db971df7c4f8ee)
@@ -17245,7 +11749,7 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy:
 
     @builtins.property
     def maximum_retry_attempts(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#maximum_retry_attempts SagemakerHyperParameterTuningJob#maximum_retry_attempts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#maximum_retry_attempts SagemakerHyperParameterTuningJob#maximum_retry_attempts}.'''
         result = self._values.get("maximum_retry_attempts")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -17259,125 +11763,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy:
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__09184ef2cafea8b17c8067a1546f2c414ebbe3bda6d70bdd0e805cf930c63a40)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2ef643028b60f135f256634e801e64d877143122ee376b4845e6e7d8d9671ba7)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__81fa3f2965d1cc9ed7471b91859ee0b5a0de1ba10504a2f12aafb6168a7922a3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3231fc49aaafb7e8a63aef572343b3759bf366925edda253e5bbbc4fd778f67a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetMaximumRetryAttempts")
-    def reset_maximum_retry_attempts(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMaximumRetryAttempts", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="maximumRetryAttemptsInput")
-    def maximum_retry_attempts_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maximumRetryAttemptsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maximumRetryAttempts")
-    def maximum_retry_attempts(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maximumRetryAttempts"))
-
-    @maximum_retry_attempts.setter
-    def maximum_retry_attempts(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e52c2b189bd981f67edbdbe996b520fb02f0a254939a8775f19d87c743894e3e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maximumRetryAttempts", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c23847faaaaa9ceac0cab7aa4b78e1de695cd8c0c17b0906d8905c500e1f91f9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -17398,9 +11783,9 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition:
         max_wait_time_in_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_pending_time_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_pending_time_in_seconds SagemakerHyperParameterTuningJob#max_pending_time_in_seconds}.
-        :param max_runtime_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.
-        :param max_wait_time_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_wait_time_in_seconds SagemakerHyperParameterTuningJob#max_wait_time_in_seconds}.
+        :param max_pending_time_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_pending_time_in_seconds SagemakerHyperParameterTuningJob#max_pending_time_in_seconds}.
+        :param max_runtime_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.
+        :param max_wait_time_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_wait_time_in_seconds SagemakerHyperParameterTuningJob#max_wait_time_in_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c4585efa008a8d0c7a8ce2e907a7fe9b4f4a061e9abf9c50e3fb3c67bf1ffeb7)
@@ -17417,19 +11802,19 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition:
 
     @builtins.property
     def max_pending_time_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_pending_time_in_seconds SagemakerHyperParameterTuningJob#max_pending_time_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_pending_time_in_seconds SagemakerHyperParameterTuningJob#max_pending_time_in_seconds}.'''
         result = self._values.get("max_pending_time_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_runtime_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_runtime_in_seconds SagemakerHyperParameterTuningJob#max_runtime_in_seconds}.'''
         result = self._values.get("max_runtime_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_wait_time_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_wait_time_in_seconds SagemakerHyperParameterTuningJob#max_wait_time_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#max_wait_time_in_seconds SagemakerHyperParameterTuningJob#max_wait_time_in_seconds}.'''
         result = self._values.get("max_wait_time_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -17445,167 +11830,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition:
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6dfb0bc140ba1075286859db69490d4769036b30c05d82b5f8220942369d9889)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d6b6d8664c967b9ebd85ca3bc3d82f5b8a2967c80fc356412eb502f2ed69e328)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc026adbe167c35d365fb55f937afb79a353b2d60e56623614e61eedf6a90072)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eda96a2b96c0265eed251039c0a1bed3485fff420a24d845f0ecc649a28b015d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetMaxPendingTimeInSeconds")
-    def reset_max_pending_time_in_seconds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMaxPendingTimeInSeconds", []))
-
-    @jsii.member(jsii_name="resetMaxRuntimeInSeconds")
-    def reset_max_runtime_in_seconds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMaxRuntimeInSeconds", []))
-
-    @jsii.member(jsii_name="resetMaxWaitTimeInSeconds")
-    def reset_max_wait_time_in_seconds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMaxWaitTimeInSeconds", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxPendingTimeInSecondsInput")
-    def max_pending_time_in_seconds_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxPendingTimeInSecondsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxRuntimeInSecondsInput")
-    def max_runtime_in_seconds_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxRuntimeInSecondsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxWaitTimeInSecondsInput")
-    def max_wait_time_in_seconds_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxWaitTimeInSecondsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxPendingTimeInSeconds")
-    def max_pending_time_in_seconds(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxPendingTimeInSeconds"))
-
-    @max_pending_time_in_seconds.setter
-    def max_pending_time_in_seconds(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ffdf7658f198aae87f64f0a01e1165f7d956bd1fdf09648154c7cded70032545)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxPendingTimeInSeconds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="maxRuntimeInSeconds")
-    def max_runtime_in_seconds(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxRuntimeInSeconds"))
-
-    @max_runtime_in_seconds.setter
-    def max_runtime_in_seconds(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__52527d6ecaa989d94e7c947549add6e141a01c7d545931579c948e00b0e93ded)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxRuntimeInSeconds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="maxWaitTimeInSeconds")
-    def max_wait_time_in_seconds(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxWaitTimeInSeconds"))
-
-    @max_wait_time_in_seconds.setter
-    def max_wait_time_in_seconds(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e91178703b45a42dfec6711c302332bae4af57604ee3412da8efa106aafbe573)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxWaitTimeInSeconds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eab52e8677d739beebc6dc1a6a8d1b88a9dac030bb8de0656d8563e2f5788346)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective",
     jsii_struct_bases=[],
@@ -17614,8 +11838,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionOut
 class SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective:
     def __init__(self, *, metric_name: builtins.str, type: builtins.str) -> None:
         '''
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1007e055f3a2ea0895c1442a2edf605c981829d0d20074600fc53972767ba5d0)
@@ -17628,14 +11852,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective:
 
     @builtins.property
     def metric_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#metric_name SagemakerHyperParameterTuningJob#metric_name}.'''
         result = self._values.get("metric_name")
         assert result is not None, "Required property 'metric_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#type SagemakerHyperParameterTuningJob#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -17652,138 +11876,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective:
         )
 
 
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7239874b31d76f401a41b37964429038ab9e278d7ea4ac41cc3bfe9c7018202e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__69f52cd5112e23100b571bde3f098161715305d12f78d6492eeeb04c2841b318)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e10283d2cda1ba0f36541760c376e6b61049675b35e78a9743ac119f9db73558)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b9297d346690a3c8990075990cf5cf6328821870b3d32e3296fe3e1d01795cc1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="metricNameInput")
-    def metric_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "metricNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricName")
-    def metric_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "metricName"))
-
-    @metric_name.setter
-    def metric_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd38e13ec101f2e0f3bdfde731fd280f7d44fd045316543c3759e9619817e74c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "metricName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0aaf8e8050fa17b0b4d9f3a9baee2cc1dc8b7a6d2aac9e904a292fca81377947)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c65761101f935c89c2525c786a1b680a6cdc91f298b5ce1cc7fd097e56f7dbc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig",
     jsii_struct_bases=[],
@@ -17797,8 +11889,8 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig:
         subnets: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#security_group_ids SagemakerHyperParameterTuningJob#security_group_ids}.
-        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#subnets SagemakerHyperParameterTuningJob#subnets}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#security_group_ids SagemakerHyperParameterTuningJob#security_group_ids}.
+        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#subnets SagemakerHyperParameterTuningJob#subnets}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d503c227c3a17e47b8cafb95bd274c3157860a335e912b62968971c3b849a334)
@@ -17811,14 +11903,14 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig:
 
     @builtins.property
     def security_group_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#security_group_ids SagemakerHyperParameterTuningJob#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#security_group_ids SagemakerHyperParameterTuningJob#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         assert result is not None, "Required property 'security_group_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def subnets(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#subnets SagemakerHyperParameterTuningJob#subnets}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#subnets SagemakerHyperParameterTuningJob#subnets}.'''
         result = self._values.get("subnets")
         assert result is not None, "Required property 'subnets' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -17833,138 +11925,6 @@ class SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig:
         return "SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__942f4fc6172d1ed81d10e2233f0e4ba7c1bdaa0ac8289baa6dfd1680bb7a077a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d0af7399abfa7a17ea2999ad73392c8324566cbd6f9c3d9ec8d6eb8f2ec108ec)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6b5b2054bc5d7d8787c5d339ac6699dbc2be306801a242e06d2a3cda944f6f8d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerHyperParameterTuningJob.SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6ceb45d642b53f6e686226ffa5ac83080099839a9b68746933857d87cb6c6e22)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="securityGroupIdsInput")
-    def security_group_ids_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "securityGroupIdsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="subnetsInput")
-    def subnets_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "subnetsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="securityGroupIds")
-    def security_group_ids(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "securityGroupIds"))
-
-    @security_group_ids.setter
-    def security_group_ids(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e86328d832e6a65af5fedbb1bac848ddac9fb23a1975677449beb742046ec8aa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "securityGroupIds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="subnets")
-    def subnets(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "subnets"))
-
-    @subnets.setter
-    def subnets(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f8611b6c4e77424505c47c4903ebe9be8430f79f8fd930f41d885a9cde64b276)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "subnets", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fba5ae5b1467bf6ede5d8aa0ef9c924a25ec444b5edc6bafc304b9049b9bc0cb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -17983,8 +11943,8 @@ class SagemakerHyperParameterTuningJobWarmStartConfig:
         warm_start_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param parent_hyper_parameter_tuning_jobs: parent_hyper_parameter_tuning_jobs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#parent_hyper_parameter_tuning_jobs SagemakerHyperParameterTuningJob#parent_hyper_parameter_tuning_jobs}
-        :param warm_start_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_type SagemakerHyperParameterTuningJob#warm_start_type}.
+        :param parent_hyper_parameter_tuning_jobs: parent_hyper_parameter_tuning_jobs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#parent_hyper_parameter_tuning_jobs SagemakerHyperParameterTuningJob#parent_hyper_parameter_tuning_jobs}
+        :param warm_start_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_type SagemakerHyperParameterTuningJob#warm_start_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__891ec11bff7cf618e41c87519fbbc74e7b0d37ad631cfd9d45f756cfaf6fd977)
@@ -18002,14 +11962,14 @@ class SagemakerHyperParameterTuningJobWarmStartConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobWarmStartConfigParentHyperParameterTuningJobs"]]]:
         '''parent_hyper_parameter_tuning_jobs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#parent_hyper_parameter_tuning_jobs SagemakerHyperParameterTuningJob#parent_hyper_parameter_tuning_jobs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#parent_hyper_parameter_tuning_jobs SagemakerHyperParameterTuningJob#parent_hyper_parameter_tuning_jobs}
         '''
         result = self._values.get("parent_hyper_parameter_tuning_jobs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerHyperParameterTuningJobWarmStartConfigParentHyperParameterTuningJobs"]]], result)
 
     @builtins.property
     def warm_start_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_type SagemakerHyperParameterTuningJob#warm_start_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#warm_start_type SagemakerHyperParameterTuningJob#warm_start_type}.'''
         result = self._values.get("warm_start_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -18183,7 +12143,7 @@ class SagemakerHyperParameterTuningJobWarmStartConfigOutputReference(
 class SagemakerHyperParameterTuningJobWarmStartConfigParentHyperParameterTuningJobs:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__989e11537607bab8b816c77fa2257ced2e4a98f908177b25a70786e59ebce3c6)
@@ -18194,7 +12154,7 @@ class SagemakerHyperParameterTuningJobWarmStartConfigParentHyperParameterTuningJ
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_hyper_parameter_tuning_job#name SagemakerHyperParameterTuningJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -18346,8 +12306,6 @@ __all__ = [
     "SagemakerHyperParameterTuningJobConfigParameterRangesCategoricalParameterRangesList",
     "SagemakerHyperParameterTuningJobConfigParameterRangesCategoricalParameterRangesOutputReference",
     "SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges",
-    "SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesList",
-    "SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRangesOutputReference",
     "SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRanges",
     "SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRangesList",
     "SagemakerHyperParameterTuningJobConfigParameterRangesIntegerParameterRangesOutputReference",
@@ -18385,19 +12343,9 @@ __all__ = [
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionCheckpointConfigOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParametersOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRangesOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRangesOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRangesOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningResourceConfig",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningResourceConfigInstanceConfigs",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterTuningResourceConfigInstanceConfigsList",
@@ -18449,92 +12397,36 @@ __all__ = [
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionStoppingConditionList",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionStoppingConditionOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjectiveOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionVpcConfig",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionVpcConfigList",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionVpcConfigOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitions",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationList",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitionsOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfigOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParametersOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRangesOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRangesOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRangesOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigsOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSourceOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfigOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceList",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfigOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfigOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsList",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfigOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroupsOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecificationsOutputReference",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategyOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingConditionOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjectiveOutputReference",
     "SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigList",
-    "SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfigOutputReference",
     "SagemakerHyperParameterTuningJobWarmStartConfig",
     "SagemakerHyperParameterTuningJobWarmStartConfigList",
     "SagemakerHyperParameterTuningJobWarmStartConfigOutputReference",
@@ -18974,65 +12866,6 @@ def _typecheckingstub__4b1c35a66fd0dc870d48013e7fe0a28a21964a5ea4e5ece69bf6a8f3a
     min_value: builtins.str,
     name: builtins.str,
     scaling_type: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__66af4971fa04bdf99dc949a7e08aa2db772c5ce68f7740a9960cbe293d748bdc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dd9bf97574c1d7ee3fc5195bb789afbe8107f44efc05361c9cc42950d552dabd(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9db4456c930c0798ed22669a3199218ae80025e2ce2acfb4c8b878ed6a14df8d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3f60151d35dc9534298ca8261064adc05c09fb5dea8f838b7dafd4f33dec7337(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fb4edc206c12e6b5b5460506edc337e8f16d2f5f5440c10406afee395925f45a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ea49d4ae563c4340fc9b76865e0671522db0e84c64485a2565c9eaff37321ccd(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1c7a39c88b57ef1056ee1e52cd268bfd48d5fe2184bf776b856ecab7c7fac736(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__47ab3d88af951edb9cf23c095f0195b227d9ba81a99158300d481dbd7f76b9f1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__09da31f130fde597ef37d910dd1dc95e4a190096ed7500f94bf9e23fbcc35df8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobConfigParameterRangesContinuousParameterRanges]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -19742,104 +13575,10 @@ def _typecheckingstub__40ff340744a7d8201ce346126d18f63c345104426ccb04fbd1b09fd8c
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__58d4add9066a24cef65ba6181e616f18075e1569b57e1df15dd9440c2bd458c0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__24602fe934829f6942529194494f8b2da0fa64fcf08e9fa8bb933552dcda2e0e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__78385ffe566a6005c0ea10756b7314b311f9f0508bd2b5c62626b97657504479(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2cf2aa52968f259cf3d685269ca641bb0c273b55901e309f0d076b7685cbf53b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1746790fde654a05d017291edbaf6ce50e0ed014f7846cedeafa25c57ab167bb(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__33d0170df906e628ade79763804468dcf90816a4aed2e0d404a1fe8502167093(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e919227f03208ae91f23836c767be10441438cb92ec0845cacfc3dc4673c5f70(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__6958dbcbb825b515efd18dce8e2b43ed7ccf5ec6aea29a7cf24e902e5f644e28(
     *,
     name: builtins.str,
     values: typing.Sequence[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1381979d8cdbfb4d85769225a9aabdfa74098341e0f68bddcdb93401a4a650b8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__97485924e460192caa169926a02b0427bac426cb842126396da6c77dd1eea55a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b26b01872d6a1ccbede35561905603de670874e813e27957853f66da690ff90c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d7834593c220865e72293c328bcea7f5637fbf941253e3046fc811c67fc72e9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__28a1ebdd2b66a59f46b2c6fc60e4d69f0e372d2c0fce75ffff3fc6d788cf5188(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__310464d9cc2096e31e9c62fb003c8e6e456162f536e08bdbb53eb1a90723a696(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0f92a92671c5f7bb87c756641d4ed4e7284b6681822560844602bf47f84b3465(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -19854,189 +13593,12 @@ def _typecheckingstub__3a1d0ce69f9cfbca29c375000ffce3e7dabe23e1ea4a13ac31633fb9e
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a11d3faffe63e2b7bb015ac17c609cde9234eb6a70461ff1a6ffd4dd5028b8cf(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d771bf27a132a91dd184df34cacdc2b72a241f4a09b64b66a6ee37972d4f3ebb(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__831a9025dc2f556203a4524f6551c48a3b29298b874450300de6959f9f59646b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b469ea12fea67921cc0e37750c9e1002bfb85c060fcbfd33c644473bed21a205(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__628749ba3a03a56fa8949c43a402145bb13211436ab0dfda5713ddd56cd244f1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__260f90779e5154fba951e9228671a27dd90ee63965047111133af4fd6fd8455e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2a2caebed9d8a64a1c23e6616b9945de5da2c0fe6d809e069683f079179ecf48(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4c3804ec7f32229c6e3397ea9473c31ed613b73f864efdd05df4cd606cc07138(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5e23d4ae6a335a0682eebe79ad27cd39e039457b6fcc3e2264a2e2219b4dce8f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__def31b0fde4a7b14c4e990583e7d4d6c8519eadcadcb02c98303a03816ffb091(
     *,
     max_value: builtins.str,
     min_value: builtins.str,
     name: builtins.str,
     scaling_type: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4d6238b97d8be3d757a59c67febe760c3e791aeba3de46be42a039ec07dbe1f2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fb80f50eeae694d2c690d729c7f3fa3e4f9fd33614b4ad3ec033942aaebbade8(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1b573ab17fc283587d98866733c46b12826f08728e49bf61a6cd8c6487532123(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ef5b1bf193e252a4b13290c2173d1a724f24abd12f6dea0143a39227248eb645(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__02ec01c8a46b0f0bdebe3309af21f0778cabea535d3af53fd78e253ab7bcab56(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d12867b48c5372e9ba241428968c0df241c125e3fa4477e6b64720109cf90b87(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8ce895e677bc2a13f8a5c33e78ab8737aec4c1c7403c802476915445494d60f0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d48dd8678551345bc3ab70261dd86d68b1ca623602c56c1edb8c20824852735f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__360c1bd47d310a03ae520ca09961283c3ed33226cddaa2a35ff0406fa38db350(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c6880995a781a103b4779fe14d59ddea24c90cc71e7cef92850c71e0e8e2fda9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__af68c660575f326f4fd520043307348a9089b4cb8f78286a24d87aae094990e3(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__68087dc7f8e20aae1c12934ce57f4d66f2bc82d1af6c7d701a0c02d15b68f320(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__948d0b47d79ae4ef6d5581e9b92264c554a82ea62b5a88146c850d190d177205(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__71355a9d5b02235114fb11ced77e953913770e7705f0c996912e4a45ae2c9021(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesAutoParameters, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__851a2e4524d414a1674790c8fab11ca9bbafeeb5ada58cea3a0ed3c901cf49bb(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesCategoricalParameterRanges, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b89371b52382eaabd499f8dcf9e666e1737534a44124aa4c7d5e6e922a0922af(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesContinuousParameterRanges, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__56c8128994af2cad2be54e19d77d5a8b2b7ecadc85915cacd885f55aa76b4c01(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRangesIntegerParameterRanges, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6350de56f22576b8a0b5f82ca00300319eb4df9ac8dea2c1697108abb170162a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionHyperParameterRanges]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -21226,53 +14788,6 @@ def _typecheckingstub__d8abfb2739f2546eb3d3e653091ecda101eb2309bc1b56fa6c5e387bb
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__50b83f00f0e799f4ede9650ffa0d064be8588b27a7a02f75534a0fbb6c3e5c55(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__11ab4851b2538eb7554bb826ad86083a506e95a100991ba4312ab77c32afe900(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__82882772d4f9b18f99e7d73d28a0ef88a745d82a9476c6ef20c98b4bce404ae4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__23298a551274e2273a974388eb7fea5892ac9e18871b76a7b818236b7ef65a85(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b874a43685fb4612bfaf862450f66ea54d979cb59465f8866bf092d0d657b336(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d7e3569b9634703a3895fcaa9a71729d665e0f1ec28e4c72d710d7116a30c0ab(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1546a4850b36a2c5c28591873219e00d67b43eaffb942ecff89f0a691fa81755(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionTuningObjective]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__5e3dc94569a3afdaa021bcdcf35839f61b84c0ce127c33178c4c12f1da531955(
     *,
     security_group_ids: typing.Sequence[builtins.str],
@@ -21362,26 +14877,6 @@ def _typecheckingstub__08bdf38f020c9a3fe149fc2bd0bc10b0318219dae40812423a3f8f47d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__10d56c66d603e432b69ad7f0ed855ae0580a3a90076b983b8c537fe1aeab018a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1dc82ca7615d472fa106e73229657f3260a41b8565cb7972aefff8d48b09fc55(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d355d47afd994f9c17814c44969e64989e0acbf9e4cefb1a54279c942d00a943(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__8f96e328433efda62ec7cad90476cad0c76d46071e685620ec65033e0ac33fd5(
     *,
     name: builtins.str,
@@ -21390,143 +14885,10 @@ def _typecheckingstub__8f96e328433efda62ec7cad90476cad0c76d46071e685620ec65033e0
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__4c6d85f7f3f7f6af0c5f13264b330919d3ffb85731883b4bb9c75940a63815e6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bd74bb1e3e1fd4e266f8f2637ca864d4f3e1895ef7a9adc82dea1f900779816f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9bba724cfaced26df714a69ff007edbfad062b2234e94011d6ded7386e5438b2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ea747778e5d1cd163bafe4e64707e6427e47efb23149a2aa89375dc8ddb4c849(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__03966f3fdf15a0513850e248a62592af07c54e426de67b305023eafebc75f653(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3c89f877889a03626a4c69323ce5512a012609b040b0d824799221d3a695f078(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cc816daa11ba2ea4e2a100ed86b6c587ad220b3db5592528b821eb1de21e87d4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3975d806160c8c822ad13a0624b6004b80c40e9a809e35124b7ec3469725e942(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff2eb40e61eb9083989dd4fe30d445bc1d80ece82e033a30b15324003102dd15(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecificationMetricDefinitions, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__336e06bd5bab00c9a9693e9f52714be9b1c82f926a0106d6731e761680f73891(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a9619418abe16b723d7bec5c22b033da9533050e2dda3d6cbb5c55fd1f164172(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ab1320161c33e8680d07e8cfbd90f0c883ae276e2a13232966dd2796d6ab3875(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6c737e7b3c86ae14c200a5e5603689fa47e708a7804cb3fc739c80f5ede0cd88(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d0783aa3101bfee9842198d85dddc9774b9880789d10fbfc87ab9946d72f39cb(
     *,
     s3_uri: builtins.str,
     local_path: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7b7d5da9c1bbfb25dfac2d4e4b7572928565ad6675b2352bc66d8b221258f653(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eaf57111ce7e651d32094f58ebe8530564cd2d00b01f2896709d1001262cc91a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0d47ad0ee52d9bf37e4dea5f70c83fa7847d72a1a5e3c70afa3f428a68fe23a3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3457888f861106766453865d9de5227f7c70537c2ea23dc178a2fe755012de24(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c3a9ea8d7603f98b3b374c9d3f7e2e4e995407652025c5803a42ab62a5cbaa3d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ee9f3a72f44248158341a89f37970a262738852dce68e5e11c9b6fed85e48bc(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1ee539e4809ac8222892e67fcdb41f2c61bbaa70cbcf88e1de8216afa4201e12(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -21549,104 +14911,10 @@ def _typecheckingstub__d21544c743b3ec1b88ef856f3162c33cd3023ffb85a9437fb06db58bf
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__981dfd5d4f6e59a5f424d7e72a4eeea8912ee2560d82b67108f29980b08e079c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d863a90481e45a3318bc01f12eb22958c1793b33a7738c2ee87d0c7f2a5077dd(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0629f012926487aea35876214325a1404b9315903429b48f1feac066605d09a6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6e9b2fd3dda48a29b5caf82c5527307c23a2c6dd7ab482771e3b79dc14c15df6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__87e05240ad0b208f603a41b05cb9f423a22c0f5546915c4db9182e27798b5e51(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c592f33f40d852d6620bb0b9403bcd7176de6a97716ee4ea14368dacb0b6ee23(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f7d0d2ef093c21f4867fd4855bff93a6360c94eb72f263f9a51e5d36ba36991f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__e2e02a6468d48c0fa8624b3dacba2ad8de202c3124f21fe6647031ef08194cf9(
     *,
     name: builtins.str,
     values: typing.Sequence[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fb5bc156f3d4358aa44ee61fd58f0598793af7268eeb565e94cd5378a03f96d2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__303189863fa88470fb8f413b500eaa5d3ea44644176856bde4a54225f37add55(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__13dd3444d2610b0d633903dc73e1f8e0c62bd7032bfaef4ea60b4ab77adf7ea0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b8418bacd15cd76625d4bee837a76b037253d564498cb34e89da14cf0918b1dc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f90c0e04a44eba87a4602b8fb8ebe3731766fdf7bf401111175d6806fe476f75(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a0d5d26e03465704a7b18ac3a6d3236a4f1e29e4bdeb20389a350928224d69e1(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__86acc7eb6d0373c104b648c89b3cc0344366cbd0070b19432fa2b9e6145aacb2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -21661,189 +14929,12 @@ def _typecheckingstub__7a5ce55fa502e0369c9920f0595a22c0b019d2087408150baafcb82a9
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__f098aa87fdbca4b51417b710f163721929bec513f0aa2f1e12e31299654b6bd8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ab621a3908eef6920d86789343d6d53d76263e4d4cd18898c8d3dfe8c193a997(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__620a4ded93f1186f2db10479cffd28482b4a45a29938df7cb460a66435a3c132(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__472118420ca773e62c9e1d0c7b26876b6d7cf3af932399e7008c31c2ec31a118(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__345ec185973cc818e0b8abace58c38d2a635a58597141f328d2e2936a33a2033(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7bc18d75355d92d39d1677c1372d85b04fabda88d7885775da49fc6d7a0e0f33(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__96776fd022b14b73c10e22e0b52a7e4a14d00f2f19a5f73c73f93a2d7f0d2131(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__885ac82cd1daf63e0c9571d9b73f4b82d2b282b8c46e21de0c6068b2ceeadd1a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__80397df1bb18cf1080f852462552c4750d4e5ad7da3bf560a795213450a050f4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__8b72e54a3d808844a2eede69e3cc5e3dcae0abe7ad7827bff90fe5eaaab03bf2(
     *,
     max_value: builtins.str,
     min_value: builtins.str,
     name: builtins.str,
     scaling_type: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4d35d8306b04bab0c09713d3a2ff23091953589f8a03fa50987638b083d4e51f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2b38f18d230e59b640a90d6594b5281ebb66fdbf722f54ef71dfe38c910d7f14(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4a9a65e2ef2d737aa86ea812fb7f21b744620cfa9d32c73ea69a22e32767ed12(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__da4b4d6e484602c62159a90b2281e8d7c24170d4a2287a198b573f0b182c5ca5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ce24dcde8e64ee95f837924c45bb15165c771bf020e580a0055202fdc1e2ca6a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__95389ab96842befcd087d6766034cc7f1d49368f1721c50ab3459559a8f9a30b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__26e1c7ffbcc53a2e4332c95017271a8bb7cce78123bc2098137a3389c26097d9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c34dcec7274a9d000f6fe49e79eefd7eb9f9f87803cf09d8e20400ddf66ba1e9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8d5fdd019d08ddbc2b8175ba50fb458e5faf789ff777c45fdbdeff42786c7bc2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b2c173a216af2198c2fff62dc30d4d4d830055e247938c1a7290aedb37ff6fd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e7e3de3ac8fd85e2a372d817afc92f194f1a29e8021c86ba136b1c23ee08de2(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a38dc64f0d7fec122de756464dcd2513500d9970a4819f880a804832ef0ac845(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__daaea7e00b762153f9c8989b69495f7a4e63bfc2b02270df77fcbcd6b55eb8eb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__25e55f32c1fbc69f367464045556370c227d790df6bda46377f0cf1290d8e887(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesAutoParameters, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__80645e7eb2852d1b62e1a9b48cc0f6ab825eee6f565d0c19ba822587065e6a81(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesCategoricalParameterRanges, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__df622166e683de5295e1b45794e4c7c94beb7986bff59b3b385db0b9e67a23dc(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesContinuousParameterRanges, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e57d30ee7ff6ca2906f21be975ba7b85c1864426aa512e7a36e62da7dd11959e(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRangesIntegerParameterRanges, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d009ff530969e3b182fc5169a5b9a5afc15e1adaaeeaf75be4ebe0408ad9185f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -21865,130 +14956,6 @@ def _typecheckingstub__874625fb7c3aa76515a0deeea7c9564a522ec575076b26993642fc150
     instance_count: typing.Optional[jsii.Number] = None,
     instance_type: typing.Optional[builtins.str] = None,
     volume_size_in_gb: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f62daaa0510372fb804f00fa550d8c51f300f7fe5e5f58d5d85245d70c79293(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aca2cb09e18d6badf88c4d8be2b8ba73be0d1d57607585d4911dd6069fcb640f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e5804feff1afaadf1fb203f05077e9282e94b06388bb253acfaf8c9a8d6431ce(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ec170da0209a9dba05b3d02f821605a9f1616d0d2b816eb6b63e3f1c0b468ecc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__abe6a1127b2566bc74c4a735ea11ab4229f6e2590ab94c582d51450d90e82956(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__07a93157d585e9c535e83714763339dea2b1a98607cc63287d152df794865655(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__57f34ed8cb90df0d2ca9e116cf2fd7d2791de2ebd01cea66eb293b52d3020ad7(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__50259ceee49f2212f998fa66d26d5c603c9f791a04bbef4070390e0d984c7d6e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6aba114d2b01d9445dd3f843bf18d2e8e5d14a4d69ea3a60a1495a3b6795b5ba(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3218f56471ff4bc824ead7fc879669c26e669478e9e42d32de9f7566c21e4632(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b3817c45869599457962484a6ba71559676a7ab9c6f613b34e41ed3887f3fab4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__59d609e50c83b1ce586c4ab688fb8103ce4accc52d42514670130b9e52762f25(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e37dce1058ae0a8f72b87f5b0e2086aa7feb9c23baa83fa462781c482f53af41(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfigInstanceConfigs, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a42af49d718ef0ce96a2ffa73c2f8ffd9f1f7142e17e917b86f09f7ada8bf915(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__458410f00785216fc6a13319206a2102c20660d96e8043c89104909b6c4f8e70(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__89ca5cdb7f99a6b053b8c8cec0e7f3f9760282b24f0fc6740ede49c958e940be(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c549aada948d9414eef090c406fc3d0009a9287fbd24d2fd09f6758308a9fea0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c594c298caf891e9263d8bd3572f0a8eb242e6178bec58454f42eea73272f8d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__af5ad8da2296cdbd10d4bb4b91bd937a283263eebab5a3617086971fa9938d5c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -22024,112 +14991,6 @@ def _typecheckingstub__dafe0a3b9842e61275c9e5a19adfa4dccb88d8dab01b49935ac89bedb
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__09af36bf006ffd33f994855a1e75c84bd99337de7120412dce6b811ec8ffb230(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__303cb07c9522f9bd8af13dea313f7c0141303b47e734f2206a1ec4d5c3096e1f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3d431fe5da1b153815383494afdf06fea98aa0891896732a42fff78f50a51b6a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__26749ec382c233fe82bb6db4ed7da4a80c7305e18a060a55aefa0b3e32fe53eb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5835fbb20226a7941a1d1e04de64b444f8f3899ad91cd79e44bc33d568b25cf9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d5da166d6e6f304e753052b039d5de728382ada99c3b806c73ed68234aef1da4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd24c37d70e46b6b985e5e1beb28b7ea8bf053299e3cd895f7e19b8f1622ae23(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cd0416d056dad99a3e1e56ee927a313c9d661f0765cadcca305c4ea20b998d41(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d243ca93a7d05674a6d7d9abb62b23d049245d87647e3646922a00d1a38d7a71(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a010fa343fcebe987fe0d31496111cb6bd1b03cd5d2b536713bf8fe6da98e72f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__47b62b9ddfd53b19774d661835fc6d7b56cf9b541283ca28c7e348397b218e46(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__447011c6796f632963cbf7ed8c6c0976a327813d69af86bf2c0e6f6e8ac81e0f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__56257ae1a81ee41f9a23cbf79738df6eaab24da9ed148d86ed69f6a5bde48f17(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3cf9574320431192bb71318f167b4562618dacefae268592605cc59f029648a7(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceFileSystemDataSource, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2eb0c9f92c6e3ac126a753b31318cd9d70185ad492b47492904e3e4765e040ed(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3dd508896f84723d2f5ea64185785ce42b385fcbb3e0589708fb16c8d32f5c10(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__1b604d2ca88f2ac2f4ea744ba3866ef24ebf756f02c662c4a1d2180595438f22(
     *,
     s3_data_type: builtins.str,
@@ -22150,245 +15011,9 @@ def _typecheckingstub__0f18bcc5c12ebc5cd641d8806019624393064a887d3a85431e84c03d3
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__4e33df0256fc4cc2e793a954aa1ca5a390a4588a0c6c8a7198d42cae72a5c925(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3233d7a10be6eaf54e0e930c36a1f61690e29e6d3dc3c94d373e08cbffe03a25(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__61e0211ce2e906edb1525c7b7c1f987446c7a3ec926ce805a444f3472bf01e90(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__312c4c49fb5a86dfd0c36ff728d299e1969f41dce760202142faca678f600d32(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6d0596da5ec102f0558f7c3887842ba68e2caa29564eed7adb7076c3e0fa14e2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2c20e1539b5a823a276de1caedccc9c9d7e40a3b0121827e77a304cd5a380d37(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ad60ba7d9952bfd8dd0509d944a9b51dec6656c5a05950082d856370f6115107(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__515ccb0f5db6a41b4e451d72591cecf13af645d72a095f4e413d024505fbedd4(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ad03e418609301195bf62f2bbc291a97596dab1adf598529485a4861fda2a078(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__167c1db6d58d34d33c84f8fc862813ae557e06da8f4325a8554834795c36075b(
     *,
     accept_eula: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cff1e29c0eacfc86d1712e4ae66e0dc01ac866b1f31e7e93c0a0354b0a4c96af(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__de7e438f213a5ce640f1b1708256395e3df2140cefc255b7e4ba31d68e84096a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ebfa335272610766a85bf8b7d9f8f35d3e1838076fc115b92f00390d27247876(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__29256660e91bc0d0dd3deeccbc9b06735cc10b43ddfa57ec1365d3b658008a1f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a976cb06633ca8b9d1e7eb0344ba98b65b0391141b9fbe7ee414e356affaaba(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8507e69e07adf0df1adbd94d86e8bc25e76b3d8c0b0f5885fa63c057331e1a9b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f42f2dfcda71fafd88f1e5324ceae648d28f1fe63dc265d2bf59e0f65ec5b2f8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cf823b8bc63e5c77e09940dee6ee6fbd60d8935eeaed452c9697bcd354a0cbbc(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceHubAccessConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d07d732b12b302cb5dce00def5a2a349f36227fc7a44c80c86d7f085824d0496(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSourceModelAccessConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fb7d3426a8edb1e359e6580201ebe602e8875aa546defadd765ccd803b9ee63b(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e70ee8db55bea4466ab42d4f12d58721aae2704e5c71fb1b71e1268f1e24f00b(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5e420e3c91fafd19372543557166f2b96ac0fd181b8970d3fc57ac43ffee4c69(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3c73bb2675434ebe22e9d32e3a778234adf8c70d682d6c0b0973b718039835ef(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ab62931946395cf79f735723154929780f806bffc596b300848035d263fc1cc6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__88cde4fc8422fbdd31c5410a252ee9c0e5db2a41bc2dc0c5a95b622507f6b0c8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSourceS3DataSource]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__addb30ee7eef706bd2e41019fc138e61b933e2b6764dd844ad7c4e5de6972233(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__00dbcf10fd665eead796821bc1f38ee86af1dcd016dde74d7f98d60291f0c4f9(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fae9f7f79e4c2180811135f618b8805168e0d3851c8675feb298d7739efe4ab8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ca7b0c43c8a1e8d25cf225e7812a7165fedce1f0518de2cde05d373a1b0b4d3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c285c034872a20ae27f7ab18d6ec42e45c50f360b44049aa15b11618e82fb917(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigDataSource, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4bb981e6fa9bc5315609a6703cc3b0f557d95715a2824af5bd93b68aa7b54e63(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c27d1923d3ad1fbdb6bc5ed2dd8e3f78863cd645079cb561b720805b3294552d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1e21e4837a83ae00ec0fafa5307f42892f2686d087053a294fd7baf225722c91(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__612115014994df2866d70640fdd17839204d80a4649909ca7b0dc864987b78bf(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1a3a804ddba07ad53c8ad1f616341e5a262c239e5ead0253061ee22a4f5c2a41(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9878db1fa2bf1d43cb6500c38432543e246b703f12a425c222581aa6dfc6d82e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__14b5729941c3f7d539e70ea9d89fdb6efd54a36fd7b52dfc32b7118a02be968c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -22400,248 +15025,11 @@ def _typecheckingstub__19aa5812f2b93fa81650e3b19ea6d2c5694ca23e2da5205568cf3373d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__c8718b4650bf3a302cf3e3ee6b0035d7c139db22dc55d93885a621c52ff3492f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4b8d2f133977736430eb8f2408c2e7c5d76b9ef22b49bd34eda9f6e59c9ee1ee(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf1ae27a151fd7f1429408a63c524c7dd9b9193111fe3bfd2acc9e542ae0ece7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__59cb02252caaab173c214ea8950d22cbc79c9d307e59a954583bb88ca8fbdfe8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__996c01040a8a159d897de3d49e8ded3b1a688f61535f6d388bd43fe63af801b0(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__780a24940a73d2e8e8aab319337c743a7f1a6ffc6bc142b156d61ed0b5641291(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfigShuffleConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__99107f6238704884473b2d74afed2f6041cdef8ae82d047e73b4f6ba23ff56d8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e5924fb6c0b3fc646bd6ab569ff7fa11820338b7c70be7e6d3feede3cf04644e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__80f00c6cd95b179e7a2f28f778cdd3f4c1e8987c05308c780009a8701dc5f876(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitions]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__a1700a4db7c9fd993fe85e386da5de4812bac29d5b6207115629be8766e897d3(
     *,
     s3_output_path: builtins.str,
     compression_type: typing.Optional[builtins.str] = None,
     kms_key_id: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b4f35ba7139fa133288cd55f86da4aeae8098b4609d5d250abdf2449f61ac65e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__24af3d7d13478f9aa88ebaf44570b77ca46228a041fd8d0add196f99216082cc(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ef0ade8a8ddfe67bd9e744a49a94b52e5f3c900ca4da7caabb39ffcb678430ef(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__83e31a7ed263fb95a69c22f8445cb1521e1d2b8cf1f95864a8956f811534d930(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5d5e7f4d416606aac46af2ba9d130885be3d45ab8d63ad17cd17caa606daff80(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__42e86f923f194b161b965bdfaa57d6935da98381ab99d64aca6f673117d37608(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aac8094fd004717c098c296db3791e4d90d420db9cf5d59a93e142652e36b4c6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cd564c5aea4d9dd2b851d486d2e0b262004d52c06d955c94f727609a840e1e55(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a3292de213efcc365eecff4fd419e2fa70b6ab0e6dc6ebba1652f130dcd2012e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__70cb8e5d4d1d2f20500b74774e267f3a6489ab73d4e8f3ed9c2c707734399d28(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsAlgorithmSpecification, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1129679c12c153b8ad3be0062dcd1b7f37a5d94554c123264340aa783cf19d7c(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsCheckpointConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7f4499a0cd1fddd2bcbe0794003b89299cc6296b957526c907ab18995b055797(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterRanges, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__112b4ecb054ef6a8e5cc3f97289ad2052ad7557fe70fa6488abef2b812afcd87(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsHyperParameterTuningResourceConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a7bdeeceb0668c9b5c75a1d5a12a5b16b3d3cd8b1b3ab9e2cef6ed173590ff4a(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsInputDataConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3cb81d5f47f32a63c70c0b9f39ac6cce092274adecfca4776debbe4a58d7cfbd(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsOutputDataConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db634acb3f25a210b5fd471607915daf45d78723b6e3f7cf3e760f3ae62173d1(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f65e1c419ec5ddac77a4c331ee8513c30fa8fee17867ab4180b45c2e71e43e13(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b54458a7f0de8d07a42c04eb53082f968d0144840bfd1049b99f90e509f82e94(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff5766ffd2206c47b0b7da5f50d2fa743d3a5fa37e3e0ce78af597a843c64c57(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b0b0c2127df8182697fbda105e6c0ff7dd0ff3291eac790704f06a06e6c8bfe(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90ec909b39ac36bbbee05a476c959e5096e14672595c015eed443fb3fc9b0775(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__29939c21bf46f70242fde07af5689cd8a32dcfe346d121c5528bf6f891e60d9b(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2eef48bffa84daf9d5b1241ba442dde12708e86c075704fd69b1ad91f86a56e3(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c714a86b23f8b841c69bc7ead9d6afbe1c939441b1775e3254d5b02ea3d8b65(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ae8f58e05fb1db84beab262859f900e1ee774c426976336029e2022cd1ead14(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ce1343ebb7a9bb85265325954bc027df2383a050c0c5d0391a3d9865b377cb06(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__36b8a9303e493483c283782ab531fb18ade5c369eb73cc49e45b5249bc273ad4(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e73b7cc804f13e22def5ee16f2cabb43f970ea9ed460f4e60d6559fa08df3d21(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitions]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -22669,110 +15057,10 @@ def _typecheckingstub__302c994b2a8cd0a328d8580b4c445cd22f59da51e7402458827b03c1c
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__65082437be0f43bda96162226d92a4864bbc01952a3bbedda3ecd12c4a8564b1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e430b2adeac83c13f3bbaa6e85e9a472a5337ea514c69234b989ac5c0519810(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__582e69a51964a0c59d04ac95de0e31693f42a493ac424b433d17b68a3d653f8b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7298ec29d29ab3f8e37649999053a07ee94c804a0be26a9c5eede1ea1e325bbd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__308ef80f85659785115968eeff8fe4e1a01ba9e99ad3fcd5a9ddcafcaca0c2b5(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4b867c853da4a09d94704a7ecc72c14e6f6ea5acffe81105ee60bd79a0e6b432(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d8010f4ff5832702ea6e701cb26ec7f1ec25fc2c3feeebaf8dd7b27e3d80fe64(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff6a1e9ba4fe312e98b808074976271b8ec50e0bb5b5a50d37d65a467b9f2fa7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__8e4fdd694f31d64c5f1532a4c859fd24058b6cfd0ecabca511703f1cd5325b53(
     *,
     enable_multiple_jobs: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
     placement_specifications: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications, typing.Dict[builtins.str, typing.Any]]]]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__32a4859119990665e740d35148f5d6dc2300967bd02e8f626e7422d6126db91d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__31fe2e40313f321a4573cf62e848aa8193c79cbce4876ed2880be57670bb7aa0(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ac0fb5a24e687c5178d56efdafbf0a4d1d49ee9ba0f13a73b1d4c641cda6ec84(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7f00fbf0ecfc8333d5e1a2f46a99c2e6c7b101c9a5a68ace11949f34a94373bd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ef94c08700ad8f0543ab69cb3b5d97d2811f02a242ded1d449638cfe654a94bf(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__68fcba791f7ea28c196ec8c50a5f0f4c2146cf533197c3ed729d454ae9fe9be9(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7c269e7d63423270be5f41dfdf35029ee7e11d59375338b662a8b277fa80adce(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -22785,180 +15073,9 @@ def _typecheckingstub__e52e14d69c76bd3f78de4fdebb259f6ecfa3f8ca81bd5caca36033def
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__84db87c0e4081f6cee9a66d74f5c7167d19acbe919d5015c097bca3abe254199(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0d2296ef12a1e42a9ee6d512ec73af67eff219f054366cf752e7e6745df1626c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aa5e3d4f765cf0bcb1dfafa3922198c452d1878e318223a1ae33fa3be6fb1677(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__33d84b6cd2a1479c8dbfb6a8271363ecbeff308b727e8801a53730b36149d160(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__70fea4284f14ffe0dea7f742d6f6880fa5394f55e9800d53b10d6e266d87be06(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8b306b54beb3ed0e0918cffd5b670f8347ad1b6015b8918ff46906b85cea5c10(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd760971d34f6e3da6c1cfd24f87eda09960f73276d0a1c9fd49a3eeca8f7590(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfigPlacementSpecifications]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__acafcb7909c46ef3915ac1988212ba67a33a701fb85ad068ab58a554ab0a6034(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d3a6dfb128aa542610b941c2550fac76672c894ed79a8416ecc7287fcb350ea3(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d6a6d1225a7b6ed32b9a141803580e3d6c8447668c6b249de88841a90bc308b0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ce08261d42b8410220a8cb3aa952b983d4a0352cd4f9f87371aee1e45d6a27e2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f495d671c179aa6c47ba2c9e6c28b5fdca9ba3dee785be1515a47b2d612db8f4(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstanceGroups, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf045e993b54095d1e6ed51ca5ed8724ca360929efaf4355a46cace2b1ed075b(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfigInstancePlacementConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e57a4c84460fae74fcddbda63d7c85b603b543ed60143e0ab00a2d859c24ed83(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e63ff324c1d369ab7373a2b61557ccb0f6930fd149deecc969be73daf259d27d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d49e5368525c3914b3cb2ca4d42b6ebda4d1251758ccd1e9d548d3b7faf707bb(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1677ae0cb8e1cb3003c828e6bafaeb59cfe02e3a8c82b23124692af0e04ddc74(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7fe497858a2530af83b6245a9f7cf3463386774292a9b8e3dd1eeb20a622685a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd8bee9a1b528afc81078b29050c6c8d23d9e2bdf468b95437dc8cbb1a43b65b(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ece694dd9da7c816353bfe87bf28a78432a345b8a13b4b143961721c742bb072(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsResourceConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__8b65b4221cd0fd093d269487b2c50e1091fe717b6d9f161633db971df7c4f8ee(
     *,
     maximum_retry_attempts: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__09184ef2cafea8b17c8067a1546f2c414ebbe3bda6d70bdd0e805cf930c63a40(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2ef643028b60f135f256634e801e64d877143122ee376b4845e6e7d8d9671ba7(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__81fa3f2965d1cc9ed7471b91859ee0b5a0de1ba10504a2f12aafb6168a7922a3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3231fc49aaafb7e8a63aef572343b3759bf366925edda253e5bbbc4fd778f67a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e52c2b189bd981f67edbdbe996b520fb02f0a254939a8775f19d87c743894e3e(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c23847faaaaa9ceac0cab7aa4b78e1de695cd8c0c17b0906d8905c500e1f91f9(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsRetryStrategy]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -22972,59 +15089,6 @@ def _typecheckingstub__c4585efa008a8d0c7a8ce2e907a7fe9b4f4a061e9abf9c50e3fb3c67b
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__6dfb0bc140ba1075286859db69490d4769036b30c05d82b5f8220942369d9889(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d6b6d8664c967b9ebd85ca3bc3d82f5b8a2967c80fc356412eb502f2ed69e328(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dc026adbe167c35d365fb55f937afb79a353b2d60e56623614e61eedf6a90072(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eda96a2b96c0265eed251039c0a1bed3485fff420a24d845f0ecc649a28b015d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ffdf7658f198aae87f64f0a01e1165f7d956bd1fdf09648154c7cded70032545(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__52527d6ecaa989d94e7c947549add6e141a01c7d545931579c948e00b0e93ded(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e91178703b45a42dfec6711c302332bae4af57604ee3412da8efa106aafbe573(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eab52e8677d739beebc6dc1a6a8d1b88a9dac030bb8de0656d8563e2f5788346(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsStoppingCondition]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__1007e055f3a2ea0895c1442a2edf605c981829d0d20074600fc53972767ba5d0(
     *,
     metric_name: builtins.str,
@@ -23033,104 +15097,10 @@ def _typecheckingstub__1007e055f3a2ea0895c1442a2edf605c981829d0d20074600fc539727
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__7239874b31d76f401a41b37964429038ab9e278d7ea4ac41cc3bfe9c7018202e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__69f52cd5112e23100b571bde3f098161715305d12f78d6492eeeb04c2841b318(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e10283d2cda1ba0f36541760c376e6b61049675b35e78a9743ac119f9db73558(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b9297d346690a3c8990075990cf5cf6328821870b3d32e3296fe3e1d01795cc1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd38e13ec101f2e0f3bdfde731fd280f7d44fd045316543c3759e9619817e74c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0aaf8e8050fa17b0b4d9f3a9baee2cc1dc8b7a6d2aac9e904a292fca81377947(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c65761101f935c89c2525c786a1b680a6cdc91f298b5ce1cc7fd097e56f7dbc(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsTuningObjective]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d503c227c3a17e47b8cafb95bd274c3157860a335e912b62968971c3b849a334(
     *,
     security_group_ids: typing.Sequence[builtins.str],
     subnets: typing.Sequence[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__942f4fc6172d1ed81d10e2233f0e4ba7c1bdaa0ac8289baa6dfd1680bb7a077a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d0af7399abfa7a17ea2999ad73392c8324566cbd6f9c3d9ec8d6eb8f2ec108ec(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6b5b2054bc5d7d8787c5d339ac6699dbc2be306801a242e06d2a3cda944f6f8d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6ceb45d642b53f6e686226ffa5ac83080099839a9b68746933857d87cb6c6e22(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e86328d832e6a65af5fedbb1bac848ddac9fb23a1975677449beb742046ec8aa(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f8611b6c4e77424505c47c4903ebe9be8430f79f8fd930f41d885a9cde64b276(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fba5ae5b1467bf6ede5d8aa0ef9c924a25ec444b5edc6bafc304b9049b9bc0cb(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerHyperParameterTuningJobTrainingJobDefinitionsVpcConfig]],
 ) -> None:
     """Type checking stubs"""
     pass

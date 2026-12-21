@@ -1,4 +1,4 @@
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from typing import IO
 
@@ -207,7 +207,7 @@ class _EventNodeBuilder:
 
 
 @contextmanager
-def _opened_loader(*, stream: _YamlSource) -> Iterator[yaml.CSafeLoader]:
+def _opened_loader(*, stream: _YamlSource) -> Generator[yaml.CSafeLoader, None, None]:
     loader = yaml.CSafeLoader(stream)
     try:
         if not isinstance(loader.get_event(), yaml.StreamStartEvent) or not isinstance(

@@ -9,6 +9,7 @@ use dagnet_selector_syntax::selector::errors::SelectorError;
 use serde_json::{Value as Json, json};
 use sqlbuild_analysis::assembly::project::types::ObjectKey;
 use sqlbuild_analysis::graph::main::run_selector_ids::run_selector_ids;
+use sqlbuild_analysis::graph::main::selection_named_sinks::selection_named_sinks;
 use sqlbuild_analysis::graph::main::selectors_need_jobs::selectors_need_jobs;
 use sqlbuild_analysis::planner_selection::main::split_unit_test_selectors::split_unit_test_selectors;
 use sqlbuild_analysis::planner_selection::models::SelectorGroups;
@@ -46,9 +47,10 @@ use crate::argv::models::{ArgvSettings, Namespace, TypeFailure, Value};
 use crate::argv::types::ArgvHost;
 use crate::run_selectors::main::inherited_command::inherited_command;
 use crate::run_selectors::main::inherited_window::inherited_window;
-use crate::run_selectors::main::repeats_window::repeats_window;
-use crate::run_selectors::main::selected_past_run::selected_past_run;
-use crate::run_selectors::models::PastRunSettings;
+use dagnet_cli::run_selectors::main::repeats_window::repeats_window;
+use dagnet_cli::run_selectors::main::selected_past_run::selected_past_run;
+use dagnet_cli::run_selectors::models::PastRunSettings;
+use sqlbuild_orchestration::runs::constants::WINDOW_CURSOR_SETTINGS;
 
 /// The planner `sqb server` is built with; it keeps the publications it indexed.
 pub(crate) struct CliPlanner {
@@ -87,7 +89,15 @@ impl PreparedPublication for IndexedPublication {
         let inherits: bool = parse(command)?.value(INHERIT_DEST) == Value::Bool(true);
         let recorded: BTreeMap<String, PastRunSettings> = past
             .iter()
-            .map(|(id, run)| (id.clone(), PastRunSettings::from(run)))
+            .map(|(id, run)| {
+                (
+                    id.clone(),
+                    PastRunSettings {
+                        run_id: run.run_id.to_string(),
+                        settings: run.settings.clone(),
+                    },
+                )
+            })
             .collect();
         let run = if inherits {
             selected_past_run(&self.run_selector_ids(&select), &recorded)?
@@ -101,7 +111,9 @@ impl PreparedPublication for IndexedPublication {
         let plan: CommandPlan = with_past_runs(past, || self.planned(&inherited))?;
         Ok(CommandPlan {
             inherited_window: inherited_window(command, &inherited)
-                || run.is_some_and(|run| repeats_window(&typed, &run.settings)),
+                || run.is_some_and(|run| {
+                    repeats_window(&typed, &run.settings, &WINDOW_CURSOR_SETTINGS)
+                }),
             ..plan
         })
     }
@@ -176,6 +188,12 @@ impl IndexedPublication {
             let python = runs_python(&verb, (&settings, &job_settings));
             pinned_jobs(self, (&select, &exclude), (&settings, python), &selection)?
         };
+        let named_sinks: BTreeSet<String> = if verb == BUILD_VERB {
+            let python = runs_python(&verb, (&settings, &job_settings));
+            named_sinks(self, (&select, python), &selection)
+        } else {
+            BTreeSet::new()
+        };
         Ok(CommandPlan {
             verb,
             selection,
@@ -183,8 +201,27 @@ impl IndexedPublication {
             jobs,
             job_settings,
             inherited_window: false,
+            named_sinks,
         })
     }
+}
+
+/// The sink keys of `selection` that `select` names itself, directly, through a job or as `failed:` retries them, rather than reaches through their models.
+fn named_sinks(
+    publication: &IndexedPublication,
+    (select, include_python): (&[String], bool),
+    selection: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let graph = with_audits_and_runs(
+        publication,
+        publication.graph_with_jobs(include_python),
+        (select, include_python),
+    );
+    selection_named_sinks(graph.as_ref(), select)
+        .into_iter()
+        .map(|(kind, name)| format!("{kind}:{name}"))
+        .filter(|key| selection.contains(key))
+        .collect()
 }
 
 /// Whether a command runs Python nodes: a build does unless its flags or named jobs turn them off.

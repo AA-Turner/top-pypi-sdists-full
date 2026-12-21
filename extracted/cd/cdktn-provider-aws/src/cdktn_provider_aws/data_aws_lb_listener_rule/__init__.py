@@ -1,7 +1,7 @@
 r'''
 # `data_aws_lb_listener_rule`
 
-Refer to the Terraform Registry for docs: [`data_aws_lb_listener_rule`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule).
+Refer to the Terraform Registry for docs: [`data_aws_lb_listener_rule`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsLbListenerRule(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsLbListenerRule.DataAwsLbListenerRule",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule aws_lb_listener_rule}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule aws_lb_listener_rule}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class DataAwsLbListenerRule(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule aws_lb_listener_rule} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule aws_lb_listener_rule} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#action DataAwsLbListenerRule#action}
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#arn DataAwsLbListenerRule#arn}.
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#condition DataAwsLbListenerRule#condition}
-        :param listener_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#listener_arn DataAwsLbListenerRule#listener_arn}.
-        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#priority DataAwsLbListenerRule#priority}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#region DataAwsLbListenerRule#region}
-        :param transform: transform block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#transform DataAwsLbListenerRule#transform}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#action DataAwsLbListenerRule#action}
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#arn DataAwsLbListenerRule#arn}.
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#condition DataAwsLbListenerRule#condition}
+        :param listener_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#listener_arn DataAwsLbListenerRule#listener_arn}.
+        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#priority DataAwsLbListenerRule#priority}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#region DataAwsLbListenerRule#region}
+        :param transform: transform block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#transform DataAwsLbListenerRule#transform}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class DataAwsLbListenerRule(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsLbListenerRule to import.
-        :param import_from_id: The id of the existing DataAwsLbListenerRule that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsLbListenerRule that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsLbListenerRule to import is found.
         '''
         if __debug__:
@@ -351,12 +351,12 @@ class DataAwsLbListenerRuleAction:
         redirect: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DataAwsLbListenerRuleActionRedirect", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param authenticate_cognito: authenticate_cognito block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#authenticate_cognito DataAwsLbListenerRule#authenticate_cognito}
-        :param authenticate_oidc: authenticate_oidc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#authenticate_oidc DataAwsLbListenerRule#authenticate_oidc}
-        :param fixed_response: fixed_response block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#fixed_response DataAwsLbListenerRule#fixed_response}
-        :param forward: forward block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#forward DataAwsLbListenerRule#forward}
-        :param jwt_validation: jwt_validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#jwt_validation DataAwsLbListenerRule#jwt_validation}
-        :param redirect: redirect block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#redirect DataAwsLbListenerRule#redirect}
+        :param authenticate_cognito: authenticate_cognito block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#authenticate_cognito DataAwsLbListenerRule#authenticate_cognito}
+        :param authenticate_oidc: authenticate_oidc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#authenticate_oidc DataAwsLbListenerRule#authenticate_oidc}
+        :param fixed_response: fixed_response block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#fixed_response DataAwsLbListenerRule#fixed_response}
+        :param forward: forward block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#forward DataAwsLbListenerRule#forward}
+        :param jwt_validation: jwt_validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#jwt_validation DataAwsLbListenerRule#jwt_validation}
+        :param redirect: redirect block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#redirect DataAwsLbListenerRule#redirect}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__909fc74b2e6105a6144f1eb494ca84eb6b938f89f74912c1d1d8d8af392d53af)
@@ -386,7 +386,7 @@ class DataAwsLbListenerRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionAuthenticateCognito"]]]:
         '''authenticate_cognito block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#authenticate_cognito DataAwsLbListenerRule#authenticate_cognito}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#authenticate_cognito DataAwsLbListenerRule#authenticate_cognito}
         '''
         result = self._values.get("authenticate_cognito")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionAuthenticateCognito"]]], result)
@@ -397,7 +397,7 @@ class DataAwsLbListenerRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionAuthenticateOidc"]]]:
         '''authenticate_oidc block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#authenticate_oidc DataAwsLbListenerRule#authenticate_oidc}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#authenticate_oidc DataAwsLbListenerRule#authenticate_oidc}
         '''
         result = self._values.get("authenticate_oidc")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionAuthenticateOidc"]]], result)
@@ -408,7 +408,7 @@ class DataAwsLbListenerRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionFixedResponse"]]]:
         '''fixed_response block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#fixed_response DataAwsLbListenerRule#fixed_response}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#fixed_response DataAwsLbListenerRule#fixed_response}
         '''
         result = self._values.get("fixed_response")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionFixedResponse"]]], result)
@@ -419,7 +419,7 @@ class DataAwsLbListenerRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionForward"]]]:
         '''forward block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#forward DataAwsLbListenerRule#forward}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#forward DataAwsLbListenerRule#forward}
         '''
         result = self._values.get("forward")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionForward"]]], result)
@@ -430,7 +430,7 @@ class DataAwsLbListenerRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionJwtValidation"]]]:
         '''jwt_validation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#jwt_validation DataAwsLbListenerRule#jwt_validation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#jwt_validation DataAwsLbListenerRule#jwt_validation}
         '''
         result = self._values.get("jwt_validation")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionJwtValidation"]]], result)
@@ -441,7 +441,7 @@ class DataAwsLbListenerRuleAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionRedirect"]]]:
         '''redirect block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#redirect DataAwsLbListenerRule#redirect}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#redirect DataAwsLbListenerRule#redirect}
         '''
         result = self._values.get("redirect")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionRedirect"]]], result)
@@ -933,8 +933,8 @@ class DataAwsLbListenerRuleActionForward:
         target_group: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DataAwsLbListenerRuleActionForwardTargetGroup", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param stickiness: stickiness block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#stickiness DataAwsLbListenerRule#stickiness}
-        :param target_group: target_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#target_group DataAwsLbListenerRule#target_group}
+        :param stickiness: stickiness block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#stickiness DataAwsLbListenerRule#stickiness}
+        :param target_group: target_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#target_group DataAwsLbListenerRule#target_group}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0b2044ee358c8c21e3b5e150afd988b972bff65d887123cc93a93617d3eff959)
@@ -952,7 +952,7 @@ class DataAwsLbListenerRuleActionForward:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionForwardStickiness"]]]:
         '''stickiness block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#stickiness DataAwsLbListenerRule#stickiness}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#stickiness DataAwsLbListenerRule#stickiness}
         '''
         result = self._values.get("stickiness")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionForwardStickiness"]]], result)
@@ -963,7 +963,7 @@ class DataAwsLbListenerRuleActionForward:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionForwardTargetGroup"]]]:
         '''target_group block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#target_group DataAwsLbListenerRule#target_group}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#target_group DataAwsLbListenerRule#target_group}
         '''
         result = self._values.get("target_group")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionForwardTargetGroup"]]], result)
@@ -1406,7 +1406,7 @@ class DataAwsLbListenerRuleActionJwtValidation:
         additional_claim: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DataAwsLbListenerRuleActionJwtValidationAdditionalClaim", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param additional_claim: additional_claim block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#additional_claim DataAwsLbListenerRule#additional_claim}
+        :param additional_claim: additional_claim block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#additional_claim DataAwsLbListenerRule#additional_claim}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ab88359a80413393e98e477bd982f4d2a58ec67fc4672f21702b94fb964cc4cd)
@@ -1421,7 +1421,7 @@ class DataAwsLbListenerRuleActionJwtValidation:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionJwtValidationAdditionalClaim"]]]:
         '''additional_claim block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#additional_claim DataAwsLbListenerRule#additional_claim}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#additional_claim DataAwsLbListenerRule#additional_claim}
         '''
         result = self._values.get("additional_claim")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleActionJwtValidationAdditionalClaim"]]], result)
@@ -2165,12 +2165,12 @@ class DataAwsLbListenerRuleCondition:
         source_ip: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DataAwsLbListenerRuleConditionSourceIp", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param host_header: host_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#host_header DataAwsLbListenerRule#host_header}
-        :param http_header: http_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#http_header DataAwsLbListenerRule#http_header}
-        :param http_request_method: http_request_method block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#http_request_method DataAwsLbListenerRule#http_request_method}
-        :param path_pattern: path_pattern block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#path_pattern DataAwsLbListenerRule#path_pattern}
-        :param query_string: query_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#query_string DataAwsLbListenerRule#query_string}
-        :param source_ip: source_ip block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#source_ip DataAwsLbListenerRule#source_ip}
+        :param host_header: host_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#host_header DataAwsLbListenerRule#host_header}
+        :param http_header: http_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#http_header DataAwsLbListenerRule#http_header}
+        :param http_request_method: http_request_method block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#http_request_method DataAwsLbListenerRule#http_request_method}
+        :param path_pattern: path_pattern block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#path_pattern DataAwsLbListenerRule#path_pattern}
+        :param query_string: query_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#query_string DataAwsLbListenerRule#query_string}
+        :param source_ip: source_ip block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#source_ip DataAwsLbListenerRule#source_ip}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dd9d96fb97cd09954b50bcfcd778f35a67f2f843490deefecd769e1f0f62e6ea)
@@ -2200,7 +2200,7 @@ class DataAwsLbListenerRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionHostHeader"]]]:
         '''host_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#host_header DataAwsLbListenerRule#host_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#host_header DataAwsLbListenerRule#host_header}
         '''
         result = self._values.get("host_header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionHostHeader"]]], result)
@@ -2211,7 +2211,7 @@ class DataAwsLbListenerRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionHttpHeader"]]]:
         '''http_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#http_header DataAwsLbListenerRule#http_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#http_header DataAwsLbListenerRule#http_header}
         '''
         result = self._values.get("http_header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionHttpHeader"]]], result)
@@ -2222,7 +2222,7 @@ class DataAwsLbListenerRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionHttpRequestMethod"]]]:
         '''http_request_method block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#http_request_method DataAwsLbListenerRule#http_request_method}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#http_request_method DataAwsLbListenerRule#http_request_method}
         '''
         result = self._values.get("http_request_method")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionHttpRequestMethod"]]], result)
@@ -2233,7 +2233,7 @@ class DataAwsLbListenerRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionPathPattern"]]]:
         '''path_pattern block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#path_pattern DataAwsLbListenerRule#path_pattern}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#path_pattern DataAwsLbListenerRule#path_pattern}
         '''
         result = self._values.get("path_pattern")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionPathPattern"]]], result)
@@ -2244,7 +2244,7 @@ class DataAwsLbListenerRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionQueryString"]]]:
         '''query_string block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#query_string DataAwsLbListenerRule#query_string}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#query_string DataAwsLbListenerRule#query_string}
         '''
         result = self._values.get("query_string")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionQueryString"]]], result)
@@ -2255,7 +2255,7 @@ class DataAwsLbListenerRuleCondition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionSourceIp"]]]:
         '''source_ip block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#source_ip DataAwsLbListenerRule#source_ip}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#source_ip DataAwsLbListenerRule#source_ip}
         '''
         result = self._values.get("source_ip")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionSourceIp"]]], result)
@@ -2860,8 +2860,8 @@ class DataAwsLbListenerRuleConditionOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="pathPattern")
-    def path_pattern(self) -> "DataAwsLbListenerRuleConditionPathPatternList":
-        return typing.cast("DataAwsLbListenerRuleConditionPathPatternList", jsii.get(self, "pathPattern"))
+    def path_pattern(self) -> "DataAwsLbListenerRuleConditionHostHeaderList":
+        return typing.cast("DataAwsLbListenerRuleConditionHostHeaderList", jsii.get(self, "pathPattern"))
 
     @builtins.property
     @jsii.member(jsii_name="queryString")
@@ -2954,114 +2954,6 @@ class DataAwsLbListenerRuleConditionPathPattern:
         )
 
 
-class DataAwsLbListenerRuleConditionPathPatternList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLbListenerRule.DataAwsLbListenerRuleConditionPathPatternList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e6e4f40acbace4ce1bfe865f18befb684af6e630eb7621a4ef40890c49a6d53a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLbListenerRuleConditionPathPatternOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eea0bd0cfc974e259bb87444ac2ee8a6f44a778964e483947ff7f0790d931758)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLbListenerRuleConditionPathPatternOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionPathPattern"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionPathPattern"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionPathPattern"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__02a5aacc11a3dc56d8d594dfaad5837a32ecc0c4d0adb8f89f290c138c8cf459)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DataAwsLbListenerRuleConditionPathPatternOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLbListenerRule.DataAwsLbListenerRuleConditionPathPatternOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1cc42dc7f7fc22a71bf05ef2248333ae5b7721b652eae617c5d1f961c4f9cfe9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="regexValues")
-    def regex_values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "regexValues"))
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "values"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DataAwsLbListenerRuleConditionPathPattern"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DataAwsLbListenerRuleConditionPathPattern"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DataAwsLbListenerRuleConditionPathPattern"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__045a23c3c8a0c520b6379fac73f53032232b0d371acaa6e31db6149f7ec3a57e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsLbListenerRule.DataAwsLbListenerRuleConditionQueryString",
     jsii_struct_bases=[],
@@ -3074,7 +2966,7 @@ class DataAwsLbListenerRuleConditionQueryString:
         values: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DataAwsLbListenerRuleConditionQueryStringValues", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param values: values block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#values DataAwsLbListenerRule#values}
+        :param values: values block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#values DataAwsLbListenerRule#values}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c001730dd7c4add20f357e50f07b1a0e350399ab355162a680e832272669d70d)
@@ -3089,7 +2981,7 @@ class DataAwsLbListenerRuleConditionQueryString:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionQueryStringValues"]]]:
         '''values block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#values DataAwsLbListenerRule#values}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#values DataAwsLbListenerRule#values}
         '''
         result = self._values.get("values")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleConditionQueryStringValues"]]], result)
@@ -3538,13 +3430,13 @@ class DataAwsLbListenerRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#action DataAwsLbListenerRule#action}
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#arn DataAwsLbListenerRule#arn}.
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#condition DataAwsLbListenerRule#condition}
-        :param listener_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#listener_arn DataAwsLbListenerRule#listener_arn}.
-        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#priority DataAwsLbListenerRule#priority}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#region DataAwsLbListenerRule#region}
-        :param transform: transform block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#transform DataAwsLbListenerRule#transform}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#action DataAwsLbListenerRule#action}
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#arn DataAwsLbListenerRule#arn}.
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#condition DataAwsLbListenerRule#condition}
+        :param listener_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#listener_arn DataAwsLbListenerRule#listener_arn}.
+        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#priority DataAwsLbListenerRule#priority}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#region DataAwsLbListenerRule#region}
+        :param transform: transform block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#transform DataAwsLbListenerRule#transform}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -3666,14 +3558,14 @@ class DataAwsLbListenerRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleAction"]]]:
         '''action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#action DataAwsLbListenerRule#action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#action DataAwsLbListenerRule#action}
         '''
         result = self._values.get("action")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleAction"]]], result)
 
     @builtins.property
     def arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#arn DataAwsLbListenerRule#arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#arn DataAwsLbListenerRule#arn}.'''
         result = self._values.get("arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3683,20 +3575,20 @@ class DataAwsLbListenerRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleCondition"]]]:
         '''condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#condition DataAwsLbListenerRule#condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#condition DataAwsLbListenerRule#condition}
         '''
         result = self._values.get("condition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleCondition"]]], result)
 
     @builtins.property
     def listener_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#listener_arn DataAwsLbListenerRule#listener_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#listener_arn DataAwsLbListenerRule#listener_arn}.'''
         result = self._values.get("listener_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def priority(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#priority DataAwsLbListenerRule#priority}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#priority DataAwsLbListenerRule#priority}.'''
         result = self._values.get("priority")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3704,7 +3596,7 @@ class DataAwsLbListenerRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#region DataAwsLbListenerRule#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#region DataAwsLbListenerRule#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -3715,7 +3607,7 @@ class DataAwsLbListenerRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransform"]]]:
         '''transform block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#transform DataAwsLbListenerRule#transform}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#transform DataAwsLbListenerRule#transform}
         '''
         result = self._values.get("transform")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransform"]]], result)
@@ -3748,8 +3640,8 @@ class DataAwsLbListenerRuleTransform:
         url_rewrite_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DataAwsLbListenerRuleTransformUrlRewriteConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param host_header_rewrite_config: host_header_rewrite_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#host_header_rewrite_config DataAwsLbListenerRule#host_header_rewrite_config}
-        :param url_rewrite_config: url_rewrite_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#url_rewrite_config DataAwsLbListenerRule#url_rewrite_config}
+        :param host_header_rewrite_config: host_header_rewrite_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#host_header_rewrite_config DataAwsLbListenerRule#host_header_rewrite_config}
+        :param url_rewrite_config: url_rewrite_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#url_rewrite_config DataAwsLbListenerRule#url_rewrite_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5506b400141ebc96a74dcb948d5162ae2b107508bbaa31e511fe1252bdbbe9a8)
@@ -3767,7 +3659,7 @@ class DataAwsLbListenerRuleTransform:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfig"]]]:
         '''host_header_rewrite_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#host_header_rewrite_config DataAwsLbListenerRule#host_header_rewrite_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#host_header_rewrite_config DataAwsLbListenerRule#host_header_rewrite_config}
         '''
         result = self._values.get("host_header_rewrite_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfig"]]], result)
@@ -3778,7 +3670,7 @@ class DataAwsLbListenerRuleTransform:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformUrlRewriteConfig"]]]:
         '''url_rewrite_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#url_rewrite_config DataAwsLbListenerRule#url_rewrite_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#url_rewrite_config DataAwsLbListenerRule#url_rewrite_config}
         '''
         result = self._values.get("url_rewrite_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformUrlRewriteConfig"]]], result)
@@ -3807,7 +3699,7 @@ class DataAwsLbListenerRuleTransformHostHeaderRewriteConfig:
         rewrite: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#rewrite DataAwsLbListenerRule#rewrite}
+        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#rewrite DataAwsLbListenerRule#rewrite}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f1ee2b02f1501b52c0e043304e86fb42a09557e826aa4d217f0b3ed8c3e5fd43)
@@ -3822,7 +3714,7 @@ class DataAwsLbListenerRuleTransformHostHeaderRewriteConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]]]:
         '''rewrite block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#rewrite DataAwsLbListenerRule#rewrite}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#rewrite DataAwsLbListenerRule#rewrite}
         '''
         result = self._values.get("rewrite")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]]], result)
@@ -3837,135 +3729,6 @@ class DataAwsLbListenerRuleTransformHostHeaderRewriteConfig:
         return "DataAwsLbListenerRuleTransformHostHeaderRewriteConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsLbListenerRuleTransformHostHeaderRewriteConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLbListenerRule.DataAwsLbListenerRuleTransformHostHeaderRewriteConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__39f9fa63c4afefcc153dc4c4bf9fc3e8f73dea2b1b896d2339ac6879e029ab81)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__18a6c1627f62cc88d1d0aae677857f2840d1207df617400ed1a90daeb1c400d5)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLbListenerRuleTransformHostHeaderRewriteConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b8de666cf3271d57d390388d29facb48fcfd983c69de768feb1d1b0dfc658990)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DataAwsLbListenerRuleTransformHostHeaderRewriteConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLbListenerRule.DataAwsLbListenerRuleTransformHostHeaderRewriteConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__33770ec729a3d103a4673e65367263e1c2c6195c9a4bb4de7fbdafc43adebe29)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putRewrite")
-    def put_rewrite(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__13c50923ba187d22e013b5c53033c408dcbf19d3b47dc3cf4a02c96b9b8e9b2a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putRewrite", [value]))
-
-    @jsii.member(jsii_name="resetRewrite")
-    def reset_rewrite(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRewrite", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="rewrite")
-    def rewrite(
-        self,
-    ) -> "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteList":
-        return typing.cast("DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteList", jsii.get(self, "rewrite"))
-
-    @builtins.property
-    @jsii.member(jsii_name="rewriteInput")
-    def rewrite_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]]], jsii.get(self, "rewriteInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DataAwsLbListenerRuleTransformHostHeaderRewriteConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DataAwsLbListenerRuleTransformHostHeaderRewriteConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DataAwsLbListenerRuleTransformHostHeaderRewriteConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__863f5f86cb8e72a16ff5aaac0c80eb04f4b2729639f600c175fa1a7144bd0da8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3987,114 +3750,6 @@ class DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite:
         return "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLbListenerRule.DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1ff2b506f32febb26c63776244955348e8bdc4c8a8f52637c9bf9dc7957a7b3d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d48813d3faff4b54a84d8ad042e6c70649accecb0bf267e0c673dcca267af5f6)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9c73a51dac5a7b87cfc517ab56d81a0c358c2e07f5a5ad44565e7907acc1ca9d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLbListenerRule.DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c203f8acd650aaee1c5a46e3484f55f10cfa03e16e5d68cfea71ceafd717526d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="regex")
-    def regex(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "regex"))
-
-    @builtins.property
-    @jsii.member(jsii_name="replace")
-    def replace(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "replace"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd0beb35fcef5ce3edeab6baa7145d05bb9e8fa11d871cd98035fc1a42c48fd1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DataAwsLbListenerRuleTransformList(
@@ -4215,8 +3870,8 @@ class DataAwsLbListenerRuleTransformOutputReference(
     @jsii.member(jsii_name="hostHeaderRewriteConfig")
     def host_header_rewrite_config(
         self,
-    ) -> "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigList":
-        return typing.cast("DataAwsLbListenerRuleTransformHostHeaderRewriteConfigList", jsii.get(self, "hostHeaderRewriteConfig"))
+    ) -> "DataAwsLbListenerRuleTransformUrlRewriteConfigList":
+        return typing.cast("DataAwsLbListenerRuleTransformUrlRewriteConfigList", jsii.get(self, "hostHeaderRewriteConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="type")
@@ -4274,7 +3929,7 @@ class DataAwsLbListenerRuleTransformUrlRewriteConfig:
         rewrite: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DataAwsLbListenerRuleTransformUrlRewriteConfigRewrite", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#rewrite DataAwsLbListenerRule#rewrite}
+        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#rewrite DataAwsLbListenerRule#rewrite}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__410b566da7997613c1553b469ecaa11b5d0514f0eb6b4fb82f600de5067f0e69)
@@ -4289,7 +3944,7 @@ class DataAwsLbListenerRuleTransformUrlRewriteConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformUrlRewriteConfigRewrite"]]]:
         '''rewrite block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/lb_listener_rule#rewrite DataAwsLbListenerRule#rewrite}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/lb_listener_rule#rewrite DataAwsLbListenerRule#rewrite}
         '''
         result = self._values.get("rewrite")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLbListenerRuleTransformUrlRewriteConfigRewrite"]]], result)
@@ -4607,8 +4262,6 @@ __all__ = [
     "DataAwsLbListenerRuleConditionList",
     "DataAwsLbListenerRuleConditionOutputReference",
     "DataAwsLbListenerRuleConditionPathPattern",
-    "DataAwsLbListenerRuleConditionPathPatternList",
-    "DataAwsLbListenerRuleConditionPathPatternOutputReference",
     "DataAwsLbListenerRuleConditionQueryString",
     "DataAwsLbListenerRuleConditionQueryStringList",
     "DataAwsLbListenerRuleConditionQueryStringOutputReference",
@@ -4621,11 +4274,7 @@ __all__ = [
     "DataAwsLbListenerRuleConfig",
     "DataAwsLbListenerRuleTransform",
     "DataAwsLbListenerRuleTransformHostHeaderRewriteConfig",
-    "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigList",
-    "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigOutputReference",
     "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite",
-    "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteList",
-    "DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewriteOutputReference",
     "DataAwsLbListenerRuleTransformList",
     "DataAwsLbListenerRuleTransformOutputReference",
     "DataAwsLbListenerRuleTransformUrlRewriteConfig",
@@ -5330,41 +4979,6 @@ def _typecheckingstub__2d6f5121c175238b4af961409f5185a142b42ed863996f9478941943d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__e6e4f40acbace4ce1bfe865f18befb684af6e630eb7621a4ef40890c49a6d53a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eea0bd0cfc974e259bb87444ac2ee8a6f44a778964e483947ff7f0790d931758(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__02a5aacc11a3dc56d8d594dfaad5837a32ecc0c4d0adb8f89f290c138c8cf459(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DataAwsLbListenerRuleConditionPathPattern]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1cc42dc7f7fc22a71bf05ef2248333ae5b7721b652eae617c5d1f961c4f9cfe9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__045a23c3c8a0c520b6379fac73f53032232b0d371acaa6e31db6149f7ec3a57e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DataAwsLbListenerRuleConditionPathPattern]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__c001730dd7c4add20f357e50f07b1a0e350399ab355162a680e832272669d70d(
     *,
     values: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[DataAwsLbListenerRuleConditionQueryStringValues, typing.Dict[builtins.str, typing.Any]]]]] = None,
@@ -5514,82 +5128,6 @@ def _typecheckingstub__5506b400141ebc96a74dcb948d5162ae2b107508bbaa31e511fe1252b
 def _typecheckingstub__f1ee2b02f1501b52c0e043304e86fb42a09557e826aa4d217f0b3ed8c3e5fd43(
     *,
     rewrite: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite, typing.Dict[builtins.str, typing.Any]]]]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__39f9fa63c4afefcc153dc4c4bf9fc3e8f73dea2b1b896d2339ac6879e029ab81(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__18a6c1627f62cc88d1d0aae677857f2840d1207df617400ed1a90daeb1c400d5(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b8de666cf3271d57d390388d29facb48fcfd983c69de768feb1d1b0dfc658990(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DataAwsLbListenerRuleTransformHostHeaderRewriteConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__33770ec729a3d103a4673e65367263e1c2c6195c9a4bb4de7fbdafc43adebe29(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__13c50923ba187d22e013b5c53033c408dcbf19d3b47dc3cf4a02c96b9b8e9b2a(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__863f5f86cb8e72a16ff5aaac0c80eb04f4b2729639f600c175fa1a7144bd0da8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DataAwsLbListenerRuleTransformHostHeaderRewriteConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1ff2b506f32febb26c63776244955348e8bdc4c8a8f52637c9bf9dc7957a7b3d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d48813d3faff4b54a84d8ad042e6c70649accecb0bf267e0c673dcca267af5f6(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9c73a51dac5a7b87cfc517ab56d81a0c358c2e07f5a5ad44565e7907acc1ca9d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c203f8acd650aaee1c5a46e3484f55f10cfa03e16e5d68cfea71ceafd717526d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cd0beb35fcef5ce3edeab6baa7145d05bb9e8fa11d871cd98035fc1a42c48fd1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DataAwsLbListenerRuleTransformHostHeaderRewriteConfigRewrite]],
 ) -> None:
     """Type checking stubs"""
     pass

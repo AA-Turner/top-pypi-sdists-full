@@ -4663,7 +4663,7 @@ multiline-compatible = """4.5.6"""
     }
 
     #[tokio::test]
-    async fn input_protocol_type_a_dispatches_raw_character_and_release_events() {
+    async fn input_protocol_type_a_dispatches_key_down_with_text_then_key_up() {
         let (client, mut peer) = input_cdp_transport();
         let (result, commands) = tokio::join!(
             dispatch_typed_character(
@@ -4675,7 +4675,7 @@ multiline-compatible = """4.5.6"""
                 InputDispatchPolicy::ActionDeadline,
                 BrowserKeyboardPlatform::Control,
             ),
-            peer.commands(3),
+            peer.commands(2),
         );
         result.unwrap();
 
@@ -4687,12 +4687,7 @@ multiline-compatible = """4.5.6"""
             params,
             vec![
                 json!({
-                    "type": "rawKeyDown", "key": "a", "code": "KeyA",
-                    "modifiers": 0, "windowsVirtualKeyCode": 65,
-                    "nativeVirtualKeyCode": 65, "location": 0,
-                }),
-                json!({
-                    "type": "char", "key": "a", "code": "KeyA",
+                    "type": "keyDown", "key": "a", "code": "KeyA",
                     "modifiers": 0, "windowsVirtualKeyCode": 65,
                     "nativeVirtualKeyCode": 65, "location": 0,
                     "text": "a", "unmodifiedText": "a",
@@ -4722,7 +4717,7 @@ multiline-compatible = """4.5.6"""
                 InputDispatchPolicy::ActionDeadline,
                 BrowserKeyboardPlatform::Control,
             ),
-            peer.commands(5),
+            peer.commands(4),
         );
         result.unwrap();
         assert_eq!(
@@ -4737,12 +4732,7 @@ multiline-compatible = """4.5.6"""
                     "nativeVirtualKeyCode": 16, "location": 1,
                 }),
                 json!({
-                    "type": "rawKeyDown", "key": "A", "code": "KeyA",
-                    "modifiers": 8, "windowsVirtualKeyCode": 65,
-                    "nativeVirtualKeyCode": 65, "location": 0,
-                }),
-                json!({
-                    "type": "char", "key": "A", "code": "KeyA",
+                    "type": "keyDown", "key": "A", "code": "KeyA",
                     "modifiers": 8, "windowsVirtualKeyCode": 65,
                     "nativeVirtualKeyCode": 65, "location": 0,
                     "text": "A", "unmodifiedText": "A",
@@ -5060,12 +5050,12 @@ multiline-compatible = """4.5.6"""
                 Duration::from_millis(30),
                 BrowserKeyboardPlatform::Control,
             ),
-            peer.commands(6),
+            peer.commands(4),
         );
         result.unwrap();
-        assert_eq!(commands.len(), 6);
+        assert_eq!(commands.len(), 4);
         assert!(
-            started.elapsed() >= Duration::from_millis(200),
+            started.elapsed() >= Duration::from_millis(4 * 20 + 2 * 50),
             "each CDP send must renew its budget and both requested delays must elapse"
         );
 
@@ -5176,18 +5166,18 @@ multiline-compatible = """4.5.6"""
         let operation = std::thread::spawn(move || {
             page.type_text_with_timeout_and_cancel("#target", "a", None, Some(1_000.0), None)
         });
-        let commands = peer.commands(6).await;
+        let commands = peer.commands(5).await;
         operation.join().unwrap().unwrap();
         let input = commands
             .iter()
             .filter(|command| command["method"] == "Input.dispatchKeyEvent")
             .collect::<Vec<_>>();
-        assert_eq!(input.len(), 3);
-        assert_eq!(input[0]["params"]["type"], "rawKeyDown");
+        assert_eq!(input.len(), 2);
+        assert_eq!(input[0]["params"]["type"], "keyDown");
         assert_eq!(input[0]["params"]["key"], "a");
-        assert_eq!(input[1]["params"]["type"], "char");
-        assert_eq!(input[1]["params"]["text"], "a");
-        assert_eq!(input[2]["params"]["type"], "keyUp");
+        assert_eq!(input[0]["params"]["text"], "a");
+        assert_eq!(input[0]["params"]["unmodifiedText"], "a");
+        assert_eq!(input[1]["params"]["type"], "keyUp");
     }
 
     #[tokio::test]
@@ -13583,9 +13573,11 @@ return this.dataset.mainWorldOverride === "observed";
         start_page_frame_cache_tracking(&harness.page, event_cursor, "page-session");
         let page = Arc::clone(&harness.page);
         let operations = async move {
+            // Both calls need the full runtime. The assertion probe uses referencedText.
+            let locator = json!({"kind": "role", "role": "button"}).to_string();
             let action = evaluate_locator_for_page(
                 Arc::clone(&page),
-                json!({"kind": "css", "selector": "#target"}).to_string(),
+                locator.clone(),
                 0,
                 "return true;".to_string(),
                 Duration::from_millis(250),
@@ -13595,7 +13587,7 @@ return this.dataset.mainWorldOverride === "observed";
             assert_eq!(action, "true");
             let assertion = assert_locator_for_page(
                 page,
-                json!({"kind": "css", "selector": "#target"}).to_string(),
+                locator,
                 0,
                 json!({"kind": "count", "expected": 1, "negated": false}).to_string(),
                 Duration::from_millis(250),
@@ -13630,6 +13622,10 @@ return this.dataset.mainWorldOverride === "observed";
             let action = harness.next_command("Runtime.callFunctionOn").await;
             methods.push("Runtime.callFunctionOn".to_string());
             assert_eq!(action["params"]["objectId"], "steady-main-serializer");
+            assert!(action["params"]["functionDeclaration"]
+                .as_str()
+                .unwrap()
+                .contains("const queryAllDeep ="));
             harness.reply(
                 &action,
                 json!({"result": {"type": "boolean", "value": true}}),
@@ -13638,6 +13634,10 @@ return this.dataset.mainWorldOverride === "observed";
             let assertion = harness.next_command("Runtime.callFunctionOn").await;
             methods.push("Runtime.callFunctionOn".to_string());
             assert_eq!(assertion["params"]["objectId"], "steady-main-serializer");
+            assert!(!assertion["params"]["functionDeclaration"]
+                .as_str()
+                .unwrap()
+                .contains("const queryAllDeep ="));
             let assertion_wire_value = json!({
                 "__rustwright_cdp_object__": 1,
                 "entries": {
@@ -13800,6 +13800,72 @@ return this.dataset.mainWorldOverride === "observed";
         .await
         .expect("selector wait must finish after it re-arms");
         assert!(result.expect("selector wait must survive the navigation"));
+    }
+
+    #[tokio::test]
+    async fn failed_first_locator_evaluation_does_not_confirm_helpers() {
+        check_locator_install_after_exception(false).await;
+    }
+
+    #[tokio::test]
+    async fn exception_on_warm_locator_clears_all_confirmed_kinds() {
+        check_locator_install_after_exception(true).await;
+    }
+
+    async fn check_locator_install_after_exception(warm: bool) {
+        let mut harness = navigation_test_harness(4);
+        let client = Arc::clone(&harness.page.browser.client);
+        let realm = client.serializer_realm_key("page-session", None);
+        let evaluate = |body: &str| {
+            evaluate_serialized_expression_before(
+                &client,
+                &realm,
+                None,
+                cached_locator_script(r#"{"kind":"css","selector":"button"}"#, 0, body),
+                OperationDeadline::new(Duration::from_secs(1)),
+            )
+        };
+        let calls = async {
+            if warm {
+                evaluate("return true;").await.unwrap();
+                evaluate("return visible(el);").await.unwrap();
+            }
+            assert!(evaluate("return true;").await.is_err());
+            if warm {
+                evaluate("return visible(el);").await.unwrap();
+            }
+            assert_eq!(evaluate("return true;").await.unwrap(), "true");
+        };
+        let replies = async {
+            harness
+                .reply_serializer_install("page-session", None, "holder")
+                .await;
+            let attempts = if warm { 5 } else { 2 };
+            let failure = if warm { 2 } else { 0 };
+            for attempt in 0..attempts {
+                let call = harness.next_command("Runtime.callFunctionOn").await;
+                assert_eq!(call["params"]["objectId"], "holder");
+                let source = call["params"]["functionDeclaration"].as_str().unwrap();
+                let install = !warm || attempt != failure;
+                assert_eq!(source.contains("const queryAllDeep ="), install);
+                assert_eq!(
+                    source.contains("const visible ="),
+                    warm && matches!(attempt, 1 | 3)
+                );
+                assert!(!source.contains("const includesText ="));
+                let reply = if attempt == failure {
+                    json!({"exceptionDetails": {"text": "Error: failed"}})
+                } else {
+                    json!({"result": {"type": "boolean", "value": true}})
+                };
+                harness.reply(&call, reply);
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(calls, replies)
+        })
+        .await
+        .expect("locator calls must finish");
     }
 
     #[tokio::test]
@@ -28157,6 +28223,7 @@ mod serializer_realm_key_tests {
 struct SerializerCacheEntry {
     object_id: String,
     execution_context_id: Option<String>,
+    confirmed_locator_kinds: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -29771,6 +29838,22 @@ impl CdpClient {
             .map(|entry| entry.object_id.clone())
     }
 
+    fn locator_helpers_confirmed(
+        &self,
+        realm: &SerializerRealmKey,
+        object_id: &str,
+        bit: u32,
+    ) -> bool {
+        self.runtime_state
+            .lock()
+            .unwrap()
+            .serializers
+            .get(realm)
+            .is_some_and(|entry| {
+                entry.object_id == object_id && entry.confirmed_locator_kinds & bit != 0
+            })
+    }
+
     fn serializer_install_lock(
         &self,
         realm: &SerializerRealmKey,
@@ -29824,6 +29907,7 @@ impl CdpClient {
             SerializerCacheEntry {
                 object_id,
                 execution_context_id,
+                confirmed_locator_kinds: 0,
             },
         );
         true
@@ -36000,7 +36084,7 @@ fn evaluate_expression_for_page_raw_cancelable(
 
 fn evaluate_locator_wait_probe_for_page(
     page: Arc<PageInner>,
-    expression: String,
+    expression: EvaluationExpression,
     timeout_ms: Option<f64>,
 ) -> RwResult<String> {
     let timeout = BrowserInner::command_timeout(timeout_ms);
@@ -36625,7 +36709,7 @@ async fn evaluate_resolved_locator_body(
     body: &str,
     deadline: OperationDeadline,
 ) -> RwResult<Value> {
-    let expression = locator_script(&resolved.locator_json, resolved.index, body);
+    let expression = cached_locator_script(&resolved.locator_json, resolved.index, body);
     let json = if let Some(frame_id) = resolved.frame_id.as_deref() {
         evaluate_expression_in_frame_context(
             &page.browser.client,
@@ -36659,7 +36743,7 @@ async fn evaluate_actionability_probe(
 ) -> RwResult<ActionabilityState> {
     let resolution =
         resolve_locator_action_session(Arc::clone(page), locator_json, deadline).await?;
-    let expression = locator_script(
+    let expression = cached_locator_script(
         &resolution.locator_json,
         index,
         &actionability_probe_body(strict, position_x, position_y),
@@ -37504,37 +37588,107 @@ async fn send_inline_serialized_evaluate(
         .await
 }
 
+// Dropping an in-flight command on cancellation must invalidate the same
+// confirmations as a failed reply. No cache lock is held across the send.
+struct LocatorCommandGuard<'a> {
+    client: &'a CdpClient,
+    realm: &'a SerializerRealmKey,
+    object_id: &'a str,
+    installed: u32,
+    succeeded: bool,
+}
+
+impl Drop for LocatorCommandGuard<'_> {
+    fn drop(&mut self) {
+        if self.succeeded && self.installed == 0 {
+            return;
+        }
+        let mut state = self.client.runtime_state.lock().unwrap();
+        let Some(entry) = state.serializers.get_mut(self.realm) else {
+            return;
+        };
+        if entry.object_id != self.object_id {
+            return;
+        }
+        if self.succeeded {
+            entry.confirmed_locator_kinds |= self.installed;
+        } else {
+            entry.confirmed_locator_kinds = 0;
+        }
+    }
+}
+
 async fn send_serialized_evaluate(
     client: &CdpClient,
-    session_id: &str,
+    realm: &SerializerRealmKey,
     serializer_object_id: &str,
     function_declaration: &str,
-    timeout: Duration,
+    locator: Option<&LocatorRuntime>,
+    deadline: OperationDeadline,
 ) -> RwResult<Value> {
-    client
+    let install = locator.filter(|runtime| {
+        !client.locator_helpers_confirmed(realm, serializer_object_id, runtime.bit)
+    });
+    let mut guard = locator.map(|_| LocatorCommandGuard {
+        client,
+        realm,
+        object_id: serializer_object_id,
+        installed: install.map_or(0, |runtime| runtime.bit),
+        succeeded: false,
+    });
+    let mut installed;
+    let declaration = if let Some(runtime) = install {
+        installed = function_declaration.to_string();
+        let params = installed.find('(').expect("evaluation wrapper parameters");
+        installed.insert_str(params + 1, &runtime.installer);
+        installed.as_str()
+    } else {
+        function_declaration
+    };
+    let result = client
         .send(
             "Runtime.callFunctionOn",
             json!({
                 "objectId": serializer_object_id,
-                "functionDeclaration": function_declaration,
+                "functionDeclaration": declaration,
                 "arguments": [{ "objectId": serializer_object_id }],
                 "awaitPromise": true,
                 "returnByValue": true,
                 "userGesture": true,
             }),
-            Some(session_id),
-            timeout,
+            Some(&realm.session_id),
+            deadline.remaining()?,
         )
-        .await
+        .await?;
+    if let Some(guard) = &mut guard {
+        guard.succeeded = result.get("exceptionDetails").is_none();
+    }
+    Ok(result)
+}
+
+#[derive(Clone)]
+enum EvaluationExpression {
+    Plain(String),
+    Locator(String, &'static LocatorRuntime),
+}
+
+impl From<String> for EvaluationExpression {
+    fn from(expression: String) -> Self {
+        Self::Plain(expression)
+    }
 }
 
 async fn evaluate_serialized_expression_before(
     client: &CdpClient,
     realm: &SerializerRealmKey,
     context_id: Option<&Value>,
-    expression: &str,
+    expression: EvaluationExpression,
     deadline: OperationDeadline,
 ) -> RwResult<String> {
+    let (expression, locator) = match &expression {
+        EvaluationExpression::Plain(source) => (source.as_str(), None),
+        EvaluationExpression::Locator(source, runtime) => (source.as_str(), Some(*runtime)),
+    };
     if is_script_goal_evaluate_expression(expression) {
         let result = send_inline_serialized_evaluate(
             client,
@@ -37552,10 +37706,11 @@ async fn evaluate_serialized_expression_before(
     let serializer = serializer_for_realm(client, realm, context_id, None, deadline).await?;
     let result = match send_serialized_evaluate(
         client,
-        &realm.session_id,
+        realm,
         &serializer,
         &function_declaration,
-        deadline.remaining()?,
+        locator,
+        deadline,
     )
     .await
     {
@@ -37565,10 +37720,11 @@ async fn evaluate_serialized_expression_before(
                 serializer_for_realm(client, realm, context_id, None, deadline).await?;
             send_serialized_evaluate(
                 client,
-                &realm.session_id,
+                realm,
                 &serializer,
                 &function_declaration,
-                deadline.remaining()?,
+                locator,
+                deadline,
             )
             .await?
         }
@@ -37739,7 +37895,7 @@ fn evaluate_expression_for_frame(
             &client,
             &realm,
             Some(&context_id),
-            &expression,
+            expression.into(),
             OperationDeadline::new(timeout),
         )
         .await
@@ -37767,11 +37923,11 @@ async fn evaluate_expression_in_session_before(
     client: &CdpClient,
     session_id: &str,
     realm_identity: Option<&str>,
-    expression: String,
+    expression: impl Into<EvaluationExpression>,
     deadline: OperationDeadline,
 ) -> RwResult<String> {
     let realm = client.serializer_realm_key(session_id, realm_identity);
-    evaluate_serialized_expression_before(client, &realm, None, &expression, deadline).await
+    evaluate_serialized_expression_before(client, &realm, None, expression.into(), deadline).await
 }
 
 async fn evaluate_handle_expression_in_session(
@@ -37801,7 +37957,7 @@ async fn evaluate_expression_in_frame_context(
     client: &CdpClient,
     session_id: &str,
     frame_id: &str,
-    expression: String,
+    expression: EvaluationExpression,
     deadline: OperationDeadline,
 ) -> RwResult<String> {
     let context_id =
@@ -37823,13 +37979,13 @@ async fn evaluate_expression_in_context_before(
     session_id: &str,
     realm_identity: Option<&str>,
     context_id: Value,
-    expression: String,
+    expression: EvaluationExpression,
     deadline: OperationDeadline,
 ) -> RwResult<String> {
     let realm = client
         .serializer_realm_key(session_id, realm_identity)
         .in_world(FRAME_UTILITY_WORLD_NAME);
-    evaluate_serialized_expression_before(client, &realm, Some(&context_id), &expression, deadline)
+    evaluate_serialized_expression_before(client, &realm, Some(&context_id), expression, deadline)
         .await
 }
 
@@ -37990,10 +38146,11 @@ async fn execution_context_for_locator_resolution(
 async fn evaluate_locator_resolution(
     page: &PageInner,
     resolution: &LocatorSessionResolution,
-    expression: String,
+    expression: impl Into<EvaluationExpression>,
     setup_deadline: OperationDeadline,
     transport_slack: Duration,
 ) -> RwResult<String> {
+    let expression = expression.into();
     if resolution.frame_id.is_none() {
         if !locator_resolution_ownership_is_current(page, resolution) {
             return Err(frame_ownership_changed_error());
@@ -38108,7 +38265,7 @@ async fn evaluate_locator_for_page(
     for attempt in 0..=1 {
         let resolution =
             resolve_locator_session(Arc::clone(&page), &locator_json, deadline).await?;
-        let expression = locator_script(&resolution.locator_json, index, &body);
+        let expression = cached_locator_script(&resolution.locator_json, index, &body);
         match evaluate_locator_resolution(&page, &resolution, expression, deadline, Duration::ZERO)
             .await
         {
@@ -38147,7 +38304,7 @@ async fn evaluate_locator_action_with_deadline(
         let evaluation = async {
             let resolution =
                 resolve_locator_action_session(Arc::clone(page), locator_json, deadline).await?;
-            let expression = locator_script(&resolution.locator_json, index, body);
+            let expression = cached_locator_script(&resolution.locator_json, index, body);
             let value = evaluate_locator_resolution(
                 page,
                 &resolution,
@@ -39103,7 +39260,8 @@ async fn evaluate_locator_fill_for_page(
                         &serde_json::to_string(dispatch_guard.token())?,
                     );
                 action_dispatch_guard = Some(dispatch_guard);
-                let expression = locator_script(&resolution.locator_json, index, &dispatch_body);
+                let expression =
+                    cached_locator_script(&resolution.locator_json, index, &dispatch_body);
                 // The registration goes out first, and the evaluation starts without a wait
                 // for its answer. The browser runs the commands of one session in order. So the
                 // script finds the binding, and the registration adds no round trip.
@@ -41160,7 +41318,7 @@ async fn evaluate_wait_for_selector_attempt(
 ) -> RwResult<String> {
     let resolution = resolve_locator_session(Arc::clone(page), locator_json, deadline).await?;
     let body = wait_for_selector_body(state, strict, deadline.remaining()?);
-    let expression = locator_script(&resolution.locator_json, index, &body);
+    let expression = cached_locator_script(&resolution.locator_json, index, &body);
     evaluate_locator_resolution(
         page,
         &resolution,
@@ -41348,7 +41506,7 @@ async fn evaluate_locator_assertion_attempt(
     deadline: OperationDeadline,
 ) -> RwResult<LocatorAssertionResult> {
     let resolution = resolve_locator_session(Arc::clone(&page), &locator_json, deadline).await?;
-    let expression = locator_script(&resolution.locator_json, index, &probe_body);
+    let expression = cached_locator_script(&resolution.locator_json, index, &probe_body);
     let wire_json =
         evaluate_locator_resolution(&page, &resolution, expression, deadline, Duration::ZERO)
             .await?;
@@ -44351,7 +44509,7 @@ return win.__rustwrightCleanupDrag ? win.__rustwrightCleanupDrag() : false;
     ) -> PyResult<String> {
         let expression = make_evaluate_expression(expression, arg_json);
         let page = Arc::clone(&self.inner);
-        py.detach(move || evaluate_locator_wait_probe_for_page(page, expression, timeout_ms))
+        py.detach(move || evaluate_locator_wait_probe_for_page(page, expression.into(), timeout_ms))
             .map_err(py_err)
     }
 
@@ -44980,7 +45138,7 @@ return win.__rustwrightCleanupDrag ? win.__rustwrightCleanupDrag() : false;
         let timeout = BrowserInner::command_timeout(timeout_ms);
         py.detach(move || {
             if wait_probe {
-                let expression = locator_script(&locator_json, index, &script.body);
+                let expression = cached_locator_script(&locator_json, index, &script.body);
                 evaluate_locator_wait_probe_for_page(page, expression, timeout_ms)
             } else {
                 let browser = Arc::clone(&page.browser);
@@ -51578,7 +51736,7 @@ async fn cleanup_keyboard_fallback_focus_before(
     index: usize,
     deadline: OperationDeadline,
 ) -> RwResult<()> {
-    let expression = locator_script(
+    let expression = cached_locator_script(
         &resolution.locator_json,
         index,
         r#"const doc = (el && el.ownerDocument) || document;
@@ -51853,7 +52011,6 @@ fn native_key_event_params(
     descriptor: &NativeKeyDescriptor,
     event_type: &str,
     modifiers: i64,
-    include_text: bool,
 ) -> Value {
     let mut params = json!({
         "type": event_type,
@@ -51867,7 +52024,7 @@ fn native_key_event_params(
     if descriptor.location == 3 {
         params["isKeypad"] = Value::Bool(true);
     }
-    if include_text {
+    if matches!(event_type, "keyDown" | "char") {
         if let Some(text) = &descriptor.text {
             params["text"] = Value::String(text.clone());
             params["unmodifiedText"] = Value::String(text.clone());
@@ -51967,7 +52124,7 @@ async fn dispatch_typed_character(
     } else {
         character.to_string()
     };
-    dispatch_key_press(
+    dispatch_key_press_impl(
         client,
         session_id,
         &key,
@@ -51976,6 +52133,7 @@ async fn dispatch_typed_character(
         delay_policy,
         None,
         platform,
+        KeyTextDispatch::OnKeyDown,
     )
     .await
 }
@@ -52364,6 +52522,13 @@ fn parse_key_chord(key: &str, platform: BrowserKeyboardPlatform) -> RwResult<Key
     Ok(KeyChord { modifiers, base })
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum KeyTextDispatch {
+    OnKeyDown,
+    SeparateChar,
+    Suppress,
+}
+
 async fn dispatch_key_press(
     client: &CdpClient,
     session_id: &str,
@@ -52383,7 +52548,7 @@ async fn dispatch_key_press(
         delay_policy,
         cancel,
         platform,
-        true,
+        KeyTextDispatch::SeparateChar,
     )
     .await
 }
@@ -52407,7 +52572,7 @@ async fn dispatch_key_press_without_text(
         delay_policy,
         cancel,
         platform,
-        false,
+        KeyTextDispatch::Suppress,
     )
     .await
 }
@@ -52422,7 +52587,7 @@ async fn dispatch_key_press_impl(
     delay_policy: InputDispatchPolicy,
     cancel: Option<&CancelToken>,
     platform: BrowserKeyboardPlatform,
-    emit_text: bool,
+    text_dispatch: KeyTextDispatch,
 ) -> RwResult<()> {
     let KeyChord {
         modifiers: resolved_modifiers,
@@ -52460,7 +52625,7 @@ async fn dispatch_key_press_impl(
             if let Err(error) = client
                 .send(
                     "Input.dispatchKeyEvent",
-                    native_key_event_params(descriptor, "rawKeyDown", modifiers, false),
+                    native_key_event_params(descriptor, "rawKeyDown", modifiers),
                     Some(session_id),
                     dispatch_timeout,
                 )
@@ -52473,8 +52638,11 @@ async fn dispatch_key_press_impl(
 
         let base_modifier_mask = native_modifier_mask(&base.key).unwrap_or(0);
         let base_down_modifiers = modifiers | base_modifier_mask;
-        let include_text =
-            emit_text && base.text.is_some() && base_down_modifiers & (1 | 2 | 4) == 0;
+        let text_dispatch = if base.text.is_some() && base_down_modifiers & (1 | 2 | 4) == 0 {
+            text_dispatch
+        } else {
+            KeyTextDispatch::Suppress
+        };
         if action_result.is_ok() {
             let dispatch_timeout = if resolved_modifiers.is_empty() {
                 Ok(first_dispatch_timeout)
@@ -52484,8 +52652,14 @@ async fn dispatch_key_press_impl(
             match dispatch_timeout {
                 Ok(dispatch_timeout) => {
                     base_attempted = true;
+                    // Let Chromium skip the text when the page cancels keydown.
+                    let down_type = if text_dispatch == KeyTextDispatch::OnKeyDown {
+                        "keyDown"
+                    } else {
+                        "rawKeyDown"
+                    };
                     let mut key_down =
-                        native_key_event_params(&base, "rawKeyDown", base_down_modifiers, false);
+                        native_key_event_params(&base, down_type, base_down_modifiers);
                     if let Some(commands) =
                         native_editing_commands(&base, base_down_modifiers, platform)
                     {
@@ -52509,7 +52683,7 @@ async fn dispatch_key_press_impl(
             }
         }
 
-        if action_result.is_ok() && include_text {
+        if action_result.is_ok() && text_dispatch == KeyTextDispatch::SeparateChar {
             let char_timeout = match input_transport_timeout(deadline, delay_policy) {
                 Ok(remaining) => Ok(remaining),
                 // Once rawKeyDown reached the transport, complete the character
@@ -52523,7 +52697,7 @@ async fn dispatch_key_press_impl(
                         client
                             .send_with_write_status(
                                 "Input.dispatchKeyEvent",
-                                native_key_event_params(&base, "char", base_down_modifiers, true),
+                                native_key_event_params(&base, "char", base_down_modifiers),
                                 Some(session_id),
                                 dispatch_timeout,
                             )
@@ -52560,7 +52734,6 @@ async fn dispatch_key_press_impl(
                         &base,
                         "keyUp",
                         base_down_modifiers & !base_modifier_mask,
-                        false,
                     ),
                     Some(session_id),
                     KEY_RELEASE_CLEANUP_TIMEOUT,
@@ -52575,7 +52748,7 @@ async fn dispatch_key_press_impl(
             if let Err(error) = client
                 .send(
                     "Input.dispatchKeyEvent",
-                    native_key_event_params(descriptor, "keyUp", modifiers, false),
+                    native_key_event_params(descriptor, "keyUp", modifiers),
                     Some(session_id),
                     KEY_RELEASE_CLEANUP_TIMEOUT,
                 )
@@ -52839,8 +53012,14 @@ async fn create_page_async(
         .as_deref()
         .expect("a newly created target guard is armed")
         .to_string();
-    let page =
-        attach_existing_page(browser, target_id, context_id, Duration::from_secs(10)).await?;
+    let page = attach_page(
+        browser,
+        target_id,
+        context_id,
+        Duration::from_secs(10),
+        true,
+    )
+    .await?;
     page.close_target_on_drop.store(true, Ordering::SeqCst);
     target_guard.disarm();
     Ok(page)
@@ -52851,6 +53030,16 @@ async fn attach_existing_page(
     target_id: String,
     context_id: Option<String>,
     timeout: Duration,
+) -> RwResult<Arc<PageInner>> {
+    attach_page(browser, target_id, context_id, timeout, false).await
+}
+
+async fn attach_page(
+    browser: Arc<BrowserInner>,
+    target_id: String,
+    context_id: Option<String>,
+    timeout: Duration,
+    new_target: bool,
 ) -> RwResult<Arc<PageInner>> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
@@ -52909,6 +53098,7 @@ async fn attach_existing_page(
             generation,
             remaining,
             Arc::clone(&session_cleanup),
+            new_target,
         );
         let attached_page = match tokio::time::timeout(remaining, attach).await {
             Ok(Ok(page)) => page,
@@ -52960,6 +53150,7 @@ async fn attach_existing_page_unregistered(
     registry_generation: u64,
     timeout: Duration,
     session_cleanup: Arc<AttachedSessionCleanup>,
+    new_target: bool,
 ) -> RwResult<UnregisteredPage> {
     let session_id = startup_timing::measure_phase_async(
         browser.startup_probe.as_deref(),
@@ -52986,27 +53177,31 @@ async fn attach_existing_page_unregistered(
     session_cleanup.set_session(session_id.clone());
     let session_guard = AttachedSessionGuard::new(session_cleanup);
     let (page_events, event_stream_start_cursor) = browser.client.subscribe_with_cursor();
-    initialize_attached_page_session(
-        &browser.client,
-        &session_id,
-        Duration::from_secs(5),
-        browser.startup_probe.as_deref(),
-    )
-    .await?;
-    startup_timing::measure_phase_async(
-        browser.startup_probe.as_deref(),
-        startup_timing::Phase::PageStealth,
-        Some(startup_timing::ParentPhase::PageCreate),
-        install_stealth_defaults(&browser, &session_id),
-    )
-    .await?;
-    startup_timing::measure_phase_async(
-        browser.startup_probe.as_deref(),
-        startup_timing::Phase::PageIframeAttach,
-        Some(startup_timing::ParentPhase::PageCreate),
-        enable_page_iframe_auto_attach(&browser.client, &session_id, Duration::from_secs(5)),
-    )
-    .await?;
+    if new_target {
+        initialize_new_page_session(&browser, &session_id).await?;
+    } else {
+        initialize_attached_page_session(
+            &browser.client,
+            &session_id,
+            Duration::from_secs(5),
+            browser.startup_probe.as_deref(),
+        )
+        .await?;
+        startup_timing::measure_phase_async(
+            browser.startup_probe.as_deref(),
+            startup_timing::Phase::PageStealth,
+            Some(startup_timing::ParentPhase::PageCreate),
+            install_stealth_defaults(&browser, &session_id),
+        )
+        .await?;
+        startup_timing::measure_phase_async(
+            browser.startup_probe.as_deref(),
+            startup_timing::Phase::PageIframeAttach,
+            Some(startup_timing::ParentPhase::PageCreate),
+            enable_page_iframe_auto_attach(&browser.client, &session_id, Duration::from_secs(5)),
+        )
+        .await?;
+    }
     let page_inner = startup_timing::measure_phase_async(
         browser.startup_probe.as_deref(),
         startup_timing::Phase::PageStateAndFrameTree,
@@ -53360,6 +53555,136 @@ fn register_attached_iframe_session_at_sequence(
 }
 
 const DEFAULT_ATTACHED_SESSION_DOMAINS: [&str; 3] = ["Page.enable", "DOM.enable", "Network.enable"];
+
+// Only a target protected by CreatedTargetGuard can run later commands
+// before an earlier command has succeeded.
+async fn initialize_new_page_session(browser: &BrowserInner, session_id: &str) -> RwResult<()> {
+    let client = &browser.client;
+    let probe = browser.startup_probe.as_deref();
+    let parent = Some(startup_timing::ParentPhase::PageCreate);
+    let timeout = Duration::from_secs(5);
+    let enqueue = |method: &str, params| client.enqueue(method, params, Some(session_id), timeout);
+    let domains = DEFAULT_ATTACHED_SESSION_DOMAINS.map(|method| enqueue(method, json!({})));
+    let binding = enqueue_action_dispatch_binding(client, session_id, timeout);
+    let focus = enqueue_focus_emulation(client, session_id, timeout);
+    let chooser = enqueue(
+        "Page.setInterceptFileChooserDialog",
+        json!({ "enabled": true }),
+    );
+
+    let enqueue_identity = |identity: Value| {
+        let overrides = (!identity.is_null()).then(|| {
+            [
+                enqueue("Network.setUserAgentOverride", identity.clone()),
+                enqueue("Emulation.setUserAgentOverride", identity),
+            ]
+        });
+        let script = stealth_init_script();
+        let scripts = [
+            enqueue(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": script }),
+            ),
+            enqueue(
+                "Runtime.evaluate",
+                json!({
+                    "expression": script,
+                    "awaitPromise": false,
+                    "returnByValue": true,
+                }),
+            ),
+        ];
+        let auto_attach = enqueue(
+            "Target.setAutoAttach",
+            json!({
+                "autoAttach": true,
+                "waitForDebuggerOnStart": false,
+                "flatten": true,
+                "filter": [
+                    { "type": "iframe", "exclude": false },
+                    { "exclude": true },
+                ],
+            }),
+        );
+        (overrides, scripts, auto_attach)
+    };
+    let cached = browser.stealth_user_agent_override.lock().unwrap().clone();
+    let queued = cached.map(enqueue_identity);
+    let version = queued
+        .is_none()
+        .then(|| client.enqueue("Browser.getVersion", json!({}), None, timeout));
+
+    // Commands are queued early. Each phase measures its own waits.
+    // wait() starts each command's timeout within the outer attachment deadline.
+    let wait = |command: RwResult<QueuedCdpCommand>| async move { command?.wait().await };
+    startup_timing::measure_phase_async(
+        probe,
+        startup_timing::Phase::PageDomains,
+        parent,
+        try_join_all(domains.map(wait)),
+    )
+    .await?;
+    startup_timing::measure_phase_async(
+        probe,
+        startup_timing::Phase::PageOptionalAttach,
+        parent,
+        async {
+            binding?.wait().await?;
+            chooser?.wait().await?;
+            Ok::<_, RwError>(())
+        },
+    )
+    .await?;
+    let auto_attach = startup_timing::measure_phase_async(
+        probe,
+        startup_timing::Phase::PageStealth,
+        parent,
+        async {
+            let (overrides, scripts, auto_attach) = if let Some(commands) = queued {
+                commands
+            } else {
+                let version = version.expect("a cache miss queues Browser.getVersion");
+                // Another page may have populated the cache during the earlier waits.
+                let cached = browser.stealth_user_agent_override.lock().unwrap().clone();
+                let identity = if let Some(identity) = cached {
+                    drop(version);
+                    identity
+                } else {
+                    let version = version?.wait().await?;
+                    browser.keyboard_platform.set_once_from_version(&version);
+                    let identity = version
+                        .get("userAgent")
+                        .and_then(Value::as_str)
+                        .map(stealth_identity_override)
+                        .unwrap_or(Value::Null);
+                    *browser.stealth_user_agent_override.lock().unwrap() = Some(identity.clone());
+                    identity
+                };
+                enqueue_identity(identity)
+            };
+            if let Some(commands) = overrides {
+                for command in commands {
+                    command?.wait().await?;
+                }
+            }
+            try_join_all(scripts.map(wait)).await?;
+            Ok::<_, RwError>(auto_attach)
+        },
+    )
+    .await?;
+    startup_timing::measure_phase_async(
+        probe,
+        startup_timing::Phase::PageIframeAttach,
+        parent,
+        async { auto_attach?.wait().await.map(|_| ()) },
+    )
+    .await?;
+    if let Ok(mut focus) = focus {
+        // A missing optional reply must not delay attachment.
+        let _ = focus.command.response.try_recv();
+    }
+    Ok(())
+}
 
 async fn initialize_attached_page_session(
     client: &Arc<CdpClient>,
@@ -66449,19 +66774,7 @@ const SHADOW_PIERCING_QUERY_HELPER: &str = r#"
   };
 "#;
 
-fn fast_css_locator_script(
-    locator_json: &str,
-    index: usize,
-    body: &str,
-    locator_root: &str,
-) -> String {
-    let needs_visible = body.contains("visible(") || body.contains("visibleForRole(");
-    let needs_visible_for_role = body.contains("visibleForRole(");
-    let needs_disabled = body.contains("disabledState(");
-    let needs_role = needs_disabled || needs_visible_for_role || body.contains("locatorRoleOf(");
-    let needs_common_accessibility = body_can_use_fast_common_accessibility(body);
-    let visible_helper = if needs_visible {
-        r#"
+const CSS_VISIBLE: &str = r#"
   const visible = el => {
     if (!el || !el.isConnected) return false;
     if ((el.tagName || '') === 'OPTION') return el.parentElement ? visible(el.parentElement) : false;
@@ -66471,12 +66784,9 @@ fn fast_css_locator_script(
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   };
-"#
-    } else {
-        ""
-    };
-    let common_accessibility_helper = if needs_common_accessibility && needs_role {
-        r#"
+"#;
+
+const CSS_ROLE_ATTRIBUTES: &str = r#"
   const booleanAttribute = (el, property, attribute) => {
     if (property in el) return !!el[property];
     const value = String(el.getAttribute(attribute) || '').toLowerCase();
@@ -66492,9 +66802,9 @@ fn fast_css_locator_script(
     const value = Number(raw);
     return Number.isFinite(value) ? value : 0;
   };
-"#
-    } else if needs_common_accessibility {
-        r#"
+"#;
+
+const CSS_ACCESSIBILITY: &str = r#"
   const normalize = value => String(value ?? '').replace(/[\u200b\u00ad]/g, '').replace(/\s+/g, ' ').trim();
   const fastAccessibilityKnownRoles = new Set([
     'alert', 'alertdialog', 'application', 'article', 'banner', 'blockquote', 'button',
@@ -66611,12 +66921,9 @@ fn fast_css_locator_script(
     const value = Number(raw);
     return Number.isFinite(value) ? value : 0;
   };
-"#
-    } else {
-        ""
-    };
-    let role_helper = if needs_role {
-        r#"
+"#;
+
+const CSS_ROLE: &str = r#"
   const knownRoles = new Set([
     'alert', 'alertdialog', 'application', 'article', 'banner', 'blockquote', 'button',
     'caption', 'cell', 'checkbox', 'code', 'columnheader', 'combobox', 'complementary',
@@ -66863,12 +67170,9 @@ fn fast_css_locator_script(
     locatorRoleCache.set(el, role);
     return role;
   };
-"#
-    } else {
-        ""
-    };
-    let disabled_helper = if needs_disabled {
-        r#"
+"#;
+
+const CSS_DISABLED: &str = r#"
   const disabledState = el => {
     const tag = el.tagName || '';
     const nativeDisableable = ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'OPTGROUP'].includes(tag);
@@ -66882,32 +67186,17 @@ fn fast_css_locator_script(
     }
     return false;
   };
-"#
-    } else {
-        ""
-    };
-    let visible_for_role_helper = if needs_visible_for_role {
-        r#"
+"#;
+
+const CSS_VISIBLE_FOR_ROLE: &str = r#"
   const visibleForRole = el => {
     if (!el || !el.isConnected) return false;
     if ((el.tagName || '') === 'OPTION') return el.parentElement ? visibleForRole(el.parentElement) : false;
     return visible(el);
   };
-"#
-    } else {
-        ""
-    };
-    let template = r#"
-(() => {
-  const spec = __SPEC__;
-  const index = __INDEX__;
-  const locatorRoot = __LOCATOR_ROOT__;
-  __QUERY_ALL_DEEP_HELPER__
-  __VISIBLE_HELPER__
-  __COMMON_ACCESSIBILITY_HELPER__
-  __ROLE_HELPER__
-  __DISABLED_HELPER__
-  __VISIBLE_FOR_ROLE_HELPER__
+"#;
+
+const CSS_LOCATOR: &str = r#"
   const all = current => allIn(current, locatorRoot);
   const allIn = (current, root) => {
     root = root || document;
@@ -66923,28 +67212,7 @@ fn fast_css_locator_script(
     }
     return [];
   };
-  const strictFrameViolation = null;
-  const matches = all(spec);
-  const el = matches[index] || null;
-  __BODY__
-})()
 "#;
-    template
-        .replacen("__QUERY_ALL_DEEP_HELPER__", SHADOW_PIERCING_QUERY_HELPER, 1)
-        .replacen("__VISIBLE_HELPER__", visible_helper, 1)
-        .replacen(
-            "__COMMON_ACCESSIBILITY_HELPER__",
-            common_accessibility_helper,
-            1,
-        )
-        .replacen("__ROLE_HELPER__", role_helper, 1)
-        .replacen("__DISABLED_HELPER__", disabled_helper, 1)
-        .replacen("__VISIBLE_FOR_ROLE_HELPER__", visible_for_role_helper, 1)
-        .replacen("__LOCATOR_ROOT__", locator_root, 1)
-        .replacen("__INDEX__", &index.to_string(), 1)
-        .replacen("__BODY__", body, 1)
-        .replacen("__SPEC__", locator_json, 1)
-}
 
 fn body_can_use_fast_common_accessibility(body: &str) -> bool {
     body.contains("ariaSnapshotKnownRoles") && body.contains("snapshotNodes")
@@ -66957,27 +67225,7 @@ fn body_requires_full_locator_runtime(body: &str) -> bool {
         && !body_can_use_fast_common_accessibility(body)
 }
 
-fn locator_script_for_root(
-    locator_json: &str,
-    index: usize,
-    body: &str,
-    locator_root: &str,
-) -> String {
-    if !body_requires_full_locator_runtime(body)
-        && serde_json::from_str::<Value>(locator_json)
-            .ok()
-            .filter(simple_css_locator_spec)
-            .is_some()
-    {
-        return fast_css_locator_script(locator_json, index, body, locator_root);
-    }
-
-    let template = r#"
-(() => {
-  const spec = __SPEC__;
-  const index = __INDEX__;
-  const locatorRoot = __LOCATOR_ROOT__;
-
+const FULL_LOCATOR_START: &str = r#"
   const normalize = value => String(value ?? '').replace(/[\u200b\u00ad]/g, '').replace(/\s+/g, ' ').trim();
   const includesText = (value, needle, exact) => {
     const raw = String(value ?? '');
@@ -67042,7 +67290,9 @@ fn locator_script_for_root(
     }
     return true;
   };
-  __QUERY_ALL_DEEP_HELPER__
+"#;
+
+const FULL_LOCATOR_END: &str = r#"
   const elementChildren = el => [
     ...Array.from((el && el.children) || []),
     ...Array.from((el && el.shadowRoot && el.shadowRoot.children) || []),
@@ -67871,18 +68121,171 @@ fn locator_script_for_root(
     }
     return null;
   };
-  const strictFrameViolation = findStrictFrameViolation(spec, locatorRoot);
-  const matches = all(spec);
-  const el = matches[index] || null;
-  __BODY__
-})()
 "#;
-    template
-        .replacen("__QUERY_ALL_DEEP_HELPER__", SHADOW_PIERCING_QUERY_HELPER, 1)
-        .replacen("__LOCATOR_ROOT__", locator_root, 1)
-        .replacen("__INDEX__", &index.to_string(), 1)
-        .replacen("__BODY__", body, 1)
-        .replacen("__SPEC__", locator_json, 1)
+
+const FULL_LOCATOR_KIND: usize = 16;
+
+struct LocatorTemplate {
+    kind: usize,
+    helpers: Vec<&'static str>,
+}
+
+fn locator_template(locator_json: &str, body: &str) -> LocatorTemplate {
+    if body_requires_full_locator_runtime(body)
+        || !serde_json::from_str::<Value>(locator_json)
+            .ok()
+            .is_some_and(|spec| simple_css_locator_spec(&spec))
+    {
+        return LocatorTemplate {
+            kind: FULL_LOCATOR_KIND,
+            helpers: vec![
+                FULL_LOCATOR_START,
+                SHADOW_PIERCING_QUERY_HELPER,
+                FULL_LOCATOR_END,
+            ],
+        };
+    }
+
+    let visible_for_role = body.contains("visibleForRole(");
+    let visible = visible_for_role || body.contains("visible(");
+    let disabled = body.contains("disabledState(");
+    let role = disabled || visible_for_role || body.contains("locatorRoleOf(");
+    let common = body_can_use_fast_common_accessibility(body);
+    let mut helpers = vec![SHADOW_PIERCING_QUERY_HELPER];
+    if visible {
+        helpers.push(CSS_VISIBLE);
+    }
+    if common {
+        helpers.push(if role {
+            CSS_ROLE_ATTRIBUTES
+        } else {
+            CSS_ACCESSIBILITY
+        });
+    }
+    if role {
+        helpers.push(CSS_ROLE);
+    }
+    if disabled {
+        helpers.push(CSS_DISABLED);
+    }
+    if visible_for_role {
+        helpers.push(CSS_VISIBLE_FOR_ROLE);
+    }
+    helpers.push(CSS_LOCATOR);
+
+    // Without visibleForRole there are three role modes, each with or
+    // without visible. With it, visible and role are required.
+    let mode = if visible_for_role {
+        6 + usize::from(disabled)
+    } else {
+        2 * (usize::from(role) + usize::from(disabled)) + usize::from(visible)
+    };
+    LocatorTemplate {
+        kind: 2 * mode + usize::from(common),
+        helpers,
+    }
+}
+
+struct LocatorRuntime {
+    bit: u32,
+    installer: String,
+    declarations: String,
+}
+
+impl LocatorTemplate {
+    fn runtime(&self) -> &'static LocatorRuntime {
+        static RUNTIMES: [std::sync::OnceLock<LocatorRuntime>; FULL_LOCATOR_KIND + 1] =
+            [const { std::sync::OnceLock::new() }; FULL_LOCATOR_KIND + 1];
+        RUNTIMES[self.kind].get_or_init(|| {
+            let kind = self.kind;
+            let source = self.helpers.concat();
+            // Top-level declarations in these fragments start at two spaces.
+            let names = source
+                .lines()
+                .filter_map(|line| {
+                    let declaration = line
+                        .strip_prefix("  const ")
+                        .or_else(|| line.strip_prefix("  let "))
+                        .or_else(|| line.strip_prefix("  function "))?;
+                    Some(
+                        parse_js_identifier_prefix(declaration.trim_start())
+                            .expect("locator binding"),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            // Only compact internal fragments with explicit semicolons and
+            // whole-line comments. Keep the installer on the wrapper's first line.
+            let helpers = source
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.starts_with("//"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            // CDP supplies just the holder. The unused second parameter's
+            // initializer runs outside the wrapper body and cannot capture its
+            // result, selector or DOM nodes. Empty patterns add no bindings.
+            let installer = format!(
+                "{{}},{{}}=((this.locators??={{__proto__:null}})[{kind}]??=(locatorRoot)=>{{{helpers}return {{__proto__:null,{names}}};}})"
+            );
+            let padding = "\n".repeat(source.matches('\n').count());
+            let declarations = format!(
+                "  const {{{names}}}=__rustwright_evaluate_wrapper__.arguments[0].locators[{kind}](locatorRoot);{padding}"
+            );
+            LocatorRuntime {
+                bit: 1u32 << kind,
+                installer,
+                declarations,
+            }
+        })
+    }
+
+    fn script(
+        &self,
+        locator_json: &str,
+        index: usize,
+        body: &str,
+        locator_root: &str,
+        runtime: Option<&LocatorRuntime>,
+    ) -> String {
+        let mut script = format!(
+            "\n(() => {{\n  const spec = {locator_json};\n  const index = {index};\n  const locatorRoot = {locator_root};\n"
+        );
+        let strict_frame = if self.kind == FULL_LOCATOR_KIND {
+            "findStrictFrameViolation(spec, locatorRoot)"
+        } else {
+            // The inline CSS template has five optional helper slots.
+            script.push_str("\n\n\n\n\n");
+            "null"
+        };
+        if let Some(runtime) = runtime {
+            script.push_str(&runtime.declarations);
+        } else {
+            for helper in &self.helpers {
+                script.push_str(helper);
+            }
+        }
+        script.push_str(&format!(
+            "  const strictFrameViolation = {strict_frame};\n  const matches = all(spec);\n  const el = matches[index] || null;\n  {body}\n}})()\n"
+        ));
+        script
+    }
+}
+
+fn cached_locator_script(locator_json: &str, index: usize, body: &str) -> EvaluationExpression {
+    let template = locator_template(locator_json, body);
+    let runtime = template.runtime();
+    let source = template.script(locator_json, index, body, "document", Some(runtime));
+    EvaluationExpression::Locator(source, runtime)
+}
+
+fn locator_script_for_root(
+    locator_json: &str,
+    index: usize,
+    body: &str,
+    locator_root: &str,
+) -> String {
+    locator_template(locator_json, body).script(locator_json, index, body, locator_root, None)
 }
 
 fn locator_script(locator_json: &str, index: usize, body: &str) -> String {

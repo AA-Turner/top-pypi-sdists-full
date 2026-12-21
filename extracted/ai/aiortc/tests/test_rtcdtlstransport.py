@@ -4,7 +4,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 from aiortc.rtcdtlstransport import (
-    DTLS_MAX_DATAGRAM_LENGTH,
+    MAX_DATAGRAM_LENGTH,
     SRTP_AEAD_AES_256_GCM,
     SRTP_AES128_CM_SHA1_80,
     RTCCertificate,
@@ -28,12 +28,14 @@ from aiortc.rtp import (
     RTCP_RTPFB_NACK,
     AnyRtcpPacket,
     RtcpByePacket,
+    RtcpDlrrInfo,
     RtcpPsfbPacket,
     RtcpReceiverInfo,
     RtcpRrPacket,
     RtcpRtpfbPacket,
     RtcpSenderInfo,
     RtcpSrPacket,
+    RtcpXrPacket,
     RtpPacket,
     pack_remb_fci,
 )
@@ -49,16 +51,26 @@ RTCP = load("rtcp_sr.bin")
 
 
 class BrokenDataReceiver:
+    def __init__(self) -> None:
+        self.disconnected = False
+
     async def _handle_data(self, data: bytes) -> None:
         raise Exception("some error")
+
+    def _handle_disconnect(self) -> None:
+        self.disconnected = True
 
 
 class DummyDataReceiver:
     def __init__(self) -> None:
         self.data: list[bytes] = []
+        self.disconnected = False
 
     async def _handle_data(self, data: bytes) -> None:
         self.data.append(data)
+
+    def _handle_disconnect(self) -> None:
+        self.disconnected = True
 
 
 class DummyRtpReceiver:
@@ -170,7 +182,7 @@ class PackDtlsRecordsTest(TestCase):
 
     def test_large_record(self) -> None:
         small = dtls_plaintext(100)
-        large = dtls_plaintext(DTLS_MAX_DATAGRAM_LENGTH)
+        large = dtls_plaintext(MAX_DATAGRAM_LENGTH)
         self.assertEqual(pack_dtls_records(large), [large])
         self.assertEqual(
             pack_dtls_records(small + large + small), [small, large, small]
@@ -257,12 +269,16 @@ class RTCDtlsTransportTest(TestCase):
         await session2._send_data(b"pong")
         await asyncio.sleep(0.1)
         self.assertEqual(receiver1.data, [b"pong"])
+        self.assertFalse(receiver1.disconnected)
+        self.assertFalse(receiver2.disconnected)
 
-        # shutdown
+        # Shutdown.
         await session1.stop()
         await asyncio.sleep(0.1)
         self.assertEqual(session1.state, "closed")
         self.assertEqual(session2.state, "closed")
+        self.assertTrue(receiver1.disconnected)
+        self.assertTrue(receiver2.disconnected)
 
         # try closing again
         await session1.stop()
@@ -283,18 +299,21 @@ class RTCDtlsTransportTest(TestCase):
 
         certificate2 = RTCCertificate.generateCertificate()
         session2 = RTCDtlsTransport(transport2, [certificate2])
-        session2._register_data_receiver(BrokenDataReceiver())
+        receiver2 = BrokenDataReceiver()
+        session2._register_data_receiver(receiver2)
 
         await asyncio.gather(
             session1.start(session2.getLocalParameters()),
             session2.start(session1.getLocalParameters()),
         )
 
-        # send encypted data
+        # Send encrypted data, the error closes the transport.
         await session1._send_data(b"ping")
         await asyncio.sleep(0.1)
+        self.assertEqual(session2.state, "closed")
+        self.assertTrue(receiver2.disconnected)
 
-        # shutdown
+        # Shutdown.
         await session1.stop()
         await session2.stop()
 
@@ -655,11 +674,11 @@ class RTCDtlsTransportTest(TestCase):
         for datagrams in [datagrams1, datagrams2]:
             self.assertGreater(sum(len(datagram) for datagram in datagrams), 2000)
             for datagram in datagrams:
-                self.assertLessEqual(len(datagram), DTLS_MAX_DATAGRAM_LENGTH)
+                self.assertLessEqual(len(datagram), MAX_DATAGRAM_LENGTH)
 
             # The certificate is split into records which fill the MTU.
             self.assertIn(
-                DTLS_MAX_DATAGRAM_LENGTH,
+                MAX_DATAGRAM_LENGTH,
                 [dtls_record_length(datagram, 0) for datagram in datagrams],
             )
 
@@ -761,6 +780,18 @@ class RtpRouterTest(TestCase):
         # RTPFB
         packet = RtcpRtpfbPacket(fmt=RTCP_RTPFB_NACK, ssrc=1234, media_ssrc=3456)
         self.assertEqual(router.route_rtcp(packet), set([sender]))
+
+        # XR - RRTR
+        packet = RtcpXrPacket(ssrc=4567, ntp_timestamp=0)
+        self.assertEqual(router.route_rtcp(packet), set([sender]))
+
+        # XR - DLRR
+        packet = RtcpXrPacket(ssrc=1234, dlrr=[RtcpDlrrInfo(ssrc=3456, lrr=1, dlrr=1)])
+        self.assertEqual(router.route_rtcp(packet), set([receiver]))
+
+        # XR - other blocks
+        packet = RtcpXrPacket(ssrc=1234)
+        self.assertEqual(router.route_rtcp(packet), set())
 
     def test_route_rtp(self) -> None:
         receiver1 = DummyRtpReceiver()

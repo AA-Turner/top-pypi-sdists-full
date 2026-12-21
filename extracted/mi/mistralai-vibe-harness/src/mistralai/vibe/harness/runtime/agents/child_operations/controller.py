@@ -24,6 +24,7 @@ from ...session.commands import (
     InterruptTurnCommand,
     SessionCommandRejected,
     SessionCommandResult,
+    TurnLineage,
 )
 from ...session.conditions import SessionConditionWaiter
 from ...session.determinism import DeterminismSource
@@ -292,9 +293,11 @@ class ChildSessionController:
         if is_child_path(recipient_path, own_path):
             cause = "a parent's message does not start an idle child's Turn in this tree"
         elif is_child_path(own_path, recipient_path):
-            # With the flag on, only a stop keeps the parent's Turn from starting.
+            # With the flag on, only a stop or a spent budget keeps the parent's Turn from
+            # starting.
             cause = (
-                "it was stopped, so it starts no Turn on its own"
+                "it was stopped, or has started as many Turns on its own as it may, so it "
+                "starts no Turn on its own"
                 if self._parent_wakes_idle
                 else "a child's message does not start an idle parent's Turn in this tree"
             )
@@ -379,6 +382,8 @@ class ChildSessionController:
                 command_id=uuid5(self._binding.topology.session_id, action.action_id),
                 message=message.message,
                 genai_trace_parent=self._message_genai_parent(pending, recipient_path),
+                # A message to this agent's own parent starts a Turn that is its own root.
+                turn_lineage=_child_turn_lineage(pending) if child is not None else None,
             )
         else:
             spawn = self._spawn_request(pending)
@@ -396,6 +401,7 @@ class ChildSessionController:
                     child_session_id=spawn.session_id,
                     agent=self._child_agent(pending, spawn.config_name),
                 ),
+                turn_lineage=_child_turn_lineage(pending),
             )
         return await self._binding.control_plane.send_command(request)
 
@@ -749,6 +755,12 @@ def _spawn_refused(error: SessionControlPlaneError, started_child: bool) -> bool
         and error.session_loss is not None
         and error.session_loss.reason == "execution_not_running"
     )
+
+
+def _child_turn_lineage(pending: PendingAction) -> TurnLineage | None:
+    """The lineage of the child Turn this task or message starts, durable on the pending Action
+    so a retried delivery sends the same value."""
+    return pending.child_turn_lineage if isinstance(pending, PendingHostAction) else None
 
 
 def _child_genai_parent(

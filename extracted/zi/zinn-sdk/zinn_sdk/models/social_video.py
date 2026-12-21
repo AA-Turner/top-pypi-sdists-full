@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -10,6 +10,12 @@ from attrs import field as _attrs_field
 
 from ..models.social_video_aspect import SocialVideoAspect
 from ..models.social_video_status import SocialVideoStatus
+from ..models.social_video_template import SocialVideoTemplate
+
+if TYPE_CHECKING:
+    from ..models.social_video_timeline_type_0 import SocialVideoTimelineType0
+    from ..models.vendor_failure import VendorFailure
+
 
 T = TypeVar("T", bound="SocialVideo")
 
@@ -28,10 +34,19 @@ class SocialVideo:
         button (str): The end card's button label; empty = the one the script writes.
         aspect (SocialVideoAspect): The clip's shape: 9:16 (1080x1920, Reels/Shorts/TikTok), 1:1 (1080x1080, feed), 16:9
             (1920x1080, YouTube/LinkedIn).
+        template (SocialVideoTemplate): The clip's style template; auto = the AI chose the shape of the script.
         title (str): The script's opening line once written.
+        edited_from (None | UUID): The clip this one was edited from in the timeline editor (no credits taken); null for
+            an AI-made clip.
+        timeline (None | SocialVideoTimelineType0): The script as the timeline editor shows it, once written; null
+            before.
         credits_quoted (int): The credits quoted when it was asked for.
         error (str): Why it failed (`plan`, `not_in_good_standing`, `no_source`, `unreachable`, `empty_page`,
-            `budget_exhausted`, `ai_unavailable`, `no_script`, `render_failed`); empty otherwise.
+            `budget_exhausted`, `ai_unavailable`, `no_script`, `render_failed`, `own_key_broken` (their own AI key failed
+            and they had not chosen to continue on credits; nothing charged), `subtitles_failed`); empty otherwise.
+        subtitles (None | str): The burned-in subtitle language (row 15c); null = none.
+        key_fallback (None | VendorFailure): Set when their own AI key failed and, as they chose in AI models, this clip
+            was made on AI credits instead (credential problem); null otherwise.
         asset_id (None | UUID):
         video_url (str): The MP4's URL once done; empty before.
         duration_ms (int | None):
@@ -47,9 +62,14 @@ class SocialVideo:
     accent: str
     button: str
     aspect: SocialVideoAspect
+    template: SocialVideoTemplate
     title: str
+    edited_from: None | UUID
+    timeline: None | SocialVideoTimelineType0
     credits_quoted: int
     error: str
+    subtitles: None | str
+    key_fallback: None | VendorFailure
     asset_id: None | UUID
     video_url: str
     duration_ms: int | None
@@ -57,6 +77,9 @@ class SocialVideo:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.social_video_timeline_type_0 import SocialVideoTimelineType0  # noqa: PLC0415
+        from ..models.vendor_failure import VendorFailure  # noqa: PLC0415
+
         id = str(self.id)
 
         status = self.status.value
@@ -75,11 +98,34 @@ class SocialVideo:
 
         aspect = self.aspect.value
 
+        template = self.template.value
+
         title = self.title
+
+        edited_from: None | str
+        if isinstance(self.edited_from, UUID):
+            edited_from = str(self.edited_from)
+        else:
+            edited_from = self.edited_from
+
+        timeline: dict[str, Any] | None
+        if isinstance(self.timeline, SocialVideoTimelineType0):
+            timeline = self.timeline.to_dict()
+        else:
+            timeline = self.timeline
 
         credits_quoted = self.credits_quoted
 
         error = self.error
+
+        subtitles: None | str
+        subtitles = self.subtitles
+
+        key_fallback: dict[str, Any] | None
+        if isinstance(self.key_fallback, VendorFailure):
+            key_fallback = self.key_fallback.to_dict()
+        else:
+            key_fallback = self.key_fallback
 
         asset_id: None | str
         if isinstance(self.asset_id, UUID):
@@ -107,9 +153,14 @@ class SocialVideo:
                 "accent": accent,
                 "button": button,
                 "aspect": aspect,
+                "template": template,
                 "title": title,
+                "edited_from": edited_from,
+                "timeline": timeline,
                 "credits_quoted": credits_quoted,
                 "error": error,
+                "subtitles": subtitles,
+                "key_fallback": key_fallback,
                 "asset_id": asset_id,
                 "video_url": video_url,
                 "duration_ms": duration_ms,
@@ -121,6 +172,9 @@ class SocialVideo:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.social_video_timeline_type_0 import SocialVideoTimelineType0  # noqa: PLC0415
+        from ..models.vendor_failure import VendorFailure  # noqa: PLC0415
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
@@ -140,11 +194,65 @@ class SocialVideo:
 
         aspect = SocialVideoAspect(d.pop("aspect"))
 
+        template = SocialVideoTemplate(d.pop("template"))
+
         title = d.pop("title")
+
+        def _parse_edited_from(data: object) -> None | UUID:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                edited_from_type_0 = UUID(data)
+
+                return edited_from_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | UUID, data)
+
+        edited_from = _parse_edited_from(d.pop("edited_from"))
+
+        def _parse_timeline(data: object) -> None | SocialVideoTimelineType0:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                timeline_type_0 = SocialVideoTimelineType0.from_dict(data)
+
+                return timeline_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SocialVideoTimelineType0, data)
+
+        timeline = _parse_timeline(d.pop("timeline"))
 
         credits_quoted = d.pop("credits_quoted")
 
         error = d.pop("error")
+
+        def _parse_subtitles(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        subtitles = _parse_subtitles(d.pop("subtitles"))
+
+        def _parse_key_fallback(data: object) -> None | VendorFailure:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                key_fallback_type_1 = VendorFailure.from_dict(data)
+
+                return key_fallback_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | VendorFailure, data)
+
+        key_fallback = _parse_key_fallback(d.pop("key_fallback"))
 
         def _parse_asset_id(data: object) -> None | UUID:
             if data is None:
@@ -182,9 +290,14 @@ class SocialVideo:
             accent=accent,
             button=button,
             aspect=aspect,
+            template=template,
             title=title,
+            edited_from=edited_from,
+            timeline=timeline,
             credits_quoted=credits_quoted,
             error=error,
+            subtitles=subtitles,
+            key_fallback=key_fallback,
             asset_id=asset_id,
             video_url=video_url,
             duration_ms=duration_ms,

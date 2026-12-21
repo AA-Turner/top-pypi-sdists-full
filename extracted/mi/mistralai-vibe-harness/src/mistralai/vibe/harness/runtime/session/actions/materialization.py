@@ -17,12 +17,14 @@ from ...completion.models import (
 )
 from ...completion.policy import is_standalone_compaction
 from ...completion.request import materialize_completion_request, plan_completion_history
+from ...completion.retry import REPEATED_PROVIDER_ERROR_REASON
 from ...completion.state import CompletionHistoryHead, CompletionHistoryMode
 from ...genai import (
     GenAIAgentOperation,
     GenAISpanParent,
     derive_span_id,
 )
+from ..commands import TurnLineage
 from ..events.state import CompletionEventState
 from ..state import (
     PendingAction,
@@ -115,6 +117,7 @@ def build_pending_action(
                 else None
             ),
             tool_call_revision=_post_hook_tool_call_revision(state, action),
+            child_turn_lineage=_child_turn_lineage(state, action),
         )
     revision = state.capability_materializations.get(state.active_capability_revision)
     connectors = mounted_connectors(revision) if revision is not None else {}
@@ -147,6 +150,21 @@ def build_pending_action(
         genai_parent=genai_parent,
         completion_history=completion_history,
     )
+
+
+def _child_turn_lineage(
+    state: RuntimeSessionState, action: core_protocol.Action
+) -> TurnLineage | None:
+    """The lineage of the child Turn a task or message starts: below the calling Turn, at its
+    root. None when the calling Turn's lineage is unknown."""
+    if not isinstance(action, core_protocol.RuntimeBuiltinToolCallAction):
+        return None
+    if action.call.name not in {"agents.spawn", "agents.send_message"}:
+        return None
+    sender = state.turn_lineages.get(action.turn_id)
+    if sender is None:
+        return None
+    return TurnLineage(root_turn_id=sender.root_turn_id, parent_turn_id=action.turn_id)
 
 
 def _genai_tool_span_id(
@@ -349,6 +367,8 @@ def _provider_failure_code(error: core_protocol.ProtocolError) -> str:
     status_code = details.get("status_code")
     if not isinstance(status_code, int):
         return _failed_code(error)
+    if details.get("reason") == REPEATED_PROVIDER_ERROR_REASON:
+        return "completion_repeated_provider_error"
     if status_code == http.HTTPStatus.REQUEST_TIMEOUT:
         return "completion_timed_out"
     if status_code == http.HTTPStatus.TOO_MANY_REQUESTS:

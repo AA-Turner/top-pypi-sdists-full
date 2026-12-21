@@ -1357,6 +1357,8 @@ class AshtadhyayiGuna(Base, BaseMixin):
 SAMJNA_CODE_TYPES = ("PURPOSE", "FAULT", "LEAD", "SKIP", "DOCUMENT")
 SAMJNA_STATUSES = ("PROPOSED", "VERIFIED", "PUBLISHED", "RETIRED")
 SAMJNA_ORIGINS = ("seed", "cnn", "llm", "admin", "corpus", "migration")
+# Code types that sit under a purpose (adhikāra); PURPOSE codes are the purposes, SKIP codes never become missions
+SAMJNA_GOVERNED_TYPES = ("FAULT", "LEAD", "DOCUMENT")
 SAMJNA_NEW_CODE = "UNCLASSIFIED_NEW"   # reserved, one per code type: what no known or SKIP code matched
 
 samjna_guna_association = Table(
@@ -1438,6 +1440,13 @@ class AshtadhyayiSamjna(Base, BaseMixin):
         String(255), nullable=True, index=True, doc="Stable key across tenants, for the shared lexicon"
     )
     lexicon_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    adhikara_code: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True, index=True,
+        doc="The adhikāra: the PURPOSE code that governs this FAULT / LEAD / DOCUMENT code (a code has one parent "
+            "purpose; a mission classified into the code runs under it). Held as the purpose's code, not a row id, "
+            "so it stays valid when a code moves to another tenant. Empty for PURPOSE and SKIP codes "
+            "(local_ai_guardian docs/plans/active/lexicon-specialist-and-transport-2026-12-21.md, step 1)."
+    )
 
     # 🟢 Add this back_populates relationship to link Samjñā to DPDP Purposes
     purposes: Mapped[List["DpdpPurpose"]] = relationship(
@@ -1466,6 +1475,7 @@ class AshtadhyayiSamjna(Base, BaseMixin):
             "verified_at": self.verified_at.isoformat() if self.verified_at else None,
             "lexicon_key": self.lexicon_key,
             "lexicon_version": self.lexicon_version,
+            "adhikara_code": self.adhikara_code,
         }
 
 

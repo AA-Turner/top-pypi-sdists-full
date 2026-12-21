@@ -1,7 +1,7 @@
 r'''
 # `aws_evidently_launch`
 
-Refer to the Terraform Registry for docs: [`aws_evidently_launch`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch).
+Refer to the Terraform Registry for docs: [`aws_evidently_launch`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class EvidentlyLaunch(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.evidentlyLaunch.EvidentlyLaunch",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch aws_evidently_launch}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch aws_evidently_launch}.'''
 
     def __init__(
         self,
@@ -75,22 +75,22 @@ class EvidentlyLaunch(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch aws_evidently_launch} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch aws_evidently_launch} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param groups: groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#groups EvidentlyLaunch#groups}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
-        :param project: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#project EvidentlyLaunch#project}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#id EvidentlyLaunch#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param metric_monitors: metric_monitors block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#metric_monitors EvidentlyLaunch#metric_monitors}
-        :param randomization_salt: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#randomization_salt EvidentlyLaunch#randomization_salt}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#region EvidentlyLaunch#region}
-        :param scheduled_splits_config: scheduled_splits_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#scheduled_splits_config EvidentlyLaunch#scheduled_splits_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#tags EvidentlyLaunch#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#tags_all EvidentlyLaunch#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#timeouts EvidentlyLaunch#timeouts}
+        :param groups: groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#groups EvidentlyLaunch#groups}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
+        :param project: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#project EvidentlyLaunch#project}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#id EvidentlyLaunch#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param metric_monitors: metric_monitors block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#metric_monitors EvidentlyLaunch#metric_monitors}
+        :param randomization_salt: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#randomization_salt EvidentlyLaunch#randomization_salt}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#region EvidentlyLaunch#region}
+        :param scheduled_splits_config: scheduled_splits_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#scheduled_splits_config EvidentlyLaunch#scheduled_splits_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#tags EvidentlyLaunch#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#tags_all EvidentlyLaunch#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#timeouts EvidentlyLaunch#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -140,7 +140,7 @@ class EvidentlyLaunch(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the EvidentlyLaunch to import.
-        :param import_from_id: The id of the existing EvidentlyLaunch that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing EvidentlyLaunch that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the EvidentlyLaunch to import is found.
         '''
         if __debug__:
@@ -184,7 +184,7 @@ class EvidentlyLaunch(
         steps: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EvidentlyLaunchScheduledSplitsConfigSteps", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param steps: steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#steps EvidentlyLaunch#steps}
+        :param steps: steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#steps EvidentlyLaunch#steps}
         '''
         value = EvidentlyLaunchScheduledSplitsConfig(steps=steps)
 
@@ -199,9 +199,9 @@ class EvidentlyLaunch(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#create EvidentlyLaunch#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#delete EvidentlyLaunch#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#update EvidentlyLaunch#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#create EvidentlyLaunch#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#delete EvidentlyLaunch#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#update EvidentlyLaunch#update}.
         '''
         value = EvidentlyLaunchTimeouts(create=create, delete=delete, update=update)
 
@@ -538,18 +538,18 @@ class EvidentlyLaunchConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param groups: groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#groups EvidentlyLaunch#groups}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
-        :param project: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#project EvidentlyLaunch#project}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#id EvidentlyLaunch#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param metric_monitors: metric_monitors block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#metric_monitors EvidentlyLaunch#metric_monitors}
-        :param randomization_salt: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#randomization_salt EvidentlyLaunch#randomization_salt}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#region EvidentlyLaunch#region}
-        :param scheduled_splits_config: scheduled_splits_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#scheduled_splits_config EvidentlyLaunch#scheduled_splits_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#tags EvidentlyLaunch#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#tags_all EvidentlyLaunch#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#timeouts EvidentlyLaunch#timeouts}
+        :param groups: groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#groups EvidentlyLaunch#groups}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
+        :param project: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#project EvidentlyLaunch#project}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#id EvidentlyLaunch#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param metric_monitors: metric_monitors block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#metric_monitors EvidentlyLaunch#metric_monitors}
+        :param randomization_salt: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#randomization_salt EvidentlyLaunch#randomization_salt}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#region EvidentlyLaunch#region}
+        :param scheduled_splits_config: scheduled_splits_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#scheduled_splits_config EvidentlyLaunch#scheduled_splits_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#tags EvidentlyLaunch#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#tags_all EvidentlyLaunch#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#timeouts EvidentlyLaunch#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -688,7 +688,7 @@ class EvidentlyLaunchConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EvidentlyLaunchGroups"]]:
         '''groups block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#groups EvidentlyLaunch#groups}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#groups EvidentlyLaunch#groups}
         '''
         result = self._values.get("groups")
         assert result is not None, "Required property 'groups' is missing"
@@ -696,27 +696,27 @@ class EvidentlyLaunchConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def project(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#project EvidentlyLaunch#project}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#project EvidentlyLaunch#project}.'''
         result = self._values.get("project")
         assert result is not None, "Required property 'project' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#id EvidentlyLaunch#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#id EvidentlyLaunch#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -730,14 +730,14 @@ class EvidentlyLaunchConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EvidentlyLaunchMetricMonitors"]]]:
         '''metric_monitors block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#metric_monitors EvidentlyLaunch#metric_monitors}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#metric_monitors EvidentlyLaunch#metric_monitors}
         '''
         result = self._values.get("metric_monitors")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EvidentlyLaunchMetricMonitors"]]], result)
 
     @builtins.property
     def randomization_salt(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#randomization_salt EvidentlyLaunch#randomization_salt}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#randomization_salt EvidentlyLaunch#randomization_salt}.'''
         result = self._values.get("randomization_salt")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -745,7 +745,7 @@ class EvidentlyLaunchConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#region EvidentlyLaunch#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#region EvidentlyLaunch#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -756,20 +756,20 @@ class EvidentlyLaunchConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EvidentlyLaunchScheduledSplitsConfig"]:
         '''scheduled_splits_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#scheduled_splits_config EvidentlyLaunch#scheduled_splits_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#scheduled_splits_config EvidentlyLaunch#scheduled_splits_config}
         '''
         result = self._values.get("scheduled_splits_config")
         return typing.cast(typing.Optional["EvidentlyLaunchScheduledSplitsConfig"], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#tags EvidentlyLaunch#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#tags EvidentlyLaunch#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#tags_all EvidentlyLaunch#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#tags_all EvidentlyLaunch#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -777,7 +777,7 @@ class EvidentlyLaunchConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["EvidentlyLaunchTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#timeouts EvidentlyLaunch#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#timeouts EvidentlyLaunch#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["EvidentlyLaunchTimeouts"], result)
@@ -921,10 +921,10 @@ class EvidentlyLaunchGroups:
         description: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param feature: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#feature EvidentlyLaunch#feature}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
-        :param variation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#variation EvidentlyLaunch#variation}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.
+        :param feature: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#feature EvidentlyLaunch#feature}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
+        :param variation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#variation EvidentlyLaunch#variation}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1d0e86df276f47a2ff2cb5ade5bb6888214c3bb2e6219bad1852254080f9f8bd)
@@ -942,28 +942,28 @@ class EvidentlyLaunchGroups:
 
     @builtins.property
     def feature(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#feature EvidentlyLaunch#feature}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#feature EvidentlyLaunch#feature}.'''
         result = self._values.get("feature")
         assert result is not None, "Required property 'feature' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def variation(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#variation EvidentlyLaunch#variation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#variation EvidentlyLaunch#variation}.'''
         result = self._values.get("variation")
         assert result is not None, "Required property 'variation' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#description EvidentlyLaunch#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1158,7 +1158,7 @@ class EvidentlyLaunchMetricMonitors:
         metric_definition: typing.Union["EvidentlyLaunchMetricMonitorsMetricDefinition", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param metric_definition: metric_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#metric_definition EvidentlyLaunch#metric_definition}
+        :param metric_definition: metric_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#metric_definition EvidentlyLaunch#metric_definition}
         '''
         if isinstance(metric_definition, dict):
             metric_definition = EvidentlyLaunchMetricMonitorsMetricDefinition(**metric_definition)
@@ -1173,7 +1173,7 @@ class EvidentlyLaunchMetricMonitors:
     def metric_definition(self) -> "EvidentlyLaunchMetricMonitorsMetricDefinition":
         '''metric_definition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#metric_definition EvidentlyLaunch#metric_definition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#metric_definition EvidentlyLaunch#metric_definition}
         '''
         result = self._values.get("metric_definition")
         assert result is not None, "Required property 'metric_definition' is missing"
@@ -1264,11 +1264,11 @@ class EvidentlyLaunchMetricMonitorsMetricDefinition:
         unit_label: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param entity_id_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#entity_id_key EvidentlyLaunch#entity_id_key}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
-        :param value_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#value_key EvidentlyLaunch#value_key}.
-        :param event_pattern: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#event_pattern EvidentlyLaunch#event_pattern}.
-        :param unit_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#unit_label EvidentlyLaunch#unit_label}.
+        :param entity_id_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#entity_id_key EvidentlyLaunch#entity_id_key}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
+        :param value_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#value_key EvidentlyLaunch#value_key}.
+        :param event_pattern: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#event_pattern EvidentlyLaunch#event_pattern}.
+        :param unit_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#unit_label EvidentlyLaunch#unit_label}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__69fd1b96a13d89f63a7d3087789b171dea71f2683c6c3f6a0c40d6249a3c1560)
@@ -1289,34 +1289,34 @@ class EvidentlyLaunchMetricMonitorsMetricDefinition:
 
     @builtins.property
     def entity_id_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#entity_id_key EvidentlyLaunch#entity_id_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#entity_id_key EvidentlyLaunch#entity_id_key}.'''
         result = self._values.get("entity_id_key")
         assert result is not None, "Required property 'entity_id_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#value_key EvidentlyLaunch#value_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#value_key EvidentlyLaunch#value_key}.'''
         result = self._values.get("value_key")
         assert result is not None, "Required property 'value_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def event_pattern(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#event_pattern EvidentlyLaunch#event_pattern}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#event_pattern EvidentlyLaunch#event_pattern}.'''
         result = self._values.get("event_pattern")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def unit_label(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#unit_label EvidentlyLaunch#unit_label}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#unit_label EvidentlyLaunch#unit_label}.'''
         result = self._values.get("unit_label")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1500,11 +1500,11 @@ class EvidentlyLaunchMetricMonitorsOutputReference(
         unit_label: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param entity_id_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#entity_id_key EvidentlyLaunch#entity_id_key}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
-        :param value_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#value_key EvidentlyLaunch#value_key}.
-        :param event_pattern: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#event_pattern EvidentlyLaunch#event_pattern}.
-        :param unit_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#unit_label EvidentlyLaunch#unit_label}.
+        :param entity_id_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#entity_id_key EvidentlyLaunch#entity_id_key}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#name EvidentlyLaunch#name}.
+        :param value_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#value_key EvidentlyLaunch#value_key}.
+        :param event_pattern: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#event_pattern EvidentlyLaunch#event_pattern}.
+        :param unit_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#unit_label EvidentlyLaunch#unit_label}.
         '''
         value = EvidentlyLaunchMetricMonitorsMetricDefinition(
             entity_id_key=entity_id_key,
@@ -1560,7 +1560,7 @@ class EvidentlyLaunchScheduledSplitsConfig:
         steps: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EvidentlyLaunchScheduledSplitsConfigSteps", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param steps: steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#steps EvidentlyLaunch#steps}
+        :param steps: steps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#steps EvidentlyLaunch#steps}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__47ea367d15190bf6d0df9ac61ff000c6b774a352f6e68dfac52192d935f98d57)
@@ -1575,7 +1575,7 @@ class EvidentlyLaunchScheduledSplitsConfig:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EvidentlyLaunchScheduledSplitsConfigSteps"]]:
         '''steps block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#steps EvidentlyLaunch#steps}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#steps EvidentlyLaunch#steps}
         '''
         result = self._values.get("steps")
         assert result is not None, "Required property 'steps' is missing"
@@ -1672,9 +1672,9 @@ class EvidentlyLaunchScheduledSplitsConfigSteps:
         segment_overrides: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EvidentlyLaunchScheduledSplitsConfigStepsSegmentOverrides", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param group_weights: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#group_weights EvidentlyLaunch#group_weights}.
-        :param start_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#start_time EvidentlyLaunch#start_time}.
-        :param segment_overrides: segment_overrides block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#segment_overrides EvidentlyLaunch#segment_overrides}
+        :param group_weights: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#group_weights EvidentlyLaunch#group_weights}.
+        :param start_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#start_time EvidentlyLaunch#start_time}.
+        :param segment_overrides: segment_overrides block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#segment_overrides EvidentlyLaunch#segment_overrides}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__aa1d802cfabaf16e03e38bfe35b09f5d64af19a7a24154f5ccd144a0f5419f76)
@@ -1690,14 +1690,14 @@ class EvidentlyLaunchScheduledSplitsConfigSteps:
 
     @builtins.property
     def group_weights(self) -> typing.Mapping[builtins.str, jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#group_weights EvidentlyLaunch#group_weights}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#group_weights EvidentlyLaunch#group_weights}.'''
         result = self._values.get("group_weights")
         assert result is not None, "Required property 'group_weights' is missing"
         return typing.cast(typing.Mapping[builtins.str, jsii.Number], result)
 
     @builtins.property
     def start_time(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#start_time EvidentlyLaunch#start_time}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#start_time EvidentlyLaunch#start_time}.'''
         result = self._values.get("start_time")
         assert result is not None, "Required property 'start_time' is missing"
         return typing.cast(builtins.str, result)
@@ -1708,7 +1708,7 @@ class EvidentlyLaunchScheduledSplitsConfigSteps:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EvidentlyLaunchScheduledSplitsConfigStepsSegmentOverrides"]]]:
         '''segment_overrides block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#segment_overrides EvidentlyLaunch#segment_overrides}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#segment_overrides EvidentlyLaunch#segment_overrides}
         '''
         result = self._values.get("segment_overrides")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EvidentlyLaunchScheduledSplitsConfigStepsSegmentOverrides"]]], result)
@@ -1908,9 +1908,9 @@ class EvidentlyLaunchScheduledSplitsConfigStepsSegmentOverrides:
         weights: typing.Mapping[builtins.str, jsii.Number],
     ) -> None:
         '''
-        :param evaluation_order: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#evaluation_order EvidentlyLaunch#evaluation_order}.
-        :param segment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#segment EvidentlyLaunch#segment}.
-        :param weights: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#weights EvidentlyLaunch#weights}.
+        :param evaluation_order: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#evaluation_order EvidentlyLaunch#evaluation_order}.
+        :param segment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#segment EvidentlyLaunch#segment}.
+        :param weights: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#weights EvidentlyLaunch#weights}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f230fe7290f86f3597f8e24f220b7fbd16d6042bc8cc6edefa707166fd4b94b5)
@@ -1925,21 +1925,21 @@ class EvidentlyLaunchScheduledSplitsConfigStepsSegmentOverrides:
 
     @builtins.property
     def evaluation_order(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#evaluation_order EvidentlyLaunch#evaluation_order}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#evaluation_order EvidentlyLaunch#evaluation_order}.'''
         result = self._values.get("evaluation_order")
         assert result is not None, "Required property 'evaluation_order' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def segment(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#segment EvidentlyLaunch#segment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#segment EvidentlyLaunch#segment}.'''
         result = self._values.get("segment")
         assert result is not None, "Required property 'segment' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def weights(self) -> typing.Mapping[builtins.str, jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#weights EvidentlyLaunch#weights}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#weights EvidentlyLaunch#weights}.'''
         result = self._values.get("weights")
         assert result is not None, "Required property 'weights' is missing"
         return typing.cast(typing.Mapping[builtins.str, jsii.Number], result)
@@ -2121,9 +2121,9 @@ class EvidentlyLaunchTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#create EvidentlyLaunch#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#delete EvidentlyLaunch#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#update EvidentlyLaunch#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#create EvidentlyLaunch#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#delete EvidentlyLaunch#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#update EvidentlyLaunch#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8781e1ea9b2783f4d252ccb5f9146620bca1f2d862ca594394a650a9a5fc3277)
@@ -2140,19 +2140,19 @@ class EvidentlyLaunchTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#create EvidentlyLaunch#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#create EvidentlyLaunch#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#delete EvidentlyLaunch#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#delete EvidentlyLaunch#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/evidently_launch#update EvidentlyLaunch#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/evidently_launch#update EvidentlyLaunch#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 

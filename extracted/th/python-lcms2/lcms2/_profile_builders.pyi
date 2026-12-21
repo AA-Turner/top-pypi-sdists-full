@@ -56,7 +56,7 @@ class ProfileBuilders:
         version: int = 4,
         primaries: Mapping[str, Sequence[float]] | None = None,
         tvi: Sequence[float] | None = None,
-        yule_nielsen: float = 1.0,
+        yule_nielsen: float | None = None,
         n_channels: int | None = None,
         to_xyz: Callable | None = None,
         from_xyz: Callable | None = None,
@@ -92,8 +92,9 @@ class ProfileBuilders:
             ``"cm"`` (blue), ``"cmy"``. Defaults to None.
         tvi
             Tone value increase at 50 % for C, M, Y and K, in percent. Defaults to the condition's.
-        yule_nielsen : float, optional
-            Yule-Nielsen factor n (1 is Murray-Davies). Defaults to 1.0.
+        yule_nielsen
+            Yule-Nielsen factor n (1 is Murray-Davies); higher for papers that scatter more light
+            under the dots. Defaults to the condition's (1.5 coated, 2 uncoated).
         n_channels
             Number of device channels. Defaults to the class attribute, and to the
             length of `device_domain` when that lists one pair per channel.
@@ -108,10 +109,14 @@ class ProfileBuilders:
         device_domain
             Device value range written to ICC profiles: one ``(lo, hi)`` pair
             shared by every channel, or one pair per channel. Defaults to the
-            class attribute, ``(0.0, 1.0)``.
+            class attribute, ``(0.0, 1.0)``. Profile tables cover exactly this
+            range and clamp values outside it, so a space that needs negative or
+            above-1 device values must declare a wider range, for example
+            ``(-0.5, 1.5)``. Each end must be finite and ``lo < hi``.
         channel_names
             One name per channel, unique ignoring case. Defaults to the class attribute, and to the
-            conventional names of the ICC data colour space.
+            conventional names of the ICC data colour space (``"r"``, ``"g"``, ``"b"`` for RGB;
+            ``"ch1"`` to ``"chN"`` when there is none).
         **model
             Further `~lcms2.spaces.PrintCMYKSpace` settings: ``primaries`` (measured paper,
             solid and overprint Lab), ``tvi``, ``yule_nielsen``.

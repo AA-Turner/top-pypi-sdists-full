@@ -65,6 +65,7 @@ def capture_directory_manifest(
     scan_budget_bytes: int | None = DEFAULT_MAX_UPLOAD_BYTES,
     is_uploading: bool = True,
     ignore: _ignore.IgnoreRules | None = None,
+    allow_list: AllowList | None = None,
 ) -> dict[str, Any]:
     """Manifest for a directory that is NOT a git repository.
 
@@ -119,6 +120,7 @@ def capture_directory_manifest(
         is_threshold_chosen=reference_over_bytes is not None,
         is_uploading=is_uploading,
         root=cwd,
+        allow_list=allow_list,
     )
 
     def _guard() -> None:
@@ -167,6 +169,17 @@ def capture_directory_manifest(
                 skipped.append({"path": rel, "reason": _owndirs.REASON})
                 continue
             reason = _skip_reason(name)
+            # A `.probeallow` pin reads a name hold (D14 d), unless `.probeignore` excludes it: then a `secret` report.
+            if (
+                reason == "secret"
+                and gate.should_read_name_hold(rel)
+                and os.path.isfile(full)
+                and not os.path.islink(full)
+                and not ignored.is_ignored(rel)
+            ):
+                entries.append(gate.entry(full, rel, is_name_hold=True))
+                _guard()
+                continue
             if reason is not None:
                 skipped.append({"path": rel, "reason": reason})
                 continue
@@ -227,6 +240,8 @@ def capture_directory_manifest(
         "n_withheld": sum(1 for e in entries if e["source"] == "withheld"),
         "vcs": None,
         "skipped": skipped,
+        **({"allowed": gate.allowed} if gate.allowed else {}),
         **({"n_probeignore": ignored.count} if ignored.count else {}),
     }
+from probe.sdk.capture.code.allow_list import AllowList  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.code.content_gate import _ContentGate  # noqa: E402 -- pieces need each other; the front door loads this one first

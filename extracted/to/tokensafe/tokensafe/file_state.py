@@ -18,6 +18,7 @@ Design rules:
   tracking (PostToolUse hashing) stays harmless and keeps running.
 - State lives in <data_dir>/file_state.json, atomic writes, LRU-capped.
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import os
 import json
@@ -102,8 +103,8 @@ def _save_state(state: Dict[str, Any]) -> None:
                     os.unlink(tmp)
             except OSError:
                 pass
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('file_state', _ts_exc)
 
 
 def _prune_state(state: Dict[str, Any]) -> Dict[str, Any]:
@@ -131,8 +132,8 @@ def path_keys(path: str) -> List[str]:
     candidates = [str(path)]
     try:
         candidates.append(os.path.realpath(os.path.abspath(os.path.expanduser(str(path)))))
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('file_state', _ts_exc)
     for candidate in candidates:
         key = state_key(candidate)
         if key and key not in keys:
@@ -140,11 +141,12 @@ def path_keys(path: str) -> List[str]:
     return keys
 
 
-def record_seen(path: str) -> bool:
+def record_seen(path: str, ranges: Optional[List[Any]] = None) -> bool:
     """Snapshots the current on-disk hash of ``path`` (post-Read/post-Write).
 
-    Returns True when a snapshot was recorded. A missing file drops its entry
-    (deleted targets can never be stale)."""
+    Optional ``ranges`` stores delivered ``(start_line, end_line)`` tuples so
+    MCP ``apply_edits`` can recognize native ``read_file`` coverage when the
+    file hash still matches. Returns True when a snapshot was recorded."""
     if not path:
         return False
     keys = path_keys(path)
@@ -160,8 +162,8 @@ def record_seen(path: str) -> bool:
                 for key in keys:
                     state.pop(key, None)
                 _save_state(state)
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('file_state', _ts_exc)
         return False
     except Exception:
         return False
@@ -169,10 +171,28 @@ def record_seen(path: str) -> bool:
         return False
     try:
         sha = hashlib.sha256(blob).hexdigest()
-        entry = {"sha": sha, "ts": time.time(), "size": len(blob)}
         state = _prune_state(_load_state())
+        norm_ranges: List[List[int]] = []
+        if ranges:
+            for item in ranges:
+                try:
+                    lo, hi = int(item[0]), int(item[1])
+                    if lo >= 1 and hi >= lo:
+                        norm_ranges.append([lo, hi])
+                except (TypeError, ValueError, IndexError):
+                    continue
+        entry: Dict[str, Any] = {"sha": sha, "ts": time.time(), "size": len(blob)}
         for key in keys:
-            state[key] = dict(entry)
+            prev = state.get(key) if isinstance(state.get(key), dict) else None
+            merged = list(norm_ranges)
+            if prev and prev.get("sha") == sha and isinstance(prev.get("ranges"), list):
+                for r in prev["ranges"]:
+                    if isinstance(r, list) and len(r) == 2 and r not in merged:
+                        merged.append(r)
+            cur_entry = dict(entry)
+            if merged:
+                cur_entry["ranges"] = merged[-16:]
+            state[key] = cur_entry
         # Trim AFTER insertion so the cap holds on the saved snapshot too.
         state = _prune_state(state)
         _save_state(state)
@@ -210,6 +230,38 @@ def check_stale(path: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def seen_ranges(path: str) -> List[Any]:
+    """Returns delivered ``(start_line, end_line)`` tuples recorded by native
+    reads when ``path`` still matches the snapshotted SHA-256."""
+    if not path:
+        return []
+    try:
+        keys = path_keys(path)
+        if not keys or _skip_path(keys[0]):
+            return []
+        state = _load_state()
+        entries = [state.get(k) for k in keys if isinstance(state.get(k), dict)]
+        if not entries:
+            return []
+        entry = max(entries, key=lambda item: float(item.get("ts") or 0))
+        raw_ranges = entry.get("ranges")
+        if not isinstance(raw_ranges, list) or not raw_ranges:
+            return []
+        with open(keys[0], "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        if sha != entry.get("sha"):
+            return []
+        out = []
+        for item in raw_ranges:
+            if isinstance(item, (list, tuple)) and len(item) == 2:
+                lo, hi = int(item[0]), int(item[1])
+                if lo >= 1 and hi >= lo:
+                    out.append((lo, hi))
+        return out
+    except Exception:
+        return []
+
+
 def estimate_reread_tokens(path: str, cap: int = 50_000) -> int:
     """Cheap counterfactual for the wasted re-read mass (bytes/4 heuristic)."""
     try:
@@ -225,5 +277,6 @@ class FileState:
 
     guard_enabled = staticmethod(guard_enabled)
     record_seen = staticmethod(record_seen)
+    seen_ranges = staticmethod(seen_ranges)
     check_stale = staticmethod(check_stale)
     estimate_reread_tokens = staticmethod(estimate_reread_tokens)

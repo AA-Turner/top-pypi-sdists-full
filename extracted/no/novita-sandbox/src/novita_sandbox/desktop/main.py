@@ -285,7 +285,7 @@ class Sandbox(SandboxBase):
         dpi: Optional[int] = None,
         display: Optional[str] = None,
         timeout: Optional[int] = None,
-        auto_pause: Optional[bool] = False,
+        auto_pause: Optional[bool] = None,
         metadata: Optional[Dict[str, str]] = None,
         envs: Optional[Dict[str, str]] = None,
         secure: Optional[bool] = None,
@@ -305,7 +305,7 @@ class Sandbox(SandboxBase):
         :param dpi: Startup the desktop with custom DPI. Defaults to 96
         :param display: Startup the desktop with custom display. Defaults to ":0"
         :param timeout: Timeout for the sandbox in **seconds**, default to 300 seconds. The maximum time a sandbox can be kept alive is 24 hours (86_400 seconds) for Pro users and 1 hour (3_600 seconds) for Hobby users.
-        :param auto_pause: Automatically pause the sandbox after the timeout expires. Defaults to `False`.
+        :param auto_pause: Automatically pause the sandbox after the timeout expires. When omitted, a positive idle timeout defaults to pause with auto-resume; an explicit value overrides that default, including `False`.
         :param metadata: Custom metadata for the sandbox
         :param envs: Custom environment variables for the sandbox
         :param secure: Deprecated — every sandbox secures envd access; accepted for backward compatibility and ignored
@@ -325,6 +325,7 @@ class Sandbox(SandboxBase):
         sbx = super().beta_create(
             template=template,
             timeout=timeout,
+            auto_pause=auto_pause,
             metadata=metadata,
             envs=envs,
             secure=secure,

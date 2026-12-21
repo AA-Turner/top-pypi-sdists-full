@@ -11,6 +11,7 @@ export declare class DeckGLPlotView extends LayoutDOMView {
     _layer_map: any;
     _view_cb: any;
     _initialized: boolean;
+    _unavailable: boolean;
     lazy_initialize(): Promise<void>;
     connect_signals(): void;
     remove(): void;
@@ -30,6 +31,9 @@ export declare class DeckGLPlotView extends LayoutDOMView {
     rerender_(): void;
     updateDeck(): void;
     createDeck({ mapboxApiKey, container, jsonInput, tooltip }: any): void;
+    _on_deck_error(deck: any, error: any, layer: any): void;
+    _dispose(): void;
+    _render_unavailable(): void;
     render(): void;
     resize(): void;
     after_layout(): void;

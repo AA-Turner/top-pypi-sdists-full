@@ -208,7 +208,7 @@ def get_program_signature(program: Any) -> Any:
     try:
         predictors = getattr(program, "predictors", None)
         if predictors and callable(predictors):
-            for _name, predictor in predictors():  # pyright: ignore[reportGeneralTypeIssues]
+            for predictor in predictors():  # pyright: ignore[reportGeneralTypeIssues]
                 sig = getattr(predictor, "signature", None)
                 if sig:
                     return sig

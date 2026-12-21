@@ -355,6 +355,7 @@ export interface StorageState {
 export interface GraphNode {
   name: string;
   kind: "python" | "sql";
+  store?: "parquet" | "view";
   path: string;
   deps: string[];
   description: string;
@@ -464,6 +465,8 @@ export type EnvVar = {
   value: string | null;
   /** False for a secret this server cannot decrypt (its key is gone): it has to be entered again. */
   readable: boolean;
+  /** True when agents may not propose changes to this plain variable via request_env (#609). */
+  locked?: boolean;
   updated_at: number | null;
   updated_by: string | null;
 };
@@ -1148,8 +1151,8 @@ export const api = {
   /** Add packages (each checked on the CDN; one without a version is pinned) and/or remove them. */
   npmEdit: (b: { add?: string[]; remove?: string[] }) => req<NpmState>("POST", "/api/npm", b),
   env: () => req<EnvState>("GET", "/api/env"),
-  /** Add or change a variable; without `value` the saved one is kept (to make a plain variable secret). */
-  setEnv: (name: string, b: { value?: string; secret: boolean }) =>
+  /** Add or change a variable; without `value` the saved one is kept (to make a plain variable secret or toggle locked). */
+  setEnv: (name: string, b: { value?: string; secret: boolean; locked?: boolean }) =>
     req<EnvState>("PUT", `/api/env/${encodeURIComponent(name)}`, b),
   removeEnv: (name: string) => req<EnvState>("DELETE", `/api/env/${encodeURIComponent(name)}`),
   /** Turn down a request to set a secret (the agent's request_secret). */
@@ -1159,7 +1162,62 @@ export const api = {
     req<EnvState>("POST", `/api/env/changes/${encodeURIComponent(name)}`, { value }),
   /** Turn down a proposed change (the agent's request_env). */
   declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
+  catalogs: () => req<{ catalogs: DataCatalog[] }>("GET", "/api/catalogs"),
+  browseCatalog: (id: string, opts?: { schema?: string; table?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.schema) q.set("schema", opts.schema);
+    if (opts?.table) q.set("table", opts.table);
+    if (opts?.limit) q.set("limit", String(opts.limit));
+    const qs = q.toString();
+    return req<CatalogBrowseResult>("GET", `/api/catalogs/${encodeURIComponent(id)}/browse${qs ? `?${qs}` : ""}`);
+  },
+  installCatalog: (body: { manifest: Record<string, unknown> }) =>
+    req<{ installed: DataCatalog; catalogs: DataCatalog[] }>("POST", "/api/catalogs/install", body),
+  removeCatalog: (id: string) => req<{ catalogs: DataCatalog[] }>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
 };
+
+export interface CatalogBrowseResult {
+  catalog: string;
+  name: string;
+  level: "schemas" | "tables" | "preview";
+  schema?: string;
+  table?: string;
+  description?: string;
+  qualified?: string;
+  note?: string;
+  needs_config?: boolean;
+  missing_env?: string[];
+  schemas?: { name: string; table_count?: number; description?: string }[];
+  tables?: { schema: string; name: string; kind: string; format: string; description?: string; qualified: string }[];
+  columns?: { name: string; type: string }[];
+  rows?: unknown[][];
+  limit?: number;
+  sql?: string;
+  materialized_sql?: string;
+}
+
+export interface DataCatalog {
+  id: string;
+  name: string;
+  description: string;
+  kind: "declarative" | "connector";
+  auth: "none" | "oauth" | "env";
+  default_alias: string;
+  source?: string;
+  ready: boolean;
+  missing_env: string[];
+  table_count: number;
+  attach_line: string;
+  example_sql: string;
+  removable: boolean;
+  setup_notes?: string;
+  integration_id?: string;
+  integration_connected?: boolean;
+  tables?: { schema: string; name: string; uri: string; format: string; description?: string }[];
+  templates?: { schema: string; name: string; uri_template: string; params: Record<string, string>; format: string; description?: string }[];
+  sample_tables?: { name: string; description?: string }[];
+  env_status?: { name: string; required: boolean; secret: boolean; default?: string; description?: string; is_set: boolean }[];
+}
 
 /** Who this page is signed in as (`GET /api/me`, on the server itself, not under a project). */
 export interface Me {

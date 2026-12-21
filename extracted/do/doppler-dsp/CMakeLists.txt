@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(doppler VERSION 0.90.0 LANGUAGES C)
+project(doppler VERSION 0.91.1 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -191,21 +191,10 @@ elseif(NOT MSVC)
     add_compile_options(-Werror=format)
 endif()
 
-# The same trap, per target. A validation binary asks for its own -O3,
-# -funroll-loops or -ffp-contract=off, and under clang-cl every one of those
-# was an `unknown argument ignored` warning -- the binary built at the
-# preset's optimisation with the default contraction, so a measurement pinned
-# to `-ffp-contract=off` quietly measured something else on Windows. One
-# function spells a GCC-style flag for whichever driver is running: verbatim
-# for gcc and clang, behind /clang: for clang-cl. scripts/check_gnu_flags.py
-# fails a target_compile_options() that names one directly.
-function(dp_gnu_compile_options target scope)
-    set(_flags ${ARGN})
-    if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
-        list(TRANSFORM _flags PREPEND "/clang:")
-    endif()
-    target_compile_options(${target} ${scope} ${_flags})
-endfunction()
+# GCC-style flags per target or per source file, spelled for clang-cl too:
+# dp_gnu_compile_options() and dp_gnu_source_options(), in
+# cmake/dp_gnu_flags.cmake.
+include(cmake/dp_gnu_flags.cmake)
 
 # M_PI and friends are NOT in standard C, and the UCRT is the platform that
 # says so: <math.h> defines them only when _USE_MATH_DEFINES was set BEFORE it
@@ -679,6 +668,9 @@ target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:loop_filter_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:loop_filter_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:despreader_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:despreader_core>)
+add_subdirectory(native/src/dft_matrix)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:dft_matrix_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:dft_matrix_core>)
 add_subdirectory(native/src/syncword)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:syncword_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:syncword_core>)
@@ -885,6 +877,9 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:estimation_core>)
 add_subdirectory(native/src/dsss)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:dsss_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:dsss_core>)
+add_subdirectory(native/src/dft)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:dft_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:dft_core>)
 add_subdirectory(native/src/detection)
 add_subdirectory(native/src/delay)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:delay_core>)
@@ -1110,6 +1105,18 @@ target_include_directories(bench_buffer_core
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
                                    ${CMAKE_SOURCE_DIR}/native/benchmarks)
 
+# The pool's benchmark: what one dp_pool_run() costs per call.
+# dp_parallel.h is a header primitive, not a jm component, so jm generates
+# no target for it; registered here, in CMakeLists.txt, for the reason the
+# ring's is above.
+add_executable(bench_dp_parallel_core
+               native/benchmarks/dp_parallel/bench_dp_parallel_core.c)
+target_link_libraries(bench_dp_parallel_core PRIVATE Threads::Threads
+                                                     ${DP_MATH_LIBRARY})
+target_include_directories(bench_dp_parallel_core
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/benchmarks)
+
 # ── function-only modules: benchmarks jm does not generate (yet) ─────────
 # arith, detection, filter, measure, resample, spectral and wfm carry their
 # surface as free functions in <module>_core.c with no object of their own,
@@ -1230,6 +1237,34 @@ target_include_directories(test_dp_round
                                    ${CMAKE_SOURCE_DIR}/native/tests)
 add_test(NAME test_dp_round COMMAND test_dp_round)
 
+# dp_call_independence() in native/tests/dp_chunk_inv.h: the harness that holds
+# a block transform to call independence. Its red cases are the proof that the
+# harness can fail: a streaming delay line must go red by itself.
+add_executable(test_dp_call_independence
+               native/tests/test_dp_call_independence.c)
+target_link_libraries(test_dp_call_independence PRIVATE ${DP_MATH_LIBRARY})
+target_include_directories(test_dp_call_independence
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+add_test(NAME test_dp_call_independence COMMAND test_dp_call_independence)
+
+# native/inc/doppler/dp_simd.h's dp_dot_rows_f32 against a long double oracle,
+# with negative controls for a wrong row and a swapped real/imaginary part.
+add_executable(test_dp_simd native/tests/test_dp_simd.c)
+target_link_libraries(test_dp_simd PRIVATE ${DP_MATH_LIBRARY})
+target_include_directories(test_dp_simd
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+add_test(NAME test_dp_simd COMMAND test_dp_simd)
+
+# dp_dot_rows_f32's cost per call over the bin counts the matrix DFT uses.
+# Built, not run by ctest: the bench is a measurement, not a check.
+add_executable(bench_dp_simd_core native/benchmarks/dp_simd/bench_dp_simd_core.c)
+target_link_libraries(bench_dp_simd_core PRIVATE ${DP_MATH_LIBRARY})
+target_include_directories(bench_dp_simd_core
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/benchmarks)
+
 # native/tests/dp_dsss_test.h's captures take their noise from the shipped
 # awgn (doppler#689: a hand sigma/sqrt(2) on dp_cgauss had every capture
 # 3.01 dB quieter than its label). The self-test asserts the label's power,
@@ -1313,12 +1348,14 @@ set_tests_properties(test_dp_once PROPERTIES LABELS threaded)
 
 # dp_thread_sleep_us under a 2 ms SIGALRM storm (doppler#2647): nanosleep
 # returns early on EINTR, and the sleep must still last the time asked for.
+# Skips (77) on Windows, where the header promises no minimum.
 add_executable(test_dp_thread_sleep native/tests/test_dp_thread_sleep.c)
 target_include_directories(test_dp_thread_sleep
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
                                    ${CMAKE_SOURCE_DIR}/native/tests)
 target_link_libraries(test_dp_thread_sleep PRIVATE Threads::Threads)
 add_test(NAME test_dp_thread_sleep COMMAND test_dp_thread_sleep)
+set_tests_properties(test_dp_thread_sleep PROPERTIES SKIP_RETURN_CODE 77)
 
 # dp_cpu_count honors the affinity mask (doppler#2679): pinned to one CPU,
 # then two, the count follows. Skips (77) where fewer than two are usable.
@@ -1488,6 +1525,17 @@ target_include_directories(test_dp_rng
                            ${CMAKE_SOURCE_DIR}/native/tests)
 target_compile_options(test_dp_rng PRIVATE -O2)
 add_test(NAME test_dp_rng COMMAND test_dp_rng)
+
+# native/tests/dp_thread_test.h runs one per-slot body serially and on
+# dp_parallel_for() and compares the bytes: the C half of the "separate
+# instances on separate threads" claim every GIL-releasing binding makes.
+# Header-only and owned by no object; its self-test lives here with the rest.
+add_executable(test_dp_thread native/tests/test_dp_thread.c)
+target_link_libraries(test_dp_thread PRIVATE Threads::Threads)
+target_include_directories(test_dp_thread
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                           ${CMAKE_SOURCE_DIR}/native/tests)
+add_test(NAME test_dp_thread COMMAND test_dp_thread)
 
 # native/inc/doppler/dp_interleave.h is the block-interleaving permutation, shared by
 # the WFM_STAGE_INTERLEAVE frame-stage kernel and the Interleaver object --
@@ -1803,6 +1851,14 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/native/inc/doppler/
 # (doppler#1164).
 install(FILES ${CMAKE_BINARY_DIR}/native/inc/doppler/version.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/doppler)
+
+# The license texts travel with the code they cover. The runtime component is
+# where the vendored code is compiled, so its notices are installed there,
+# beside LICENSE, under the documentation directory. THIRD_PARTY_NOTICES is
+# generated from vendor/components.toml (#3753).
+install(FILES ${CMAKE_SOURCE_DIR}/LICENSE ${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}
+    COMPONENT runtime)
 
 install(EXPORT doppler-targets
     FILE doppler-targets.cmake

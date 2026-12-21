@@ -20,8 +20,6 @@ class FFT:
     pocketfft plans are created at construction time — one for CF64 and one for
     CF32 — so execute calls carry no plan-setup overhead. The same instance may
     be called repeatedly for independent input vectors of the same length.
-    nthreads is accepted for API parity but is ignored; pocketfft plans are
-    single-threaded.
 
     Parameters
     ----------
@@ -30,15 +28,18 @@ class FFT:
     sign : int, default -1
         -1 for the forward DFT, +1 for the inverse DFT.
     nthreads : int, default 1
-        Accepted for API compatibility; ignored.
+        Workers for a batched call, the caller included: 1 (the default) is
+        serial, <= 0 every usable processor. A worker whose plans cannot be
+        built is dropped, never a failed create; threads says how many there
+        are.
 
     Examples
     --------
     >>> from doppler.spectral import FFT
     >>> import numpy as np
     >>> fft = FFT(n=4, sign=-1, nthreads=1)
-    >>> fft.n, fft.sign
-    (4, -1)
+    >>> fft.n, fft.sign, fft.threads
+    (4, -1, 1)
     >>> x = np.array([1, 0, 0, 0], dtype=np.complex64)
     >>> fft.execute_cf32(x).tolist()
     [(1+0j), (1+0j), (1+0j), (1+0j)]
@@ -79,6 +80,13 @@ class FFT:
             min(state->n, max_out) bins. If n_in is not the required length the
             call is REFUSED with nothing read, written or counted: SIZE_MAX in
             C, ValueError in Python (#1925).
+
+        Raises
+        ------
+        ValueError
+            If the C call returns ``SIZE_MAX``, its refusal value, in place of
+            a count. The exception message is ``input length is not the plan
+            length (FFT.n); execute takes exactly one frame``.
 
         Examples
         --------
@@ -132,6 +140,13 @@ class FFT:
             call is REFUSED with nothing read, written or counted: SIZE_MAX in
             C, ValueError in Python (#1925).
 
+        Raises
+        ------
+        ValueError
+            If the C call returns ``SIZE_MAX``, its refusal value, in place of
+            a count. The exception message is ``input length is not the plan
+            length (FFT.n); execute takes exactly one frame``.
+
         Examples
         --------
         >>> from doppler.spectral import FFT
@@ -177,6 +192,13 @@ class FFT:
             call is REFUSED with nothing read, written or counted: SIZE_MAX in
             C, ValueError in Python (#1925).
 
+        Raises
+        ------
+        ValueError
+            If the C call returns ``SIZE_MAX``, its refusal value, in place of
+            a count. The exception message is ``input length is not the plan
+            length (FFT.n); execute takes exactly one frame``.
+
         Examples
         --------
         >>> from doppler.spectral import FFT
@@ -221,6 +243,13 @@ class FFT:
             call is REFUSED with nothing read, written or counted: SIZE_MAX in
             C, ValueError in Python (#1925).
 
+        Raises
+        ------
+        ValueError
+            If the C call returns ``SIZE_MAX``, its refusal value, in place of
+            a count. The exception message is ``input length is not the plan
+            length (FFT.n); execute takes exactly one frame``.
+
         Examples
         --------
         >>> from doppler.spectral import FFT
@@ -241,8 +270,10 @@ class FFT:
             state->n, the number of bins one call writes.
         """
 
-    def execute_ci16(self, iq: NDArray[np.int16]) -> NDArray[np.complex64]:
-        """Out-of-place 1-D FFT directly on interleaved int16 I/Q (CF32 out). The int16->float convert (v/32768, full-scale +/-1.0) is fused into the transform, so it is faster than i16_to_f32 then execute_cf32.
+    def execute_ci16(self, iq: NDArray[np.int16], /) -> NDArray[np.complex64]:
+        """Out-of-place 1-D FFT directly on interleaved int16 I/Q (CF32 out).
+        The int16->float convert (v/32768, full-scale +/-1.0) is fused into the
+        transform, so it is faster than i16_to_f32 then execute_cf32.
 
         Raises
         ------
@@ -264,8 +295,9 @@ class FFT:
 
         """
 
-    def execute_ci8(self, iq: NDArray[np.int8]) -> NDArray[np.complex64]:
-        """Out-of-place 1-D FFT directly on interleaved int8 I/Q (CF32 out). As execute_ci16 but int8 input (v/128, full-scale +/-1.0).
+    def execute_ci8(self, iq: NDArray[np.int8], /) -> NDArray[np.complex64]:
+        """Out-of-place 1-D FFT directly on interleaved int8 I/Q (CF32 out). As
+        execute_ci16 but int8 input (v/128, full-scale +/-1.0).
 
         Raises
         ------
@@ -287,6 +319,118 @@ class FFT:
 
         """
 
+    def execute_many_cf32(
+        self,
+        x: npt.ArrayLike,
+        axis: int = -1,
+        weights: npt.ArrayLike | None = None,
+        out: NDArray[np.complex64] | None = None,
+    ) -> NDArray[np.complex64]:
+        """Transform every row (axis=-1) or column (axis=0) of a 2-D array,
+        each zero-padded to n.
+
+        One call runs ``x.shape[axis]``-point sequences through the plan, padded with
+        zeros to ``n``; the result has that axis resized to ``n``.  ``x`` is read at
+        its own strides, so a slice, a column block or a reversed view is not copied
+        (a view whose stride is not a whole number of elements is).
+
+        Accuracy, not bits: each bin is within ``B(n) u sum|x w|`` of the exact DFT
+        of the sequence, weighted exactly and padded (``u = 2**-24``), ``B(n)`` from
+        the length's factors (``B(1024) = 56``, ``B(2046) = 98``; the formula is in
+        ``fft_core.h``). ``B`` is a guarantee, not an estimate: typically 1 to 4
+        ``u sum|x w|`` is measured. The last bits may differ between batch sizes,
+        platforms and releases, never between thread counts: an instance made with
+        ``nthreads`` workers splits the batch by whole sequences and gives the bytes
+        one worker gives.
+
+        Parameters
+        ----------
+        x : array_like
+            2-D complex64 samples; other dtypes are converted.
+        axis : int, default -1
+            The axis each sequence runs along: -1 or 1 for rows, 0 or -2 for
+            columns.  Its length is 1 to ``n``.
+        weights : array_like, optional
+            One complex64 weight per sample along ``axis`` (a window, or a de-chirp
+            phase), applied before the transform.
+        out : ndarray, optional
+            A complex64 array of the result's shape, written in place and returned.
+            It must not overlap ``x`` or ``weights``.
+
+        Returns
+        -------
+        ndarray
+            complex64, ``x``'s shape with ``axis`` resized to ``n``.
+
+        Raises
+        ------
+        ValueError
+            ``x`` is not 2-D, ``axis`` is out of range, the axis holds 0 or more
+            than ``n`` samples, ``weights`` is not 1-D of that length, or ``out``
+            has the wrong dtype, shape or strides, or overlaps an input.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.spectral import FFT
+        >>> fft = FFT(n=4, sign=-1)
+        >>> x = np.array([[1, 1], [2, 0], [0, 1]], dtype=np.complex64)
+        >>> fft.execute_many_cf32(x).shape
+        (3, 4)
+        >>> fft.execute_many_cf32(x)[0].tolist()
+        [(2+0j), (1-1j), 0j, (1+1j)]
+        >>> np.allclose(fft.execute_many_cf32(x, axis=0),
+        ...             np.fft.fft(x, n=4, axis=0))
+        True
+
+        """
+
+    def execute_many_cf64(
+        self,
+        x: npt.ArrayLike,
+        axis: int = -1,
+        weights: npt.ArrayLike | None = None,
+        out: NDArray[np.complex128] | None = None,
+    ) -> NDArray[np.complex128]:
+        """Double-precision execute_many_cf32: every row or column of a 2-D
+        array, each zero-padded to n.
+
+        Every rule of ``execute_many_cf32`` holds, with complex128 samples, weights
+        and bins, each sequence's bins equal to ``execute_cf64`` on it.
+
+        Parameters
+        ----------
+        x : array_like
+            2-D complex128 samples; other dtypes are converted.
+        axis : int, default -1
+            The axis each sequence runs along; its length is 1 to ``n``.
+        weights : array_like, optional
+            One complex128 weight per sample along ``axis``.
+        out : ndarray, optional
+            A complex128 array of the result's shape, written in place; must not
+            overlap ``x`` or ``weights``.
+
+        Returns
+        -------
+        ndarray
+            complex128, ``x``'s shape with ``axis`` resized to ``n``.
+
+        Raises
+        ------
+        ValueError
+            As ``execute_many_cf32``.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.spectral import FFT
+        >>> fft = FFT(n=8, sign=-1)
+        >>> x = np.arange(15, dtype=np.complex128).reshape(5, 3)
+        >>> np.allclose(fft.execute_many_cf64(x), np.fft.fft(x, n=8, axis=-1))
+        True
+
+        """
+
     @property
     def n(self) -> int:
         """Transform length (samples)."""
@@ -294,6 +438,14 @@ class FFT:
     @property
     def sign(self) -> int:
         """-1 forward, +1 inverse."""
+
+    @property
+    def threads(self) -> int:
+        """Workers dp_fft_execute_many_cf32() / _cf64() can split a batch
+        across, the calling thread included: nthreads as granted at create.
+        Fewer than asked only when a worker's plans could not be built; 1 means
+        every call runs on the caller.
+        """
 
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
@@ -344,11 +496,11 @@ class FFT:
 
 @final
 class FFT2D:
-    """Allocate a reusable 2-D FFT engine for a fixed ny×nx grid. Two pocketfft
-    2-D plans are built at construction time — one CF64, one CF32. All execute
-    calls accept and return flat row-major arrays of length ny*nx; the Python
-    layer may reshape them with .reshape(ny, nx). nthreads is accepted for API
-    parity but ignored.
+    """Allocate a reusable 2-D FFT engine for a fixed ny×nx grid. A length-nx
+    and a length-ny 1-D engine (dp_fft_create()) are built at construction
+    time; the grid between their passes is allocated by the first execute. All
+    execute calls accept and return flat row-major arrays of length ny*nx; the
+    Python layer may reshape them with .reshape(ny, nx).
 
     Parameters
     ----------
@@ -359,15 +511,17 @@ class FFT2D:
     sign : int, default -1
         -1 for the forward DFT, +1 for the inverse DFT.
     nthreads : int, default 1
-        Accepted for API compatibility; ignored.
+        Workers per pass, the caller included: 1 (the default) is serial, <= 0
+        every usable processor. A worker whose plans cannot be built is
+        dropped, never a failed create; threads says how many there are.
 
     Examples
     --------
     >>> from doppler.spectral import FFT2D
     >>> import numpy as np
     >>> fft2d = FFT2D(ny=4, nx=4, sign=-1, nthreads=1)
-    >>> fft2d.ny, fft2d.nx, fft2d.sign
-    (4, 4, -1)
+    >>> fft2d.ny, fft2d.nx, fft2d.sign, fft2d.threads
+    (4, 4, -1, 1)
     >>> x = np.zeros(16, dtype=np.complex64); x[0] = 1.0
     >>> out = fft2d.execute_cf32(x)
     >>> out.shape, out.dtype
@@ -397,6 +551,16 @@ class FFT2D:
         in is a flat row-major CF64 array of length ny*nx. The output is
         written to the caller-supplied out buffer (also ny*nx); the two must
         not alias. The transform is unnormalised.
+
+        Accuracy, not bits: each bin is within (B(nx) + B(ny)) u sum |x| of the
+        exact 2-D DFT, the sum over the whole grid, u the unit roundoff (2^-24
+        for CF32, 2^-53 for CF64) and B the 1-D bound
+        dp_fft_execute_many_cf32() states. The rows leave each bin within B(nx)
+        u of its row's sum; the columns add B(ny) u of their input's sum and
+        carry the row errors through a DFT, whose output is at most the sum of
+        its input (docs/design/fft-many-simd.md, first order like B). B(1024) +
+        B(1024) = 112; 90 x 2046 gives 98 + 64 = 162. The last bits differ from
+        releases before the separable form, and between platforms.
 
         Parameters
         ----------
@@ -501,10 +665,11 @@ class FFT2D:
         x: npt.NDArray[np.complex128],
         out: npt.NDArray[np.complex128] | None = None,
     ) -> NDArray[np.complex128]:
-        """Copy in into out, then transform out in-place (CF64 2-D). The ny*nx
-        CF64 samples from in are first memcpy'd to out; the 2-D DFT is then
-        applied to out in-place. in is left unmodified. Useful when the caller
-        owns out and wants to preserve in.
+        """2-D DFT of in into out (CF64). out receives the 2-D DFT of the ny*nx
+        CF64 samples of in, which is left unmodified: the same result as
+        dp_fft2d_execute_cf64(), kept for callers written against the
+        copy-then-transform form. Useful when the caller owns out and wants to
+        preserve in.
 
         Parameters
         ----------
@@ -553,9 +718,9 @@ class FFT2D:
         x: npt.NDArray[np.complex64],
         out: npt.NDArray[np.complex64] | None = None,
     ) -> NDArray[np.complex64]:
-        """Copy in into out, then transform out in-place (CF32 2-D).
-        Single-precision variant of dp_fft2d_execute_inplace_cf64(). Copies
-        ny*nx CF32 samples then applies the CF32 2-D pocketfft plan to out.
+        """2-D DFT of in into out (CF32). Single-precision variant of
+        dp_fft2d_execute_inplace_cf64(): out receives the same result as
+        dp_fft2d_execute_cf32().
 
         Parameters
         ----------
@@ -610,6 +775,13 @@ class FFT2D:
     @property
     def sign(self) -> int:
         """-1 forward, +1 inverse."""
+
+    @property
+    def threads(self) -> int:
+        """Workers each pass can split across, the calling thread included:
+        nthreads as granted to the smaller of the two 1-D engines. Fewer than
+        asked only when a worker's plans could not be built.
+        """
 
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
@@ -1011,7 +1183,12 @@ class PSD:
         """Median of the averaged dB trace (noise-floor estimate).
 
         Fills the object's internal dB scratch (the psd_db() trace over all
-        nfft bins) and takes its median.
+        nfft bins) and takes its median. The median is over the whole band, so
+        it is the noise only where the noise is flat: behind an uncompensated
+        CIC (a plain DDC with `compensate = 0`) the band slopes, and the median
+        reads about 3.5 dB below the noise beside a signal at DC (#1571). Build
+        the DDC with `compensate = 1`, or measure the noise in the signal's own
+        neighbourhood.
 
         Returns
         -------
@@ -1021,6 +1198,10 @@ class PSD:
 
     def snr(self, lo_hz: float, hi_hz: float) -> float:
         """Peak-in-band level minus noise floor, in dB.
+
+        The floor is dp_psd_noise_floor()'s band-wide median, so on a sloped
+        band (an uncompensated CIC's) this reads high by the slope: about 3.5
+        dB for a signal at DC behind a plain DDC with `compensate = 0` (#1571).
 
         Parameters
         ----------

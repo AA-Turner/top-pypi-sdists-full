@@ -3,24 +3,23 @@ from __future__ import annotations
 import pprint
 import re
 import urllib.parse
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from logging import getLogger
+from typing import NoReturn
 from urllib.parse import urlparse
 from uuid import UUID
 
 from asgiref.typing import ASGIReceiveCallable, ASGISendCallable, HTTPScope
 
 from asgi_webdav.constants import (
-    DAV_PROPERTY_BASIC_KEYS,
     DAVDepth,
     DAVHeaders,
     DAVLockScope,
     DAVLockTimeoutMaxValue,
     DAVMethod,
     DAVPath,
-    DAVPropertyIdentity,
-    DAVPropertyPatchEntry,
     DAVRangeType,
     DAVRequestBodyLock,
     DAVRequestIf,
@@ -30,12 +29,19 @@ from asgi_webdav.constants import (
     DAVUser,
 )
 from asgi_webdav.exceptions import DAVCodingError, DAVRequestParseError
-from asgi_webdav.helpers import get_dict_from_xml, is_etag, receive_all_data_in_one_call
+from asgi_webdav.helpers import is_etag, receive_all_data_in_one_call
+from asgi_webdav.property.request_parser import (
+    parse_propfind_body,
+    parse_proppatch_body,
+)
+from asgi_webdav.property.types import (
+    DAVPropertyIdentity,
+    DAVPropertyPatchEntry,
+    PropfindMode,
+)
+from asgi_webdav.property.xml import get_dict_from_xml
 
 logger = getLogger(__name__)
-
-
-_XML_NAME_SPACE_TAG = "@xmlns"
 
 
 # https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Headers/If-Range
@@ -186,103 +192,181 @@ def _parse_header_lock_token(header_lock_token: bytes | None) -> UUID | None:
 #    example of a state token is a lock token, and lock tokens are the
 #    only state tokens defined in this specification.
 class DAVRequestIfParser:
-    # 1. 顶层正则：匹配 <资源URI> 或者 (条件列表)
-    # group 'resource': 匹配 <...> 外部的资源标签
-    # group 'list': 匹配 (...) 内部的条件列表
-    _OUTER_PATTERN = re.compile(r"(?:<(?P<resource>[^>]+)>)|(?P<list>\s*\((?:[^)]+)\))")
-
-    # 2. 内部正则：匹配 List 内部的 Not, <Token>, [ETag]
-    # group 'not': 匹配 Not 关键字
-    # group 'no_lock': 匹配 <DAV:no-lock>
-    # group 'token': 匹配 <...> 形式的 State Token
-    # group 'etag': 匹配 [...] 形式的 ETag
-    _INNER_PATTERN = re.compile(
-        r"(?P<not>Not)|(?P<no_lock><DAV:no-lock>)|<(opaquelocktoken:|urn:uuid:)(?P<token>[^>]+)>|\[(?P<etag>[^\]]*)\]",
-        re.IGNORECASE,
-    )
+    _TOKEN_PREFIXES = ("opaquelocktoken:", "urn:uuid:")
 
     @classmethod
     def parse(cls, header_if: str, default_res_path: DAVPath) -> list[DAVRequestIf]:
-        """
-        解析 If 头字符串。
+        """Parse an RFC 4918 If header into resource-scoped condition lists."""
+        length = len(header_if)
 
-        返回结构:
-        {
-            '资源URI (None 表示 No-tag-list)': [
-                [Condition1, Condition2],  # OR 逻辑中的第一个列表 (AND 关系)
-                [Condition3]               # OR 逻辑中的第二个列表
+        def skip_ws(pos: int) -> int:
+            while pos < length and header_if[pos].isspace():
+                pos += 1
+            return pos
+
+        def error(message: str) -> NoReturn:
+            raise DAVRequestParseError(f"invalid If header: {message}")
+
+        def parse_list(pos: int) -> tuple[list[DAVRequestIfCondition], int]:
+            pos += 1
+            conditions: list[DAVRequestIfCondition] = []
+
+            while True:
+                pos = skip_ws(pos)
+                if pos >= length:
+                    error("unterminated condition list")
+                if header_if[pos] == ")":
+                    if not conditions:
+                        error("empty condition list")
+                    return conditions, pos + 1
+
+                is_not = False
+                if header_if[pos : pos + 3].lower() == "not":
+                    next_pos = pos + 3
+                    if (
+                        next_pos < length
+                        and not header_if[next_pos].isspace()
+                        and header_if[next_pos] not in {"<", "["}
+                    ):
+                        error("unexpected token after Not")
+                    pos = skip_ws(next_pos)
+                    if pos >= length or header_if[pos] == ")":
+                        error("dangling Not")
+                    if header_if[pos : pos + 3].lower() == "not":
+                        error("consecutive Not")
+                    is_not = True
+                    pos = skip_ws(pos)
+
+                if header_if[pos] == "<":
+                    end = header_if.find(">", pos + 1)
+                    if end == -1:
+                        error("unterminated state token")
+                    raw_token = header_if[pos + 1 : end]
+                    if not raw_token:
+                        error("empty state token")
+                    raw_lower = raw_token.lower()
+                    if raw_lower == "dav:no-lock":
+                        conditions.append(
+                            DAVRequestIfCondition(
+                                is_not=is_not,
+                                type=DAVRequestIfConditionType.NO_LOCK,
+                                data="",
+                            )
+                        )
+                    else:
+                        matched_prefix = next(
+                            (
+                                prefix
+                                for prefix in cls._TOKEN_PREFIXES
+                                if raw_lower.startswith(prefix)
+                            ),
+                            None,
+                        )
+                        if matched_prefix is None:
+                            error("unsupported state token")
+                        data = raw_token[len(matched_prefix) :]
+                        if not data:
+                            error("empty state token value")
+                        conditions.append(
+                            DAVRequestIfCondition(
+                                is_not=is_not,
+                                type=DAVRequestIfConditionType.TOKEN,
+                                data=data,
+                            )
+                        )
+                    pos = end + 1
+
+                elif header_if[pos] == "[":
+                    end = header_if.find("]", pos + 1)
+                    if end == -1:
+                        error("unterminated ETag condition")
+                    conditions.append(
+                        DAVRequestIfCondition(
+                            is_not=is_not,
+                            type=DAVRequestIfConditionType.ETAG,
+                            data=header_if[pos + 1 : end],
+                        )
+                    )
+                    pos = end + 1
+
+                else:
+                    error("unexpected condition content")
+
+        pos = skip_ws(0)
+        if pos >= length:
+            error("empty If header")
+
+        if header_if[pos] == "(":
+            first_conditions, pos = parse_list(pos)
+            pos = skip_ws(pos)
+            if pos >= length:
+                return [
+                    DAVRequestIf(
+                        res_path=default_res_path,
+                        conditions=[first_conditions],
+                    )
+                ]
+            if header_if[pos] != "(":
+                error(
+                    "cannot mix no-tag and tagged lists or unexpected trailing content"
+                )
+
+            conditions_groups = [first_conditions]
+            while pos < length:
+                if header_if[pos] != "(":
+                    error("unexpected trailing content")
+                parsed_conditions, pos = parse_list(pos)
+                conditions_groups.append(parsed_conditions)
+                pos = skip_ws(pos)
+            return [
+                DAVRequestIf(
+                    res_path=default_res_path,
+                    conditions=conditions_groups,
+                )
             ]
-        }
-        """
-        current_res_path = default_res_path
 
-        request_ifs: list[DAVRequestIf] = list()
-        data: dict[DAVPath, list[list[DAVRequestIfCondition]]] = dict()
-        # 扫描顶层结构
-        for match in cls._OUTER_PATTERN.finditer(header_if):
-            if match.group("resource"):
-                # 发现资源标签，更新当前上下文
-                res_url_data = urlparse(match.group("resource"))
-                current_res_path = DAVPath(res_url_data.path)
+        if header_if[pos] == "<":
+            data: dict[DAVPath, list[list[DAVRequestIfCondition]]] = {}
+            current_res_path: DAVPath | None = None
+            saw_list_for_tag = False
 
-            elif match.group("list"):
-                # 发现条件列表 (...)
-                list_content = match.group("list")
-                parsed_conditions = cls._parse_inner_list(list_content)
-                if len(parsed_conditions) == 0:
-                    # TODO: parse failed, maybe raise?
-                    continue
+            while pos < length:
+                if header_if[pos] == "<":
+                    if current_res_path is not None and not saw_list_for_tag:
+                        error("resource tag without condition list")
+                    end = header_if.find(">", pos + 1)
+                    if end == -1:
+                        error("unterminated resource tag")
+                    resource_text = header_if[pos + 1 : end]
+                    if not resource_text:
+                        error("empty resource tag")
+                    try:
+                        current_res_path = DAVPath(urlparse(resource_text).path)
+                    except ValueError as exc:
+                        raise DAVRequestParseError(
+                            f"invalid If header resource tag: {resource_text!r}"
+                        ) from exc
+                    saw_list_for_tag = False
+                    pos = skip_ws(end + 1)
+                elif header_if[pos] == "(":
+                    parsed_conditions, pos = parse_list(pos)
+                    assert current_res_path is not None
+                    data.setdefault(current_res_path, []).append(parsed_conditions)
+                    saw_list_for_tag = True
+                    pos = skip_ws(pos)
+                else:
+                    error("unexpected trailing content")
 
-                if current_res_path not in data:
-                    data[current_res_path] = list()
+            if current_res_path is not None and not saw_list_for_tag:
+                error("resource tag without condition list")
 
-                data[current_res_path].append(parsed_conditions)
+            return [
+                DAVRequestIf(res_path=res_path, conditions=conditions)
+                for res_path, conditions in data.items()
+            ]
 
-        for k, v in data.items():
-            request_ifs.append(DAVRequestIf(res_path=k, conditions=v))
-
-        return request_ifs
-
-    @classmethod
-    def _parse_inner_list(cls, list_str: str) -> list[DAVRequestIfCondition]:
-        """解析括号内部的条件，例如: (Not <urn:x> [etag])"""
-        conditions: list[DAVRequestIfCondition] = []
-
-        is_not = False
-        for match in cls._INNER_PATTERN.finditer(list_str):
-            if match.group("not"):
-                is_not = True
-                continue
-
-            if match.group("token"):
-                conditions.append(
-                    DAVRequestIfCondition(
-                        is_not=is_not,
-                        type=DAVRequestIfConditionType.TOKEN,
-                        data=match.group("token"),
-                    )
-                )
-                is_not = False
-
-            elif match.group("no_lock"):
-                conditions.append(
-                    DAVRequestIfCondition(
-                        is_not=is_not, type=DAVRequestIfConditionType.NO_LOCK, data=""
-                    )
-                )
-                is_not = False
-
-            elif match.group("etag"):
-                conditions.append(
-                    DAVRequestIfCondition(
-                        is_not=is_not,
-                        type=DAVRequestIfConditionType.ETAG,
-                        data=match.group("etag"),
-                    )
-                )
-                is_not = False
-
-        return conditions
+        error("expected '(' or resource tag")
+        return []  # pragma: no cover
 
 
 def _parse_header_ifs(
@@ -314,20 +398,22 @@ def _parse_header_ifs(
 #
 #    See Section 6.6 for a description of lock timeout behavior.
 def _parse_header_timeout(header_timeout: bytes | None) -> int:
-    """return 0: timeout parse failed"""
+    """return 0: timeout missing or no valid positive timeout value"""
     if header_timeout is None:
         return 0
 
-    timeout_str = header_timeout[7:].decode()
-    if timeout_str == "Infinite":
-        return DAVLockTimeoutMaxValue
+    for item in header_timeout.decode().split(","):
+        time_type = item.strip()
+        if not time_type.startswith("Second-"):
+            continue
+        value = time_type[7:]
+        if value == "Infinite":
+            return DAVLockTimeoutMaxValue
+        if not value or not value.isascii() or not value.isdigit():
+            continue
+        return int(value)
 
-    try:
-        timeout = int(timeout_str)
-    except ValueError:
-        return 0
-
-    return timeout
+    return 0
 
 
 # - https://datatracker.ietf.org/doc/html/rfc4918#section-10.2
@@ -340,11 +426,17 @@ def _parse_header_timeout(header_timeout: bytes | None) -> int:
 #    method is to be applied only to the resource ("Depth: 0"), to the
 #    resource and its internal members only ("Depth: 1"), or the resource
 #    and all its members ("Depth: infinity").
-def _parse_header_depth(header_depth: bytes | None) -> DAVDepth:
+def _parse_header_depth(
+    header_depth: bytes | None,
+    *,
+    default: DAVDepth = DAVDepth.ZERO,
+) -> DAVDepth:
     match header_depth:
-        case b"0" | None:
-            # default' value
+        case b"0":
             return DAVDepth.ZERO
+
+        case None:
+            return default
 
         case b"1":
             return DAVDepth.ONE
@@ -419,6 +511,70 @@ def _parse_header_accept_encoding(header_accept_encoding: bytes | None) -> str:
             return header_accept_encoding.decode()
 
 
+_ACCEPT_ENCODING_TOKEN_PATTERN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_ACCEPT_ENCODING_QVALUE_PATTERN = re.compile(r"^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$")
+
+
+def parse_accept_encoding(
+    scope_headers: Iterable[tuple[bytes, bytes]],
+) -> dict[str, float] | None:
+    """Parse all Accept-Encoding field values into coding -> minimum q.
+
+    Returns None when the field is absent or empty. Malformed list members
+    are ignored instead of failing the request.
+    """
+    values = [
+        value for key, value in scope_headers if key.lower() == b"accept-encoding"
+    ]
+    if not values:
+        return None
+
+    combined = b",".join(values)
+    if not combined.strip(b" \t"):
+        return None
+
+    qualities: dict[str, float] = dict()
+    for raw_item in combined.split(b","):
+        raw_item = raw_item.strip(b" \t")
+        if not raw_item:
+            continue
+
+        parts = raw_item.split(b";")
+        try:
+            coding = parts[0].strip(b" \t").decode("ascii").lower()
+        except UnicodeDecodeError:
+            continue
+        if not _ACCEPT_ENCODING_TOKEN_PATTERN.fullmatch(coding):
+            continue
+
+        quality = 1.0
+        valid = True
+        for raw_parameter in parts[1:]:
+            raw_parameter = raw_parameter.strip(b" \t")
+            name, separator, raw_value = raw_parameter.partition(b"=")
+            if not separator or name.strip(b" \t").lower() != b"q":
+                valid = False
+                break
+            try:
+                value = raw_value.strip(b" \t").decode("ascii")
+            except UnicodeDecodeError:
+                valid = False
+                break
+            if not _ACCEPT_ENCODING_QVALUE_PATTERN.fullmatch(value):
+                valid = False
+                break
+            quality = float(value)
+        if not valid:
+            continue
+
+        if coding in qualities:
+            qualities[coding] = min(qualities[coding], quality)
+        else:
+            qualities[coding] = quality
+
+    return qualities
+
+
 @dataclass
 class DAVRequest:
     """Information from Request
@@ -451,9 +607,34 @@ class DAVRequest:
     def path(self) -> DAVPath:
         return self.src_path
 
+    @property
+    def request_target_uri(self) -> str:
+        """Request target for HTTP Digest URI binding.
+
+        Prefers scope["raw_path"] and falls back to percent-encoding
+        scope["path"]; a non-UTF-8 raw_path keeps its latin-1 byte mapping.
+        Appends the raw query string when present.
+        """
+        raw_path = self.scope.get("raw_path")
+        if raw_path:
+            try:
+                path = raw_path.decode("utf-8")
+            except UnicodeDecodeError:
+                path = raw_path.decode("latin-1")
+        else:
+            path = urllib.parse.quote(self.scope.get("path", ""), safe="/")
+
+        if self.query_string:
+            return f"{path}?{self.query_string}"
+
+        return path
+
     @cached_property
     def depth(self) -> DAVDepth:
-        return _parse_header_depth(self.headers.get(b"depth"))
+        default = (
+            DAVDepth.INFINITY if self.method == DAVMethod.PROPFIND else DAVDepth.ZERO
+        )
+        return _parse_header_depth(self.headers.get(b"depth"), default=default)
 
     @cached_property
     def overwrite(self) -> bool:
@@ -476,12 +657,13 @@ class DAVRequest:
         return DAVRequestIfRange(data)
 
     # propfind info ---
-    propfind_only_fetch_property_name: bool = False  # TODO!!!
-
-    propfind_fetch_all_property: bool = True
-    propfind_only_fetch_basic: bool = False
+    propfind_mode: PropfindMode = PropfindMode.ALLPROP
     propfind_basic_keys: set[str] = field(default_factory=set)
+    propfind_live_keys: set[str] = field(default_factory=set)
     propfind_extra_keys: list[DAVPropertyIdentity] = field(default_factory=list)
+    propfind_include_keys: list[DAVPropertyIdentity] = field(default_factory=list)
+    propfind_parse_error: str | None = None
+    propfind_max_depth: int | None = None
 
     # proppatch info ---
     proppatch_entries: list[DAVPropertyPatchEntry] = field(default_factory=list)
@@ -490,7 +672,6 @@ class DAVRequest:
     @cached_property
     def lock_ifs(self) -> list[DAVRequestIf]:
         """header: if"""
-        # TODO: In practice there will be no cases where there is more than one DAVRequestIf, so maybe we can remove some code for performance?
         return _parse_header_ifs(self.headers.get(b"if"), self.src_path)
 
     @cached_property
@@ -517,12 +698,22 @@ class DAVRequest:
     # session info - update in DAVAuth.pick_out_user()
     user: DAVUser = field(init=False)
     authorization_info: bytes = b""
+    authorization_stale: bool = False
     authorization_method: str = ""
+
+    @property
+    def username(self) -> str | None:
+        user = getattr(self, "user", None)
+        return getattr(user, "username", None)
 
     # response relate
     @cached_property
     def accept_encoding(self) -> str:
         return _parse_header_accept_encoding(self.headers.get(b"accept-encoding"))
+
+    @cached_property
+    def accept_encoding_qualities(self) -> dict[str, float] | None:
+        return parse_accept_encoding(self.scope.get("headers", []))
 
     def __post_init__(self) -> None:
         self.method = DAVMethod(self.scope.get("method", "UNKNOWN"))
@@ -575,115 +766,22 @@ class DAVRequest:
         if self.dst_path:
             self.dist_dst_path = self.dst_path.get_child(dist_prefix)
 
-    @staticmethod
-    def _cut_ns_key(ns_key: str) -> tuple[str, str]:
-        index = ns_key.rfind(":")
-        if index == -1:
-            return "", ns_key
-        else:
-            return ns_key[:index], ns_key[index + 1 :]
-
     async def _parser_body_propfind(self) -> bool:
-        """
-        A client may choose not to submit a request body.  An empty PROPFIND
-           request body MUST be treated as if it were an 'allprop' request.
-        """
-        if len(self.body) == 0:
-            # allprop
-            return True
-
-        data = get_dict_from_xml(self.body, "propfind")
-        if not data:
-            return False
-
-        if "propname" in data:
-            self.propfind_only_fetch_property_name = True
-            return True
-
-        if "DAV::allprop" in data:
-            return True
-        else:
-            self.propfind_fetch_all_property = False
-
-        if "DAV::prop" not in data:
-            # TODO error
-            return False
-
-        for ns_key in data["DAV::prop"]:
-            if not isinstance(ns_key, str):
-                # app filebar: {'@xmlns': {'D': 'DAV:'}, 'DAV::prop': [{'DAV::quota-used-bytes': None}, {'DAV::quota-available-bytes': None}, {'DAV::resourcetype': None}]}
-                # TODO: 临时解决方案,直接丢弃.后续需要参考 proppatch 方法的处理
-                continue
-
-            ns, key = self._cut_ns_key(ns_key)
-            if key in DAV_PROPERTY_BASIC_KEYS:
-                self.propfind_basic_keys.add(key)
-            else:
-                self.propfind_extra_keys.append((ns, key))
-
-        if len(self.propfind_extra_keys) == 0:
-            self.propfind_only_fetch_basic = True
-
-        return True
+        parsed = parse_propfind_body(self.body)
+        self.propfind_mode = parsed.mode
+        self.propfind_basic_keys = parsed.basic_keys
+        self.propfind_live_keys = parsed.live_keys
+        self.propfind_extra_keys = parsed.extra_keys
+        self.propfind_include_keys = parsed.include_keys
+        self.propfind_parse_error = parsed.parse_error
+        return parsed.parse_error is None
 
     async def _parser_body_proppatch(self) -> bool:
-        data = get_dict_from_xml(self.body, "propertyupdate")
-        if not data:
+        parsed = parse_proppatch_body(self.body)
+        if parsed is None:
             return False
 
-        for action, action_data in data.items():
-            if action == _XML_NAME_SPACE_TAG:
-                continue
-
-            _, action_method = self._cut_ns_key(action)
-            if action_method == "set":
-                method = True
-            else:
-                # remove
-                method = False
-
-            if isinstance(action_data, dict):
-                # 当 action 只有一条的时候, actions_data 是一个 dict, 需要转换为 list 以便后续处理
-                action_data = [action_data]
-
-            for action_item in action_data:
-
-                prop_container = action_item["DAV::prop"]
-                # single-key dict: one property; list: several properties
-                # (clients that declare namespaces on the root element)
-                prop_items = (
-                    list(prop_container.items())
-                    if isinstance(prop_container, dict)
-                    else [
-                        (ns_key, prop_value)
-                        for single in prop_container
-                        for ns_key, prop_value in single.items()
-                    ]
-                )
-
-                for ns_key, dav_prop_data in prop_items:
-                    ns, key = self._cut_ns_key(ns_key)
-
-                    # value = value.get("#text")
-                    value = None
-                    if isinstance(dav_prop_data, dict):
-                        # the element carries attributes or child elements
-                        for prop_key, prop_value in dav_prop_data.items():
-                            if prop_key == _XML_NAME_SPACE_TAG:
-                                continue
-                            if prop_key == "#text":
-                                value = prop_value
-                            else:
-                                _, value = self._cut_ns_key(prop_key)
-                    else:
-                        # plain text (or None for a self-closing element)
-                        value = dav_prop_data
-
-                    if not isinstance(value, str):
-                        value = str(value)  # TODO: 可能不需要转换?
-
-                    self.proppatch_entries.append(((ns, key), value, method))
-
+        self.proppatch_entries.extend(parsed.entries)
         return True
 
     async def _parser_body_lock(self) -> bool:
@@ -760,13 +858,14 @@ class DAVRequest:
                 simple_fields += [
                     "depth",
                     "body_is_parsed_success",
-                    "propfind_only_fetch_property_name",
-                    "propfind_fetch_all_property",
-                    "propfind_only_fetch_basic",
+                    "propfind_mode",
+                    "propfind_parse_error",
                     "propfind_basic_keys",
+                    "propfind_live_keys",
                 ]
                 rich_fields += [
                     "propfind_extra_keys",
+                    "propfind_include_keys",
                 ]
 
             case DAVMethod.PROPPATCH:
@@ -806,9 +905,14 @@ class DAVRequest:
             username = None
 
         scope = pprint.pformat(self.scope)
-        rich = "\n".join(
-            [pprint.pformat(self.__getattribute__(name)) for name in rich_fields]
-        )
+        rich_values: list[str] = []
+        for name in rich_fields:
+            try:
+                value = self.__getattribute__(name)
+            except DAVRequestParseError as exc:
+                value = f"<invalid If header: {exc}>"
+            rich_values.append(pprint.pformat(value))
+        rich = "\n".join(rich_values)
         s = f"{username}|{simple}\n{scope}\n{rich}"
 
         return s

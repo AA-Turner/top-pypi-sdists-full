@@ -56,10 +56,10 @@ pub struct Arguments {
   )]
   pub(crate) ceiling: Option<Utf8PathBuf>,
   #[arg(
-    help = "Run `--fmt` in 'check' mode. Exits with 0 if justfile is formatted correctly. \
-            Exits with 1 and prints a diff if formatting is required.",
+    help = "Run `--fmt` or `--fmt-files` in 'check' mode. Exits with 0 if justfile is formatted \
+            correctly. Exits with 1 and prints a diff if formatting is required.",
     long,
-    requires = "fmt"
+    requires = "format"
   )]
   pub(crate) check: bool,
   #[arg(
@@ -163,6 +163,14 @@ pub struct Arguments {
   )]
   pub(crate) explain: bool,
   #[arg(
+    add = ArgValueCompleter::new(PathCompleter::file()),
+    env = "JUST_GLOBAL_FALLBACK_JUSTFILE",
+    help = "Use <JUSTFILE> if no justfile is found",
+    long,
+    value_name = "JUSTFILE"
+  )]
+  pub(crate) global_fallback_justfile: Option<Utf8PathBuf>,
+  #[arg(
     conflicts_with = "justfile",
     conflicts_with = "working_directory",
     help = "Use global justfile",
@@ -174,8 +182,7 @@ pub struct Arguments {
     add = ArgValueCompleter::new(Completer::complete_group),
     env = "JUST_GROUP",
     help = "Only list recipes in <GROUP>",
-    long,
-    requires = "list"
+    long
   )]
   pub(crate) group: Vec<String>,
   #[arg(
@@ -185,6 +192,12 @@ pub struct Arguments {
     overrides_with = "no_highlight"
   )]
   pub(crate) highlight: bool,
+  #[arg(
+    env = "JUST_INCLUDE_PRIVATE",
+    help = "Include private recipes, aliases, and modules in listings",
+    long
+  )]
+  pub(crate) include_private: bool,
   #[arg(
     env = "JUST_INDENTATION",
     help = "Indent recipes bodies with <INDENTATION>",
@@ -234,8 +247,7 @@ pub struct Arguments {
   #[arg(
     env = "JUST_LIST_SUBMODULES",
     help = "List recipes in submodules",
-    long,
-    requires = "list"
+    long
   )]
   pub(crate) list_submodules: bool,
   #[arg(env = "JUST_NO_ALIASES", help = "Don't show aliases in list", long)]
@@ -353,6 +365,7 @@ pub struct Arguments {
 #[group(multiple = false)]
 pub(crate) struct Subcommand {
   #[arg(
+    conflicts_with = "arguments",
     help = "Print changelog",
     help_heading = Self::HEADING,
     long,
@@ -386,6 +399,7 @@ pub(crate) struct Subcommand {
   )]
   pub(crate) command: Option<Vec<String>>,
   #[arg(
+    conflicts_with = "arguments",
     help = "Print shell completion script for <SHELL>",
     help_heading = Self::HEADING,
     ignore_case = true,
@@ -417,11 +431,24 @@ pub(crate) struct Subcommand {
   pub(crate) evaluate: bool,
   #[arg(
     alias = "format",
+    group = "format",
     help = "Format and overwrite justfile",
     help_heading = Self::HEADING,
     long,
   )]
   pub(crate) fmt: bool,
+  #[arg(
+    add = ArgValueCompleter::new(PathCompleter::file()),
+    alias = "format-files",
+    conflicts_with = "arguments",
+    group = "format",
+    help = "Format and overwrite <FILE>",
+    help_heading = Self::HEADING,
+    long,
+    num_args = 1..,
+    value_name = "FILE",
+  )]
+  pub(crate) fmt_files: Option<Vec<Utf8PathBuf>>,
   #[arg(
     help = "List recipe groups",
     help_heading = Self::HEADING,
@@ -454,12 +481,14 @@ pub(crate) struct Subcommand {
   )]
   pub(crate) list: Option<Vec<String>>,
   #[arg(
+    conflicts_with = "arguments",
     help = "Print man page",
     help_heading = Self::HEADING,
     long,
   )]
   pub(crate) man: bool,
   #[arg(
+    conflicts_with = "arguments",
     help = "Execute <REQUEST>. For internal testing purposes only. May be changed or removed at \
             any time.",
     help_heading = Self::HEADING,

@@ -17,7 +17,7 @@ class SpeechToTextResponseParams(typing_extensions.TypedDict):
 
     timestamps: typing_extensions.NotRequired[TimestampsModelParams]
     """
-    Segment-level timestamps in the older parallel-list format. Present only when `with_timestamps` is `true`. Will be deprecated soon; use `timestamp_granularity` and read `words` or `segments` instead.
+    Segment-level timestamps in the older parallel-list format. Present only when `with_timestamps` is `true`. Legacy; use `timestamp_granularity` and read `words` or `segments` instead.
     """
 
     words: typing_extensions.NotRequired[typing.Sequence[WordTimestampParams]]

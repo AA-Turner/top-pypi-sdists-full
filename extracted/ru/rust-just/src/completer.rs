@@ -1,12 +1,12 @@
 use super::*;
 
-pub(crate) struct Completer<'run, 'src> {
+pub(crate) struct Completer<'a> {
   config: Config,
-  current: &'run str,
-  justfile: Justfile<'src>,
+  current: &'a str,
+  justfile: Justfile,
 }
 
-impl<'run, 'src> Completer<'run, 'src> {
+impl<'a> Completer<'a> {
   fn candidate(&self, name: String, doc: Option<&String>) -> Option<CompletionCandidate> {
     name
       .starts_with(self.current)
@@ -16,7 +16,7 @@ impl<'run, 'src> Completer<'run, 'src> {
   fn candidate_modules(&self) -> Vec<CompletionCandidate> {
     let mut candidates = Vec::new();
 
-    for module in self.justfile.public_modules_recursive(&self.config) {
+    for module in self.justfile.visible_modules_recursive(&self.config) {
       let path = module.module_path.to_string();
 
       if path.starts_with(self.current) {
@@ -25,7 +25,7 @@ impl<'run, 'src> Completer<'run, 'src> {
     }
 
     if self.config.complete_aliases {
-      for (alias, modulepath) in self.justfile.public_module_aliases_recursive(&self.config) {
+      for (alias, modulepath) in self.justfile.visible_module_aliases_recursive(&self.config) {
         let name = modulepath.join(alias.name.lexeme()).to_string();
         if name.starts_with(self.current) {
           candidates.push(
@@ -47,7 +47,7 @@ impl<'run, 'src> Completer<'run, 'src> {
   fn candidate_recipes(&self) -> Vec<CompletionCandidate> {
     let mut candidates = Vec::new();
 
-    for recipe in self.justfile.public_recipes_recursive(&self.config) {
+    for recipe in self.justfile.visible_recipes_recursive(&self.config) {
       let path = recipe.recipe_path().to_string();
 
       if path.starts_with(self.current) {
@@ -56,7 +56,7 @@ impl<'run, 'src> Completer<'run, 'src> {
     }
 
     if self.config.complete_aliases {
-      for (alias, modulepath) in self.justfile.public_aliases_recursive(&self.config) {
+      for (alias, modulepath) in self.justfile.visible_aliases_recursive(&self.config) {
         let name = modulepath.join(alias.name.lexeme()).to_string();
         if name.starts_with(self.current) {
           candidates
@@ -72,7 +72,7 @@ impl<'run, 'src> Completer<'run, 'src> {
     let mut candidates = Vec::new();
 
     for module in
-      iter::once(&self.justfile).chain(self.justfile.public_modules_recursive(&self.config))
+      iter::once(&self.justfile).chain(self.justfile.visible_modules_recursive(&self.config))
     {
       if module.name.is_some()
         && let Some(candidate) = self.candidate(module.module_path.to_string(), module.doc.as_ref())
@@ -82,7 +82,7 @@ impl<'run, 'src> Completer<'run, 'src> {
 
       candidates.extend(
         module
-          .public_recipes(&self.config)
+          .visible_recipes(&self.config)
           .into_iter()
           .filter_map(|recipe| {
             self.candidate(recipe.recipe_path().to_string(), recipe.doc.as_ref())
@@ -94,7 +94,7 @@ impl<'run, 'src> Completer<'run, 'src> {
           module
             .recipe_aliases
             .values()
-            .filter(|alias| alias.is_public())
+            .filter(|alias| alias.is_visible(&self.config))
             .filter_map(|alias| {
               self.candidate(
                 module.module_path.join(alias.name.lexeme()).to_string(),
@@ -107,7 +107,7 @@ impl<'run, 'src> Completer<'run, 'src> {
           module
             .module_aliases
             .values()
-            .filter(|alias| alias.is_public())
+            .filter(|alias| alias.is_visible(&self.config))
             .filter_map(|alias| {
               self.candidate(
                 module.module_path.join(alias.name.lexeme()).to_string(),
@@ -125,9 +125,7 @@ impl<'run, 'src> Completer<'run, 'src> {
   }
 
   pub(crate) fn complete_argument(current: &OsStr) -> Vec<CompletionCandidate> {
-    let loader = Loader::new();
-
-    let Some(completer) = Completer::new(current, &loader) else {
+    let Some(completer) = Completer::new(current) else {
       return Vec::new();
     };
 
@@ -145,15 +143,13 @@ impl<'run, 'src> Completer<'run, 'src> {
   }
 
   pub(crate) fn complete_group(current: &OsStr) -> Vec<CompletionCandidate> {
-    let loader = Loader::new();
-
-    let Some(completer) = Completer::new(current, &loader) else {
+    let Some(completer) = Completer::new(current) else {
       return Vec::new();
     };
 
     completer
       .justfile
-      .public_groups(&completer.config)
+      .visible_groups(&completer.config)
       .into_iter()
       .filter(|group| group.starts_with(completer.current))
       .map(CompletionCandidate::new)
@@ -161,9 +157,7 @@ impl<'run, 'src> Completer<'run, 'src> {
   }
 
   pub(crate) fn complete_module(current: &OsStr) -> Vec<CompletionCandidate> {
-    let loader = Loader::new();
-
-    let Some(completer) = Completer::new(current, &loader) else {
+    let Some(completer) = Completer::new(current) else {
       return Vec::new();
     };
 
@@ -171,9 +165,7 @@ impl<'run, 'src> Completer<'run, 'src> {
   }
 
   pub(crate) fn complete_recipe(current: &OsStr) -> Vec<CompletionCandidate> {
-    let loader = Loader::new();
-
-    let Some(completer) = Completer::new(current, &loader) else {
+    let Some(completer) = Completer::new(current) else {
       return Vec::new();
     };
 
@@ -181,9 +173,7 @@ impl<'run, 'src> Completer<'run, 'src> {
   }
 
   pub(crate) fn complete_recipe_or_module(current: &OsStr) -> Vec<CompletionCandidate> {
-    let loader = Loader::new();
-
-    let Some(completer) = Completer::new(current, &loader) else {
+    let Some(completer) = Completer::new(current) else {
       return Vec::new();
     };
 
@@ -191,9 +181,7 @@ impl<'run, 'src> Completer<'run, 'src> {
   }
 
   pub(crate) fn complete_variable(current: &OsStr) -> Vec<CompletionCandidate> {
-    let loader = Loader::new();
-
-    let Some(completer) = Completer::new(current, &loader) else {
+    let Some(completer) = Completer::new(current) else {
       return Vec::new();
     };
 
@@ -230,11 +218,11 @@ impl<'run, 'src> Completer<'run, 'src> {
     Config::from_arguments(arguments).ok()
   }
 
-  fn new(current: &'run OsStr, loader: &'src Loader) -> Option<Self> {
-    Self::try_new(current.to_str()?, loader).ok()
+  fn new(current: &'a OsStr) -> Option<Self> {
+    Self::try_new(current.to_str()?).ok()
   }
 
-  fn try_new(current: &'run str, loader: &'src Loader) -> RunResult<'src, Self> {
+  fn try_new(current: &'a str) -> RunResult<Self> {
     let config = if let Some(config) = Self::config() {
       config
     } else {
@@ -243,7 +231,7 @@ impl<'run, 'src> Completer<'run, 'src> {
 
     let search = Search::search(&config)?;
 
-    let compilation = Compiler::compile(&config, loader, &search.justfile)?;
+    let compilation = Compiler::compile(&config, &search.justfile)?;
 
     Ok(Completer {
       config,

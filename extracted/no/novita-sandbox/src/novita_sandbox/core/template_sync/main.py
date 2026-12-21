@@ -1,3 +1,4 @@
+from novita_sandbox.core.api.client.models.error import Error
 from datetime import datetime
 from typing import Callable, List, Optional, Union
 
@@ -506,7 +507,9 @@ class Template(TemplateBase):
         config = ConnectionConfig(**opts)
         client = get_api_client(config, require_api_key=True, require_access_token=False)
         response = get_templates_template_id.sync_detailed(template_id=template_id, client=client)
-        if response.parsed is None:
+        if response.status_code >= 300:
+            raise handle_api_exception(response)
+        if isinstance(response.parsed, Error) or response.parsed is None:
             raise BuildException(f"Failed to get template {template_id}: {response.status_code}")
         return response.parsed
 

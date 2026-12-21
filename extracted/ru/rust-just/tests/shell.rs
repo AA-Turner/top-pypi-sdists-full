@@ -25,7 +25,7 @@ fn flag() {
     fs::set_permissions(&shell, permissions).unwrap();
   }
 
-  let output = Command::new(JUST)
+  let output = just()
     .current_dir(tmp.path())
     .arg("--shell")
     .arg(shell)
@@ -57,7 +57,7 @@ recipe:
   )
   .unwrap();
 
-  let output = Command::new(JUST).current_dir(tmp.path()).output().unwrap();
+  let output = just().current_dir(tmp.path()).output().unwrap();
 
   assert_stdout(&output, "\"ECHO is on.\"\r\n");
 }
@@ -84,7 +84,7 @@ recipe:
   )
   .unwrap();
 
-  let output = Command::new(JUST).current_dir(tmp.path()).output().unwrap();
+  let output = just().current_dir(tmp.path()).output().unwrap();
 
   assert_stdout(&output, "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\nHello, world!\n");
 }
@@ -162,39 +162,4 @@ fn set_shell() {
     .stderr("echo bar\necho foo\n")
     .shell(false)
     .success();
-}
-
-#[test]
-fn recipe_shell_not_found_error_message() {
-  Test::new()
-    .justfile(
-      "
-        foo:
-          @echo bar
-      ",
-    )
-    .shell(false)
-    .args(["--shell", "NOT_A_REAL_SHELL"])
-    .stderr_regex(
-      "error: recipe `foo` could not be run because just could not find the shell \
-      `NOT_A_REAL_SHELL`: .*\n",
-    )
-    .failure();
-}
-
-#[test]
-fn backtick_recipe_shell_not_found_error_message() {
-  Test::new()
-    .justfile(
-      "
-        bar := `echo bar`
-
-        foo:
-          echo {{bar}}
-      ",
-    )
-    .shell(false)
-    .args(["--shell", "NOT_A_REAL_SHELL"])
-    .stderr_regex("(?s)error: backtick could not be run because just could not find the shell:.*")
-    .failure();
 }

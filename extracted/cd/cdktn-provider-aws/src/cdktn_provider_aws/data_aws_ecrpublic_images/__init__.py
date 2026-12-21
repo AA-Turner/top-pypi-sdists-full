@@ -1,7 +1,7 @@
 r'''
 # `data_aws_ecrpublic_images`
 
-Refer to the Terraform Registry for docs: [`data_aws_ecrpublic_images`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images).
+Refer to the Terraform Registry for docs: [`data_aws_ecrpublic_images`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsEcrpublicImages(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsEcrpublicImages.DataAwsEcrpublicImages",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images aws_ecrpublic_images}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images aws_ecrpublic_images}.'''
 
     def __init__(
         self,
@@ -67,14 +67,14 @@ class DataAwsEcrpublicImages(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images aws_ecrpublic_images} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images aws_ecrpublic_images} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param repository_name: Name of the public repository. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#repository_name DataAwsEcrpublicImages#repository_name}
-        :param image_ids: image_ids block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#image_ids DataAwsEcrpublicImages#image_ids}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#region DataAwsEcrpublicImages#region}
-        :param registry_id: AWS account ID associated with the public registry that contains the repository. If not specified, the default public registry is assumed. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#registry_id DataAwsEcrpublicImages#registry_id}
+        :param repository_name: Name of the public repository. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#repository_name DataAwsEcrpublicImages#repository_name}
+        :param image_ids: image_ids block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#image_ids DataAwsEcrpublicImages#image_ids}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#region DataAwsEcrpublicImages#region}
+        :param registry_id: AWS account ID associated with the public registry that contains the repository. If not specified, the default public registry is assumed. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#registry_id DataAwsEcrpublicImages#registry_id}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -116,7 +116,7 @@ class DataAwsEcrpublicImages(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsEcrpublicImages to import.
-        :param import_from_id: The id of the existing DataAwsEcrpublicImages that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsEcrpublicImages that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsEcrpublicImages to import is found.
         '''
         if __debug__:
@@ -276,10 +276,10 @@ class DataAwsEcrpublicImagesConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param repository_name: Name of the public repository. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#repository_name DataAwsEcrpublicImages#repository_name}
-        :param image_ids: image_ids block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#image_ids DataAwsEcrpublicImages#image_ids}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#region DataAwsEcrpublicImages#region}
-        :param registry_id: AWS account ID associated with the public registry that contains the repository. If not specified, the default public registry is assumed. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#registry_id DataAwsEcrpublicImages#registry_id}
+        :param repository_name: Name of the public repository. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#repository_name DataAwsEcrpublicImages#repository_name}
+        :param image_ids: image_ids block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#image_ids DataAwsEcrpublicImages#image_ids}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#region DataAwsEcrpublicImages#region}
+        :param registry_id: AWS account ID associated with the public registry that contains the repository. If not specified, the default public registry is assumed. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#registry_id DataAwsEcrpublicImages#registry_id}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -390,7 +390,7 @@ class DataAwsEcrpublicImagesConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def repository_name(self) -> builtins.str:
         '''Name of the public repository.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#repository_name DataAwsEcrpublicImages#repository_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#repository_name DataAwsEcrpublicImages#repository_name}
         '''
         result = self._values.get("repository_name")
         assert result is not None, "Required property 'repository_name' is missing"
@@ -402,7 +402,7 @@ class DataAwsEcrpublicImagesConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsEcrpublicImagesImageIds"]]]:
         '''image_ids block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#image_ids DataAwsEcrpublicImages#image_ids}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#image_ids DataAwsEcrpublicImages#image_ids}
         '''
         result = self._values.get("image_ids")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsEcrpublicImagesImageIds"]]], result)
@@ -411,7 +411,7 @@ class DataAwsEcrpublicImagesConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#region DataAwsEcrpublicImages#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#region DataAwsEcrpublicImages#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -422,7 +422,7 @@ class DataAwsEcrpublicImagesConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
         If not specified, the default public registry is assumed.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#registry_id DataAwsEcrpublicImages#registry_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#registry_id DataAwsEcrpublicImages#registry_id}
         '''
         result = self._values.get("registry_id")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -452,8 +452,8 @@ class DataAwsEcrpublicImagesImageIds:
         image_tag: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param image_digest: Image digest. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#image_digest DataAwsEcrpublicImages#image_digest}
-        :param image_tag: Image tag. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#image_tag DataAwsEcrpublicImages#image_tag}
+        :param image_digest: Image digest. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#image_digest DataAwsEcrpublicImages#image_digest}
+        :param image_tag: Image tag. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#image_tag DataAwsEcrpublicImages#image_tag}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ce8be385c3ad227fc8f26370e3499e25b1ff899a8fba8b6984ac0c73540c5e82)
@@ -469,7 +469,7 @@ class DataAwsEcrpublicImagesImageIds:
     def image_digest(self) -> typing.Optional[builtins.str]:
         '''Image digest.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#image_digest DataAwsEcrpublicImages#image_digest}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#image_digest DataAwsEcrpublicImages#image_digest}
         '''
         result = self._values.get("image_digest")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -478,7 +478,7 @@ class DataAwsEcrpublicImagesImageIds:
     def image_tag(self) -> typing.Optional[builtins.str]:
         '''Image tag.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/ecrpublic_images#image_tag DataAwsEcrpublicImages#image_tag}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/ecrpublic_images#image_tag DataAwsEcrpublicImages#image_tag}
         '''
         result = self._values.get("image_tag")
         return typing.cast(typing.Optional[builtins.str], result)

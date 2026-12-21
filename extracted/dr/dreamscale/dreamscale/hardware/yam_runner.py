@@ -33,6 +33,7 @@ from dreamscale.policy.flux3_deployment import FLUX3_BASE_MODEL
 from dreamscale.policy.remote import aconnect
 from dreamscale.policy.runtime.action_smoothing import resolve_action_smoothing
 from dreamscale.policy.runtime.contract import runtime_contract_for_model
+from dreamscale.policy.runtime.savgol import resolve_savgol
 from dreamscale.yam import YamEndEffectorObservation
 
 from .yam_can import discover_can_interfaces, resolve_arms
@@ -319,6 +320,7 @@ def run_yam(
     smoothing_correction_steps=None,
     smoothing_reference_speed=None,
     smoothing_time_scale=None,
+    savgol=False,
     trace_dir=None,
     trace_images=False,
     hud=False,
@@ -347,9 +349,11 @@ def run_yam(
         smoothing_correction_steps=smoothing_correction_steps,
         smoothing_reference_speed=smoothing_reference_speed,
         smoothing_time_scale=smoothing_time_scale,
+        savgol=savgol,
     )
     if model not in _END_EFFECTOR_BINDINGS:
         resolve_action_smoothing(strategy, contract)
+        resolve_savgol(strategy.savgol, contract, allow_preview=True)
     config = load_config(config_path).validate(complete=True)
     _note_codec_frame_sizes(config)
     module = _adapter_module(model)
@@ -365,6 +369,7 @@ def run_yam(
     elif end_effector_adapter is not None:
         contract = _end_effector_execution_contract(model, end_effector_adapter)
     resolve_action_smoothing(strategy, contract)
+    resolve_savgol(strategy.savgol, contract, allow_preview=True)
     # Calibration binds to the saved names above; the rig connects on today's.
     config = resolve_arms(config, discover_can=discover_can)
     config = with_model_home(config, model, print_fn)

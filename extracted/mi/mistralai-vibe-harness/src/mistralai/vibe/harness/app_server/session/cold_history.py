@@ -1,11 +1,12 @@
-"""The history entries a reopened Session leaves in its saved read model.
+"""The history entries, and the Turns, a reopened Session leaves in its saved read model.
 
 With a resident history budget (``LocalSessionResidencyPolicy.resident_history_bytes``), a
 reopen parses only the newest history entries of ``<stem>.record.json`` that fit the budget.
 The older entries stay in the file: their byte spans, IDs and indexes are kept, a page that
 reaches them reads them back, and a save copies their bytes from the previous file instead of
-encoding them again. A reopen of a Session whose saved Turn still runs reads its whole history; a
-request's read of one (``check_cold``) serves it as saved, from the same resident entries.
+encoding them again. The Turns whose entries all stay in the file stay there too, the same
+way. A reopen of a Session whose saved Turn still runs reads its whole history; a request's read of
+one (``check_cold``) serves it as saved, from the same resident entries.
 """
 
 import json
@@ -16,7 +17,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext
 from contextvars import ContextVar
 from io import BufferedReader
@@ -36,13 +37,19 @@ from .models.events import (
     HistoryEntryPatchedEvent,
     HistoryRewoundEvent,
     SessionEvent,
+    SessionUsageUpdatedEvent,
+    TurnStartedEvent,
+    TurnTerminatedEvent,
+    TurnUpdatedEvent,
 )
 from .models.history import HistoryEntry, HistoryEntryAdapter
+from .models.state import TurnState
 
 logger = get_logger(__name__)
 
 _TOKEN = re.compile(JSON_STRING_PATTERN + rb"|[\[\]{}]")
 _HISTORY_PATH = (None, b'"state"', b'"history"', b'"items"')
+_TURNS_PATH = (None, b'"state"', b'"turns"', b'"items"')
 # The fast path for the kinds that save ``id`` and ``index`` first.
 _ENTRY_HEAD = re.compile(rb'\{"id":(' + JSON_STRING_PATTERN + rb'),"index":(\d+)(?=[,}])')
 _ID_VALUE = re.compile(rb":(" + JSON_STRING_PATTERN + rb")")
@@ -96,12 +103,25 @@ def _decode(data: bytes, *, keep_unknown_fields: bool = False) -> HistoryEntry:
         raise ColdHistoryUnreadableError("A saved history entry cannot be decoded") from error
 
 
+def _decode_turn(data: bytes, *, keep_unknown_fields: bool = False) -> TurnState:
+    """A saved Turn, as ``_decode`` reads an entry."""
+    try:
+        if keep_unknown_fields:
+            return validate_saved_state(TurnState, data)
+        return TurnState.model_validate_json(data)
+    except ValidationError as error:
+        raise ColdHistoryUnreadableError("A saved Turn cannot be decoded") from error
+
+
 class ColdHistory:
-    """The oldest history entries of a saved read model, left in its file.
+    """The oldest history entries, and the oldest Turns, of a saved read model, left in its file.
 
     The spans index the current ``<stem>.record.json``. A save that splices them into a new
     file moves the spans with it, under the same lock as the reads, so a read never meets a
     file its spans do not index.
+
+    A Turn is left in the file only when every entry it lists is one of the cold entries, so
+    a rewind that leaves the cold entries alone leaves the cold Turns alone too.
 
     With ``source``, the spans index that open file instead of the path: reads use it, the
     instance cannot be saved, and ``retire`` closes it.
@@ -113,6 +133,9 @@ class ColdHistory:
         spans: list[tuple[int, int]],
         ids: list[str],
         indexes: list[int],
+        *,
+        turn_spans: list[tuple[int, int]] | None = None,
+        turn_ids: list[str] | None = None,
         source: IO[bytes] | None = None,
     ) -> None:
         self._lock = threading.Lock()
@@ -122,11 +145,22 @@ class ColdHistory:
         self._spans = spans
         self.ids = frozenset(ids)
         self._positions = frozenset(zip(ids, indexes, strict=True))
+        self._indexes = indexes
         self.last_index = indexes[-1]
+        self._turn_spans = turn_spans or []
+        self._turn_positions = {turn_id: n for n, turn_id in enumerate(turn_ids or [])}
 
     @property
     def count(self) -> int:
         return len(self._spans)
+
+    @property
+    def turn_count(self) -> int:
+        return len(self._turn_spans)
+
+    def index_at(self, offset: int) -> int:
+        """The index of the cold entry ``offset`` places from the oldest."""
+        return self._indexes[offset]
 
     def holds(self, entry_id: str, index: int) -> bool:
         """Whether an entry with this ID sits at this index among the cold entries."""
@@ -148,14 +182,37 @@ class ColdHistory:
         self, start: int = 0, stop: int | None = None, *, keep_unknown_fields: bool = False
     ) -> list[HistoryEntry]:
         """The cold entries from ``start`` to ``stop``, oldest first. Blocking."""
+        return self._read(lambda: self._spans, _decode, start, stop, keep_unknown_fields)
+
+    def turns(
+        self, start: int = 0, stop: int | None = None, *, keep_unknown_fields: bool = False
+    ) -> list[TurnState]:
+        """The cold Turns from ``start`` to ``stop``, oldest first. Blocking."""
+        return self._read(lambda: self._turn_spans, _decode_turn, start, stop, keep_unknown_fields)
+
+    def _read[ItemT](
+        self,
+        spans_of: Callable[[], list[tuple[int, int]]],
+        decode: Callable[..., ItemT],
+        start: int,
+        stop: int | None,
+        keep_unknown_fields: bool,
+    ) -> list[ItemT]:
+        """The items from ``start`` to ``stop``: ``spans_of`` is called under the lock, so the
+        spans are those of the file the read opens."""
         with self._lock, self._open() as handle:
-            entries: list[HistoryEntry] = []
-            for begin, end in self._spans[start:stop]:
+            items: list[ItemT] = []
+            for begin, end in spans_of()[start:stop]:
                 handle.seek(begin)
-                entries.append(
-                    _decode(handle.read(end - begin), keep_unknown_fields=keep_unknown_fields)
+                items.append(
+                    decode(handle.read(end - begin), keep_unknown_fields=keep_unknown_fields)
                 )
-            return entries
+            return items
+
+    def turn(self, turn_id: str) -> TurnState | None:
+        """The cold Turn with this ID, if there is one. Blocking."""
+        position = self._turn_positions.get(turn_id)
+        return None if position is None else self.turns(position, position + 1)[0]
 
     def matching(self, needle: bytes) -> list[HistoryEntry]:
         """The cold entries whose saved JSON contains ``needle``, oldest first. Blocking."""
@@ -188,48 +245,82 @@ class ColdHistory:
                     if entry_id in self.ids:
                         return True
                 case HistoryRewoundEvent(from_index=from_index):
+                    # A rewind that removes a cold Turn starts at or before one of the Turn's
+                    # entries, which are all cold.
                     if from_index <= self.last_index:
+                        return True
+                case (
+                    TurnStartedEvent(turn=turn)
+                    | TurnUpdatedEvent(turn=turn)
+                    | TurnTerminatedEvent(turn=turn)
+                    | SessionUsageUpdatedEvent(turn=turn)
+                ):
+                    if turn is not None and turn.id in self._turn_positions:
                         return True
                 case _:
                     pass
         return False
 
     def save_with(self, path: Path, record_json: bytes, *, fsync: bool = True) -> None:
-        """Replace ``path`` with ``record_json``, the cold entries first in its history.
+        """Replace ``path`` with ``record_json``, the cold entries first in its history and the
+        cold Turns first among its Turns.
 
         Refused for a read-only instance (one that holds the file its spans index open): the
         file at its path may no longer be that file.
 
-        ``record_json`` holds the resident entries only. The cold entries are copied from the
+        ``record_json`` holds the resident ones only. The cold ones are copied from the
         current file, which is closed before the replace, as Windows requires.
         """
         if self._source is not None:
             raise ValueError("The cold entries of a read-only read cannot be saved")
-        at = _history_items_start(record_json)
-        if at is None:
+        history_at = _items_start(record_json, _HISTORY_PATH)
+        if history_at is None:
             raise ValueError("The read model has no history to keep the cold entries in")
-        separator = b"" if record_json[at : at + 1] == b"]" else b","
+        regions = [(history_at, self._spans)]
+        if self._turn_spans:
+            turns_at = _items_start(record_json, _TURNS_PATH)
+            if turns_at is None or turns_at < history_at:
+                raise ValueError("The read model has no Turns to keep the cold Turns in")
+            regions.append((turns_at, self._turn_spans))
         with self._lock:
-            first, last = self._spans[0][0], self._spans[-1][1]
 
             def write(handle: IO[bytes]) -> None:
-                handle.write(record_json[:at])
+                done = 0
                 with self._path.open("rb") as source:
-                    source.seek(first)
-                    _copy_bytes(source, handle, last - first)
-                handle.write(separator)
-                handle.write(record_json[at:])
+                    for at, spans in regions:
+                        handle.write(record_json[done:at])
+                        done = at
+                        _copy_range(source, handle, spans[0][0], spans[-1][1])
+                        handle.write(_separator(record_json, at))
+                handle.write(record_json[done:])
 
             replace_file_with(path, write, fsync=fsync)
-            shift = at - first
-            self._spans = [(begin + shift, end + shift) for begin, end in self._spans]
+            moved = 0
+            moved_spans: list[list[tuple[int, int]]] = []
+            for at, spans in regions:
+                shift = at + moved - spans[0][0]
+                moved_spans.append([(begin + shift, end + shift) for begin, end in spans])
+                moved += spans[-1][1] - spans[0][0] + len(_separator(record_json, at))
+            self._spans = moved_spans[0]
+            if len(moved_spans) > 1:
+                self._turn_spans = moved_spans[1]
             self._path = path
+
+
+def _separator(record_json: bytes, at: int) -> bytes:
+    """What follows the cold items spliced at ``at``: a comma unless no resident item does."""
+    return b"" if record_json[at : at + 1] == b"]" else b","
+
+
+def _copy_range(source: BufferedReader, handle: IO[bytes], first: int, last: int) -> None:
+    source.seek(first)
+    _copy_bytes(source, handle, last - first)
 
 
 def _copy_bytes(source: BufferedReader, handle: IO[bytes], count: int) -> None:
     """Copy the next ``count`` bytes of ``source`` to ``handle`` through one buffer: a read of a
     new megabyte per chunk, once per commit, churns the allocator by the size of the file."""
-    buffer = bytearray(min(_COPY_CHUNK, count) or 1)
+    buffer = bytearray(min(_COPY_CHUNK, count))
     view = memoryview(buffer)
     remaining = count
     while remaining:
@@ -249,16 +340,19 @@ def load_resident_snapshot[SnapshotT: BaseModel](
     pin: bool = False,
 ) -> tuple[SnapshotT, ColdHistory] | None:
     """The read model at ``path`` with only its newest history entries within ``budget`` bytes,
-    and the entries left in the file; ``None`` when it should be read whole.
+    the Turns from the first one that has not ended, lists a resident entry, or is the newest, and
+    what was left in the file (the oldest Turns before that one, which ended and list only
+    entries left there); ``None`` when it should be read whole.
 
     It is read whole when its history fits the budget, when its saved Turn still runs (except in
-    a read with ``check_cold``, which serves the Session as saved), or when its layout is not the
-    one this build writes (compact JSON, each history entry an object with an ``id`` and an
-    ``index`` of its own, indexes in order). Each fallback is logged with its
-    reason, except in a read with ``check_cold``, which serves a request rather than an open and
-    logs none. With ``check_cold``, each cold entry is also decoded, one at a time and kept by
-    none, from the file this read mapped, so that a file with an entry that cannot be read is
-    refused as a read of the whole file refuses it (a ``ColdHistoryUnreadableError``). With
+    a read with ``check_cold``, which serves the Session as saved), when a Turn on disk is also in
+    memory (or its ``turns`` key is written twice), or when its layout is not the one this build
+    writes (compact JSON, each history entry an object with an ``id`` and an ``index`` of its own,
+    indexes in order). Each fallback is logged with its reason, except in a read with
+    ``check_cold``, which serves a request rather than an open and logs none. With
+    ``check_cold``, each cold entry is also decoded, one at a time and kept by none, from the file
+    this read mapped, so that a file with an entry that cannot be read is refused as a read of the
+    whole file refuses it (a ``ColdHistoryUnreadableError``). With
     ``pin``, the cold entries are read from the file this read mapped, kept open until their
     ``retire``, so a save by another process that replaces the file does not change what they
     read. Blocking: call it from a worker thread.
@@ -304,7 +398,18 @@ def _load_resident_snapshot[SnapshotT: BaseModel](
         if any(previous >= current for previous, current in pairwise(indexes)):
             _warn("cold_history_indexes_not_increasing", path=str(path))
             return None
-        resident = data[:start] + data[spans[keep][0] : end] + data[end:]
+        resident = data[:start] + data[spans[keep][0] : end]
+        left = cold_turns_of(data, end, frozenset(ids[:keep]))
+        if left is None:
+            resident += data[end:]
+            turn_spans: list[tuple[int, int]] = []
+            turn_ids: list[str] = []
+            turns_end = 0
+        else:
+            turns_start, turns_end, turn_spans, turn_ids = left
+            # The next Turn follows the last cold one and its comma.
+            resident += data[end:turns_start] + data[turn_spans[-1][1] + 1 : turns_end]
+            resident += data[turns_end:]
         snapshot = validate_saved_state(model, resident)
         state = getattr(snapshot, "state", None)
         # A request's read serves the Session as saved, a Turn still running or not.
@@ -314,12 +419,31 @@ def _load_resident_snapshot[SnapshotT: BaseModel](
         if state.history.items[0].id != ids[keep]:
             _warn("cold_history_resident_start_mismatch", path=str(path))
             return None
+        # A record with its "turns" key twice reads as the last one, which is not the Turns the
+        # cut was made on.
+        if turn_ids and (
+            state.turns is None
+            or not {turn.id for turn in state.turns.items}.isdisjoint(turn_ids)
+            or _turns_key_repeats(data, turns_end)
+        ):
+            _warn("cold_history_resident_turns_mismatch", path=str(path))
+            return None
         if check_cold and not _checked(stat, keep):
             for begin, finish in spans[:keep]:
                 _decode(data[begin:finish])
+            for begin, finish in turn_spans:
+                _decode_turn(data[begin:finish])
             _remember_checked(stat, keep)
         source = os.fdopen(os.dup(handle.fileno()), "rb") if pin else None
-    return snapshot, ColdHistory(path, list(spans[:keep]), ids[:keep], indexes[:keep], source)
+    return snapshot, ColdHistory(
+        path,
+        list(spans[:keep]),
+        ids[:keep],
+        indexes[:keep],
+        turn_spans=turn_spans,
+        turn_ids=turn_ids,
+        source=source,
+    )
 
 
 def _version_of(stat: os.stat_result) -> tuple[_FileVersion, bool]:
@@ -413,17 +537,24 @@ def _entry_identity(data: bytes | mmap.mmap, begin: int, end: int) -> tuple[str,
     return None
 
 
-def _history_items_start(data: bytes | mmap.mmap) -> int | None:
-    """The offset after the ``[`` of ``state.history.items`` in the read model, or ``None``.
+def _items_start(
+    data: bytes | mmap.mmap,
+    path_to_items: tuple[bytes | None, ...],
+    *,
+    begin: int = 0,
+    inside: tuple[bytes | None, ...] = (),
+) -> int | None:
+    """The offset after the ``[`` of the array at ``path_to_items`` in the read model, or
+    ``None``. The walk starts at ``begin``, which is inside the objects ``inside`` names.
 
     Found by position in the JSON, not by its text: a look-alike in the Session's definition
     (a tool schema, a completion option) is not the history. The definition comes first, so
     the walk reads it token by token: about 1 ms for the 130 KB a real Session's definition
     takes, against 0.03 ms for a text search.
     """
-    path: list[bytes | None] = []
+    path: list[bytes | None] = list(inside)
     key: bytes | None = None
-    for token in _TOKEN.finditer(data):
+    for token in _TOKEN.finditer(data, begin):
         char = data[token.start()]
         if char == ord('"'):
             if data[token.end() : token.end() + 1] == b":":
@@ -432,7 +563,7 @@ def _history_items_start(data: bytes | mmap.mmap) -> int | None:
         if char in (ord("{"), ord("[")):
             path.append(key)
             key = None
-            if char == ord("[") and tuple(path) == _HISTORY_PATH:
+            if char == ord("[") and tuple(path) == path_to_items:
                 return token.end()
             continue
         if path:
@@ -441,12 +572,77 @@ def _history_items_start(data: bytes | mmap.mmap) -> int | None:
     return None
 
 
+def _history_items_start(data: bytes | mmap.mmap) -> int | None:
+    """The offset after the ``[`` of ``state.history.items`` in the read model, or ``None``."""
+    return _items_start(data, _HISTORY_PATH)
+
+
 def _history_spans(data: mmap.mmap) -> tuple[int, int, list[tuple[int, int]]] | None:
     """The start and end of the read model's history items, and each item's span; ``None`` when
     the history is not a compact array of objects or arrays, or not there at all."""
     start = _history_items_start(data)
-    if start is None:
+    return None if start is None else _array_spans(data, start)
+
+
+def cold_turns_of(
+    data: mmap.mmap, history_end: int, cold_ids: frozenset[str]
+) -> tuple[int, int, list[tuple[int, int]], list[str]] | None:
+    """The start and end of the read model's Turn items, and the spans and IDs of the oldest
+    Turns to leave in the file: the ones, in order, that ended and list only entries in
+    ``cold_ids``, each with an ID of its own. The newest Turn always stays resident. ``None``
+    when there is none to leave.
+
+    A Turn is read to tell, so the walk stops at the first one that has a resident entry.
+    """
+    start = _items_start(data, _TURNS_PATH, begin=history_end, inside=_HISTORY_PATH)
+    found = None if start is None else _array_spans(data, start)
+    if found is None:
         return None
+    start, end, spans = found
+    ids: list[str] = []
+    seen: set[str] = set()
+    for begin, stop in spans[:-1]:
+        try:
+            turn = json.loads(data[begin:stop])
+            turn_id = turn["id"]
+            entry_ids = turn["historyEntryIds"]
+            if (
+                not isinstance(turn_id, str)
+                or turn_id in seen
+                or turn["status"] != "terminated"
+                or not cold_ids.issuperset(entry_ids)
+            ):
+                break
+        except (KeyError, TypeError, ValueError):
+            break
+        ids.append(turn_id)
+        seen.add(turn_id)
+    return (start, end, spans[: len(ids)], ids) if ids else None
+
+
+def _turns_key_repeats(data: mmap.mmap, items_end: int) -> bool:
+    """Whether ``state`` has a second ``turns`` key, or its Turns a second ``items`` key, after the
+    items array whose ``]`` is at ``items_end``. The walk ends with ``state``. Keys are read as
+    the compact JSON this build writes, as the layout this loader accepts is."""
+    depth, in_turns = 2, True  # inside state.turns
+    for token in _TOKEN.finditer(data, items_end + 1):
+        char = data[token.start()]
+        if char == ord('"'):
+            if data[token.end() : token.end() + 1] == b":" and (
+                (depth == 1 and token.group() == b'"turns"')
+                or (in_turns and depth == 2 and token.group() == b'"items"')
+            ):
+                return True
+            continue
+        depth += 1 if char in b"{[" else -1
+        if depth == 1:
+            in_turns = False
+        if depth == 0:
+            return False
+    return False
+
+
+def _array_spans(data: mmap.mmap, start: int) -> tuple[int, int, list[tuple[int, int]]] | None:
     depth = 0
     spans: list[tuple[int, int]] = []
     item_start = start

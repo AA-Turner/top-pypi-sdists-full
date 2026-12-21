@@ -13,6 +13,7 @@ from ..models.email_marketing_cold_warmup_state import EmailMarketingColdWarmupS
 
 if TYPE_CHECKING:
     from ..models.email_marketing_cold_warmup_series_item import EmailMarketingColdWarmupSeriesItem
+    from ..models.email_marketing_cold_warmup_spam_by_provider_item import EmailMarketingColdWarmupSpamByProviderItem
     from ..models.email_marketing_cold_warmup_window import EmailMarketingColdWarmupWindow
 
 
@@ -36,6 +37,10 @@ class EmailMarketingColdWarmup:
         partners (int): The org's other warming mailboxes this one mails.
         window (EmailMarketingColdWarmupWindow): The auto-pause window's counts.
         series (list[EmailMarketingColdWarmupSeriesItem]): One point per day, oldest first.
+        spam_by_provider (list[EmailMarketingColdWarmupSpamByProviderItem]): Warm-up placement over the window per
+            receiving provider (gmail, microsoft, other IMAP): seen = mail the partner read back, rescued = the part it
+            moved out of spam. spam_pct is null when nothing was read back (never a blind 0%). Only providers with sends
+            appear.
     """
 
     mailbox_id: UUID
@@ -49,6 +54,7 @@ class EmailMarketingColdWarmup:
     partners: int
     window: EmailMarketingColdWarmupWindow
     series: list[EmailMarketingColdWarmupSeriesItem]
+    spam_by_provider: list[EmailMarketingColdWarmupSpamByProviderItem]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -82,6 +88,11 @@ class EmailMarketingColdWarmup:
             series_item = series_item_data.to_dict()
             series.append(series_item)
 
+        spam_by_provider = []
+        for spam_by_provider_item_data in self.spam_by_provider:
+            spam_by_provider_item = spam_by_provider_item_data.to_dict()
+            spam_by_provider.append(spam_by_provider_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -97,6 +108,7 @@ class EmailMarketingColdWarmup:
                 "partners": partners,
                 "window": window,
                 "series": series,
+                "spam_by_provider": spam_by_provider,
             }
         )
 
@@ -105,6 +117,9 @@ class EmailMarketingColdWarmup:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.email_marketing_cold_warmup_series_item import EmailMarketingColdWarmupSeriesItem  # noqa: PLC0415
+        from ..models.email_marketing_cold_warmup_spam_by_provider_item import (
+            EmailMarketingColdWarmupSpamByProviderItem,  # noqa: PLC0415
+        )
         from ..models.email_marketing_cold_warmup_window import EmailMarketingColdWarmupWindow  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -153,6 +168,13 @@ class EmailMarketingColdWarmup:
 
             series.append(series_item)
 
+        spam_by_provider = []
+        _spam_by_provider = d.pop("spam_by_provider")
+        for spam_by_provider_item_data in _spam_by_provider:
+            spam_by_provider_item = EmailMarketingColdWarmupSpamByProviderItem.from_dict(spam_by_provider_item_data)
+
+            spam_by_provider.append(spam_by_provider_item)
+
         email_marketing_cold_warmup = cls(
             mailbox_id=mailbox_id,
             state=state,
@@ -165,6 +187,7 @@ class EmailMarketingColdWarmup:
             partners=partners,
             window=window,
             series=series,
+            spam_by_provider=spam_by_provider,
         )
 
         email_marketing_cold_warmup.additional_properties = d

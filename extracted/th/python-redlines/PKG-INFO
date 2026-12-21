@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: python-redlines
-Version: 3.1.1
+Version: 3.2.0
 Summary: Open-source DOCX comparison tool, powered by the Docxodus engine, to generate native Word tracked changes (redlines) in Python without MS Word dependencies.
 Project-URL: Homepage, https://github.com/JSv4/Python-Redlines
 Project-URL: Documentation, https://jsv4.github.io/Python-Redlines/
@@ -21,12 +21,12 @@ Classifier: Programming Language :: Python :: Implementation :: CPython
 Requires-Python: >=3.11
 Requires-Dist: platformdirs>=3.0
 Provides-Extra: all
-Requires-Dist: python-redlines-docxodus==3.1.1; extra == 'all'
-Requires-Dist: python-redlines-ooxmlpowertools==3.1.1; extra == 'all'
+Requires-Dist: python-redlines-docxodus==3.2.0; extra == 'all'
+Requires-Dist: python-redlines-ooxmlpowertools==3.2.0; extra == 'all'
 Provides-Extra: docxodus
-Requires-Dist: python-redlines-docxodus==3.1.1; extra == 'docxodus'
+Requires-Dist: python-redlines-docxodus==3.2.0; extra == 'docxodus'
 Provides-Extra: ooxmlpowertools
-Requires-Dist: python-redlines-ooxmlpowertools==3.1.1; extra == 'ooxmlpowertools'
+Requires-Dist: python-redlines-ooxmlpowertools==3.2.0; extra == 'ooxmlpowertools'
 Description-Content-Type: text/markdown
 
 # python-redlines
@@ -67,6 +67,12 @@ From 2.0.0 onward, each extra pins its companion package to the same release
 version as the wrapper. For older releases, pin both packages explicitly (for
 example, `python-redlines[docxodus]==0.3.0` and
 `python-redlines-docxodus==0.3.0`). Existing published metadata is unchanged.
+
+3.2.0 bundles Docxodus v17.3.0 and adds one setting, `preserve_input_revisions`, which
+keeps some of the inputs' pending tracked changes under their own authors. Byte-identical
+inputs that carry pending tracked changes now have them accepted and warned about like
+any other pair, and the engine notes accepted changes on stderr. See
+[Upgrading to 3.2.0](https://github.com/JSv4/Python-Redlines#upgrading-to-320).
 
 3.1.1 keeps the 3.0.0 engine. An engine whose binary is already extracted no longer
 needs the companion package's platform archive, so an image that extracts the engine

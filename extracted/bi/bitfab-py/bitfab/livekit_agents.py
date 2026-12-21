@@ -184,6 +184,39 @@ def _recorded_job() -> dict[str, Any] | None:
     return job
 
 
+OUTBOUND_CALL_ATTRIBUTES = ("lk.sip.answerTime", "lk.connector.answerTime")
+INBOUND_CALL_ATTRIBUTES = (
+    "sip.ruleID",
+    "lk.sip.inviteTime",
+    "lk.connector.requestTime",
+)
+
+
+def _participant_call_direction(attributes: Mapping[str, Any]) -> str | None:
+    if any(name in attributes for name in OUTBOUND_CALL_ATTRIBUTES):
+        return "outbound"
+    if any(name in attributes for name in INBOUND_CALL_ATTRIBUTES):
+        return "inbound"
+    return None
+
+
+def _room_call_direction() -> str | None:
+    job_context = get_job_context(required=False)
+    if job_context is None or _replay_context.get() is not None:
+        return None
+    try:
+        participants = list(job_context.room.remote_participants.values())
+    except (AttributeError, RuntimeError):
+        return None
+    for participant in participants:
+        attributes = getattr(participant, "attributes", None)
+        if isinstance(attributes, Mapping):
+            direction = _participant_call_direction(attributes)
+            if direction is not None:
+                return direction
+    return None
+
+
 def _checked_replay_userdata(value: Any) -> dict[str, Any] | None:
     try:
         plain = dict(value) if isinstance(value, Mapping) else value
@@ -448,13 +481,21 @@ class _Call:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     turn_tasks: list[asyncio.Task[Any]] = field(default_factory=list)
     ended_by: str = "agent"
+    direction: str | None = None
 
     def output(self) -> dict[str, Any]:
-        return {
+        output: dict[str, Any] = {
             "transcript": list(self.transcript),
             "toolCalls": list(self.tool_calls),
             "endedBy": self.ended_by,
         }
+        if self.direction is not None:
+            output["callDirection"] = self.direction
+        return output
+
+    def note_direction(self) -> None:
+        if self.direction is None:
+            self.direction = _room_call_direction()
 
     def finish(self, ended_by: str) -> None:
         if not self.done.done():
@@ -880,6 +921,7 @@ class _SessionRecorder:
     async def _open_replayed_call(self, assignment: dict[str, Any]) -> None:
         loop = asyncio.get_running_loop()
         call = _Call(done=loop.create_future())
+        call.note_direction()
         self._call = call
         self.replays_call = True
         self.live_tools = _original_span_id(assignment["server_item"]) is None
@@ -1017,6 +1059,7 @@ class _SessionRecorder:
             return
         role = "user" if item.role == "user" else "agent"
         call.transcript.append({"role": role, "text": text})
+        call.note_direction()
 
     def _on_tools_executed(self, event: Any) -> None:
         tool_calls = [
@@ -1316,7 +1359,6 @@ class BitfabLiveKitIntegration:
         mode: SimulationMode = "text",
         lk_command: list[str] | None = None,
         adapt_scenario: AdaptScenario | None = None,
-        scenarios_dir: str | None = None,
         max_concurrency: int | None = None,
         attempts: int = 1,
         **replay_options: Any,
@@ -1332,12 +1374,13 @@ class BitfabLiveKitIntegration:
           ran, as recorded: instructions, expectations, tags, and userdata.
         - A Bitfab scenario seeded under the call key with
           ``seed_scenario(key, kwargs={"scenario": ...})`` runs that scenario.
-        - A real call has no scenario, so LiveKit builds one from its room
-          (``lk agent simulate scenario generate --from-session``) the first
-          time you replay it. That needs agent observability on in the LiveKit
-          Cloud project and a call recorded inside a room by this SDK version
-          or later. The scenario is saved in ``scenarios_dir`` and every later
-          replay of the call runs the saved one.
+        - A real call has no scenario, so Bitfab writes one from the call's
+          recorded transcript each time it replays it, with nothing saved and
+          no call to LiveKit: the simulated person plays the caller, or the
+          party your agent called when the recorded output has
+          ``callDirection`` ``outbound``, with the same facts and goals as in
+          the recording. A real call in which the other party said nothing
+          has nothing to build one from, so its item fails.
 
         A real call's scenario gets the ``replay_userdata`` its call passed to
         ``instrument()`` as ``userdata``. A scenario the call itself ran keeps
@@ -1371,21 +1414,16 @@ class BitfabLiveKitIntegration:
             mode: ``"text"`` (default) or ``"audio"``, the ``lk agent
                 simulate`` subcommand to run.
             lk_command: How to run the LiveKit CLI. Defaults to ``["lk"]``.
+                Every ``lk`` command runs in the nearest folder at or above the
+                entrypoint's that holds a ``livekit.toml``, looking no higher
+                than the repository root, else in the entrypoint's folder.
             adapt_scenario: Called with each scenario before it runs and the
                 recorded job (its ``id``, ``metadata``, and ``room``, or
                 ``None``), returning the scenario to run. Use it to add what
                 your agent reads from ``userdata`` for calls recorded without
                 ``replay_userdata``, such as the call's assignment from the
-                job's dispatch metadata, or to correct what LiveKit wrote. The
-                scenario it gets already has its full ``userdata``. The saved
-                file keeps LiveKit's version, not the one you return.
-            scenarios_dir: The folder that keeps the scenario LiveKit wrote for
-                each real call, as ``<trace id>.json``. Edit a file to correct
-                its scenario, or delete it to have LiveKit write a new one.
-                Defaults to ``livekit-scenarios`` under the current directory.
-                Commit the folder so everyone replays a call with the same
-                scenario. The files describe real conversations, so check them
-                for personal details first.
+                job's dispatch metadata, or to change the scenario Bitfab wrote.
+                The scenario it gets already has its full ``userdata``.
             max_concurrency: How many calls run at the same time, from 1 to 20.
                 Leave it out for LiveKit's default, 15. Every call runs on this
                 machine, so lower it when the machine or your model provider's
@@ -1398,13 +1436,16 @@ class BitfabLiveKitIntegration:
                 ``experiment_group_id``, ``mock``, ``db_branch``, and
                 ``sandboxes``. ``dry_run`` resolves the items without starting
                 LiveKit. ``on_item_start`` is called when a call's session
-                starts, not while it waits for its turn. Not accepted:
-                ``concurrency`` and ``process_launcher``, because LiveKit
-                starts the jobs, and ``mock_override``, ``adapt_inputs``,
-                ``experimental_selective_replay``, and built ``Sandbox``
-                objects, which cannot be sent to the LiveKit job. Set overrides
-                and sandboxes on the ``Bitfab`` client in your agent, and use
-                ``adapt_scenario`` to change what a call starts with. A
+                starts, not while it waits for its turn. ``adapt_inputs`` is
+                called with each call's recorded inputs, ``[scenario, job]``,
+                and returns them with the scenario to run, leaving the job as
+                it was; pass it or ``adapt_scenario``, not both. A dry run
+                leaves it out. Not accepted: ``concurrency`` and
+                ``process_launcher``, because LiveKit starts the jobs, and
+                ``mock_override``, ``experimental_selective_replay``, and built
+                ``Sandbox`` objects, which cannot be sent to the LiveKit job.
+                Set overrides and sandboxes on the ``Bitfab`` client in your
+                agent. A
                 ``db_branch`` is ready once the session starts, so a database
                 connection your agent opened earlier does not use it.
 
@@ -1417,74 +1458,167 @@ class BitfabLiveKitIntegration:
                 ``max_concurrency`` is not between 1 and 20, or when given an
                 option that is not accepted.
         """
-        call_key = self._call_trace_function_key
-        if call_key is None:
-            raise ValueError(
-                "replay_calls() replays whole calls, so it needs an integration "
-                "made with call_trace_function_key."
-            )
-        refused = sorted({"concurrency", "process_launcher"} & set(replay_options))
-        unsent = sorted(
-            name
-            for name in (
-                "adapt_inputs",
-                "experimental_selective_replay",
-                "mock_override",
-            )
-            if replay_options.get(name) is not None
-        )
-        if refused:
-            raise ValueError(
-                f"replay_calls() runs calls in jobs LiveKit starts, so it does not "
-                f"take {', '.join(refused)}. Use max_concurrency and attempts."
-            )
-        if max_concurrency is not None and (
-            not isinstance(max_concurrency, int)
-            or isinstance(max_concurrency, bool)
-            or not 1 <= max_concurrency <= MAX_CONCURRENT_SCENARIOS
-        ):
-            raise ValueError(
-                "max_concurrency must be an integer between 1 and "
-                f"{MAX_CONCURRENT_SCENARIOS}, the most LiveKit runs at once in one "
-                f"simulation run (got {max_concurrency!r})."
-            )
-        if unsent:
-            raise ValueError(
-                f"replay_calls() runs each call in a LiveKit job, a separate process "
-                f"that {', '.join(unsent)} cannot be sent to. Use adapt_scenario to "
-                "change what a call starts with, and register_mock_override() on the "
-                "Bitfab client in your agent to replace what a tool returns."
-            )
-        sandboxes = sandbox_settings_for_job(replay_options.get("sandboxes"))
+        call_key = self._required_call_key("replay_calls()")
         selection = {} if trace_ids is None else {"trace_ids": trace_ids}
-
-        def run_in_livekit(*_recorded_inputs: Any) -> None:
-            raise RuntimeError(
-                "replay_calls() runs each call in a LiveKit job, never in this process."
-            )
-
-        if replay_options.get("dry_run"):
-            return self._client.replay(
-                call_key,
-                run_in_livekit,
-                **selection,
-                attempts=attempts,
-                **replay_options,
-            )
         return self._client.replay(
             call_key,
-            run_in_livekit,
+            _runs_in_livekit("replay_calls()"),
             **selection,
-            concurrency=ReplayConcurrency(primitive="process", attempts=attempts),
-            process_launcher=build_livekit_simulate_launcher(
+            **self._call_replay_options(
+                "replay_calls()",
+                entrypoint=entrypoint,
+                mode=mode,
+                lk_command=lk_command or ["lk"],
+                adapt_scenario=adapt_scenario,
+                max_concurrency=max_concurrency,
+                attempts=attempts,
+                replay_options=replay_options,
+            ),
+        )
+
+    def simulate_call(
+        self,
+        *,
+        entrypoint: str,
+        mode: SimulationMode = "text",
+        lk_command: list[str] | None = None,
+        max_concurrency: int | None = None,
+        adapt_scenario: AdaptScenario | None = None,
+    ) -> Callable[..., Any]:
+        """Return a replay registry entry that replays whole calls through ``lk agent simulate``.
+
+        Register what it returns under the call key, and the installed
+        ``bitfab-replay`` / ``bitfab-run-scenarios`` command replays recorded
+        calls, saved scenarios, and datasets exactly as ``replay_calls()`` does::
+
+            registry = ReplayRegistry().register(
+                "call", client, integration.simulate_call(entrypoint="src/main.py")
+            )
+
+        ``bitfab-replay --registry r.py call`` then takes ``--trace-ids``,
+        ``--scenario-ids``, ``--dataset-ids``, ``--only-with-assertions``,
+        ``--attempts``, ``--resume``, ``--retry-errored``, and ``--cloud``.
+        ``--concurrency`` sets how many calls LiveKit runs at once, overriding
+        ``max_concurrency``. Tool calls of a recorded call are answered from the
+        recording per ``mock_tools_on_replay``. A registry ``adapt_inputs``
+        option is called with each call's recorded inputs, ``[scenario, job]``,
+        and returns them with the scenario to run, which is how a registry
+        fills in ``userdata`` at replay time; it may not change the job, and a
+        dry run leaves it out. Calling the returned function
+        directly raises: each call runs in a LiveKit job. This API may change
+        before it is stable.
+
+        Args:
+            entrypoint: Path to the agent's entrypoint file, as
+                ``lk agent simulate`` takes it, relative to the directory the
+                command runs in.
+            mode: ``"text"`` (default) or ``"audio"``.
+            lk_command: How to run the LiveKit CLI. Defaults to ``["lk"]``.
+                Every ``lk`` command runs in the nearest folder at or above the
+                entrypoint's that holds a ``livekit.toml``, looking no higher
+                than the repository root, else in the entrypoint's folder, so
+                ``lk`` picks the project the way it does when you run it there.
+            max_concurrency: How many calls run at the same time, from 1 to
+                20. Leave it out for LiveKit's default, 15.
+            adapt_scenario: Called with each scenario and the recorded job,
+                returning the scenario to run, as in ``replay_calls()``. Use
+                this or the registry's ``adapt_inputs``, not both.
+
+        Returns:
+            The function to register, carrying the call trace function key.
+
+        Raises:
+            ValueError: When no call trace function key is set, or when
+                ``max_concurrency`` is not between 1 and 20. At replay time, for
+                the same options ``replay_calls()`` refuses.
+        """
+        call_key = self._required_call_key("simulate_call()")
+        _check_max_concurrency(max_concurrency)
+        command = ["lk"] if lk_command is None else list(lk_command)
+
+        def replay_options(options: Mapping[str, Any]) -> dict[str, Any]:
+            replay_options = dict(options)
+            attempts = replay_options.pop("attempts", None)
+            concurrency = replay_options.pop("max_concurrency", None)
+            return self._call_replay_options(
+                "simulate_call()",
+                entrypoint=entrypoint,
+                mode=mode,
+                lk_command=command,
+                adapt_scenario=adapt_scenario,
+                max_concurrency=(
+                    max_concurrency if concurrency is None else concurrency
+                ),
+                attempts=1 if attempts is None else attempts,
+                replay_options=replay_options,
+            )
+
+        run_in_livekit = _runs_in_livekit("simulate_call()")
+        run_in_livekit._bitfab_trace_function_key = call_key  # type: ignore[attr-defined]
+        run_in_livekit._bitfab_replay_options = replay_options  # type: ignore[attr-defined]
+        return run_in_livekit
+
+    def _required_call_key(self, caller: str) -> str:
+        if self._call_trace_function_key is None:
+            raise ValueError(
+                f"{caller} replays whole calls, so it needs an integration made "
+                "with call_trace_function_key."
+            )
+        return self._call_trace_function_key
+
+    def _call_replay_options(
+        self,
+        caller: str,
+        *,
+        entrypoint: str,
+        mode: SimulationMode,
+        lk_command: list[str],
+        adapt_scenario: AdaptScenario | None,
+        max_concurrency: int | None,
+        attempts: int,
+        replay_options: dict[str, Any],
+    ) -> dict[str, Any]:
+        refused = sorted({"concurrency", "process_launcher"} & set(replay_options))
+        if refused:
+            raise ValueError(
+                f"{caller} runs calls in jobs LiveKit starts, so it does not "
+                f"take {', '.join(refused)}. Use max_concurrency and attempts."
+            )
+        _check_max_concurrency(max_concurrency)
+        unsent = sorted(
+            name
+            for name in ("experimental_selective_replay", "mock_override")
+            if replay_options.get(name) is not None
+        )
+        if unsent:
+            raise ValueError(
+                f"{caller} runs each call in a LiveKit job, a separate process "
+                f"that {', '.join(unsent)} cannot be sent to. Use adapt_scenario or "
+                "adapt_inputs to change what a call starts with, and "
+                "register_mock_override() on the Bitfab client in your agent to "
+                "replace what a tool returns."
+            )
+        adapt_inputs = replay_options.get("adapt_inputs")
+        if adapt_inputs is not None and adapt_scenario is not None:
+            raise ValueError(
+                f"{caller} takes adapt_scenario or adapt_inputs, not both: each "
+                "returns the scenario a call runs."
+            )
+        sandboxes = sandbox_settings_for_job(replay_options.get("sandboxes"))
+        if replay_options.get("dry_run"):
+            replay_options.pop("adapt_inputs", None)
+            return {"attempts": attempts, **replay_options}
+        return {
+            "concurrency": ReplayConcurrency(primitive="process", attempts=attempts),
+            "process_launcher": build_livekit_simulate_launcher(
                 self._client,
                 entrypoint=entrypoint,
-                lk_command=lk_command or ["lk"],
+                lk_command=lk_command,
                 mode=mode,
                 mock=replay_options.get("mock", "marked"),
                 max_concurrency=max_concurrency,
                 adapt_scenario=adapt_scenario,
-                scenarios_dir=scenarios_dir,
+                adapt_inputs=adapt_inputs,
                 sandboxes=sandboxes,
                 sandbox_modes=replay_options.get("sandbox_modes"),
                 on_item_start=replay_options.get("on_item_start"),
@@ -1492,7 +1626,7 @@ class BitfabLiveKitIntegration:
                 or replay_options.get("on_progress"),
             ),
             **replay_options,
-        )
+        }
 
     async def _simulate_call(
         self,
@@ -1671,6 +1805,28 @@ class BitfabLiveKitIntegration:
                 f'No recorded LiveKit tool result for "{tool_name}" at call '
                 f"{call_index + 1}; refusing to run the live tool during replay."
             )
+
+
+def _check_max_concurrency(max_concurrency: Any) -> None:
+    if max_concurrency is not None and (
+        not isinstance(max_concurrency, int)
+        or isinstance(max_concurrency, bool)
+        or not 1 <= max_concurrency <= MAX_CONCURRENT_SCENARIOS
+    ):
+        raise ValueError(
+            "max_concurrency must be an integer between 1 and "
+            f"{MAX_CONCURRENT_SCENARIOS}, the most LiveKit runs at once in one "
+            f"simulation run (got {max_concurrency!r})."
+        )
+
+
+def _runs_in_livekit(caller: str) -> Callable[..., Any]:
+    def run_in_livekit(*_recorded_inputs: Any) -> None:
+        raise RuntimeError(
+            f"{caller} runs each call in a LiveKit job, never in this process."
+        )
+
+    return run_in_livekit
 
 
 def _is_ending(session: AgentSession) -> bool:

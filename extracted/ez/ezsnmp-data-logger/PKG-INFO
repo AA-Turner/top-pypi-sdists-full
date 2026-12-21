@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ezsnmp-data-logger
-Version: 2026.11.29
+Version: 2026.12.20
 Summary: Self-contained C++17 SNMP Data Logger powered by ezsnmp with SWIG bindings (Python, Node.js, C#, Go), CLI, and cross-platform GUI.
 Author: carlkidcrypto
 License-Expression: MIT
@@ -22,12 +22,13 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: System :: Monitoring
 Classifier: Topic :: System :: Networking :: Monitoring
 Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
-Requires-Dist: ezsnmp>=2026.11.28
+Requires-Dist: ezsnmp>=2026.12.19
 Provides-Extra: dev
 Requires-Dist: pytest>=8.0.0; extra == "dev"
 Requires-Dist: black>=24.0.0; extra == "dev"
@@ -46,7 +47,7 @@ EzSnmp Data Logger
 
 |Codecov| |Quality Gate Status| |Security Rating| |Maintainability Rating|
 
-|PyPI Version| |PyPI Downloads| |PyPI Distributions| |TestPyPI Version| |TestPyPI Distributions|
+|PyPI Version| |PyPI Downloads| |PyPI Distributions| |PyPI Wheel Integration| |TestPyPI Version| |TestPyPI Distributions| |TestPyPI Wheel Integration|
 
 |npm Version| |npm Downloads| |npm Distributions|
 
@@ -95,8 +96,12 @@ EzSnmp Data Logger
     :target: https://www.nuget.org/packages/EzSnmpDataLogger
 .. |PyPI Distributions| image:: https://img.shields.io/github/actions/workflow/status/carlkidcrypto/ezsnmp_data_logger/build_and_publish_to_pypi.yml?style=flat-square&label=PyPI+Distributions
     :target: https://github.com/carlkidcrypto/ezsnmp_data_logger/actions/workflows/build_and_publish_to_pypi.yml
+.. |PyPI Wheel Integration| image:: https://img.shields.io/github/actions/workflow/status/carlkidcrypto/ezsnmp_data_logger/integration_tests_pypi_wheels.yml?style=flat-square&label=PyPI+Wheel+Integration
+    :target: https://github.com/carlkidcrypto/ezsnmp_data_logger/actions/workflows/integration_tests_pypi_wheels.yml
 .. |TestPyPI Distributions| image:: https://img.shields.io/github/actions/workflow/status/carlkidcrypto/ezsnmp_data_logger/build_and_publish_to_test_pypi.yml?style=flat-square&label=TestPyPI+Distributions
     :target: https://github.com/carlkidcrypto/ezsnmp_data_logger/actions/workflows/build_and_publish_to_test_pypi.yml
+.. |TestPyPI Wheel Integration| image:: https://img.shields.io/github/actions/workflow/status/carlkidcrypto/ezsnmp_data_logger/integration_tests_test_pypi_wheels.yml?style=flat-square&label=TestPyPI+Wheel+Integration
+    :target: https://github.com/carlkidcrypto/ezsnmp_data_logger/actions/workflows/integration_tests_test_pypi_wheels.yml
 .. |npm Distributions| image:: https://img.shields.io/github/actions/workflow/status/carlkidcrypto/ezsnmp_data_logger/build_and_publish_to_npm.yml?style=flat-square&label=npm+Distributions
     :target: https://github.com/carlkidcrypto/ezsnmp_data_logger/actions/workflows/build_and_publish_to_npm.yml
 .. |NuGet Distributions| image:: https://img.shields.io/github/actions/workflow/status/carlkidcrypto/ezsnmp_data_logger/build_and_publish_to_nuget.yml?style=flat-square&label=NuGet+Distributions
@@ -115,7 +120,7 @@ EzSnmp Data Logger
 Introduction
 ------------
 
-**EzSnmp Data Logger** (``ezsnmp_data_logger``) is a **self-contained**, portable **C++17** SNMP telemetry collection and storage package built directly on top of `EzSnmp <https://github.com/carlkidcrypto/ezsnmp>`_ (standardized on the **CalSemVer** release stream ``ezsnmp>=2026.11.28``).
+**EzSnmp Data Logger** (``ezsnmp_data_logger``) is a **self-contained**, portable **C++17** SNMP telemetry collection and storage package built directly on top of `EzSnmp <https://github.com/carlkidcrypto/ezsnmp>`_ (standardized on the **CalSemVer** release stream ``ezsnmp>=2026.12.19``).
 
 Every distributed language package—**Python**, **JavaScript (Node.js N-API)**, **C# (.NET 8+)**, and **Go (cgo)**—is built to be **100% self-contained** so end users never have to install extra native libraries (Net-SNMP, OpenSSL, SQLite3, or SWIG).
 
@@ -123,7 +128,7 @@ Key Highlights
 --------------
 
 1. **Powered by EzSnmp ("net-snmp" Layer — CalSemVer Standardized):**
-   Uses ``ezsnmp``'s C++17 ``SessionBase`` and ``Result`` classes (`v2026.11.28`) to execute SNMPv1, SNMPv2c, and SNMPv3 (``noAuthNoPriv``, ``authNoPriv``, ``authPriv``) ``get``, ``getnext``, ``walk``, ``bulkget``, ``bulkwalk``, and ``set`` operations against Devices Under Test (DUTs), normalizing returned bindings into typed telemetry records.
+   Uses ``ezsnmp``'s C++17 ``SessionBase`` and ``Result`` classes (`v2026.12.19`) to execute SNMPv1, SNMPv2c, and SNMPv3 (``noAuthNoPriv``, ``authNoPriv``, ``authPriv``) ``get``, ``getnext``, ``walk``, ``bulkget``, ``bulkwalk``, and ``set`` operations against Devices Under Test (DUTs), normalizing returned bindings into typed telemetry records.
 2. **Self-Contained Packages Across All 4 SWIG Target Languages:**
    Statically embeds the public-domain **SQLite3** C amalgamation directly into every binary and bundles/relocates **Net-SNMP 5.10 + OpenSSL** runtime libraries inside **Python** (`cibuildwheel`), **JavaScript / Node.js N-API** (`bindings/javascript/`), **C# / .NET** (`bindings/csharp/`), and **Go** (`bindings/go/`) packages—zero external system libraries required by users!
 3. **Multi-Sink Telemetry Persistence:**
@@ -170,11 +175,11 @@ Installation
 
 Standalone Desktop Applications (No Python Required)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-- **macOS Disk Image (.dmg):** Download ``EzSnmpDataLogger-macOS-arm64.dmg`` from `GitHub Releases <https://github.com/carlkidcrypto/ezsnmp_data_logger/releases>`_, mount, and drag **EzSnmpDataLogger.app** to ``/Applications``.
-- **Windows Setup Installer (.exe):** Download ``EzSnmpDataLogger-Windows-x64-Setup.exe`` from `GitHub Releases <https://github.com/carlkidcrypto/ezsnmp_data_logger/releases>`_ (WinGet community package distribution via ``winget install carlkidcrypto.EzSnmpDataLogger`` is currently marked as **FUTURE / WIP** pending credentials setup).
+- **macOS Disk Image (.dmg):** Download ``EzSnmpDataLogger-macOS-arm64.dmg`` from `GitHub Releases <https://github.com/carlkidcrypto/ezsnmp_data_logger/releases>`__, mount, and drag **EzSnmpDataLogger.app** to ``/Applications``.
+- **Windows Setup Installer (.exe):** Download ``EzSnmpDataLogger-Windows-x64-Setup.exe`` from `GitHub Releases <https://github.com/carlkidcrypto/ezsnmp_data_logger/releases>`__ (WinGet community package distribution via ``winget install carlkidcrypto.EzSnmpDataLogger`` is currently marked as **FUTURE / WIP** pending credentials setup).
 
 - **Windows Portable (.exe / .zip):** Download portable ``EzSnmpDataLogger-Windows-x64.exe`` or ``EzSnmpDataLogger-Windows-x64.zip``.
-- **Linux Packages (.deb & .rpm):** Download ``EzSnmpDataLogger-Linux-x86_64.deb`` (Ubuntu/Debian) or ``EzSnmpDataLogger-Linux-x86_64.rpm`` (Fedora/RHEL/openSUSE) from `GitHub Releases <https://github.com/carlkidcrypto/ezsnmp_data_logger/releases>`_, or extract portable ``EzSnmpDataLogger-Linux-x86_64.tar.gz``.
+- **Linux Packages (.deb & .rpm):** Download ``EzSnmpDataLogger-Linux-x86_64.deb`` (Ubuntu/Debian) or ``EzSnmpDataLogger-Linux-x86_64.rpm`` (Fedora/RHEL/openSUSE) from `GitHub Releases <https://github.com/carlkidcrypto/ezsnmp_data_logger/releases>`__, or extract portable ``EzSnmpDataLogger-Linux-x86_64.tar.gz``.
 
 pip Package Installation
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -185,7 +190,7 @@ macOS (Apple Silicon & Intel)
 .. code-block:: bash
 
    python3 -m pip install --upgrade pip
-   python3 -m pip install "ezsnmp-data-logger>=2026.11.29"
+   python3 -m pip install "ezsnmp-data-logger>=2026.12.20"
 
    # Install native macOS Application Launcher in ~/Applications with Retina icon:
    ezsnmp-data-logger-gui --install-launcher
@@ -196,7 +201,7 @@ Windows (Windows 10 / 11 / Server)
 .. code-block:: powershell
 
    py -m pip install --upgrade pip
-   py -m pip install "ezsnmp-data-logger>=2026.11.29"
+   py -m pip install "ezsnmp-data-logger>=2026.12.20"
 
    # Install Windows desktop launcher shortcut with custom icon:
    ezsnmp-data-logger-gui --install-launcher
@@ -207,7 +212,7 @@ Linux (Ubuntu, Debian, Fedora, RHEL, Arch, Alpine)
 .. code-block:: bash
 
    python3 -m pip install --upgrade pip
-   python3 -m pip install "ezsnmp-data-logger>=2026.11.29"
+   python3 -m pip install "ezsnmp-data-logger>=2026.12.20"
 
    # Install desktop launcher (.desktop) in ~/.local/share/applications/:
    ezsnmp-data-logger-gui --install-launcher
@@ -260,7 +265,7 @@ The ``ezsnmp-data-logger`` CLI provides unified access to the C++17 telemetry en
 
 .. code-block:: bash
 
-   # 1. Generate starter JSON configuration template ('demo', 'minimal', or 'all_sinks')
+   # 1. Generate starter JSON configuration template ('minimal', 'demo', 'enterprise', or 'snmpv3')
    ezsnmp-data-logger init-config --template demo --output configs/my_lab.json
 
    # 2. Validate configuration syntax, schema, and SNMP credentials
@@ -280,8 +285,8 @@ The ``ezsnmp-data-logger`` CLI provides unified access to the C++17 telemetry en
    # 6. Run a single polling cycle across all DUTs and exit
    ezsnmp-data-logger run --config configs/my_lab.json --once --json
 
-   # 7. Run continuous polling loop with streaming NDJSON event output
-   ezsnmp-data-logger run --config configs/my_lab.json --interval-ms 1000 --json
+   # 7. Run continuous polling loop with streaming NDJSON event output (or cap with --max-cycles / --duration)
+   ezsnmp-data-logger run --config configs/my_lab.json --json
 
    # 8. Query recent stored telemetry rows from SQLite3, CSV, or JSONL sinks
    ezsnmp-data-logger inspect --config configs/my_lab.json --limit 25 --json
@@ -336,7 +341,42 @@ Documentation & Contributing
 * **Software Requirements:** ``sphinx_docs_build/source/software_requirements.rst``
 * **AI Contribution Guide:** Please read `HOWTOAI.rst <HOWTOAI.rst>`_ before contributing with AI coding assistants.
 
+Windows 11 Installation & Release Verification
+----------------------------------------------
+
+Windows 11 **Smart App Control** or **SmartScreen** may block unsigned ``.exe`` installers downloaded from GitHub Releases. If you encounter ``An Application Control policy has blocked this file``, install the prebuilt Windows wheel directly via Python (no compilers or external Net-SNMP/OpenSSL libraries required):
+
+.. code-block:: powershell
+
+   py -3.13 -m venv "$env:USERPROFILE\.ezsnmp-data-logger-venv"
+   & "$env:USERPROFILE\.ezsnmp-data-logger-venv\Scripts\python.exe" -m pip install --upgrade pip
+   & "$env:USERPROFILE\.ezsnmp-data-logger-venv\Scripts\python.exe" -m pip install ezsnmp-data-logger
+
+   # Create Windows Desktop & Start Menu icons (Smart App Control-safe via pythonw.exe)
+   & "$env:USERPROFILE\.ezsnmp-data-logger-venv\Scripts\python.exe" -m ezsnmp_data_logger.cli install-shortcuts
+
+   # Or launch the Desktop GUI (Tkinter) / Web Studio directly via signed python.exe
+   New-Item -ItemType Directory -Force -Path "$env:APPDATA\EzSnmpDataLogger" | Out-Null
+   Set-Location "$env:APPDATA\EzSnmpDataLogger"
+   & "$env:USERPROFILE\.ezsnmp-data-logger-venv\Scripts\python.exe" -m ezsnmp_data_logger.cli gui --frontend tk
+
+Verifying Downloaded Release Artifacts
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Every GitHub Release publishes ``SHA256SUMS.txt``, GitHub SLSA Build Provenance Attestations, and (when configured) a detached GPG signature ``SHA256SUMS.txt.asc``:
+
+.. code-block:: powershell
+
+   # 1. Verify SHA-256 checksum on Windows PowerShell
+   Get-FileHash .\EzSnmpDataLogger-Windows-x64-Setup.exe -Algorithm SHA256
+
+   # 2. Verify GitHub Build Provenance Attestation (requires GitHub CLI `gh`)
+   gh attestation verify .\EzSnmpDataLogger-Windows-x64-Setup.exe --owner carlkidcrypto
+
+   # 3. Verify GPG signature (when SHA256SUMS.txt.asc is present)
+   gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+
 License
 -------
 
-EzSnmp Data Logger is released under the **MIT** license. Please see `LICENSE <LICENSE>`_ for details.
+EzSnmp Data Logger is released under the **MIT** license. Please see `LICENSE <LICENSE>`__ for details.

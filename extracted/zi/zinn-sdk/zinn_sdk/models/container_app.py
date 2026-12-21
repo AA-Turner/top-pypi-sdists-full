@@ -9,6 +9,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.container_app_status import ContainerAppStatus
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.container_app_crash_type_0 import ContainerAppCrashType0
@@ -33,9 +34,11 @@ class ContainerApp:
         status_detail (str):
         crash (ContainerAppCrashType0 | None): Why the app is not serving, machine-readable so a screen can explain it
             in the customer's language (written by the health sweep; null while it serves). `exited`: the process ended
-            right after starting (`exit_code`; 0 means the image ran a command, not a web server); `out_of_memory`: stopped
-            for using more memory than the plan has; `not_listening`: it runs but nothing answers on `port`; `image_pull`:
-            the image could not be downloaded; `other`: the cluster's own `reason`.
+            right after starting (`exit_code`; 0 means the image ran a command, not a web server); `health_check`: our
+            liveness check stopped it because nothing answered on `port` (or `health_path`), whatever exit code that stop
+            left; `out_of_memory`: stopped for using more memory than the plan has; `starting`: first run, up for under two
+            minutes and not answering yet (still booting, not a fault); `not_listening`: it runs but nothing answers on
+            `port`; `image_pull`: the image could not be downloaded; `other`: the cluster's own `reason`.
         port (int):
         health_path (str):
         volume (bool):
@@ -47,6 +50,9 @@ class ContainerApp:
             subscription); null only for a staff pilot organisation.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
+        limit_paused (bool | Unset): True when this free-plan app is `suspended` because it used a whole monthly traffic
+            meter (requests or bandwidth). Only this app pauses and nothing is deleted; it starts again when it is upgraded
+            or on the first day of next month (UTC).
     """
 
     id: UUID
@@ -68,6 +74,7 @@ class ContainerApp:
     subscription_id: None | UUID
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    limit_paused: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -119,6 +126,8 @@ class ContainerApp:
 
         updated_at = self.updated_at.isoformat()
 
+        limit_paused = self.limit_paused
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -144,6 +153,8 @@ class ContainerApp:
                 "updated_at": updated_at,
             }
         )
+        if limit_paused is not UNSET:
+            field_dict["limit_paused"] = limit_paused
 
         return field_dict
 
@@ -217,6 +228,8 @@ class ContainerApp:
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
+        limit_paused = d.pop("limit_paused", UNSET)
+
         container_app = cls(
             id=id,
             org_id=org_id,
@@ -237,6 +250,7 @@ class ContainerApp:
             subscription_id=subscription_id,
             created_at=created_at,
             updated_at=updated_at,
+            limit_paused=limit_paused,
         )
 
         container_app.additional_properties = d

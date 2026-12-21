@@ -22,6 +22,7 @@ pub(crate) use {
     cache_entry::CacheEntry,
     cache_key::CacheKey,
     cache_lock::CacheLock,
+    cache_output::CacheOutput,
     cache_status::CacheStatus,
     clean::Clean,
     color::Color,
@@ -46,6 +47,7 @@ pub(crate) use {
     dependency::Dependency,
     dependency_argument::DependencyArgument,
     disabled::Disabled,
+    dry_run::DryRun,
     dump_format::DumpFormat,
     element::Element,
     enclosure::Enclosure,
@@ -61,6 +63,9 @@ pub(crate) use {
     fragment::Fragment,
     function::Function,
     function_definition::FunctionDefinition,
+    glob::Glob,
+    hash::Hash,
+    import_offset::ImportOffset,
     indentation::Indentation,
     interpreter::Interpreter,
     invocation::Invocation,
@@ -70,20 +75,20 @@ pub(crate) use {
     keyed::Keyed,
     keyword::Keyword,
     layer::Layer,
+    lex::Lex,
     lexer::Lexer,
     line::Line,
     list::List,
     list_entry::ListEntry,
     list_feature::ListFeature,
     list_operator::ListOperator,
-    load_dotenv::load_dotenv,
-    loader::Loader,
     modulepath::Modulepath,
     name::Name,
     namepath::Namepath,
     number::Number,
     numerator::Numerator,
     ordinal::Ordinal,
+    origin::Origin,
     output_error::OutputError,
     parameter::Parameter,
     parameter_kind::ParameterKind,
@@ -120,7 +125,9 @@ pub(crate) use {
     signal::Signal,
     signal_handler::SignalHandler,
     source::Source,
+    spawn_error::SpawnError,
     string_context::StringContext,
+    string_context_kind::StringContextKind,
     string_delimiter::StringDelimiter,
     string_kind::StringKind,
     string_literal::StringLiteral,
@@ -181,7 +188,7 @@ pub(crate) use {
     time::Instant,
     vec,
   },
-  strum::{Display, EnumDiscriminants, EnumIter, EnumString, IntoStaticStr},
+  strum::{Display, EnumDiscriminants, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr},
   tempfile::TempDir,
   typed_arena::Arena,
   unicode_width::{UnicodeWidthChar, UnicodeWidthStr},
@@ -198,23 +205,24 @@ pub use crate::run::run;
 #[doc(hidden)]
 pub use {arguments::Arguments, request::Response, subcommand::INIT_JUSTFILE, unindent::unindent};
 
-type CompileResult<'a, T = ()> = Result<T, CompileError<'a>>;
+type CompileResult<T = ()> = Result<T, CompileError>;
 type ConfigResult<T> = Result<T, ConfigError>;
 type PathResult<T> = Result<T, PathError>;
-type RunResult<'a, T = ()> = Result<T, Error<'a>>;
+type RunResult<T = ()> = Result<T, Error>;
 type SearchResult<T> = Result<T, SearchError>;
+type SpawnResult<T> = Result<T, SpawnError>;
 type StringResult = Result<String, String>;
 type ValueResult = Result<Value, String>;
 
-type ModuleAlias<'src> = Alias<'src, Modulepath>;
-type RecipeAlias<'src> = Alias<'src, Arc<Recipe<'src>>>;
+type ModuleAlias = Alias<Modulepath>;
+type RecipeAlias = Alias<Arc<Recipe>>;
 
 const JUST_DIRECTORY: &str = "just";
 const RECURSION_LIMIT: usize = if cfg!(windows) { 48 } else { 256 };
 const TEMPDIR_PREFIX: &str = "just-";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn env_var(name: &str) -> RunResult<'static, Option<String>> {
+fn env_var(name: &str) -> RunResult<Option<String>> {
   match env::var(name) {
     Err(env::VarError::NotPresent) => Ok(None),
     Err(env::VarError::NotUnicode(value)) => Err(Error::EnvVarUnicode {
@@ -257,6 +265,7 @@ mod cache;
 mod cache_entry;
 mod cache_key;
 mod cache_lock;
+mod cache_output;
 mod cache_status;
 mod clean;
 mod color;
@@ -282,6 +291,8 @@ mod dependency;
 mod dependency_argument;
 mod dir;
 mod disabled;
+mod dotenv;
+mod dry_run;
 mod dump_format;
 mod element;
 mod enclosure;
@@ -298,6 +309,9 @@ mod format_string_part;
 mod fragment;
 mod function;
 mod function_definition;
+mod glob;
+mod hash;
+mod import_offset;
 mod indentation;
 mod interpreter;
 mod invocation;
@@ -307,20 +321,20 @@ mod justfile;
 mod keyed;
 mod keyword;
 mod layer;
+mod lex;
 mod lexer;
 mod line;
 mod list;
 mod list_entry;
 mod list_feature;
 mod list_operator;
-mod load_dotenv;
-mod loader;
 mod modulepath;
 mod name;
 mod namepath;
 mod number;
 mod numerator;
 mod ordinal;
+mod origin;
 mod output_error;
 mod parameter;
 mod parameter_kind;
@@ -360,7 +374,9 @@ mod signal_handler;
 #[cfg(unix)]
 mod signals;
 mod source;
+mod spawn_error;
 mod string_context;
+mod string_context_kind;
 mod string_delimiter;
 mod string_kind;
 mod string_literal;

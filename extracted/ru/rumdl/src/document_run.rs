@@ -145,32 +145,30 @@ impl<'a> DocumentRun<'a> {
     }
 
     pub fn analyze_raw(&self) -> (Result<Vec<LintWarning>, LintError>, FileIndex) {
-        if let Some(scan) = self.conflict_scan {
-            let result = crate::analyze_scanned_document(
-                scan,
-                self.rules,
-                self.verbose,
-                self.flavor(),
-                self.paths(),
-                Some(self.config),
-                None,
-            );
-            return (result.warnings, result.file_index);
-        }
-        crate::lint_and_index_with_paths(
-            self.content,
-            self.rules,
-            self.verbose,
-            self.flavor(),
-            self.paths(),
-            Some(self.config),
-        )
+        let (result, _, _) = self.analyze_scanned(None);
+        (result.warnings, result.file_index)
+    }
+
+    /// Keep the original code ranges for editor actions. They address
+    /// the same BOM-stripped text as inline directives.
+    #[cfg(feature = "native")]
+    pub(crate) fn analyze_for_actions(
+        &self,
+    ) -> Result<(Vec<LintWarning>, Option<crate::lint_context::CodeRanges>), LintError> {
+        let (result, _, code) = self.analyze_scanned(None);
+        result.warnings.map(|warnings| (warnings, code))
     }
 
     /// Analyze and prepare a fix while the first context and rule checks are
     /// still available. Every rewrite invalidates that analysis; subsequent
     /// iterations build a fresh context as they do in `fix`.
     pub fn analyze_and_fix(&self, max_iterations: usize) -> DocumentFormatResult {
+        self.analyze_and_fix_with_index(max_iterations).0
+    }
+
+    /// Also return the index computed alongside `remaining_warnings`. It belongs
+    /// to the prepared text only and expires on any further edit.
+    pub fn analyze_and_fix_with_index(&self, max_iterations: usize) -> (DocumentFormatResult, Option<FileIndex>) {
         // The fix engine works on LF input. Preserve the separate operations'
         // diagnostic offsets and line-ending restoration for other input.
         // Virtual link policies also belong to analysis, while `fix` uses the
@@ -179,13 +177,28 @@ impl<'a> DocumentRun<'a> {
             let (warnings, file_index) = self.analyze_raw();
             let fixes = self.invalid_utf8.is_none() && warnings.as_ref().is_ok_and(|warnings| !warnings.is_empty());
             let fixes = fixes.then(|| self.fix(max_iterations));
-            return DocumentFormatResult {
-                warnings,
-                file_index,
-                fixes,
-                remaining_warnings: None,
-            };
+            return (
+                DocumentFormatResult {
+                    warnings,
+                    file_index,
+                    fixes,
+                    remaining_warnings: None,
+                },
+                None,
+            );
         }
+        let (result, fixed_index, _) = self.analyze_scanned(Some(max_iterations));
+        (result, fixed_index)
+    }
+
+    fn analyze_scanned(
+        &self,
+        prepare_fixes: Option<usize>,
+    ) -> (
+        DocumentFormatResult,
+        Option<FileIndex>,
+        Option<crate::lint_context::CodeRanges>,
+    ) {
         let scan;
         let scan = match self.conflict_scan {
             Some(scan) => scan,
@@ -201,7 +214,7 @@ impl<'a> DocumentRun<'a> {
             self.flavor(),
             self.paths(),
             Some(self.config),
-            Some(max_iterations),
+            prepare_fixes,
         )
     }
 
@@ -403,15 +416,17 @@ mod tests {
             .into_iter()
             .filter(|r| r.name() == "MD009" || r.name() == "MD018")
             .collect();
-        let result = DocumentRun::new("\u{feff}#Title\n\ntext   \n", &rules, &config).analyze_and_fix(100);
+        let (result, fixed_index) =
+            DocumentRun::new("\u{feff}#Title\n\ntext   \n", &rules, &config).analyze_and_fix_with_index(100);
         let (text, _) = result.fixes.expect("prepared fix").unwrap();
         assert_eq!(text, "\u{feff}#Title\n\ntext\n");
         let remaining = result.remaining_warnings.expect("final analysis was reused").unwrap();
         assert_eq!(remaining.len(), 1);
         assert!(remaining[0].fix.is_some());
         assert_eq!(remaining[0].fix.as_ref().unwrap().range, 3..9);
-        let fresh = DocumentRun::new(&text, &rules, &config).analyze().unwrap().warnings;
-        assert_eq!(remaining, fresh);
+        let fresh = DocumentRun::new(&text, &rules, &config).analyze().unwrap();
+        assert_eq!(remaining, fresh.warnings);
+        assert_eq!(fixed_index.unwrap().content_hash, fresh.file_index.content_hash);
     }
 
     #[test]
@@ -514,6 +529,36 @@ mod tests {
         assert_eq!(text, "changed warning\n");
         assert_eq!(checks.load(Ordering::Relaxed), 2);
         assert!(fixed.converged);
+    }
+
+    #[test]
+    fn lossy_report_bounds_storage_and_tracks_suppression_after_the_cap() {
+        use crate::encoding::{Decoded, MAX_REPORTED, MD094InvalidEncoding, decode};
+
+        let mut bytes = b"x\xff ".repeat(4096);
+        bytes.extend_from_slice(b"\n<!-- rumdl-disable-next-line MD094 -->\ny\xff\n");
+        let Decoded::Lossy { text, invalid } = decode(&bytes) else {
+            panic!("expected invalid UTF-8");
+        };
+        let config = Config::default();
+        let rules: Vec<Box<dyn Rule>> = vec![
+            Box::new(MD094InvalidEncoding),
+            crate::rules::create_rule_by_name("MD087", &config).unwrap(),
+        ];
+        let report = DocumentRun::new(&text, &rules, &config)
+            .invalid_utf8(Some(&invalid))
+            .analyze()
+            .unwrap();
+        let warnings = report.warnings;
+        assert_eq!(warnings.len(), MAX_REPORTED + 1);
+        let summary = &warnings[MAX_REPORTED];
+        assert_eq!((summary.line, summary.column), (1, 62));
+        assert_eq!(summary.message, "4076 more invalid UTF-8 sequences not shown");
+        assert!(
+            warnings.capacity() < 4 * MAX_REPORTED,
+            "reserved {} warnings",
+            warnings.capacity()
+        );
     }
 
     #[test]

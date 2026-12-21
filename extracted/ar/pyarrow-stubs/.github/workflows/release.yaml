@@ -5,20 +5,25 @@ on:
     tags:
       - "*"
 
+permissions:
+  contents: read
+  id-token: write # PyPI Trusted Publishing
+
 jobs:
   release:
     name: "release ${{github.ref_name}}"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment:
-      name: Release
+      name: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v7
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.11"
+          # Build release artifacts from a clean environment, never from a restored cache.
+          enable-cache: false
       - run: uv build
-      - run: uv publish
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_TOKEN }}
+      - run: uv publish --trusted-publishing always

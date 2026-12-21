@@ -72,6 +72,27 @@ fn private_recipes_excluded() {
 }
 
 #[test]
+fn include_private() {
+  Test::new()
+    .justfile(
+      "
+        [private]
+        mod foo
+
+        bar:
+
+        _baz:
+      ",
+    )
+    .write("foo.just", "qux:")
+    .shell(false)
+    .env("JUST_COMPLETE", "fish")
+    .args(complete_args(&["--include-private", "--list", ""]))
+    .stdout_regex("foo\n_baz\nbar\nfoo::qux\n.\nfoo.just\njustfile\n--.*")
+    .success();
+}
+
+#[test]
 fn doc_comments() {
   Test::new()
     .justfile(
@@ -432,9 +453,16 @@ fn rejects_unexpected_arguments() {
   Test::new()
     .justfile("")
     .args(["--completions", "bash", "extra"])
-    .stdout_regex(".*")
-    .stderr("error: `--completions` used with unexpected argument: `extra`\n")
-    .failure();
+    .stderr(
+      "
+        error: the argument '--completions <SHELL>' cannot be used with '[ARGUMENTS]...'
+
+        Usage: just --shell <SHELL> --completions <SHELL> [ARGUMENTS]...
+
+        For more information, try '--help'.
+      ",
+    )
+    .status(2);
 }
 
 #[test]
@@ -550,5 +578,17 @@ fn clean_aliases() {
     .env("JUST_COMPLETE", "fish")
     .args(complete_args(&["--complete-aliases", "--clean", ""]))
     .stdout_regex("bar\nb\nf\nfoo\nbar\nb\n.\nfoo.just\njustfile\n--.*")
+    .success();
+}
+
+#[test]
+fn fmt_files() {
+  Test::new()
+    .justfile("")
+    .write("foo", "")
+    .shell(false)
+    .env("JUST_COMPLETE", "fish")
+    .args(complete_args(&["--fmt-files", ""]))
+    .stdout("foo\njustfile\n")
     .success();
 }

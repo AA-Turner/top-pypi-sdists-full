@@ -1058,6 +1058,15 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
                 continue
             self.assertTrue(color.delta_e(colors[index - 1], method='2000') <= 3)
 
+    def test_steps_asymmetric_delta_e(self):
+        """Use the first color of each pair as the reference when refining steps."""
+
+        for method in ('94', 'cmc'):
+            with self.subTest(method=method):
+                colors = Color.steps(['gray', 'red'], space='lab', max_delta_e=25, delta_e=method)
+                for left, right in pairwise(colors):
+                    self.assertLessEqual(left.delta_e(right, method=method), 25)
+
     def test_steps_custom_delta_compare(self):
         """Test a custom delta E input."""
 
@@ -1886,6 +1895,25 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
             Color('red').mix('blue', 0.0),
             Color.weighted_mix(['red', 'blue'], [1, 0])
         )
+
+    def test_empty_weight_iterator(self):
+        """An empty iterator gives every color full weight, just like an empty list."""
+
+        colors = ['red', 'blue']
+        self.assertColorEqual(Color.average(colors, iter([])), Color.average(colors, []))
+        for method in ('linear', 'spectral'):
+            self.assertColorEqual(
+                Color.weighted_mix(colors, iter([]), method=method),
+                Color.weighted_mix(colors, [], method=method)
+            )
+
+    def test_extra_weights(self):
+        """Only consume one weight per color."""
+
+        weights = iter([1, 3, 5])
+        colors = ['red', 'blue']
+        self.assertColorEqual(Color.weighted_mix(colors, weights), Color.weighted_mix(colors, [1, 3]))
+        self.assertEqual(next(weights), 5)
 
     def test_weighted_mix_space(self):
         """Test color mix in different space."""

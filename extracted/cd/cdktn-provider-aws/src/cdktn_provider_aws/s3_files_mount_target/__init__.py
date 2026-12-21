@@ -1,7 +1,7 @@
 r'''
 # `aws_s3files_mount_target`
 
-Refer to the Terraform Registry for docs: [`aws_s3files_mount_target`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target).
+Refer to the Terraform Registry for docs: [`aws_s3files_mount_target`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class S3FilesMountTarget(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.s3FilesMountTarget.S3FilesMountTarget",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target aws_s3files_mount_target}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target aws_s3files_mount_target}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class S3FilesMountTarget(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target aws_s3files_mount_target} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target aws_s3files_mount_target} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param file_system_id: File system ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#file_system_id S3FilesMountTarget#file_system_id}
-        :param subnet_id: Subnet ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#subnet_id S3FilesMountTarget#subnet_id}
-        :param ip_address_type: IP address type. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#ip_address_type S3FilesMountTarget#ip_address_type}
-        :param ipv4_address: IPv4 address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#ipv4_address S3FilesMountTarget#ipv4_address}
-        :param ipv6_address: IPv6 address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#ipv6_address S3FilesMountTarget#ipv6_address}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#region S3FilesMountTarget#region}
-        :param security_groups: Security group IDs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#security_groups S3FilesMountTarget#security_groups}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#timeouts S3FilesMountTarget#timeouts}
+        :param file_system_id: File system ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#file_system_id S3FilesMountTarget#file_system_id}
+        :param subnet_id: Subnet ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#subnet_id S3FilesMountTarget#subnet_id}
+        :param ip_address_type: IP address type. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#ip_address_type S3FilesMountTarget#ip_address_type}
+        :param ipv4_address: IPv4 address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#ipv4_address S3FilesMountTarget#ipv4_address}
+        :param ipv6_address: IPv6 address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#ipv6_address S3FilesMountTarget#ipv6_address}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#region S3FilesMountTarget#region}
+        :param security_groups: Security group IDs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#security_groups S3FilesMountTarget#security_groups}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#timeouts S3FilesMountTarget#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class S3FilesMountTarget(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the S3FilesMountTarget to import.
-        :param import_from_id: The id of the existing S3FilesMountTarget that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing S3FilesMountTarget that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the S3FilesMountTarget to import is found.
         '''
         if __debug__:
@@ -148,9 +148,9 @@ class S3FilesMountTarget(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#create S3FilesMountTarget#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#delete S3FilesMountTarget#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#update S3FilesMountTarget#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#create S3FilesMountTarget#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#delete S3FilesMountTarget#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#update S3FilesMountTarget#update}
         '''
         value = S3FilesMountTargetTimeouts(create=create, delete=delete, update=update)
 
@@ -410,14 +410,14 @@ class S3FilesMountTargetConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param file_system_id: File system ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#file_system_id S3FilesMountTarget#file_system_id}
-        :param subnet_id: Subnet ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#subnet_id S3FilesMountTarget#subnet_id}
-        :param ip_address_type: IP address type. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#ip_address_type S3FilesMountTarget#ip_address_type}
-        :param ipv4_address: IPv4 address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#ipv4_address S3FilesMountTarget#ipv4_address}
-        :param ipv6_address: IPv6 address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#ipv6_address S3FilesMountTarget#ipv6_address}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#region S3FilesMountTarget#region}
-        :param security_groups: Security group IDs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#security_groups S3FilesMountTarget#security_groups}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#timeouts S3FilesMountTarget#timeouts}
+        :param file_system_id: File system ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#file_system_id S3FilesMountTarget#file_system_id}
+        :param subnet_id: Subnet ID. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#subnet_id S3FilesMountTarget#subnet_id}
+        :param ip_address_type: IP address type. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#ip_address_type S3FilesMountTarget#ip_address_type}
+        :param ipv4_address: IPv4 address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#ipv4_address S3FilesMountTarget#ipv4_address}
+        :param ipv6_address: IPv6 address. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#ipv6_address S3FilesMountTarget#ipv6_address}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#region S3FilesMountTarget#region}
+        :param security_groups: Security group IDs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#security_groups S3FilesMountTarget#security_groups}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#timeouts S3FilesMountTarget#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -541,7 +541,7 @@ class S3FilesMountTargetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def file_system_id(self) -> builtins.str:
         '''File system ID.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#file_system_id S3FilesMountTarget#file_system_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#file_system_id S3FilesMountTarget#file_system_id}
         '''
         result = self._values.get("file_system_id")
         assert result is not None, "Required property 'file_system_id' is missing"
@@ -551,7 +551,7 @@ class S3FilesMountTargetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def subnet_id(self) -> builtins.str:
         '''Subnet ID.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#subnet_id S3FilesMountTarget#subnet_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#subnet_id S3FilesMountTarget#subnet_id}
         '''
         result = self._values.get("subnet_id")
         assert result is not None, "Required property 'subnet_id' is missing"
@@ -561,7 +561,7 @@ class S3FilesMountTargetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ip_address_type(self) -> typing.Optional[builtins.str]:
         '''IP address type.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#ip_address_type S3FilesMountTarget#ip_address_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#ip_address_type S3FilesMountTarget#ip_address_type}
         '''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -570,7 +570,7 @@ class S3FilesMountTargetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ipv4_address(self) -> typing.Optional[builtins.str]:
         '''IPv4 address.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#ipv4_address S3FilesMountTarget#ipv4_address}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#ipv4_address S3FilesMountTarget#ipv4_address}
         '''
         result = self._values.get("ipv4_address")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -579,7 +579,7 @@ class S3FilesMountTargetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ipv6_address(self) -> typing.Optional[builtins.str]:
         '''IPv6 address.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#ipv6_address S3FilesMountTarget#ipv6_address}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#ipv6_address S3FilesMountTarget#ipv6_address}
         '''
         result = self._values.get("ipv6_address")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -588,7 +588,7 @@ class S3FilesMountTargetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#region S3FilesMountTarget#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#region S3FilesMountTarget#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -597,7 +597,7 @@ class S3FilesMountTargetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def security_groups(self) -> typing.Optional[typing.List[builtins.str]]:
         '''Security group IDs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#security_groups S3FilesMountTarget#security_groups}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#security_groups S3FilesMountTarget#security_groups}
         '''
         result = self._values.get("security_groups")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
@@ -606,7 +606,7 @@ class S3FilesMountTargetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["S3FilesMountTargetTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#timeouts S3FilesMountTarget#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#timeouts S3FilesMountTarget#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["S3FilesMountTargetTimeouts"], result)
@@ -637,9 +637,9 @@ class S3FilesMountTargetTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#create S3FilesMountTarget#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#delete S3FilesMountTarget#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#update S3FilesMountTarget#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#create S3FilesMountTarget#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#delete S3FilesMountTarget#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#update S3FilesMountTarget#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3f97b5c7f3f7f848c9b6a292a36f2e7fd9626e4c1ce3dae87b4f964b02648550)
@@ -658,7 +658,7 @@ class S3FilesMountTargetTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#create S3FilesMountTarget#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#create S3FilesMountTarget#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -667,7 +667,7 @@ class S3FilesMountTargetTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#delete S3FilesMountTarget#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#delete S3FilesMountTarget#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -676,7 +676,7 @@ class S3FilesMountTargetTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/s3files_mount_target#update S3FilesMountTarget#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/s3files_mount_target#update S3FilesMountTarget#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)

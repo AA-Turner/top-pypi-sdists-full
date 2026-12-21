@@ -10,7 +10,7 @@ class GeneratorsMixin:
         *,
         lightness: tuple[float, float] = (0.15, 0.97),
         chroma: float = 0.12,
-        n: int = 256,
+        n: int = ...,
         name: str | None = None,
     ) -> Colormap: ...
     @classmethod
@@ -19,8 +19,8 @@ class GeneratorsMixin:
         low: Any,
         high: Any,
         *,
-        center: Any = "#f2f2f2",
-        n: int = 256,
+        center: Any = ...,
+        n: int = ...,
         name: str | None = None,
     ) -> Colormap: ...
     @classmethod
@@ -30,7 +30,7 @@ class GeneratorsMixin:
         *,
         lightness: float = 0.7,
         chroma: float = 0.1,
-        n: int = 256,
+        n: int = ...,
         name: str | None = None,
     ) -> Colormap: ...
     @classmethod

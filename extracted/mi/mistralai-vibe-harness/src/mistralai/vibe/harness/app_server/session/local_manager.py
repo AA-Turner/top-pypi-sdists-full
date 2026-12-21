@@ -68,6 +68,10 @@ from ...runtime.agents.policy import (
 from ...runtime.capabilities import (
     DEFAULT_CALLBACK_TIMEOUT,
 )
+from ...runtime.capabilities.app_tool_calls import (
+    DEFAULT_APP_TOOL_CALL_POLICY,
+    AppToolCallPolicy,
+)
 from ...runtime.completion.budget import CompletionBudget
 from ...runtime.completion.config import CompletionConfig, build_completion_provider
 from ...runtime.completion.metadata import CompletionMetadata
@@ -336,6 +340,7 @@ class LocalSessionManager(SessionControlPlane):
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
         process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
+        app_tool_call_policy: AppToolCallPolicy = DEFAULT_APP_TOOL_CALL_POLICY,
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         residency_policy: LocalSessionResidencyPolicy = DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY,
         callback_timeout: timedelta = DEFAULT_CALLBACK_TIMEOUT,
@@ -387,6 +392,7 @@ class LocalSessionManager(SessionControlPlane):
         self._turn_policy = turn_policy
         self._notification_policy = notification_policy
         self._process_watcher_policy = process_watcher_policy
+        self._app_tool_call_policy = app_tool_call_policy
         self._completion_policy = completion_policy
         self._residency_policy = residency_policy
         self._binds_workdir = binds_workdir
@@ -1946,7 +1952,7 @@ class LocalSessionManager(SessionControlPlane):
 
         Between Turns, a Turn that just ended still writes itself down for a moment, so the
         move waits a bounded time for that first, and input waiting for the root's next Turn,
-        such as the notice of a background process that ended, refuses the move: the tree must
+        such as a subagent's notice, refuses the move: the tree must
         not leave it behind, and so does a running compaction. During a Turn, that input goes
         to the Turn. Either way a running background process or subagent refuses the move, as
         does a child's waiting input. The caller holds the root's residency lock; the
@@ -2015,7 +2021,7 @@ class LocalSessionManager(SessionControlPlane):
         ):
             raise SessionBusyError(
                 "The local Session cannot move while it holds input for its next Turn, such "
-                "as the notice of a background process that ended; send a Turn first"
+                "as a subagent's notice; send a Turn first"
             )
         return during_turn
 
@@ -3730,6 +3736,7 @@ class LocalSessionManager(SessionControlPlane):
             turn_policy=self._turn_policy,
             notification_policy=self._notification_policy,
             process_watcher_policy=self._process_watcher_policy,
+            app_tool_call_policy=self._app_tool_call_policy,
             completion_policy=self._completion_policy,
             completion_metadata=binding.completion_metadata,
             conversation=conversation,

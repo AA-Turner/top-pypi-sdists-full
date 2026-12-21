@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyromark
-Version: 0.10.12
+Version: 0.10.13
 Classifier: Environment :: Console
 Classifier: Environment :: WebAssembly :: Emscripten
 Classifier: Intended Audience :: Developers

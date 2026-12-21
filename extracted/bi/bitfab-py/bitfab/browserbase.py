@@ -8,21 +8,25 @@ import dataclasses
 import functools
 import importlib
 import inspect
+import json
 import re
+import threading
+import time
 import weakref
 from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
-    Coroutine,
+    Collection,
     Iterator,
     Mapping,
 )
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import Any, TypeVar
+from typing import Any, TypeVar, Union
 
+from bitfab import subtree
 from bitfab.browserbase_api import BrowserbaseSessions
 from bitfab.browserbase_cdp import on_browser_loop
 from bitfab.browserbase_recorded_browser import Answers, RecordedBrowser
@@ -32,8 +36,16 @@ from bitfab.browserbase_session_limit import (
     when_a_session_is_free,
     when_a_session_is_free_async,
 )
+from bitfab.browserbase_web_data import (
+    KeepsBody,
+    body_filter,
+    body_key,
+    body_key_id,
+    domain_names,
+)
 from bitfab.client import (
     CurrentSpan,
+    _active_span_context,
     _trace_root_span_context,
     get_current_span,
     get_current_trace,
@@ -51,6 +63,7 @@ CONNECT_SECONDS = 10.0
 STEP_CAPTURE_SECONDS = 8.0
 REPLAY_OPEN_SECONDS = 90.0
 MAX_FAILED_CONNECTIONS = 2
+MAX_REPLAY_CONTEXT_BYTES = 10_000
 _HANDLE = "_bitfab_browserbase"
 _REGEX_KEY = "bitfabRegex"
 _LOCATOR_KEY = "bitfabLocator"
@@ -140,6 +153,15 @@ _ANSWERED_TOOLS = "browserbase_answered_tools"
 _NOT_RECORDED = object()
 _CLOSING_METHODS = frozenset({"end", "close", "cleanup"})
 _CONNECT_URL_NAMES = ("connect_url", "connectUrl")
+_SKIPPED_BECAUSE = {
+    "should_record": "should_record returned False for it",
+    "connecting": (
+        "the connection that records the page was still opening when "
+        "capture_timeout ran out"
+    ),
+    "timeout": "reading the page took longer than capture_timeout allowed",
+    "unreadable": "the page could not be read",
+}
 _SESSION_ID_NAMES = ("id", "session_id", "sessionId")
 
 T = TypeVar("T")
@@ -150,8 +172,87 @@ _tool_call_from: ContextVar[_Handle | None] = ContextVar(
 )
 
 
+@dataclass(frozen=True)
+class BrowserbaseStepContext:
+    """The Browserbase step a callback is working for.
+
+    Passed to ``redact`` (when it takes two arguments), ``metadata`` (when it
+    is a callable), and ``should_record``. Each runs on whichever thread
+    reads the step, the SDK's own browser thread included, so read which
+    trace a call belongs to from here rather than from
+    ``get_current_trace()``.
+
+    A request body the page sends is redacted with the context of the step
+    it was recorded for, then kept as a keyed hash so a replay can tell which
+    recorded answer it was given. A replay hashes the body its step sends
+    with the replayed step's context. The replayed step runs on the
+    arguments as ``redact`` left them, so a ``redact`` that blanks a secret
+    from the step's arguments and from the body the same way gives both the
+    same hash.
+
+    Attributes:
+        step: The step's name, such as ``"goto"`` or an MCP tool's name.
+        arguments: The step's arguments as your code passed them, before
+            ``redact``.
+        session_id: The Browserbase session the step works in, when known.
+        trace_id: The trace the step was called from, such as your agent's,
+            or None when it was called outside any trace.
+        step_trace_id: The step's own trace. None while the step's arguments
+            are redacted, which happens before that trace starts, and for
+            the results of an MCP server's ``start`` and ``end`` tools,
+            which are kept on the trace they were called from. Equal to
+            ``trace_id`` when the step joins the trace it was called from,
+            as it does inside a trace of the same key or a replay.
+        replay_context: The ``replay_context`` the step's browser, MCP
+            server, or ``step()`` call was given, or None. In a replay it is
+            the one the step was recorded with, as ``redact`` left it, which
+            makes it the place to keep what scopes a run's secrets: unlike
+            ``trace_id``, it is the same when the step is recorded and when
+            it is replayed.
+    """
+
+    step: str
+    arguments: Mapping[str, Any] = field(default_factory=dict)
+    session_id: str | None = None
+    trace_id: str | None = None
+    step_trace_id: str | None = None
+    replay_context: Mapping[str, Any] | None = None
+
+
+Redact = Callable[[str, BrowserbaseStepContext], str]
+StepMetadata = Union[
+    Mapping[str, Any], Callable[[BrowserbaseStepContext], Mapping[str, Any]]
+]
+
+
+# Traces recorded before request body hashes were keyed hashed each body
+# redacted with this empty context, so their replays hash it the same way.
+_UNKEYED_HASH_CONTEXT = BrowserbaseStepContext(step="")
+
+
 def web_data_fixture_name(trace_function_key: str) -> str:
     return f"browserbase-step:{trace_function_key}"
+
+
+def replay_context_fixture_name(trace_function_key: str) -> str:
+    return f"browserbase-replay-context:{trace_function_key}"
+
+
+def _current_trace_id() -> str | None:
+    active = _active_span_context()
+    return active["trace_id"] if active is not None else None
+
+
+def _takes_two(function: Callable[..., Any]) -> bool:
+    try:
+        parameters = list(inspect.signature(function).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    positional = (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    )
+    return len([p for p in parameters if p.kind in positional]) >= 2
 
 
 def _session_tool_fixture_name(trace_function_key: str, tool: str, index: int) -> str:
@@ -295,10 +396,16 @@ def _redacted_error(error: Exception, redact: Callable[[str], str]) -> _Redacted
     return made
 
 
-def _never_raises(redact: Callable[[str], str]) -> Callable[[str], str]:
-    def safely(text: str) -> str:
+def _with_context(redact: Callable[..., str]) -> Redact:
+    if _takes_two(redact):
+        return redact
+    return lambda text, _context: redact(text)
+
+
+def _never_raises(redact: Redact) -> Redact:
+    def safely(text: str, context: BrowserbaseStepContext) -> str:
         try:
-            return redact(text)
+            return subtree.unrecorded(redact, text, context)
         except Exception as error:
             warn_once(
                 "browserbase-redact-failed",
@@ -349,6 +456,11 @@ async def _without_blocking(work: Callable[..., Any], *args: Any, **kwargs: Any)
     return await _awaited(await asyncio.to_thread(work, *args, **kwargs))
 
 
+_connections = concurrent.futures.ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix="bitfab-browserbase-connect"
+)
+
+
 @dataclass
 class _Browser:
     integration: BitfabBrowserbaseIntegration
@@ -358,6 +470,9 @@ class _Browser:
     failed_connections: int = 0
     ended: bool = False
     connecting: concurrent.futures.Future[None] | None = None
+    opening: asyncio.Task[None] | concurrent.futures.Future[None] | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    generation: int = 0
 
     def follow(self, session_id: str | None) -> None:
         if not session_id or (session_id == self.session_id and not self.ended):
@@ -370,12 +485,28 @@ class _Browser:
 
     def stop(self) -> None:
         self.ended = True
+        self.generation += 1
+        connecting, self.connecting = self.connecting, None
+        if connecting is not None:
+            connecting.cancel()
+        opening, self.opening = self.opening, None
+        if isinstance(opening, asyncio.Task) and not opening.done():
+            with contextlib.suppress(RuntimeError):
+                opening.get_loop().call_soon_threadsafe(opening.cancel)
         self.disconnect()
 
     def disconnect(self) -> None:
         recorder, self.recorder = self.recorder, None
         if recorder is not None:
             on_browser_loop(recorder.close())
+
+    @property
+    def is_connected(self) -> bool:
+        return self.recorder is not None and self.recorder.connected
+
+    @property
+    def still_opening(self) -> bool:
+        return self.opening is not None and not self.opening.done()
 
     @property
     def _unreachable(self) -> bool:
@@ -388,11 +519,19 @@ class _Browser:
     def _connecting(self) -> concurrent.futures.Future[None]:
         assert self.connect_url is not None
         if self.connecting is None or self.connecting.done():
-            self.recorder = BrowserRecorder(self.session_id, self.integration._redact)
+            integration = self.integration
+            self.recorder = BrowserRecorder(
+                self.session_id,
+                None,
+                integration._keeps_body,
+                integration._request_body_key(),
+            )
             self.connecting = on_browser_loop(self.recorder.connect(self.connect_url))
         return self.connecting
 
-    def _could_not_connect(self, error: BaseException) -> None:
+    def _could_not_connect(self, error: BaseException, generation: int) -> None:
+        if generation != self.generation:
+            return
         self.failed_connections += 1
         connecting, self.connecting = self.connecting, None
         if connecting is not None:
@@ -407,42 +546,78 @@ class _Browser:
             "without the page, so they cannot be replayed.",
         )
 
-    async def connected(self) -> BrowserRecorder | None:
-        if self.recorder is not None and self.recorder.connected:
-            return self.recorder
-        if self._unreachable:
-            return None
+    async def _open(self) -> None:
+        session_id, generation = self.session_id, self.generation
         try:
             if self.connect_url is None:
                 sessions = self.integration._browserbase().sessions
-                self.connect_url = _connect_url(
-                    await _without_blocking(sessions.retrieve, self.session_id)
+                connect_url = _connect_url(
+                    await _without_blocking(sessions.retrieve, session_id)
                 )
+                if self.ended or generation != self.generation:
+                    return
+                self.connect_url = connect_url
             await asyncio.wait_for(
-                asyncio.wrap_future(self._connecting()), CONNECT_SECONDS
+                asyncio.shield(asyncio.wrap_future(self._connecting())),
+                CONNECT_SECONDS,
             )
         except Exception as error:
-            self._could_not_connect(error)
-        return self.recorder
+            self._could_not_connect(error, generation)
 
-    def connected_sync(self) -> BrowserRecorder | None:
-        if self.recorder is not None and self.recorder.connected:
+    def _open_sync(self) -> None:
+        session_id, generation = self.session_id, self.generation
+        try:
+            if self.connect_url is None:
+                connect_url = _connect_url(
+                    _sync_answer(
+                        self.integration._browserbase().sessions.retrieve(session_id)
+                    )
+                )
+                if self.ended or generation != self.generation:
+                    return
+                self.connect_url = connect_url
+            self._connecting().result(CONNECT_SECONDS)
+        except Exception as error:
+            self._could_not_connect(error, generation)
+
+    async def connected(self, wait: float | None = None) -> BrowserRecorder | None:
+        if self.is_connected:
             return self.recorder
         if self._unreachable:
             return None
-        try:
-            if self.connect_url is None:
-                self.connect_url = _connect_url(
-                    _sync_answer(
-                        self.integration._browserbase().sessions.retrieve(
-                            self.session_id
-                        )
-                    )
-                )
-            self._connecting().result(CONNECT_SECONDS)
-        except Exception as error:
-            self._could_not_connect(error)
-        return self.recorder
+        if wait is None:
+            await self._open()
+            return self.recorder
+        loop = asyncio.get_running_loop()
+        with self.lock:
+            opening = self.opening
+            if not (
+                isinstance(opening, asyncio.Task)
+                and not opening.done()
+                and opening.get_loop() is loop
+            ):
+                opening = self.opening = loop.create_task(self._open())
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(asyncio.shield(opening), wait)
+        return self.recorder if self.is_connected else None
+
+    def connected_sync(self, wait: float | None = None) -> BrowserRecorder | None:
+        if self.is_connected:
+            return self.recorder
+        if self._unreachable:
+            return None
+        if wait is None:
+            self._open_sync()
+            return self.recorder
+        with self.lock:
+            opening = self.opening
+            if not (
+                isinstance(opening, concurrent.futures.Future) and not opening.done()
+            ):
+                opening = self.opening = _connections.submit(self._open_sync)
+        with contextlib.suppress(concurrent.futures.TimeoutError):
+            opening.result(wait)
+        return self.recorder if self.is_connected else None
 
 
 def _connect_url(session: Any) -> str:
@@ -468,10 +643,12 @@ class _Handle:
     browser: _Browser
     path: list[dict[str, Any]] = field(default_factory=list)
     page: Any = None
+    replay_context: dict[str, Any] | None = None
 
     def at(self, part: dict[str, Any], made: Any) -> Any:
         return _instrument_object(
-            made, _Handle(self.browser, [*self.path, part], self.page)
+            made,
+            _Handle(self.browser, [*self.path, part], self.page, self.replay_context),
         )
 
     @property
@@ -590,12 +767,14 @@ async def _tool_call(
     if recorded is not _NOT_RECORDED:
         return recorded
     result = await call()
-    integration._record_session_tool(name, result)
+    integration._record_session_tool(name, arguments, result, handle.replay_context)
     if name == "start" and not _inside_step.get() and not _reports_failure(result):
         found = _SESSION_ID.search(_result_text(result))
         handle.browser.follow(found.group(1) if found else given)
         if integration._records():
-            await handle.browser.connected()
+            await handle.browser.connected(
+                None if integration._capture_timeout is None else 0.0
+            )
     return result
 
 
@@ -668,6 +847,69 @@ def _record_client_session_calls() -> None:
 
     session_class.call_tool = call_tool
     session_class._bitfab_records = True
+
+
+class BrowserbaseMcpServer:
+    """An MCP server whose Browserbase tool calls are recorded as steps.
+
+    What :meth:`BitfabBrowserbaseIntegration.wrap_mcp_server` returns. It
+    leaves your server object as it was and forwards everything to it:
+    ``call_tool`` records the call as a step, as :meth:`instrument` does, and
+    every other attribute and method is your server's own, and ``cleanup``,
+    when your server has one, stops recording before it runs. Use it as your
+    server, ``async with`` included.
+    """
+
+    def __init__(self, server: Any, handle: _Handle) -> None:
+        self.__dict__["_server"] = server
+        self.__dict__[_HANDLE] = handle
+        self.__dict__["_signature"] = inspect.signature(server.call_tool)
+
+    @property
+    def server(self) -> Any:
+        """The server this wraps, unchanged."""
+        return self.__dict__["_server"]
+
+    async def call_tool(self, *args: Any, **kwargs: Any) -> Any:
+        """Call a tool on the wrapped server, recorded as a Browserbase step.
+
+        Takes the same arguments as the wrapped server's ``call_tool``.
+        """
+        server = self.server
+        handle: _Handle = self.__dict__[_HANDLE]
+        if _uses_client_session(server):
+            token = _tool_call_from.set(_tool_call_from.get() or handle)
+            try:
+                return await server.call_tool(*args, **kwargs)
+            finally:
+                _tool_call_from.reset(token)
+        signature: inspect.Signature = self.__dict__["_signature"]
+        name_parameter, arguments_parameter = list(signature.parameters)[:2]
+        given = signature.bind(*args, **kwargs).arguments
+        return await _tool_call(
+            handle,
+            given[name_parameter],
+            given.get(arguments_parameter),
+            lambda: server.call_tool(*args, **kwargs),
+        )
+
+    async def _cleanup(self, *args: Any, **kwargs: Any) -> Any:
+        self.__dict__[_HANDLE].browser.disconnect()
+        return await _awaited(self.server.cleanup(*args, **kwargs))
+
+    async def __aenter__(self) -> BrowserbaseMcpServer:
+        await self.server.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc_info: Any) -> Any:
+        self.__dict__[_HANDLE].browser.disconnect()
+        return await self.server.__aexit__(*exc_info)
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self.__dict__["_server"], name)
+        if name == "cleanup":
+            return self._cleanup
+        return found
 
 
 _instrumented_types: dict[tuple[type, str], type] = {}
@@ -781,6 +1023,32 @@ def _run_recorded_step(
     return _run_on(browser, browser, step, arguments)
 
 
+def _replay_context_of(given: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if given is None:
+        return None
+    if not isinstance(given, Mapping):
+        raise TypeError(f"replay_context takes a dict, got {type(given).__name__}.")
+    try:
+        encoded = json.dumps(dict(given))
+    except (TypeError, ValueError) as error:
+        raise TypeError(
+            f"replay_context takes a dict of JSON values: {error}"
+        ) from None
+    if len(encoded.encode("utf-8")) > MAX_REPLAY_CONTEXT_BYTES:
+        raise ValueError(
+            f"replay_context is {len(encoded)} bytes of JSON, more than the "
+            f"{MAX_REPLAY_CONTEXT_BYTES} it can hold. Keep only what a replay "
+            "needs to set up the browser."
+        )
+    return json.loads(encoded)
+
+
+def _built(build_browser: Callable[..., Any], session: Any, replay_context: Any) -> Any:
+    if _takes_two(build_browser):
+        return build_browser(session, replay_context)
+    return build_browser(session)
+
+
 def _is_async_builder(build_browser: Callable[..., Any]) -> bool:
     built = inspect.unwrap(build_browser)
     return inspect.iscoroutinefunction(built) or inspect.isasyncgenfunction(built)
@@ -799,8 +1067,26 @@ class BitfabBrowserbaseIntegration:
         trace_function_key: str,
         browserbase_client: Any = None,
         mock_steps_on_replay: bool = True,
-        redact: Callable[[str], str] | None = None,
+        redact: Callable[..., str] | None = None,
+        metadata: StepMetadata | None = None,
+        should_record: Callable[[BrowserbaseStepContext], bool] | None = None,
+        capture_bodies_from: Collection[str] | None = None,
+        skip_bodies_from: Collection[str] = (),
+        capture_timeout: float | None = None,
+        request_body_key: str | bytes | None = None,
     ) -> None:
+        if request_body_key is not None and not isinstance(
+            request_body_key, (str, bytes)
+        ):
+            raise TypeError("request_body_key takes a str or bytes.")
+        if request_body_key is not None and not request_body_key:
+            raise ValueError("request_body_key cannot be empty.")
+        if capture_timeout is not None and capture_timeout < 0:
+            raise ValueError("capture_timeout must be zero or more seconds.")
+        if metadata is not None and not (
+            callable(metadata) or isinstance(metadata, Mapping)
+        ):
+            raise TypeError("metadata takes a dict or a function that returns one.")
         self._client = client
         self._trace_function_key = trace_function_key
         self._browserbase_client = browserbase_client
@@ -808,15 +1094,47 @@ class BitfabBrowserbaseIntegration:
         self._browsers: weakref.WeakValueDictionary[str, _Browser] = (
             weakref.WeakValueDictionary()
         )
-        own_redact = _never_raises(redact) if redact is not None else None
-        self._keeps_objects = own_redact is None
-        self._redact: Callable[[str], str] = (
-            _without_browser_keys
-            if own_redact is None
-            else lambda text: own_redact(_without_browser_keys(text))
+        self._own_redact: Redact | None = (
+            _never_raises(_with_context(redact)) if redact is not None else None
         )
+        self._keeps_objects = redact is None
+        self._metadata = metadata
+        self._should_record = should_record
+        self._keeps_body: KeepsBody | None = body_filter(
+            None
+            if capture_bodies_from is None
+            else domain_names(capture_bodies_from, "capture_bodies_from"),
+            domain_names(skip_bodies_from, "skip_bodies_from"),
+        )
+        self._capture_timeout = capture_timeout
+        self._given_body_key = request_body_key
 
-    def instrument(self, browser: T, *, session: Any = None) -> T:
+    def _redact_for(self, context: BrowserbaseStepContext) -> Callable[[str], str]:
+        own = self._own_redact
+        if own is None:
+            return _without_browser_keys
+        return lambda text: own(_without_browser_keys(text), context)
+
+    def _request_body_key(self) -> bytes | None:
+        if self._given_body_key is None:
+            warn_once(
+                "browserbase-no-request-body-key",
+                "has no request_body_key, so request bodies are recorded without "
+                "a hash and a replay answers requests to the same address in the "
+                "order they were recorded. To match each request to its recorded "
+                "answer by body, pass request_body_key= a dedicated secret that "
+                "is the same everywhere steps are recorded and replayed.",
+            )
+            return None
+        return body_key(self._given_body_key)
+
+    def instrument(
+        self,
+        browser: T,
+        *,
+        session: Any = None,
+        replay_context: Mapping[str, Any] | None = None,
+    ) -> T:
         """Trace what drives a Browserbase session and return the same object.
 
         Each step becomes one trace under this integration's key, with the
@@ -843,12 +1161,20 @@ class BitfabBrowserbaseIntegration:
                 Leave it out for an MCP server, whose ``start`` tool names the
                 session, and for a Stagehand session that knows its own
                 (``stagehand.browser.session_id``).
+            replay_context: A small dict (10,000 bytes of JSON at most) kept
+                with each step this browser takes, such as the account or
+                region your code opened the session for. A replay of one step
+                hands it to ``run_step``'s ``build_browser`` beside the session,
+                so the browser can be set up the same way. It passes through
+                ``redact`` before it is recorded.
 
         Raises:
-            TypeError: If ``browser`` is none of these, or ``session`` is
-                missing for a page or a Stagehand session that does not know its
-                own.
+            TypeError: If ``browser`` is none of these, ``session`` is missing
+                for a page or a Stagehand session that does not know its own,
+                or ``replay_context`` is not a dict of JSON values.
+            ValueError: If ``replay_context`` is larger than 10,000 bytes.
         """
+        given_context = _replay_context_of(replay_context)
         if isinstance(browser, RecordedBrowser):
             return browser
         kind = _kind(browser)
@@ -871,13 +1197,59 @@ class BitfabBrowserbaseIntegration:
             )
         existing = getattr(browser, "__dict__", {}).get(_HANDLE)
         if existing is not None:
+            if given_context is not None:
+                existing.replay_context = given_context
             return browser
         driven = self._driven_browser(session_id, connect_url)
         if kind == "mcp":
             _record_client_session_calls()
         if kind == "page":
             self._stop_when_disconnected(browser, driven)
-        return _instrument_object(browser, _Handle(driven, page=browser), kind)
+        return _instrument_object(
+            browser,
+            _Handle(driven, page=browser, replay_context=given_context),
+            kind,
+        )
+
+    def wrap_mcp_server(
+        self, server: Any, *, replay_context: Mapping[str, Any] | None = None
+    ) -> BrowserbaseMcpServer:
+        """Record an MCP server's Browserbase steps without changing the server.
+
+        An alternative to :meth:`instrument` for an MCP server connected to
+        Browserbase's hosted MCP server. :meth:`instrument` changes the class
+        of the object you give it, so ``type(server)`` is a subclass Bitfab
+        made. This returns a new object that wraps ``server`` instead and
+        leaves it untouched: call tools through what it returns. Each call is
+        recorded and replayed as :meth:`instrument` records it, and every
+        other attribute is the server's own.
+
+        Args:
+            server: An object with an async ``call_tool(name, arguments)``,
+                such as an Agents SDK ``MCPServerStreamableHttp`` or an MCP
+                ``ClientSession``.
+            replay_context: A small dict kept with each step, as on
+                :meth:`instrument`.
+
+        Returns:
+            A :class:`BrowserbaseMcpServer` that forwards to ``server``.
+
+        Raises:
+            TypeError: If ``server`` has no ``call_tool`` method.
+        """
+        if _kind(server) != "mcp":
+            raise TypeError(
+                "wrap_mcp_server() takes an MCP server or client with a "
+                f"call_tool method, got {type(server).__name__}."
+            )
+        _record_client_session_calls()
+        return BrowserbaseMcpServer(
+            server,
+            _Handle(
+                self._driven_browser(None, None),
+                replay_context=_replay_context_of(replay_context),
+            ),
+        )
 
     def step(
         self,
@@ -886,6 +1258,7 @@ class BitfabBrowserbaseIntegration:
         *,
         arguments: Mapping[str, Any] | None = None,
         session: Any = None,
+        replay_context: Mapping[str, Any] | None = None,
     ) -> Any:
         """Record a browser call of your own as one Browserbase step.
 
@@ -903,12 +1276,14 @@ class BitfabBrowserbaseIntegration:
             arguments: The step's input, recorded with it.
             session: The Browserbase session the step works in, or its ID.
                 Omitted, it is ``arguments["sessionId"]`` when there is one.
+            replay_context: A small dict kept with the step, as on
+                :meth:`instrument`.
 
         Returns:
             What ``call`` returned, or the recorded result during a mocked
             replay.
         """
-        handle, given = self._step_handle(arguments, session)
+        handle, given = self._step_handle(arguments, session, replay_context)
         return self._step_sync(handle, name, given, call)
 
     async def step_async(
@@ -918,6 +1293,7 @@ class BitfabBrowserbaseIntegration:
         *,
         arguments: Mapping[str, Any] | None = None,
         session: Any = None,
+        replay_context: Mapping[str, Any] | None = None,
     ) -> Any:
         """Record a browser call of your own as one Browserbase step.
 
@@ -930,12 +1306,14 @@ class BitfabBrowserbaseIntegration:
             arguments: The step's input, recorded with it.
             session: The Browserbase session the step works in, or its ID.
                 Omitted, it is ``arguments["sessionId"]`` when there is one.
+            replay_context: A small dict kept with the step, as on
+                :meth:`instrument`.
 
         Returns:
             What ``call`` returned, or the recorded result during a mocked
             replay.
         """
-        handle, given = self._step_handle(arguments, session)
+        handle, given = self._step_handle(arguments, session, replay_context)
 
         async def run() -> Any:
             return await _awaited(call())
@@ -943,7 +1321,10 @@ class BitfabBrowserbaseIntegration:
         return await self._step_async(handle, name, given, run)
 
     def _step_handle(
-        self, arguments: Mapping[str, Any] | None, session: Any
+        self,
+        arguments: Mapping[str, Any] | None,
+        session: Any,
+        replay_context: Mapping[str, Any] | None,
     ) -> tuple[_Handle, dict[str, Any]]:
         given = dict(arguments or {})
         session_id = (
@@ -956,13 +1337,16 @@ class BitfabBrowserbaseIntegration:
             session_id if isinstance(session_id, str) else None,
             connect_url if isinstance(connect_url, str) else None,
         )
-        return _Handle(browser), given
+        return _Handle(
+            browser, replay_context=_replay_context_of(replay_context)
+        ), given
 
     def open_browser(
         self,
         *,
-        build_browser: Callable[[Any], Any],
+        build_browser: Callable[..., Any],
         create_session: Callable[..., Any] | None = None,
+        replay_context: Mapping[str, Any] | None = None,
     ) -> Any:
         """Open a Browserbase session for your agent, already instrumented.
 
@@ -984,17 +1368,26 @@ class BitfabBrowserbaseIntegration:
             build_browser: Takes the new Browserbase session and returns the
                 Playwright page or Stagehand session your agent drives. It may
                 be an async function, or a (sync or async) context manager that
-                disconnects when the block is done.
+                disconnects when the block is done. When it takes a second
+                argument, as the one you give :meth:`run_step` may, it is
+                given None.
             create_session: Creates the Browserbase session, with settings of
                 your own. Omitted, it is ``browserbase_client.sessions.create``.
+            replay_context: A small dict kept with each step the browser
+                takes, as on :meth:`instrument`.
 
         Returns:
             An async context manager when ``build_browser`` is async, otherwise
             a sync one.
+
+        Raises:
+            TypeError: If ``replay_context`` is not a dict of JSON values.
+            ValueError: If ``replay_context`` is larger than 10,000 bytes.
         """
+        given = _replay_context_of(replay_context)
         if _is_async_builder(build_browser):
-            return self._opened_async(build_browser, create_session)
-        return self._opened_sync(build_browser, create_session)
+            return self._opened_async(build_browser, create_session, given)
+        return self._opened_sync(build_browser, create_session, given)
 
     def run_step(
         self,
@@ -1026,7 +1419,10 @@ class BitfabBrowserbaseIntegration:
                 step with, connected to that session. It may be an async
                 function, or a (sync or async) context manager that disconnects
                 when the step is done. With a plain function or a sync context
-                manager the step runs as sync code.
+                manager the step runs as sync code. When it takes a second
+                argument, it is also given the ``replay_context`` the step was
+                recorded with (as ``redact`` left it), or None when it had
+                none.
             create_session: Creates the Browserbase session the step runs in,
                 and is called with the settings that match the recorded page
                 (``browser_settings=...``). Omitted, it is
@@ -1051,11 +1447,17 @@ class BitfabBrowserbaseIntegration:
                     _open_replay(
                         web_data,
                         await integration._url_of(session),
-                        integration._redact,
+                        integration._replay_redact(step, arguments, web_data),
+                        *integration._replay_body_key(web_data),
+                        integration._redact_for(_UNKEYED_HASH_CONTEXT),
                     )
                 )
                 try:
-                    built = build_browser(session)
+                    built = _built(
+                        build_browser,
+                        session,
+                        integration._recorded_replay_context(),
+                    )
                     with _running_a_step():
                         if hasattr(built, "__aenter__"):
                             async with built as browser:
@@ -1094,10 +1496,18 @@ class BitfabBrowserbaseIntegration:
                     _sync_answer(sessions.retrieve(_field(session, *_SESSION_ID_NAMES)))
                 )
                 replay = _open_replay(
-                    web_data, connect_url, integration._redact
+                    web_data,
+                    connect_url,
+                    integration._replay_redact(step, arguments, web_data),
+                    *integration._replay_body_key(web_data),
+                    integration._redact_for(_UNKEYED_HASH_CONTEXT),
                 ).result()
                 try:
-                    built = build_browser(session)
+                    built = _built(
+                        build_browser,
+                        session,
+                        integration._recorded_replay_context(),
+                    )
                     opened = (
                         built
                         if hasattr(built, "__enter__")
@@ -1150,66 +1560,93 @@ class BitfabBrowserbaseIntegration:
         with contextlib.suppress(Exception):
             page.context.browser.on("disconnected", lambda *_: browser.stop())
 
-    def _span(self, step: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    def _span(
+        self, step: str, run: _StepRun
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         return self._client._integration_span(
             self._trace_function_key,
             name=f"browserbase.{step}",
             type="function",
             mock_on_replay=self._mock_steps_on_replay,
-            finalize=self._recorded_result,
+            finalize=lambda result: self._recorded_result(result, run.context),
             instrumentation=INSTRUMENTATION,
             nests_as_own_trace=True,
         )
 
-    def _recorded_result(self, result: Any) -> Any:
+    def _recorded_result(self, result: Any, context: BrowserbaseStepContext) -> Any:
         return _redacted(
-            _without_browser_objects(result), self._redact, self._keeps_objects
+            _without_browser_objects(result),
+            self._redact_for(context),
+            self._keeps_objects,
         )
 
-    def _recorded_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        return _redacted(arguments, self._redact, self._keeps_objects)
+    def _recorded_arguments(
+        self, arguments: dict[str, Any], context: BrowserbaseStepContext
+    ) -> dict[str, Any]:
+        return _redacted(arguments, self._redact_for(context), self._keeps_objects)
+
+    def _step_run(
+        self, handle: _Handle, step: str, arguments: dict[str, Any]
+    ) -> _StepRun:
+        return _StepRun(
+            self,
+            handle,
+            BrowserbaseStepContext(
+                step=step,
+                arguments=arguments,
+                session_id=handle.browser.session_id,
+                trace_id=_current_trace_id(),
+                replay_context=handle.replay_context,
+            ),
+        )
 
     async def _step_async(
         self, handle: _Handle, step: str, arguments: dict[str, Any], call: Call
     ) -> Any:
         if _inside_step.get():
             return await call()
-        recorder = start = None
-        if self._records():
-            recorder = await handle.browser.connected()
-        if recorder is not None:
-            start = await _quietly(recorder.begin_step(handle.page_url))
+        run = self._step_run(handle, step, arguments)
+        called_from = run.context
 
         async def browser_step(step: str, arguments: dict[str, Any]) -> Any:
-            self._label_step(handle.browser, step)
+            self._begin(run)
+            recorder, start = await self._begin_capture_async(run)
             settle = True
             result_bytes = 0
             try:
-                with _running_a_step():
+                with _running_a_step(), run.paused():
                     result = await call()
                 result_bytes = _text_bytes(result)
                 if _reports_failure(result):
                     get_current_span().set_metadata({"browserbase.failed": True})
                 return result
             except Exception as error:
-                if self._redact(str(error)) == str(error):
+                redact = run.redact
+                if redact(str(error)) == str(error):
                     raise
-                raise _redacted_error(error, self._redact) from None
+                raise _redacted_error(error, redact) from None
             except BaseException:
                 settle = False
                 raise
             finally:
                 if recorder is not None and start is not None:
-                    ending = recorder.end_step(
-                        start, step not in _READ_STEPS, settle, result_bytes
+                    ending = on_browser_loop(
+                        recorder.end_step(
+                            start, step not in _READ_STEPS, settle, result_bytes
+                        )
                     )
+                    seconds = run.seconds_left(STEP_CAPTURE_SECONDS)
                     self._attach(
-                        await _quietly(ending) if settle else _quietly_now(ending)
+                        await _waited(ending, seconds, run)
+                        if settle
+                        else _waited_now(ending, seconds, run),
+                        run,
                     )
+                self._mark_skipped(run)
 
         try:
-            return await self._span(step)(browser_step)(
-                step, self._recorded_arguments(arguments)
+            return await self._span(step, run)(browser_step)(
+                step, self._recorded_arguments(arguments, called_from)
             )
         except _RedactedError as stand_in:
             original = stand_in.original
@@ -1220,51 +1657,141 @@ class BitfabBrowserbaseIntegration:
     ) -> Any:
         if _inside_step.get():
             return call()
-        recorder = handle.browser.connected_sync() if self._records() else None
-        start: StepStart | None = None
-        if recorder is not None:
-            start = _quietly_now(recorder.begin_step(handle.page_url))
+        run = self._step_run(handle, step, arguments)
+        called_from = run.context
 
         def browser_step(step: str, arguments: dict[str, Any]) -> Any:
-            self._label_step(handle.browser, step)
+            self._begin(run)
+            recorder, start = self._begin_capture_sync(run)
             result_bytes = 0
             try:
-                with _running_a_step():
+                with _running_a_step(), run.paused():
                     result = call()
                 result_bytes = _text_bytes(result)
                 if _reports_failure(result):
                     get_current_span().set_metadata({"browserbase.failed": True})
                 return result
             except Exception as error:
-                if self._redact(str(error)) == str(error):
+                redact = run.redact
+                if redact(str(error)) == str(error):
                     raise
-                raise _redacted_error(error, self._redact) from None
+                raise _redacted_error(error, redact) from None
             finally:
                 if recorder is not None and start is not None:
-                    self._attach(
-                        _quietly_now(
-                            recorder.end_step(
-                                start, step not in _READ_STEPS, True, result_bytes
-                            )
+                    ending = on_browser_loop(
+                        recorder.end_step(
+                            start, step not in _READ_STEPS, True, result_bytes
                         )
                     )
+                    self._attach(
+                        _waited_now(
+                            ending, run.seconds_left(STEP_CAPTURE_SECONDS), run
+                        ),
+                        run,
+                    )
+                self._mark_skipped(run)
 
         try:
-            return self._span(step)(browser_step)(
-                step, self._recorded_arguments(arguments)
+            return self._span(step, run)(browser_step)(
+                step, self._recorded_arguments(arguments, called_from)
             )
         except _RedactedError as stand_in:
             original = stand_in.original
         raise original
 
-    def _label_step(self, browser: _Browser, step: str) -> None:
+    def _begin(self, run: _StepRun) -> None:
+        run.context = dataclasses.replace(
+            run.context,
+            session_id=run.handle.browser.session_id or run.context.session_id,
+            step_trace_id=_current_trace_id(),
+        )
+        if self._capture_timeout is not None:
+            run.deadline = time.monotonic() + self._capture_timeout
+        is_root = self._is_step_root()
+        self._label_step(run.handle.browser, run.context.step, is_root)
+        self._stamp_metadata(run, is_root)
+        replay_context = run.handle.replay_context
+        if is_root and replay_context is not None and self._records():
+            self._keep_on_root(
+                replay_context_fixture_name(self._trace_function_key),
+                _redacted(replay_context, run.redact, keep_objects=True),
+            )
+
+    def _wants(self, run: _StepRun) -> bool:
+        if not self._records():
+            return False
+        if self._should_record is None:
+            return True
+        try:
+            wanted = bool(subtree.unrecorded(self._should_record, run.context))
+        except Exception as error:
+            warn_once(
+                "browserbase-should-record-failed",
+                f"should_record raised {type(error).__name__}, so the step's "
+                "page was recorded as if it had returned True.",
+            )
+            return True
+        if not wanted:
+            run.skipped = "should_record"
+        return wanted
+
+    async def _begin_capture_async(
+        self, run: _StepRun
+    ) -> tuple[BrowserRecorder | None, StepStart | None]:
+        if not self._wants(run):
+            return None, None
+        recorder = await run.handle.browser.connected(run.connect_wait)
+        if recorder is None:
+            run.not_connected()
+            return None, None
+        if run.out_of_time:
+            run.skipped = "timeout"
+            return None, None
+        beginning = on_browser_loop(
+            recorder.begin_step(run.handle.page_url, run.redact)
+        )
+        start = await _waited(
+            beginning, run.seconds_left(STEP_CAPTURE_SECONDS), run, recorder
+        )
+        return recorder, start
+
+    def _begin_capture_sync(
+        self, run: _StepRun
+    ) -> tuple[BrowserRecorder | None, StepStart | None]:
+        if not self._wants(run):
+            return None, None
+        recorder = run.handle.browser.connected_sync(run.connect_wait)
+        if recorder is None:
+            run.not_connected()
+            return None, None
+        if run.out_of_time:
+            run.skipped = "timeout"
+            return None, None
+        beginning = on_browser_loop(
+            recorder.begin_step(run.handle.page_url, run.redact)
+        )
+        start = _waited_now(
+            beginning, run.seconds_left(STEP_CAPTURE_SECONDS), run, recorder
+        )
+        return recorder, start
+
+    def _is_step_root(self) -> bool:
         root = _trace_root_span_context()
+        return root is not None and root["spanId"] == get_current_span().id
+
+    def _keep_on_root(self, name: str, value: Any) -> None:
+        root = _trace_root_span_context()
+        if root is None:
+            return
+        root.setdefault("rootOnlyContexts", []).append(
+            create_integration_fixture_context(name, value)
+        )
+
+    def _label_step(self, browser: _Browser, step: str, is_root: bool) -> None:
         session_id = browser.session_id
-        if root is None or root["spanId"] != get_current_span().id:
+        if not is_root or session_id is None or _replay_context.get() is not None:
             return
         trace = get_current_trace()
-        if session_id is None or _replay_context.get() is not None:
-            return
         trace.set_session_id(session_id)
         trace.set_name(f"Browserbase session {session_id}, {step}")
         trace.set_metadata(
@@ -1274,10 +1801,40 @@ class BitfabBrowserbaseIntegration:
             }
         )
 
-    def _attach(self, record: StepRecord | None) -> None:
+    def _stamp_metadata(self, run: _StepRun, is_root: bool) -> None:
+        given = self._metadata
+        if given is None:
+            return
+        try:
+            found = subtree.unrecorded(given, run.context) if callable(given) else given
+            metadata = dict(found)
+        except Exception as error:
+            warn_once(
+                "browserbase-metadata-failed",
+                f"metadata raised or returned no dict ({type(error).__name__}: "
+                f"{error}), so a step was recorded without it.",
+            )
+            return
+        if is_root:
+            get_current_trace().set_metadata(metadata)
+        else:
+            get_current_span().set_metadata(metadata)
+
+    def _mark_skipped(self, run: _StepRun) -> None:
+        reason = run.skipped
+        if reason is None:
+            return
+        get_current_span().set_metadata({"browserbase.capture_skipped": reason})
+        if reason != "not_connected" and self._is_step_root():
+            self._keep_on_root(
+                web_data_fixture_name(self._trace_function_key),
+                {"captureSkipped": reason},
+            )
+
+    def _attach(self, record: StepRecord | None, run: _StepRun) -> None:
         if record is None:
             return
-        redact = self._redact
+        redact = run.redact
         before, after = record.before, record.after
         seen: dict[str, Any] = {}
         if before is not None:
@@ -1291,15 +1848,44 @@ class BitfabBrowserbaseIntegration:
                 {**problem, "url": redact(problem["url"])}
                 for problem in record.problems
             ]
-        span = get_current_span()
-        span.add_context({"browser": seen})
-        root = _trace_root_span_context()
-        if root is not None and root["spanId"] == span.id:
-            root.setdefault("rootOnlyContexts", []).append(
-                create_integration_fixture_context(
-                    web_data_fixture_name(self._trace_function_key), record.web_data
-                )
+        get_current_span().add_context({"browser": seen})
+        if self._is_step_root():
+            self._keep_on_root(
+                web_data_fixture_name(self._trace_function_key), record.web_data
             )
+
+    def _replay_redact(
+        self, step: str, arguments: dict[str, Any], web_data: dict[str, Any]
+    ) -> Callable[[str], str]:
+        return self._redact_for(
+            BrowserbaseStepContext(
+                step=step,
+                arguments=arguments,
+                session_id=web_data.get("sessionId"),
+                trace_id=_current_trace_id(),
+                step_trace_id=_current_trace_id(),
+                replay_context=self._recorded_replay_context(),
+            )
+        )
+
+    def _replay_body_key(self, web_data: dict[str, Any]) -> tuple[bytes | None, bool]:
+        recorded = web_data.get("requestHashKey")
+        key = self._request_body_key()
+        if recorded is None or (key is not None and body_key_id(key) == recorded):
+            return key, False
+        warn_once(
+            f"browserbase-request-body-key-differs:{self._trace_function_key}",
+            "this step's request bodies were hashed with a key this replay does "
+            "not have, so their hashes are ignored and requests to the same "
+            "address are answered in the order they were recorded. Pass the "
+            "request_body_key= the recording used to match them by body.",
+        )
+        return key, True
+
+    def _recorded_replay_context(self) -> dict[str, Any] | None:
+        fixtures = (_replay_context.get() or {}).get(INTEGRATION_FIXTURES_KEY) or {}
+        found = fixtures.get(replay_context_fixture_name(self._trace_function_key))
+        return found if isinstance(found, dict) else None
 
     def _recorded_web_data(self) -> dict[str, Any]:
         replay_context = _replay_context.get()
@@ -1316,6 +1902,13 @@ class BitfabBrowserbaseIntegration:
                 f'This "{self._trace_function_key}" trace has no recorded web '
                 "data, so its step cannot be replayed. Bitfab could not connect "
                 "to the browser when the step ran."
+            )
+        skipped = web_data.get("captureSkipped")
+        if skipped is not None:
+            raise RuntimeError(
+                f'This "{self._trace_function_key}" step was recorded without '
+                f"its web data, so it cannot be replayed: "
+                f"{_SKIPPED_BECAUSE.get(skipped, skipped)}."
             )
         return web_data
 
@@ -1363,10 +1956,26 @@ class BitfabBrowserbaseIntegration:
         answered[(self._trace_function_key, tool)] = index + 1
         return deserialize_value(found)
 
-    def _record_session_tool(self, tool: str, result: Any) -> None:
+    def _record_session_tool(
+        self,
+        tool: str,
+        arguments: Any,
+        result: Any,
+        replay_context: dict[str, Any] | None,
+    ) -> None:
         root = _trace_root_span_context()
         if root is None or _inside_step.get() or not self._records():
             return
+        given = dict(arguments or {})
+        redact = self._redact_for(
+            BrowserbaseStepContext(
+                step=tool,
+                arguments=given,
+                session_id=_field(given, "sessionId"),
+                trace_id=_current_trace_id(),
+                replay_context=replay_context,
+            )
+        )
         index = 0
         while has_integration_fixture(
             root,  # type: ignore[arg-type]
@@ -1376,7 +1985,7 @@ class BitfabBrowserbaseIntegration:
         CurrentSpan(root).add_context(
             create_integration_fixture_context(
                 _session_tool_fixture_name(self._trace_function_key, tool, index),
-                serialize_value(_redacted(result, self._redact, self._keeps_objects)),
+                serialize_value(_redacted(result, redact, self._keeps_objects)),
             )
         )
 
@@ -1388,7 +1997,7 @@ class BitfabBrowserbaseIntegration:
     ) -> AsyncIterator[tuple[Any, Any]]:
         session = await self._create_session({}, create_session)
         try:
-            built = build_browser(session)
+            built = _built(build_browser, session, None)
             if hasattr(built, "__aenter__"):
                 async with built as browser:
                     yield browser, session
@@ -1405,7 +2014,7 @@ class BitfabBrowserbaseIntegration:
     ) -> Iterator[tuple[Any, Any]]:
         session = self._create_session_sync({}, create_session)
         try:
-            built = build_browser(session)
+            built = _built(build_browser, session, None)
             opened = (
                 built if hasattr(built, "__enter__") else contextlib.nullcontext(built)
             )
@@ -1417,13 +2026,16 @@ class BitfabBrowserbaseIntegration:
     @contextlib.asynccontextmanager
     async def _opened_async(
         self,
-        build_browser: Callable[[Any], Any],
+        build_browser: Callable[..., Any],
         create_session: Callable[..., Any] | None,
+        replay_context: dict[str, Any] | None,
     ) -> AsyncIterator[Any]:
         if not self._steps_are_mocked():
             async with self._session_async(build_browser, create_session) as opened:
                 browser, session = opened
-                yield self.instrument(browser, session=session)
+                yield self.instrument(
+                    browser, session=session, replay_context=replay_context
+                )
             return
         live: list[Any] = []
         opening = asyncio.Lock()
@@ -1456,13 +2068,16 @@ class BitfabBrowserbaseIntegration:
     @contextlib.contextmanager
     def _opened_sync(
         self,
-        build_browser: Callable[[Any], Any],
+        build_browser: Callable[..., Any],
         create_session: Callable[..., Any] | None,
+        replay_context: dict[str, Any] | None,
     ) -> Iterator[Any]:
         if not self._steps_are_mocked():
             with self._session_sync(build_browser, create_session) as opened:
                 browser, session = opened
-                yield self.instrument(browser, session=session)
+                yield self.instrument(
+                    browser, session=session, replay_context=replay_context
+                )
             return
         live: list[Any] = []
         with contextlib.ExitStack() as stack:
@@ -1577,10 +2192,17 @@ def _session_options(web_data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _open_replay(
-    web_data: dict[str, Any], connect_url: str, redact: Callable[[str], str]
+    web_data: dict[str, Any],
+    connect_url: str,
+    redact: Callable[[str], str],
+    body_key: bytes | None,
+    ignores_hashes: bool,
+    unkeyed_hash_redact: Callable[[str], str],
 ) -> concurrent.futures.Future[ReplayBrowser]:
     async def opened() -> ReplayBrowser:
-        replay = ReplayBrowser(web_data, redact)
+        replay = ReplayBrowser(
+            web_data, redact, body_key, unkeyed_hash_redact, ignores_hashes
+        )
         try:
             await asyncio.wait_for(replay.open(connect_url), REPLAY_OPEN_SECONDS)
         except BaseException:
@@ -1604,6 +2226,11 @@ def _label_replay(replay: ReplayBrowser) -> None:
         {
             "browserbase.started_from": replay.started_from,
             "browserbase.unrecorded_requests": replay.unrecorded_count,
+            **(
+                {"browserbase.request_hash_ignored": True}
+                if replay.ignores_hashes
+                else {}
+            ),
         }
     )
     if replay.unrecorded:
@@ -1612,23 +2239,98 @@ def _label_replay(replay: ReplayBrowser) -> None:
         )
 
 
-async def _quietly(work: Coroutine[Any, Any, T]) -> T | None:
+@dataclass
+class _StepRun:
+    integration: BitfabBrowserbaseIntegration
+    handle: _Handle
+    context: BrowserbaseStepContext
+    deadline: float | None = None
+    skipped: str | None = None
+
+    @property
+    def redact(self) -> Callable[[str], str]:
+        return self.integration._redact_for(self.context)
+
+    @property
+    def connect_wait(self) -> float | None:
+        return None if self.deadline is None else self.seconds_left(0.0)
+
+    @property
+    def out_of_time(self) -> bool:
+        return self.deadline is not None and time.monotonic() >= self.deadline
+
+    def seconds_left(self, otherwise: float) -> float:
+        if self.deadline is None:
+            return otherwise
+        return min(otherwise, max(0.0, self.deadline - time.monotonic()))
+
+    @contextlib.contextmanager
+    def paused(self) -> Iterator[None]:
+        if self.deadline is None:
+            yield
+            return
+        left = max(0.0, self.deadline - time.monotonic())
+        try:
+            yield
+        finally:
+            self.deadline = time.monotonic() + left
+
+    def not_connected(self) -> None:
+        browser = self.handle.browser
+        self.skipped = "connecting" if browser.still_opening else "not_connected"
+
+
+def _is_timeout(error: BaseException) -> bool:
+    return isinstance(
+        error, (TimeoutError, asyncio.TimeoutError, concurrent.futures.TimeoutError)
+    )
+
+
+def _abandon(recorder: BrowserRecorder, done: concurrent.futures.Future[Any]) -> None:
+    if done.cancelled() or done.exception() is not None:
+        return
+    on_browser_loop(recorder.abandon_step(done.result()))
+
+
+def _gave_up(
+    reading: concurrent.futures.Future[Any],
+    run: _StepRun,
+    error: BaseException,
+    starting_on: BrowserRecorder | None,
+) -> None:
+    run.skipped = "timeout" if _is_timeout(error) else "unreadable"
+    if starting_on is not None:
+        reading.add_done_callback(functools.partial(_abandon, starting_on))
+        reading.cancel()
+    _warn_step_not_captured(error)
+
+
+async def _waited(
+    reading: concurrent.futures.Future[T],
+    seconds: float,
+    run: _StepRun,
+    starting_on: BrowserRecorder | None = None,
+) -> T | None:
+    waiting = asyncio.wrap_future(reading)
     try:
         return await asyncio.wait_for(
-            asyncio.wrap_future(on_browser_loop(work)), STEP_CAPTURE_SECONDS
+            waiting if starting_on is not None else asyncio.shield(waiting), seconds
         )
     except Exception as error:
-        _warn_step_not_captured(error)
+        _gave_up(reading, run, error, starting_on)
         return None
 
 
-def _quietly_now(work: Coroutine[Any, Any, T]) -> T | None:
-    reading = on_browser_loop(work)
+def _waited_now(
+    reading: concurrent.futures.Future[T],
+    seconds: float,
+    run: _StepRun,
+    starting_on: BrowserRecorder | None = None,
+) -> T | None:
     try:
-        return reading.result(STEP_CAPTURE_SECONDS)
+        return reading.result(seconds)
     except Exception as error:
-        reading.cancel()
-        _warn_step_not_captured(error)
+        _gave_up(reading, run, error, starting_on)
         return None
 
 

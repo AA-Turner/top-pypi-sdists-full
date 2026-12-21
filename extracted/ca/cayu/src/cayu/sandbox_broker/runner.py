@@ -57,6 +57,7 @@ from cayu.sandbox_broker.client import (
     MAX_ARCHIVE_BYTES,
     MAX_ARCHIVE_PATHS,
     MAX_COMMAND_OUTPUT_BYTES,
+    MAX_COMMAND_STDIN_BYTES,
     MAX_STDIO_CHUNK_BYTES,
     MAX_WAIT_SECONDS,
     MIN_COMMAND_OUTPUT_BYTES,
@@ -274,7 +275,8 @@ class BrokeredSandboxRunner(Runner):
     refused, and output is captured up to 2 MiB per stream as the broker
     encodes it in JSON (fewer raw bytes when the output is full of control characters or
     non-ASCII text). Each argv argument and each env ``NAME=value`` is limited
-    to 131,071 bytes.
+    to 131,071 bytes. The broker takes no empty or blank argv argument, so one is
+    refused before the command is sent; pass it inside ``ExecCommand.bash``.
 
     ``close`` stops lease renewal and destroys the sandbox. If the destroy call
     fails, the sandbox is no longer renewed and the broker destroys it when its
@@ -291,6 +293,7 @@ class BrokeredSandboxRunner(Runner):
     default_cwd = BROKERED_SANDBOX_ROOT
     system_execution_mode: RunnerSystemExecutionMode = "shared"
     max_exec_output_bytes = MAX_COMMAND_OUTPUT_BYTES
+    max_exec_stdin_bytes = MAX_COMMAND_STDIN_BYTES
 
     def __init__(
         self,

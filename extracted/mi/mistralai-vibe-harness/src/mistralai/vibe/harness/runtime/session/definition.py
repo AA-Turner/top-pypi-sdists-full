@@ -16,6 +16,7 @@ type SessionHookPoint = Literal[
     "pre_agent_turn",
     "pre_llm_call",
     "post_llm_call",
+    "post_compaction",
     "post_agent_turn",
     "pre_tool_call",
     "post_tool_call",

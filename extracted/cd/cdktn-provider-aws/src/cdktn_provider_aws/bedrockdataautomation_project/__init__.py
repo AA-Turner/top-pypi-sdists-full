@@ -1,7 +1,7 @@
 r'''
 # `aws_bedrockdataautomation_project`
 
-Refer to the Terraform Registry for docs: [`aws_bedrockdataautomation_project`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project).
+Refer to the Terraform Registry for docs: [`aws_bedrockdataautomation_project`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class BedrockdataautomationProject(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProject",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project aws_bedrockdataautomation_project}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project aws_bedrockdataautomation_project}.'''
 
     def __init__(
         self,
@@ -74,21 +74,21 @@ class BedrockdataautomationProject(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project aws_bedrockdataautomation_project} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project aws_bedrockdataautomation_project} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#name BedrockdataautomationProject#name}.
-        :param custom_output_configuration: custom_output_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#custom_output_configuration BedrockdataautomationProject#custom_output_configuration}
-        :param data_automation_library_configuration: data_automation_library_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#data_automation_library_configuration BedrockdataautomationProject#data_automation_library_configuration}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#description BedrockdataautomationProject#description}.
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#encryption_configuration BedrockdataautomationProject#encryption_configuration}
-        :param override_configuration: override_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#override_configuration BedrockdataautomationProject#override_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#region BedrockdataautomationProject#region}
-        :param standard_output_configuration: standard_output_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#standard_output_configuration BedrockdataautomationProject#standard_output_configuration}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#tags BedrockdataautomationProject#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#timeouts BedrockdataautomationProject#timeouts}
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#type BedrockdataautomationProject#type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#name BedrockdataautomationProject#name}.
+        :param custom_output_configuration: custom_output_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#custom_output_configuration BedrockdataautomationProject#custom_output_configuration}
+        :param data_automation_library_configuration: data_automation_library_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#data_automation_library_configuration BedrockdataautomationProject#data_automation_library_configuration}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#description BedrockdataautomationProject#description}.
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#encryption_configuration BedrockdataautomationProject#encryption_configuration}
+        :param override_configuration: override_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#override_configuration BedrockdataautomationProject#override_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#region BedrockdataautomationProject#region}
+        :param standard_output_configuration: standard_output_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#standard_output_configuration BedrockdataautomationProject#standard_output_configuration}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#tags BedrockdataautomationProject#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#timeouts BedrockdataautomationProject#timeouts}
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#type BedrockdataautomationProject#type}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -137,7 +137,7 @@ class BedrockdataautomationProject(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the BedrockdataautomationProject to import.
-        :param import_from_id: The id of the existing BedrockdataautomationProject that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing BedrockdataautomationProject that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the BedrockdataautomationProject to import is found.
         '''
         if __debug__:
@@ -222,9 +222,9 @@ class BedrockdataautomationProject(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#create BedrockdataautomationProject#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#delete BedrockdataautomationProject#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#update BedrockdataautomationProject#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#create BedrockdataautomationProject#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#delete BedrockdataautomationProject#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#update BedrockdataautomationProject#update}
         '''
         value = BedrockdataautomationProjectTimeouts(
             create=create, delete=delete, update=update
@@ -539,17 +539,17 @@ class BedrockdataautomationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments)
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#name BedrockdataautomationProject#name}.
-        :param custom_output_configuration: custom_output_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#custom_output_configuration BedrockdataautomationProject#custom_output_configuration}
-        :param data_automation_library_configuration: data_automation_library_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#data_automation_library_configuration BedrockdataautomationProject#data_automation_library_configuration}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#description BedrockdataautomationProject#description}.
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#encryption_configuration BedrockdataautomationProject#encryption_configuration}
-        :param override_configuration: override_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#override_configuration BedrockdataautomationProject#override_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#region BedrockdataautomationProject#region}
-        :param standard_output_configuration: standard_output_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#standard_output_configuration BedrockdataautomationProject#standard_output_configuration}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#tags BedrockdataautomationProject#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#timeouts BedrockdataautomationProject#timeouts}
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#type BedrockdataautomationProject#type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#name BedrockdataautomationProject#name}.
+        :param custom_output_configuration: custom_output_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#custom_output_configuration BedrockdataautomationProject#custom_output_configuration}
+        :param data_automation_library_configuration: data_automation_library_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#data_automation_library_configuration BedrockdataautomationProject#data_automation_library_configuration}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#description BedrockdataautomationProject#description}.
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#encryption_configuration BedrockdataautomationProject#encryption_configuration}
+        :param override_configuration: override_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#override_configuration BedrockdataautomationProject#override_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#region BedrockdataautomationProject#region}
+        :param standard_output_configuration: standard_output_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#standard_output_configuration BedrockdataautomationProject#standard_output_configuration}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#tags BedrockdataautomationProject#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#timeouts BedrockdataautomationProject#timeouts}
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#type BedrockdataautomationProject#type}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -681,7 +681,7 @@ class BedrockdataautomationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#name BedrockdataautomationProject#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#name BedrockdataautomationProject#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -692,7 +692,7 @@ class BedrockdataautomationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments)
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfiguration"]]]:
         '''custom_output_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#custom_output_configuration BedrockdataautomationProject#custom_output_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#custom_output_configuration BedrockdataautomationProject#custom_output_configuration}
         '''
         result = self._values.get("custom_output_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfiguration"]]], result)
@@ -703,14 +703,14 @@ class BedrockdataautomationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments)
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectDataAutomationLibraryConfiguration"]]]:
         '''data_automation_library_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#data_automation_library_configuration BedrockdataautomationProject#data_automation_library_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#data_automation_library_configuration BedrockdataautomationProject#data_automation_library_configuration}
         '''
         result = self._values.get("data_automation_library_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectDataAutomationLibraryConfiguration"]]], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#description BedrockdataautomationProject#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#description BedrockdataautomationProject#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -720,7 +720,7 @@ class BedrockdataautomationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments)
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectEncryptionConfiguration"]]]:
         '''encryption_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#encryption_configuration BedrockdataautomationProject#encryption_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#encryption_configuration BedrockdataautomationProject#encryption_configuration}
         '''
         result = self._values.get("encryption_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectEncryptionConfiguration"]]], result)
@@ -731,7 +731,7 @@ class BedrockdataautomationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments)
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfiguration"]]]:
         '''override_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#override_configuration BedrockdataautomationProject#override_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#override_configuration BedrockdataautomationProject#override_configuration}
         '''
         result = self._values.get("override_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfiguration"]]], result)
@@ -740,7 +740,7 @@ class BedrockdataautomationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments)
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#region BedrockdataautomationProject#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#region BedrockdataautomationProject#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -751,14 +751,14 @@ class BedrockdataautomationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments)
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfiguration"]]]:
         '''standard_output_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#standard_output_configuration BedrockdataautomationProject#standard_output_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#standard_output_configuration BedrockdataautomationProject#standard_output_configuration}
         '''
         result = self._values.get("standard_output_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfiguration"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#tags BedrockdataautomationProject#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#tags BedrockdataautomationProject#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -766,14 +766,14 @@ class BedrockdataautomationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments)
     def timeouts(self) -> typing.Optional["BedrockdataautomationProjectTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#timeouts BedrockdataautomationProject#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#timeouts BedrockdataautomationProject#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["BedrockdataautomationProjectTimeouts"], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#type BedrockdataautomationProject#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#type BedrockdataautomationProject#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -802,8 +802,8 @@ class BedrockdataautomationProjectCustomOutputConfiguration:
         document: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectCustomOutputConfigurationDocument", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param blueprint: blueprint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint BedrockdataautomationProject#blueprint}
-        :param document: document block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
+        :param blueprint: blueprint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint BedrockdataautomationProject#blueprint}
+        :param document: document block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__af567581967effb22f70d66a0ec375f6e22fc18089b607f5ed87c92fb9b26700)
@@ -821,7 +821,7 @@ class BedrockdataautomationProjectCustomOutputConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfigurationBlueprint"]]]:
         '''blueprint block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint BedrockdataautomationProject#blueprint}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint BedrockdataautomationProject#blueprint}
         '''
         result = self._values.get("blueprint")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfigurationBlueprint"]]], result)
@@ -832,7 +832,7 @@ class BedrockdataautomationProjectCustomOutputConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfigurationDocument"]]]:
         '''document block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
         '''
         result = self._values.get("document")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfigurationDocument"]]], result)
@@ -867,9 +867,9 @@ class BedrockdataautomationProjectCustomOutputConfigurationBlueprint:
         blueprint_version: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param blueprint_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_arn BedrockdataautomationProject#blueprint_arn}.
-        :param blueprint_stage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_stage BedrockdataautomationProject#blueprint_stage}.
-        :param blueprint_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_version BedrockdataautomationProject#blueprint_version}.
+        :param blueprint_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_arn BedrockdataautomationProject#blueprint_arn}.
+        :param blueprint_stage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_stage BedrockdataautomationProject#blueprint_stage}.
+        :param blueprint_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_version BedrockdataautomationProject#blueprint_version}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7a4714bb3a0dda8e57c122e969a7c3372813b555af28e9351a6552c111def7ec)
@@ -886,20 +886,20 @@ class BedrockdataautomationProjectCustomOutputConfigurationBlueprint:
 
     @builtins.property
     def blueprint_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_arn BedrockdataautomationProject#blueprint_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_arn BedrockdataautomationProject#blueprint_arn}.'''
         result = self._values.get("blueprint_arn")
         assert result is not None, "Required property 'blueprint_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def blueprint_stage(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_stage BedrockdataautomationProject#blueprint_stage}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_stage BedrockdataautomationProject#blueprint_stage}.'''
         result = self._values.get("blueprint_stage")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def blueprint_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_version BedrockdataautomationProject#blueprint_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_version BedrockdataautomationProject#blueprint_version}.'''
         result = self._values.get("blueprint_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1084,7 +1084,7 @@ class BedrockdataautomationProjectCustomOutputConfigurationDocument:
         fallback_blueprint: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param fallback_blueprint: fallback_blueprint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#fallback_blueprint BedrockdataautomationProject#fallback_blueprint}
+        :param fallback_blueprint: fallback_blueprint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#fallback_blueprint BedrockdataautomationProject#fallback_blueprint}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__430ba208c14f5980d368bfa3ce09c1e40d4c97eff4b7215a74563dc6d7ba76c6)
@@ -1099,7 +1099,7 @@ class BedrockdataautomationProjectCustomOutputConfigurationDocument:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint"]]]:
         '''fallback_blueprint block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#fallback_blueprint BedrockdataautomationProject#fallback_blueprint}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#fallback_blueprint BedrockdataautomationProject#fallback_blueprint}
         '''
         result = self._values.get("fallback_blueprint")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint"]]], result)
@@ -1134,9 +1134,9 @@ class BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBluep
         blueprint_version: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param blueprint_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_arn BedrockdataautomationProject#blueprint_arn}.
-        :param blueprint_stage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_stage BedrockdataautomationProject#blueprint_stage}.
-        :param blueprint_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_version BedrockdataautomationProject#blueprint_version}.
+        :param blueprint_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_arn BedrockdataautomationProject#blueprint_arn}.
+        :param blueprint_stage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_stage BedrockdataautomationProject#blueprint_stage}.
+        :param blueprint_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_version BedrockdataautomationProject#blueprint_version}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ca98cf83f054cd234b403290705b0e2ef6fbb7737d6369bc8c389e72179b831a)
@@ -1153,20 +1153,20 @@ class BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBluep
 
     @builtins.property
     def blueprint_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_arn BedrockdataautomationProject#blueprint_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_arn BedrockdataautomationProject#blueprint_arn}.'''
         result = self._values.get("blueprint_arn")
         assert result is not None, "Required property 'blueprint_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def blueprint_stage(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_stage BedrockdataautomationProject#blueprint_stage}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_stage BedrockdataautomationProject#blueprint_stage}.'''
         result = self._values.get("blueprint_stage")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def blueprint_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#blueprint_version BedrockdataautomationProject#blueprint_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#blueprint_version BedrockdataautomationProject#blueprint_version}.'''
         result = self._values.get("blueprint_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1180,163 +1180,6 @@ class BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBluep
         return "BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__71aec7f6560b5c74ad63e67ed2b258d1b2479d54cb07e429bec0ad1d812f0a63)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9736f9927f45d51d8e8e0ee647bc5fe41e185d0d84e054ea9818e3cd5bdeaeae)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d463bbe22f8df67cfa721cac693b3b64fb32ea9268e103597cf2f896f6fd6fc1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d2c743ec98c3bcb250db2760cdec0c7b2e377a11590395914405a33f4227537)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetBlueprintStage")
-    def reset_blueprint_stage(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBlueprintStage", []))
-
-    @jsii.member(jsii_name="resetBlueprintVersion")
-    def reset_blueprint_version(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBlueprintVersion", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="blueprintArnInput")
-    def blueprint_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "blueprintArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="blueprintStageInput")
-    def blueprint_stage_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "blueprintStageInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="blueprintVersionInput")
-    def blueprint_version_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "blueprintVersionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="blueprintArn")
-    def blueprint_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "blueprintArn"))
-
-    @blueprint_arn.setter
-    def blueprint_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0f16f0f8f503b58759d6bf15821eda0b734e3f2b5d52a15318aca83408f72bb7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "blueprintArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="blueprintStage")
-    def blueprint_stage(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "blueprintStage"))
-
-    @blueprint_stage.setter
-    def blueprint_stage(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0246e22391db7fa7a9c563c8da59ffb6db7bb1f5a73c9a52bb16e2f7a0e122fe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "blueprintStage", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="blueprintVersion")
-    def blueprint_version(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "blueprintVersion"))
-
-    @blueprint_version.setter
-    def blueprint_version(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e4fe6bbb8d3965c86effc6fcc41941101839448a5714ab15b79f667b7d6f1b32)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "blueprintVersion", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__40f60d423262d0e780a32d876bb98d30627d2b9c09c9aff3d854517f300e8397)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectCustomOutputConfigurationDocumentList(
@@ -1440,8 +1283,8 @@ class BedrockdataautomationProjectCustomOutputConfigurationDocumentOutputReferen
     @jsii.member(jsii_name="fallbackBlueprint")
     def fallback_blueprint(
         self,
-    ) -> "BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintList":
-        return typing.cast("BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintList", jsii.get(self, "fallbackBlueprint"))
+    ) -> "BedrockdataautomationProjectCustomOutputConfigurationBlueprintList":
+        return typing.cast("BedrockdataautomationProjectCustomOutputConfigurationBlueprintList", jsii.get(self, "fallbackBlueprint"))
 
     @builtins.property
     @jsii.member(jsii_name="fallbackBlueprintInput")
@@ -1640,7 +1483,7 @@ class BedrockdataautomationProjectDataAutomationLibraryConfiguration:
         library: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectDataAutomationLibraryConfigurationLibrary", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param library: library block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#library BedrockdataautomationProject#library}
+        :param library: library block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#library BedrockdataautomationProject#library}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__353675ac564ff896b315ffa23592db50cbe92204eb5bcf5b15a7b8422cd967d3)
@@ -1655,7 +1498,7 @@ class BedrockdataautomationProjectDataAutomationLibraryConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectDataAutomationLibraryConfigurationLibrary"]]]:
         '''library block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#library BedrockdataautomationProject#library}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#library BedrockdataautomationProject#library}
         '''
         result = self._values.get("library")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectDataAutomationLibraryConfigurationLibrary"]]], result)
@@ -1680,7 +1523,7 @@ class BedrockdataautomationProjectDataAutomationLibraryConfiguration:
 class BedrockdataautomationProjectDataAutomationLibraryConfigurationLibrary:
     def __init__(self, *, library_arn: builtins.str) -> None:
         '''
-        :param library_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#library_arn BedrockdataautomationProject#library_arn}.
+        :param library_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#library_arn BedrockdataautomationProject#library_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__36a68f2125ff4cba220ca0ca0eb170b654ba377f9d3ec70a9db6a27ced7e5b6e)
@@ -1691,7 +1534,7 @@ class BedrockdataautomationProjectDataAutomationLibraryConfigurationLibrary:
 
     @builtins.property
     def library_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#library_arn BedrockdataautomationProject#library_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#library_arn BedrockdataautomationProject#library_arn}.'''
         result = self._values.get("library_arn")
         assert result is not None, "Required property 'library_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1968,8 +1811,8 @@ class BedrockdataautomationProjectEncryptionConfiguration:
         kms_encryption_context: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#kms_key_id BedrockdataautomationProject#kms_key_id}.
-        :param kms_encryption_context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#kms_encryption_context BedrockdataautomationProject#kms_encryption_context}.
+        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#kms_key_id BedrockdataautomationProject#kms_key_id}.
+        :param kms_encryption_context: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#kms_encryption_context BedrockdataautomationProject#kms_encryption_context}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ae67f13406e9f165a01cbae36f37ea363e0717d66d071e75be34495f5bf6701c)
@@ -1983,7 +1826,7 @@ class BedrockdataautomationProjectEncryptionConfiguration:
 
     @builtins.property
     def kms_key_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#kms_key_id BedrockdataautomationProject#kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#kms_key_id BedrockdataautomationProject#kms_key_id}.'''
         result = self._values.get("kms_key_id")
         assert result is not None, "Required property 'kms_key_id' is missing"
         return typing.cast(builtins.str, result)
@@ -1992,7 +1835,7 @@ class BedrockdataautomationProjectEncryptionConfiguration:
     def kms_encryption_context(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#kms_encryption_context BedrockdataautomationProject#kms_encryption_context}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#kms_encryption_context BedrockdataautomationProject#kms_encryption_context}.'''
         result = self._values.get("kms_encryption_context")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2171,11 +2014,11 @@ class BedrockdataautomationProjectOverrideConfiguration:
         video: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationVideo", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param audio: audio block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#audio BedrockdataautomationProject#audio}
-        :param document: document block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
-        :param image: image block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#image BedrockdataautomationProject#image}
-        :param modality_routing: modality_routing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_routing BedrockdataautomationProject#modality_routing}
-        :param video: video block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#video BedrockdataautomationProject#video}
+        :param audio: audio block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#audio BedrockdataautomationProject#audio}
+        :param document: document block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
+        :param image: image block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#image BedrockdataautomationProject#image}
+        :param modality_routing: modality_routing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_routing BedrockdataautomationProject#modality_routing}
+        :param video: video block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#video BedrockdataautomationProject#video}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__520e5fe3268213e9acec8566efbd7601bdc71837ce43d3f10d7dd3f385ef54fe)
@@ -2202,7 +2045,7 @@ class BedrockdataautomationProjectOverrideConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudio"]]]:
         '''audio block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#audio BedrockdataautomationProject#audio}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#audio BedrockdataautomationProject#audio}
         '''
         result = self._values.get("audio")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudio"]]], result)
@@ -2213,7 +2056,7 @@ class BedrockdataautomationProjectOverrideConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocument"]]]:
         '''document block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
         '''
         result = self._values.get("document")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocument"]]], result)
@@ -2224,7 +2067,7 @@ class BedrockdataautomationProjectOverrideConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImage"]]]:
         '''image block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#image BedrockdataautomationProject#image}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#image BedrockdataautomationProject#image}
         '''
         result = self._values.get("image")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImage"]]], result)
@@ -2235,7 +2078,7 @@ class BedrockdataautomationProjectOverrideConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationModalityRouting"]]]:
         '''modality_routing block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_routing BedrockdataautomationProject#modality_routing}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_routing BedrockdataautomationProject#modality_routing}
         '''
         result = self._values.get("modality_routing")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationModalityRouting"]]], result)
@@ -2246,7 +2089,7 @@ class BedrockdataautomationProjectOverrideConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideo"]]]:
         '''video block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#video BedrockdataautomationProject#video}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#video BedrockdataautomationProject#video}
         '''
         result = self._values.get("video")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideo"]]], result)
@@ -2281,9 +2124,9 @@ class BedrockdataautomationProjectOverrideConfigurationAudio:
         sensitive_data_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param language_configuration: language_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#language_configuration BedrockdataautomationProject#language_configuration}
-        :param modality_processing: modality_processing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
-        :param sensitive_data_configuration: sensitive_data_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
+        :param language_configuration: language_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#language_configuration BedrockdataautomationProject#language_configuration}
+        :param modality_processing: modality_processing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
+        :param sensitive_data_configuration: sensitive_data_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8f4706f7ff168638e158116c9baa7e8ca7a9102843cc7e6a26880d513d4bd496)
@@ -2304,7 +2147,7 @@ class BedrockdataautomationProjectOverrideConfigurationAudio:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioLanguageConfiguration"]]]:
         '''language_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#language_configuration BedrockdataautomationProject#language_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#language_configuration BedrockdataautomationProject#language_configuration}
         '''
         result = self._values.get("language_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioLanguageConfiguration"]]], result)
@@ -2315,7 +2158,7 @@ class BedrockdataautomationProjectOverrideConfigurationAudio:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing"]]]:
         '''modality_processing block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
         '''
         result = self._values.get("modality_processing")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing"]]], result)
@@ -2326,7 +2169,7 @@ class BedrockdataautomationProjectOverrideConfigurationAudio:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfiguration"]]]:
         '''sensitive_data_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
         '''
         result = self._values.get("sensitive_data_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfiguration"]]], result)
@@ -2361,9 +2204,9 @@ class BedrockdataautomationProjectOverrideConfigurationAudioLanguageConfiguratio
         input_languages: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param generative_output_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_output_language BedrockdataautomationProject#generative_output_language}.
-        :param identify_multiple_languages: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#identify_multiple_languages BedrockdataautomationProject#identify_multiple_languages}.
-        :param input_languages: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#input_languages BedrockdataautomationProject#input_languages}.
+        :param generative_output_language: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_output_language BedrockdataautomationProject#generative_output_language}.
+        :param identify_multiple_languages: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#identify_multiple_languages BedrockdataautomationProject#identify_multiple_languages}.
+        :param input_languages: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#input_languages BedrockdataautomationProject#input_languages}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5c426ac20d9b58ab681d6cf40eb14c2791fb317b16ad13069621dcf014bac8e7)
@@ -2380,7 +2223,7 @@ class BedrockdataautomationProjectOverrideConfigurationAudioLanguageConfiguratio
 
     @builtins.property
     def generative_output_language(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_output_language BedrockdataautomationProject#generative_output_language}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_output_language BedrockdataautomationProject#generative_output_language}.'''
         result = self._values.get("generative_output_language")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2388,13 +2231,13 @@ class BedrockdataautomationProjectOverrideConfigurationAudioLanguageConfiguratio
     def identify_multiple_languages(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#identify_multiple_languages BedrockdataautomationProject#identify_multiple_languages}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#identify_multiple_languages BedrockdataautomationProject#identify_multiple_languages}.'''
         result = self._values.get("identify_multiple_languages")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def input_languages(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#input_languages BedrockdataautomationProject#input_languages}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#input_languages BedrockdataautomationProject#input_languages}.'''
         result = self._values.get("input_languages")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2640,7 +2483,7 @@ class BedrockdataautomationProjectOverrideConfigurationAudioList(
 class BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9c5eef0f878b374c0ff92f22815f20912fd9bb3128bd94f1489efeae53129e63)
@@ -2651,7 +2494,7 @@ class BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing:
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -2666,121 +2509,6 @@ class BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing:
         return "BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e8e015864599917005d08f695875dfcd37a3d657bdde0015b05c67159993949)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aaacf5dc895b1a5b3206d3bd7e7eaeeb94e51bf372e7bf6fba4f2d40bae2b452)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8c722ec1303790b90959e59aee5151602a2b55b0dee0562b25fff260d4c7c599)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__67a6c4c4c03eebc7f8e338089bacd05bb6bf8a3ba3e7b1d2bf395cbd1dcc22ef)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__822cae31c63710478a3f1fd41f15f0110a155bec5b796680282ff5c4a7cdbc68)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__adcf12f1bb63fa848876a02e0b847bda730e5246b9e9222ac31c64fd7e51afe7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectOverrideConfigurationAudioOutputReference(
@@ -2871,8 +2599,8 @@ class BedrockdataautomationProjectOverrideConfigurationAudioOutputReference(
     @jsii.member(jsii_name="modalityProcessing")
     def modality_processing(
         self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingList", jsii.get(self, "modalityProcessing"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList", jsii.get(self, "modalityProcessing"))
 
     @builtins.property
     @jsii.member(jsii_name="sensitiveDataConfiguration")
@@ -2938,9 +2666,9 @@ class BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigu
         pii_entities_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigurationPiiEntitiesConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param detection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.
-        :param detection_scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.
-        :param pii_entities_configuration: pii_entities_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
+        :param detection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.
+        :param detection_scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.
+        :param pii_entities_configuration: pii_entities_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2f0e3557ae2e515b1b282b4b072d039b9597a4d92c19f68202d001be0e92f610)
@@ -2957,14 +2685,14 @@ class BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigu
 
     @builtins.property
     def detection_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.'''
         result = self._values.get("detection_mode")
         assert result is not None, "Required property 'detection_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def detection_scope(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.'''
         result = self._values.get("detection_scope")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2974,7 +2702,7 @@ class BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigu
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
         '''pii_entities_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
         '''
         result = self._values.get("pii_entities_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigurationPiiEntitiesConfiguration"]]], result)
@@ -3174,8 +2902,8 @@ class BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigu
         redaction_mask_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param pii_entity_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.
-        :param redaction_mask_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.
+        :param pii_entity_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.
+        :param redaction_mask_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0ccdcd44df54a536c83b042227f34f48d1cd3e7391728c454c677f40c5c08df7)
@@ -3189,13 +2917,13 @@ class BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigu
 
     @builtins.property
     def pii_entity_types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.'''
         result = self._values.get("pii_entity_types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def redaction_mask_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.'''
         result = self._values.get("redaction_mask_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3369,9 +3097,9 @@ class BedrockdataautomationProjectOverrideConfigurationDocument:
         splitter: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationDocumentSplitter", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param modality_processing: modality_processing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
-        :param sensitive_data_configuration: sensitive_data_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
-        :param splitter: splitter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#splitter BedrockdataautomationProject#splitter}
+        :param modality_processing: modality_processing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
+        :param sensitive_data_configuration: sensitive_data_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
+        :param splitter: splitter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#splitter BedrockdataautomationProject#splitter}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cabe691299fcb16286ce5fcd1fc976f280a3e51771b6e2237c46a65d68412b00)
@@ -3392,7 +3120,7 @@ class BedrockdataautomationProjectOverrideConfigurationDocument:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing"]]]:
         '''modality_processing block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
         '''
         result = self._values.get("modality_processing")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing"]]], result)
@@ -3403,7 +3131,7 @@ class BedrockdataautomationProjectOverrideConfigurationDocument:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration"]]]:
         '''sensitive_data_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
         '''
         result = self._values.get("sensitive_data_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration"]]], result)
@@ -3414,7 +3142,7 @@ class BedrockdataautomationProjectOverrideConfigurationDocument:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSplitter"]]]:
         '''splitter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#splitter BedrockdataautomationProject#splitter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#splitter BedrockdataautomationProject#splitter}
         '''
         result = self._values.get("splitter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSplitter"]]], result)
@@ -3493,7 +3221,7 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentList(
 class BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__aef508f51d06bd6bff8f3c61a83ae151ec85c5e4c3455ef1b12631a74fc424ae)
@@ -3504,7 +3232,7 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessin
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -3519,121 +3247,6 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessin
         return "BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b3bbc8ea7f1aa71b923ea3cfe8e7d157d65bb343c9e677dee09887c7d30913c5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1103b3e23e714c8e2d6c46a74759813272e4f455ceff5fb75a6e71e5ea2f7159)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__48289f9ead2f6134732431c6b59ab6cd3b971cf2f0fd77b64f49abd0046b88af)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4272830e656384cf1c931e4cefbb8f4a7d6f5dd270296c19e116195c542b5ae4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__090cc64b49f64788b95493d31d650b638dfb8321529e379b660ba243e60d3167)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6e9d15d1563722d8c66a209f1fec0d311d065e6890c0a0c6ebf751cb1c02a1ad)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectOverrideConfigurationDocumentOutputReference(
@@ -3717,15 +3330,15 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentOutputReference(
     @jsii.member(jsii_name="modalityProcessing")
     def modality_processing(
         self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingList", jsii.get(self, "modalityProcessing"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList", jsii.get(self, "modalityProcessing"))
 
     @builtins.property
     @jsii.member(jsii_name="sensitiveDataConfiguration")
     def sensitive_data_configuration(
         self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationList", jsii.get(self, "sensitiveDataConfiguration"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigurationList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigurationList", jsii.get(self, "sensitiveDataConfiguration"))
 
     @builtins.property
     @jsii.member(jsii_name="splitter")
@@ -3791,9 +3404,9 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConf
         pii_entities_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param detection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.
-        :param detection_scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.
-        :param pii_entities_configuration: pii_entities_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
+        :param detection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.
+        :param detection_scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.
+        :param pii_entities_configuration: pii_entities_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dbf4877dfbb78841e9645f203b2c19509378cd5740b6da5c72efde7deb8de319)
@@ -3810,14 +3423,14 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConf
 
     @builtins.property
     def detection_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.'''
         result = self._values.get("detection_mode")
         assert result is not None, "Required property 'detection_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def detection_scope(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.'''
         result = self._values.get("detection_scope")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -3827,7 +3440,7 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConf
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
         '''pii_entities_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
         '''
         result = self._values.get("pii_entities_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]]], result)
@@ -3842,173 +3455,6 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConf
         return "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d21ddb64ca194bf69b1d7cb327d8639f56b7f629c4878c4c04f8a33429a2876d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a54480fa396dd178eadb4ff521a28acd6a0eb144523527fc058aeea681b7f04a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2087ff441afc389cb226e10896fa09b8a46bd332ac8a5a6e77378de458872982)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f7e9d9f8cf7e7dfdac5ff724e693d093c8937f2568e08c02bf46780cb9d40a68)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putPiiEntitiesConfiguration")
-    def put_pii_entities_configuration(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d1a8acda6766541f4f5fa2ffbd19dd98baf5b67614bedc4983cee20a88738890)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putPiiEntitiesConfiguration", [value]))
-
-    @jsii.member(jsii_name="resetDetectionScope")
-    def reset_detection_scope(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDetectionScope", []))
-
-    @jsii.member(jsii_name="resetPiiEntitiesConfiguration")
-    def reset_pii_entities_configuration(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPiiEntitiesConfiguration", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntitiesConfiguration")
-    def pii_entities_configuration(
-        self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationList", jsii.get(self, "piiEntitiesConfiguration"))
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionModeInput")
-    def detection_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "detectionModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionScopeInput")
-    def detection_scope_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "detectionScopeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntitiesConfigurationInput")
-    def pii_entities_configuration_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]]], jsii.get(self, "piiEntitiesConfigurationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionMode")
-    def detection_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "detectionMode"))
-
-    @detection_mode.setter
-    def detection_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f442b86d1fa6f8d942e9a37e546f52d93b12fad75f16ddc9cc0f347dd1523e72)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "detectionMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionScope")
-    def detection_scope(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "detectionScope"))
-
-    @detection_scope.setter
-    def detection_scope(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a13a4efc15baf3fad464d093e17fd35d7b8b42ae07e94a57e9611f82e2cd0937)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "detectionScope", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__17386b83ccf8c9a7f602d153aedbde13a468a6cb206edb2659a7716211bd2c14)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4027,8 +3473,8 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConf
         redaction_mask_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param pii_entity_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.
-        :param redaction_mask_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.
+        :param pii_entity_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.
+        :param redaction_mask_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3a102c737e91c343f5aed22f4217184aac3fe8edb233aed5fb59d99f3e410ff4)
@@ -4042,13 +3488,13 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConf
 
     @builtins.property
     def pii_entity_types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.'''
         result = self._values.get("pii_entity_types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def redaction_mask_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.'''
         result = self._values.get("redaction_mask_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4064,146 +3510,6 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConf
         )
 
 
-class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f1388fe7afb7ff3034f14fb3fb173fd52dce438f408cbf3e5e98b60bca176573)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6b7a98d5ea0bf30d39ecdfda78f368acc8676f5aa572c4ecc3d908ebc4583009)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a939d30a2b65cc2b4779956e974f39c551635f43e3b74888c0ced198d71095b1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c440a9182ad292065cf9086e4203d5872eb2af1847c2fb5e70ac8a617f75a4d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetPiiEntityTypes")
-    def reset_pii_entity_types(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPiiEntityTypes", []))
-
-    @jsii.member(jsii_name="resetRedactionMaskMode")
-    def reset_redaction_mask_mode(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedactionMaskMode", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntityTypesInput")
-    def pii_entity_types_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "piiEntityTypesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redactionMaskModeInput")
-    def redaction_mask_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redactionMaskModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntityTypes")
-    def pii_entity_types(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "piiEntityTypes"))
-
-    @pii_entity_types.setter
-    def pii_entity_types(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e284d8c584aff9c7334edb0f0e44f5c011dfbe6d4fb763677a10b4512c8d70e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "piiEntityTypes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redactionMaskMode")
-    def redaction_mask_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redactionMaskMode"))
-
-    @redaction_mask_mode.setter
-    def redaction_mask_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__92d2cd307251ba75855e42fe933fb0063c81806202974ba9acff77f3c6be3e1f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redactionMaskMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__324bae7e5d64f94ea743f6cef17dd693a1b0e4890af5557bfface858a63a75b7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationDocumentSplitter",
     jsii_struct_bases=[],
@@ -4212,7 +3518,7 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConf
 class BedrockdataautomationProjectOverrideConfigurationDocumentSplitter:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4ef15b6f34fe33148c4028243f7a09cbb3d7f5b3726045cb81f54d3653b1ae91)
@@ -4223,7 +3529,7 @@ class BedrockdataautomationProjectOverrideConfigurationDocumentSplitter:
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -4371,8 +3677,8 @@ class BedrockdataautomationProjectOverrideConfigurationImage:
         sensitive_data_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param modality_processing: modality_processing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
-        :param sensitive_data_configuration: sensitive_data_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
+        :param modality_processing: modality_processing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
+        :param sensitive_data_configuration: sensitive_data_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b17d043c7d72a81c15e3e5244989a7b8376b109c44ce067342b614a32109f439)
@@ -4390,7 +3696,7 @@ class BedrockdataautomationProjectOverrideConfigurationImage:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing"]]]:
         '''modality_processing block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
         '''
         result = self._values.get("modality_processing")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing"]]], result)
@@ -4401,7 +3707,7 @@ class BedrockdataautomationProjectOverrideConfigurationImage:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration"]]]:
         '''sensitive_data_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
         '''
         result = self._values.get("sensitive_data_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration"]]], result)
@@ -4480,7 +3786,7 @@ class BedrockdataautomationProjectOverrideConfigurationImageList(
 class BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__da1b18a4cfad86b852ca0318f7459b1b1809e49952adf665e965bc16edf5fb31)
@@ -4491,7 +3797,7 @@ class BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing:
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -4506,121 +3812,6 @@ class BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing:
         return "BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a70226b34ff04dc88aa77496f41dc9176990b7a05a1435897af638700241d5de)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b694ed1b5697f84149035c0c1ca1b353afe9c771d97226cd97b9eedad0b286cc)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b4d0e7d845065f9f71151a9f884db7f865e0ae9e8bf902d5a71c5357a04bd29e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ba3bc035e9048054747a3c8f4744cc554c6351cb4386b79046f522afc99aec78)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__11e69e8b59bd366b3ee723df0db68322585245d240a1fe777dbb642238b7f216)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__268bdd1167ead6c77e9e7baf0f0bdb20d25a3f3bde714fa31ceceae1e9fe97aa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectOverrideConfigurationImageOutputReference(
@@ -4687,15 +3878,15 @@ class BedrockdataautomationProjectOverrideConfigurationImageOutputReference(
     @jsii.member(jsii_name="modalityProcessing")
     def modality_processing(
         self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingList", jsii.get(self, "modalityProcessing"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList", jsii.get(self, "modalityProcessing"))
 
     @builtins.property
     @jsii.member(jsii_name="sensitiveDataConfiguration")
     def sensitive_data_configuration(
         self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationList", jsii.get(self, "sensitiveDataConfiguration"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigurationList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigurationList", jsii.get(self, "sensitiveDataConfiguration"))
 
     @builtins.property
     @jsii.member(jsii_name="modalityProcessingInput")
@@ -4747,9 +3938,9 @@ class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigu
         pii_entities_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param detection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.
-        :param detection_scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.
-        :param pii_entities_configuration: pii_entities_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
+        :param detection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.
+        :param detection_scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.
+        :param pii_entities_configuration: pii_entities_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1dcc95c12641a447ab6ce757d7962ebdb0a4497a519033306f9c0817e3422a77)
@@ -4766,14 +3957,14 @@ class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigu
 
     @builtins.property
     def detection_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.'''
         result = self._values.get("detection_mode")
         assert result is not None, "Required property 'detection_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def detection_scope(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.'''
         result = self._values.get("detection_scope")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -4783,7 +3974,7 @@ class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigu
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
         '''pii_entities_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
         '''
         result = self._values.get("pii_entities_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]]], result)
@@ -4798,173 +3989,6 @@ class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigu
         return "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4ed444a2650baa178509b5f3aef1b9597147a2539a52acc912f1ef3c24a887ea)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1d5ac2e6c2d6a19f6d10e12373fa04527c52f4c694f056b06da76fc3d6fdd7e1)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6895e626c7b1318c4101c8368c93e088ee7308a583e698fd5fb4f777a265337e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e9c869dab92bdde9e7dab94e915499e3cbae7a50a1a951db37f35e313bdb1d21)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putPiiEntitiesConfiguration")
-    def put_pii_entities_configuration(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bab8eed10a1b724633480fb0739cdbe1739eaa8b734e821849576d80b9e07055)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putPiiEntitiesConfiguration", [value]))
-
-    @jsii.member(jsii_name="resetDetectionScope")
-    def reset_detection_scope(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDetectionScope", []))
-
-    @jsii.member(jsii_name="resetPiiEntitiesConfiguration")
-    def reset_pii_entities_configuration(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPiiEntitiesConfiguration", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntitiesConfiguration")
-    def pii_entities_configuration(
-        self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationList", jsii.get(self, "piiEntitiesConfiguration"))
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionModeInput")
-    def detection_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "detectionModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionScopeInput")
-    def detection_scope_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "detectionScopeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntitiesConfigurationInput")
-    def pii_entities_configuration_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]]], jsii.get(self, "piiEntitiesConfigurationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionMode")
-    def detection_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "detectionMode"))
-
-    @detection_mode.setter
-    def detection_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__885b852932f49df505b6b6682ba86595bbb739d9616d25ecf014445c3c57fd4c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "detectionMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionScope")
-    def detection_scope(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "detectionScope"))
-
-    @detection_scope.setter
-    def detection_scope(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__83fb4e1b4a7426e76b97335ece499820e2785daa3ec3975eec258bd713c9353f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "detectionScope", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__65bc7882a5a94205fba8bb94e51ac5c1152a23b4baa2189932b809194d568ae4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4983,8 +4007,8 @@ class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigu
         redaction_mask_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param pii_entity_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.
-        :param redaction_mask_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.
+        :param pii_entity_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.
+        :param redaction_mask_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3923a1109a8061ade8846c82ab3719d3028af818821f2421b678ad5bc2fd8e74)
@@ -4998,13 +4022,13 @@ class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigu
 
     @builtins.property
     def pii_entity_types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.'''
         result = self._values.get("pii_entity_types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def redaction_mask_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.'''
         result = self._values.get("redaction_mask_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5018,146 +4042,6 @@ class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigu
         return "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f3e228f64c4f2551d2244c5346d2c011fb6984a052642d2b6a19c1e78a2e513f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__180f832c357443e1d12b9eed6cc01bd82a26286097c6bb78fe66c9aa456b1e9f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4fbefa2466a77ac1fb8c20001c0e9e20f9793b61efad6f10470ac49235f93ad1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__55fce593d510c6cbf5c6b1228f820a2bb81d11d1f8b8485d509c2b7d18a09287)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetPiiEntityTypes")
-    def reset_pii_entity_types(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPiiEntityTypes", []))
-
-    @jsii.member(jsii_name="resetRedactionMaskMode")
-    def reset_redaction_mask_mode(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedactionMaskMode", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntityTypesInput")
-    def pii_entity_types_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "piiEntityTypesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redactionMaskModeInput")
-    def redaction_mask_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redactionMaskModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntityTypes")
-    def pii_entity_types(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "piiEntityTypes"))
-
-    @pii_entity_types.setter
-    def pii_entity_types(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e24ed40b62c1da5ec5936193720f7bcfa1dfbaf4092d0916a86878617787a5b8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "piiEntityTypes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redactionMaskMode")
-    def redaction_mask_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redactionMaskMode"))
-
-    @redaction_mask_mode.setter
-    def redaction_mask_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d28b7ff8de82573efc80337e529b55d8f849186a4d8d0601c5f376b41ec9050d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redactionMaskMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__80e597edf76409fc3f8cf388db62eaf96469be4f3135ca1a7e67da1e74c94447)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectOverrideConfigurationList(
@@ -5229,10 +4113,10 @@ class BedrockdataautomationProjectOverrideConfigurationModalityRouting:
         png: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param jpeg: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#jpeg BedrockdataautomationProject#jpeg}.
-        :param mov: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#mov BedrockdataautomationProject#mov}.
-        :param mp4: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#mp4 BedrockdataautomationProject#mp4}.
-        :param png: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#png BedrockdataautomationProject#png}.
+        :param jpeg: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#jpeg BedrockdataautomationProject#jpeg}.
+        :param mov: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#mov BedrockdataautomationProject#mov}.
+        :param mp4: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#mp4 BedrockdataautomationProject#mp4}.
+        :param png: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#png BedrockdataautomationProject#png}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ec492fae028e7a76f98be86dff602cb2b39cb4db98be82bf5cd2d2119d122db1)
@@ -5252,25 +4136,25 @@ class BedrockdataautomationProjectOverrideConfigurationModalityRouting:
 
     @builtins.property
     def jpeg(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#jpeg BedrockdataautomationProject#jpeg}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#jpeg BedrockdataautomationProject#jpeg}.'''
         result = self._values.get("jpeg")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def mov(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#mov BedrockdataautomationProject#mov}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#mov BedrockdataautomationProject#mov}.'''
         result = self._values.get("mov")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def mp4(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#mp4 BedrockdataautomationProject#mp4}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#mp4 BedrockdataautomationProject#mp4}.'''
         result = self._values.get("mp4")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def png(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#png BedrockdataautomationProject#png}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#png BedrockdataautomationProject#png}.'''
         result = self._values.get("png")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5605,8 +4489,8 @@ class BedrockdataautomationProjectOverrideConfigurationOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="video")
-    def video(self) -> "BedrockdataautomationProjectOverrideConfigurationVideoList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationVideoList", jsii.get(self, "video"))
+    def video(self) -> "BedrockdataautomationProjectOverrideConfigurationImageList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationImageList", jsii.get(self, "video"))
 
     @builtins.property
     @jsii.member(jsii_name="audioInput")
@@ -5677,8 +4561,8 @@ class BedrockdataautomationProjectOverrideConfigurationVideo:
         sensitive_data_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param modality_processing: modality_processing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
-        :param sensitive_data_configuration: sensitive_data_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
+        :param modality_processing: modality_processing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
+        :param sensitive_data_configuration: sensitive_data_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4ed7dfbea6c6fb129bea3bd14230152c06ed931e02fdea2ff5af5977e6f6446f)
@@ -5696,7 +4580,7 @@ class BedrockdataautomationProjectOverrideConfigurationVideo:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]]]:
         '''modality_processing block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#modality_processing BedrockdataautomationProject#modality_processing}
         '''
         result = self._values.get("modality_processing")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]]], result)
@@ -5707,7 +4591,7 @@ class BedrockdataautomationProjectOverrideConfigurationVideo:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]]]:
         '''sensitive_data_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#sensitive_data_configuration BedrockdataautomationProject#sensitive_data_configuration}
         '''
         result = self._values.get("sensitive_data_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]]], result)
@@ -5724,60 +4608,6 @@ class BedrockdataautomationProjectOverrideConfigurationVideo:
         )
 
 
-class BedrockdataautomationProjectOverrideConfigurationVideoList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationVideoList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5642ca92f8faeeac492eb7a77b8e79088e2a14c6d6019286e71e90838d7a099b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationVideoOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__391dca46f149f2330e012e68013b4eac47bc9914a799fd737796cf620718ab51)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationVideoOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideo"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideo"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideo"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1fb6ce9c4fe050c197d2e0bccfeb88dbd44982513b980b2d0d9de6370310669e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing",
     jsii_struct_bases=[],
@@ -5786,7 +4616,7 @@ class BedrockdataautomationProjectOverrideConfigurationVideoList(
 class BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__34c312bb80d48261fe0ab56e3137a8f9ec1da475ccbd2d3c2baad20268242ce0)
@@ -5797,7 +4627,7 @@ class BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing:
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -5812,227 +4642,6 @@ class BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing:
         return "BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6d5a1e669142c81e527d7d2ff759c8a9ddacef6f37bc4b39154a0bce101fc21f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f7ccf2fc8f655c1c6cb6b234218aeb273b519f46f0a46f4a7bd5da271969bd41)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd8af1d1ed406c0e3383bfc54bbe830a0fd4fc7c128406cc3dd3da4a85c535a6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__771fb3386264f676c65acf03e3490a2b1ab8535e3caf868a08174749022b4b65)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8ea59dff83032a55b5ba21f094a71294965130e43f6727a8ff2d4cac04495368)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1d6fee448e2d112bfaff30fddc83c3be33fc6e05c023fd14d5a719e9c44a77b3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationVideoOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationVideoOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__55c0e4f63eab4474ea630045d1a1bc0ae7d6fd0657dc69a50a027080ff4ed800)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putModalityProcessing")
-    def put_modality_processing(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f98a9ddbd1d7c69cee446211ab2435faa1b9a50777796ae6d1b0dbbd68f0c836)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putModalityProcessing", [value]))
-
-    @jsii.member(jsii_name="putSensitiveDataConfiguration")
-    def put_sensitive_data_configuration(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a99b38cccbe264a8325c2ab5224ee28e06b78e37e324228f3f2838f939fc92c1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putSensitiveDataConfiguration", [value]))
-
-    @jsii.member(jsii_name="resetModalityProcessing")
-    def reset_modality_processing(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetModalityProcessing", []))
-
-    @jsii.member(jsii_name="resetSensitiveDataConfiguration")
-    def reset_sensitive_data_configuration(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSensitiveDataConfiguration", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="modalityProcessing")
-    def modality_processing(
-        self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingList", jsii.get(self, "modalityProcessing"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sensitiveDataConfiguration")
-    def sensitive_data_configuration(
-        self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationList", jsii.get(self, "sensitiveDataConfiguration"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modalityProcessingInput")
-    def modality_processing_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing"]]], jsii.get(self, "modalityProcessingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sensitiveDataConfigurationInput")
-    def sensitive_data_configuration_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]]], jsii.get(self, "sensitiveDataConfigurationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideo"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideo"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideo"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__22b021d28c254a5bbe4973c80b94cb11949fc057adf3cb77c1e0b8bccd326978)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6053,9 +4662,9 @@ class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigu
         pii_entities_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param detection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.
-        :param detection_scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.
-        :param pii_entities_configuration: pii_entities_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
+        :param detection_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.
+        :param detection_scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.
+        :param pii_entities_configuration: pii_entities_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__90830e17aa4d7ede832a82f287a132e16e4bd93ec9e09683846662a4041ec357)
@@ -6072,14 +4681,14 @@ class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigu
 
     @builtins.property
     def detection_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_mode BedrockdataautomationProject#detection_mode}.'''
         result = self._values.get("detection_mode")
         assert result is not None, "Required property 'detection_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def detection_scope(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#detection_scope BedrockdataautomationProject#detection_scope}.'''
         result = self._values.get("detection_scope")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -6089,7 +4698,7 @@ class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigu
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
         '''pii_entities_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entities_configuration BedrockdataautomationProject#pii_entities_configuration}
         '''
         result = self._values.get("pii_entities_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]]], result)
@@ -6104,173 +4713,6 @@ class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigu
         return "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f8e8fd10683ca11c1ffe6425248a9ffde77e76c3037b301ac92a068e0fdcf478)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d57de657fce4b833fe65cb359c8d60288cb4c1bb019909fd4c89daa093362ae)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1a0fa26293a02ed5b4e4b8d39b03ed0dd40834bfc6c27b388b1c32c014284e9b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__07b0f7ed62c380e677e88d026b72e577a223209e14ca811c21b5e2c27f814025)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putPiiEntitiesConfiguration")
-    def put_pii_entities_configuration(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2b627701e9775c2fc456a8120365b1fff589709dc093b8bc33e77b6daaad0aa0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putPiiEntitiesConfiguration", [value]))
-
-    @jsii.member(jsii_name="resetDetectionScope")
-    def reset_detection_scope(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDetectionScope", []))
-
-    @jsii.member(jsii_name="resetPiiEntitiesConfiguration")
-    def reset_pii_entities_configuration(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPiiEntitiesConfiguration", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntitiesConfiguration")
-    def pii_entities_configuration(
-        self,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationList":
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationList", jsii.get(self, "piiEntitiesConfiguration"))
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionModeInput")
-    def detection_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "detectionModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionScopeInput")
-    def detection_scope_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "detectionScopeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntitiesConfigurationInput")
-    def pii_entities_configuration_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]]], jsii.get(self, "piiEntitiesConfigurationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionMode")
-    def detection_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "detectionMode"))
-
-    @detection_mode.setter
-    def detection_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f582ba2efd815d49a8098b4062d28757b1ed14f3d43fc688decb15e0b1c72e7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "detectionMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="detectionScope")
-    def detection_scope(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "detectionScope"))
-
-    @detection_scope.setter
-    def detection_scope(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a0614c840551e6c94944ac4d6a1280d113fa57287d56e3593cd58a5d9117c027)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "detectionScope", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__54b60e56e1a63b97746eee07cc52339391872ed5fddcb92e0736ab839a7deca5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6289,8 +4731,8 @@ class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigu
         redaction_mask_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param pii_entity_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.
-        :param redaction_mask_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.
+        :param pii_entity_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.
+        :param redaction_mask_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__63ce000ed17d37ad8c41b1894aa5632a2cc2085abcf13309f7bc5d67765b3faf)
@@ -6304,13 +4746,13 @@ class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigu
 
     @builtins.property
     def pii_entity_types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#pii_entity_types BedrockdataautomationProject#pii_entity_types}.'''
         result = self._values.get("pii_entity_types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def redaction_mask_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#redaction_mask_mode BedrockdataautomationProject#redaction_mask_mode}.'''
         result = self._values.get("redaction_mask_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6324,146 +4766,6 @@ class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigu
         return "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cfebe0c37db8214e396b298bb12a701e97466735b20abe71c082b63daa3e59a4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7a940ef32168994c5023fb86620aab9b7025f5ecd1dfa7838f53976987933a99)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__91a6cbcb22503bc63ecffbc3e1360d5a7a53ff525abad3f70dc8e6abec7a6abf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90c4d091771402a6e41e3bc6c8fc5105a4c139f745a49860e8f63afabde3b8cc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetPiiEntityTypes")
-    def reset_pii_entity_types(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPiiEntityTypes", []))
-
-    @jsii.member(jsii_name="resetRedactionMaskMode")
-    def reset_redaction_mask_mode(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRedactionMaskMode", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntityTypesInput")
-    def pii_entity_types_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "piiEntityTypesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="redactionMaskModeInput")
-    def redaction_mask_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "redactionMaskModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="piiEntityTypes")
-    def pii_entity_types(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "piiEntityTypes"))
-
-    @pii_entity_types.setter
-    def pii_entity_types(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e83023fbfe6c08bdd43c9cddeb60631d410f6da0cc47270d9f1878b94448676b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "piiEntityTypes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="redactionMaskMode")
-    def redaction_mask_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "redactionMaskMode"))
-
-    @redaction_mask_mode.setter
-    def redaction_mask_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd5d1c0d31a0143e72f10d6635917d61c4e48c8136ffaff3748f6e734580c6fd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "redactionMaskMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__33d59c49d368f925d5d4a404ad87781a60eb3737fc668caf63dd0168215cad1b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6486,10 +4788,10 @@ class BedrockdataautomationProjectStandardOutputConfiguration:
         video: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationVideo", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param audio: audio block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#audio BedrockdataautomationProject#audio}
-        :param document: document block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
-        :param image: image block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#image BedrockdataautomationProject#image}
-        :param video: video block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#video BedrockdataautomationProject#video}
+        :param audio: audio block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#audio BedrockdataautomationProject#audio}
+        :param document: document block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
+        :param image: image block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#image BedrockdataautomationProject#image}
+        :param video: video block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#video BedrockdataautomationProject#video}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__709c6f9ebd7b349b2ac217656dd5e590ad5263ab0479122032b1245488643538)
@@ -6513,7 +4815,7 @@ class BedrockdataautomationProjectStandardOutputConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudio"]]]:
         '''audio block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#audio BedrockdataautomationProject#audio}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#audio BedrockdataautomationProject#audio}
         '''
         result = self._values.get("audio")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudio"]]], result)
@@ -6524,7 +4826,7 @@ class BedrockdataautomationProjectStandardOutputConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocument"]]]:
         '''document block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#document BedrockdataautomationProject#document}
         '''
         result = self._values.get("document")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocument"]]], result)
@@ -6535,7 +4837,7 @@ class BedrockdataautomationProjectStandardOutputConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImage"]]]:
         '''image block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#image BedrockdataautomationProject#image}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#image BedrockdataautomationProject#image}
         '''
         result = self._values.get("image")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImage"]]], result)
@@ -6546,7 +4848,7 @@ class BedrockdataautomationProjectStandardOutputConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideo"]]]:
         '''video block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#video BedrockdataautomationProject#video}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#video BedrockdataautomationProject#video}
         '''
         result = self._values.get("video")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideo"]]], result)
@@ -6576,8 +4878,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudio:
         generative_field: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeField", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param extraction: extraction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
-        :param generative_field: generative_field block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
+        :param extraction: extraction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
+        :param generative_field: generative_field block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6add771d958bc190529db40d01ef1863515e958b697867e2b9b50b3b6dbb6db1)
@@ -6595,7 +4897,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudio:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtraction"]]]:
         '''extraction block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
         '''
         result = self._values.get("extraction")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtraction"]]], result)
@@ -6606,7 +4908,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudio:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeField"]]]:
         '''generative_field block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
         '''
         result = self._values.get("generative_field")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeField"]]], result)
@@ -6635,7 +4937,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtraction:
         category: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategory", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param category: category block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
+        :param category: category block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__596ef90db0be5a99382c52fc303a8cab8c99f4a061aa25fa285f5b6fdacce4db)
@@ -6650,7 +4952,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtraction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategory"]]]:
         '''category block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
         '''
         result = self._values.get("category")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategory"]]], result)
@@ -6685,9 +4987,9 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
         types: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
-        :param type_configuration: type_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#type_configuration BedrockdataautomationProject#type_configuration}
-        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param type_configuration: type_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#type_configuration BedrockdataautomationProject#type_configuration}
+        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3c9fd712dee23d7cb94fbaa809b45deabfbb488862b04c5f864ad4ce6e22650e)
@@ -6704,7 +5006,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -6715,14 +5017,14 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfiguration"]]]:
         '''type_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#type_configuration BedrockdataautomationProject#type_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#type_configuration BedrockdataautomationProject#type_configuration}
         '''
         result = self._values.get("type_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfiguration"]]], result)
 
     @builtins.property
     def types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
         result = self._values.get("types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -6917,7 +5219,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
         transcript: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscript", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param transcript: transcript block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#transcript BedrockdataautomationProject#transcript}
+        :param transcript: transcript block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#transcript BedrockdataautomationProject#transcript}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a2f387fc1d6b6bbd8f08d2fa215d292c317050291e147c0a0fbd20066925bf7b)
@@ -6932,7 +5234,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscript"]]]:
         '''transcript block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#transcript BedrockdataautomationProject#transcript}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#transcript BedrockdataautomationProject#transcript}
         '''
         result = self._values.get("transcript")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscript"]]], result)
@@ -7094,8 +5396,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
         speaker_labeling: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param channel_labeling: channel_labeling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#channel_labeling BedrockdataautomationProject#channel_labeling}
-        :param speaker_labeling: speaker_labeling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#speaker_labeling BedrockdataautomationProject#speaker_labeling}
+        :param channel_labeling: channel_labeling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#channel_labeling BedrockdataautomationProject#channel_labeling}
+        :param speaker_labeling: speaker_labeling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#speaker_labeling BedrockdataautomationProject#speaker_labeling}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3e9345bf00e65cff6616e9f5388ba5a3fb46d3618d1c9f2fbfb58806131a651f)
@@ -7113,7 +5415,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling"]]]:
         '''channel_labeling block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#channel_labeling BedrockdataautomationProject#channel_labeling}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#channel_labeling BedrockdataautomationProject#channel_labeling}
         '''
         result = self._values.get("channel_labeling")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling"]]], result)
@@ -7124,7 +5426,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling"]]]:
         '''speaker_labeling block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#speaker_labeling BedrockdataautomationProject#speaker_labeling}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#speaker_labeling BedrockdataautomationProject#speaker_labeling}
         '''
         result = self._values.get("speaker_labeling")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling"]]], result)
@@ -7149,7 +5451,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
 class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1acd55fb5bb2b2f7011ac13c35582799ccb73a5cc7c78728198e08edeece03a4)
@@ -7160,7 +5462,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -7175,121 +5477,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
         return "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__73875b6d007bd5bd6556b4c88648e6ddaf4b64c3ae9532315dd92078ed9e0bc6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__adadd6f4207c759d4f1e8ec95b116e08b2072481013cbf84fc6d54d622ed3821)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3c920918c7b94f2e402e106597206cdcdad28490024ba3c33079da9af77c92ca)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c40e27d1b5410ce51761ab45f37ea4fe0000acbb97a406c064120d1e88fe176)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__de9b1cb584adce108a5c6f3f920687a8776402bc07deb2a3198d7cb2673d6c52)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a75cb80fdf5847ebf965ab565d6ce3ce03c9d6f13070e6ef8e8a6b04c6551cfb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptList(
@@ -7410,15 +5597,15 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
     @jsii.member(jsii_name="channelLabeling")
     def channel_labeling(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingList", jsii.get(self, "channelLabeling"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList", jsii.get(self, "channelLabeling"))
 
     @builtins.property
     @jsii.member(jsii_name="speakerLabeling")
     def speaker_labeling(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingList", jsii.get(self, "speakerLabeling"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList", jsii.get(self, "speakerLabeling"))
 
     @builtins.property
     @jsii.member(jsii_name="channelLabelingInput")
@@ -7460,7 +5647,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
 class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b39b98894910af085441dfe045596adc25552855806ada54fdc0508127bc632e)
@@ -7471,7 +5658,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -7486,121 +5673,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCate
         return "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e92731474dabbefc625e29d8f2160c7a9b92b6a37f2b40d932cce7b08e76861)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__58127352e4e13ef455f73aad1a2fe9ce16a68704b21731ff29a38a394a6cf3ec)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d27fe73dd6f483dc4ca1877a451e51a643708cd62c42fc26498ded2f7352e014)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__60bd635208c4c07034db8d99ace5d53159d46518d56a2f1ba4c9cadd6267d77d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6c9b4a90a72efe32fd25071f4e9d80c5ff1074e340d533fea8a0f3d1f1c37d12)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dae263fcbd93a97208aece4eb28e6d2ba7322e669a5b278655d39b62b284a12e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionList(
@@ -7745,8 +5817,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeFiel
         types: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
-        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__993b0f31fa72a27f7b5c1cf5c1a8439bc129c9c2f6ab60c95142f64e01edd8bc)
@@ -7760,14 +5832,14 @@ class BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeFiel
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
         result = self._values.get("types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -8097,9 +6169,9 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocument:
         output_format: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormat", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param extraction: extraction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
-        :param generative_field: generative_field block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
-        :param output_format: output_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#output_format BedrockdataautomationProject#output_format}
+        :param extraction: extraction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
+        :param generative_field: generative_field block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
+        :param output_format: output_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#output_format BedrockdataautomationProject#output_format}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d9e3876cbd94922f199a55eed7cf0acb499ff4ebacecc4408b4f6a1a99b45d7e)
@@ -8120,7 +6192,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocument:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtraction"]]]:
         '''extraction block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
         '''
         result = self._values.get("extraction")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtraction"]]], result)
@@ -8131,7 +6203,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocument:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField"]]]:
         '''generative_field block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
         '''
         result = self._values.get("generative_field")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField"]]], result)
@@ -8142,7 +6214,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocument:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormat"]]]:
         '''output_format block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#output_format BedrockdataautomationProject#output_format}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#output_format BedrockdataautomationProject#output_format}
         '''
         result = self._values.get("output_format")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormat"]]], result)
@@ -8172,8 +6244,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtraction:
         granularity: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionGranularity", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param bounding_box: bounding_box block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
-        :param granularity: granularity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#granularity BedrockdataautomationProject#granularity}
+        :param bounding_box: bounding_box block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
+        :param granularity: granularity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#granularity BedrockdataautomationProject#granularity}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a2dc951362cb870e711a91fb498454f03baa492f3c557b23b093a4dec9c826df)
@@ -8191,7 +6263,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtraction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox"]]]:
         '''bounding_box block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
         '''
         result = self._values.get("bounding_box")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox"]]], result)
@@ -8202,7 +6274,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtraction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionGranularity"]]]:
         '''granularity block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#granularity BedrockdataautomationProject#granularity}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#granularity BedrockdataautomationProject#granularity}
         '''
         result = self._values.get("granularity")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionGranularity"]]], result)
@@ -8227,7 +6299,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtraction:
 class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__52f4cc0329b377abdd72f7d0e8e1c3db663fb3ea57f36922e030e9e38e09ce18)
@@ -8238,7 +6310,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionB
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -8255,121 +6327,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionB
         )
 
 
-class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3463977e1a456f669ffc5bf36a41b503f3cae7b7ddd52be18bb1d33b5b56a032)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0ccdbbe9329a293ae538b4ee75a172a19f591b244b584639ed682cb36047c71d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6ad4e54a542e9cdc18ade050e869aecdf60de098fcd8c3affca10be99923f24c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db0abefb322068a2b9424570d7fe612c55b12339a4d6875d65a64e70333054eb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c787d2a693389a8200b155a64feaafd727360c38b621bf4b26f888c65275137e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c5e982e5add966ff1fb8f5d75b40c6434f6ba7c3ac8d459c6599f6620df35e8b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionGranularity",
     jsii_struct_bases=[],
@@ -8382,7 +6339,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionG
         types: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
+        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fa6d3fde0dd793ec9fe0194795f767c55b437adf7dcce6ef26f44ae4bf18887b)
@@ -8393,7 +6350,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionG
 
     @builtins.property
     def types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
         result = self._values.get("types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -8646,8 +6603,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionO
     @jsii.member(jsii_name="boundingBox")
     def bounding_box(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxList", jsii.get(self, "boundingBox"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList", jsii.get(self, "boundingBox"))
 
     @builtins.property
     @jsii.member(jsii_name="granularity")
@@ -8696,7 +6653,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionO
 class BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__02412c1d1c218d14a17379f45c57de32239c5e488bd9b5902f3a2cb6b3c905dd)
@@ -8707,7 +6664,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeF
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -8722,121 +6679,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeF
         return "BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__640809615b997bae52646376ae9864223741ec5f19b10aaad2253e8d3c1bdfc7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__219f1bc0ff2a15386731405a8dc96255421dbeac410e051fb196c03aae30fc94)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__21fe60360ed781961551b4d80b3287a02cb992953d42cd69d5e465d72ebbc5fe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__36e7d60fc14b725aabd590cd01125ec785b7753901c30a959763473459cfda82)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a9c171483097e1206a433bbec0626cdb8485297d79c82ad1f840369ef9720003)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24afade03b1a9b60a593ae7e7d3827ef78f8ec93499abac567ee7a223bd89c41)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectStandardOutputConfigurationDocumentList(
@@ -8909,8 +6751,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
         text_format: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param additional_file_format: additional_file_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#additional_file_format BedrockdataautomationProject#additional_file_format}
-        :param text_format: text_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#text_format BedrockdataautomationProject#text_format}
+        :param additional_file_format: additional_file_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#additional_file_format BedrockdataautomationProject#additional_file_format}
+        :param text_format: text_format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#text_format BedrockdataautomationProject#text_format}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2fa56df7d754b389e224260923d9d7afb63c4c0f19f0d664e457123c018d6899)
@@ -8928,7 +6770,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat"]]]:
         '''additional_file_format block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#additional_file_format BedrockdataautomationProject#additional_file_format}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#additional_file_format BedrockdataautomationProject#additional_file_format}
         '''
         result = self._values.get("additional_file_format")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat"]]], result)
@@ -8939,7 +6781,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat"]]]:
         '''text_format block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#text_format BedrockdataautomationProject#text_format}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#text_format BedrockdataautomationProject#text_format}
         '''
         result = self._values.get("text_format")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat"]]], result)
@@ -8964,7 +6806,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
 class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6770dd0563d79478f21a514fb15309779a9834b82c6df5be19b0003b7925262b)
@@ -8975,7 +6817,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -8990,121 +6832,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
         return "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6f8b3bddada73c1a0bfdc6cf9b1538b0abc2b0043922e309af70111f09c01b3c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1d6f521b93a0fc4af50ac3fd4e8c486eac93c686c8e72cd1ecdff242b299d7a4)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2b6fab076989c52ddae5da3105e67ffc2853206bef9be19ac8f7b549f5943de8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b302ddab6be01bd8b4281cac5778e7196a289001d8d8f7f37f4c38dc6c729c70)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ca4cbaba3c62bb92c3669dec94777d13d258bad6505fd09b7018bc4fd426503)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3dfef9d4bdf86910105e9ea5bbf40f21678a1b894ffdb47eaa7ab80fabcac0ea)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatList(
@@ -9225,15 +6952,15 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
     @jsii.member(jsii_name="additionalFileFormat")
     def additional_file_format(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatList", jsii.get(self, "additionalFileFormat"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList", jsii.get(self, "additionalFileFormat"))
 
     @builtins.property
     @jsii.member(jsii_name="textFormat")
     def text_format(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatList", jsii.get(self, "textFormat"))
+    ) -> "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionGranularityList":
+        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionGranularityList", jsii.get(self, "textFormat"))
 
     @builtins.property
     @jsii.member(jsii_name="additionalFileFormatInput")
@@ -9279,7 +7006,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
         types: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
+        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__de333e49f607870d46da186b0cdf24fefc2f1007979c8e34caa41669ce7e18e6)
@@ -9290,7 +7017,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
 
     @builtins.property
     def types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
         result = self._values.get("types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -9304,125 +7031,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputForma
         return "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0766100f8b44cd3284a6225bc6944184745727ce4aaddcad908c42a6314e0c14)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__47b8320b0594263f9320849cbd0cdc623a7434767c8ab7e3bd01b88b4b5d7eb8)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff85fcdbd01cc8e920781fbbe591aa8e496400b170e16125170e86499cd9de46)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0904cb6d5393e388adb3684e5483b00d86ca7939164af3a6d8daea5c368016b1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetTypes")
-    def reset_types(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTypes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="typesInput")
-    def types_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "typesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="types")
-    def types(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "types"))
-
-    @types.setter
-    def types(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6db45308e780e5859df3c88b0275280bd47838d5bd9f8b34fdd9eae7953129b6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "types", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6473e7d2b5f32474c84252dc8a6352abf00c7d9457848bdddcfe8b49af8dd9c9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputReference(
@@ -9513,8 +7121,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputRefer
     @jsii.member(jsii_name="generativeField")
     def generative_field(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldList", jsii.get(self, "generativeField"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList", jsii.get(self, "generativeField"))
 
     @builtins.property
     @jsii.member(jsii_name="outputFormat")
@@ -9575,8 +7183,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationImage:
         generative_field: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param extraction: extraction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
-        :param generative_field: generative_field block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
+        :param extraction: extraction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
+        :param generative_field: generative_field block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a6c6745ad31ec26386e3c05e5605d5a844517756399037f572a13be6a4f46086)
@@ -9594,7 +7202,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationImage:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtraction"]]]:
         '''extraction block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
         '''
         result = self._values.get("extraction")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtraction"]]], result)
@@ -9605,7 +7213,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationImage:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField"]]]:
         '''generative_field block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
         '''
         result = self._values.get("generative_field")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField"]]], result)
@@ -9635,8 +7243,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtraction:
         category: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param bounding_box: bounding_box block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
-        :param category: category block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
+        :param bounding_box: bounding_box block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
+        :param category: category block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9703784f0b7e9ca1cdb3b41239d223d179c88acae7b4fb2d959b0023e1a19ad4)
@@ -9654,7 +7262,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtraction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox"]]]:
         '''bounding_box block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
         '''
         result = self._values.get("bounding_box")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox"]]], result)
@@ -9665,7 +7273,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtraction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory"]]]:
         '''category block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
         '''
         result = self._values.get("category")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory"]]], result)
@@ -9690,7 +7298,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtraction:
 class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__110ff784ce47edbc78ed3f7e9deea98bc7a07dda5d392cbcc077d3270b722cc1)
@@ -9701,7 +7309,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoun
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -9718,121 +7326,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoun
         )
 
 
-class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2ec47e0666f705ee8a65871cc32a1a79f73b73259bdd5996c91954386dbdcfce)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__64990a86057bd4b9fbc5edbd7b248968710df971effbd76709d05935294d3898)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b1575150199531aa14cfb627c2c64fabddaa5177765d78e1ee0019363a760bc2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__52380d0c05d682036208e05a2601227f4e76a841594188c0c2179d1571c49714)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cda965523c8ebdddc9580299f6b429c5300a5fdf84842bff4776e8b77b4b56c1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4a93d64dc9b391329c62a522171ea9bc2c3159c4de0cffbb8fa73ff137d8c695)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory",
     jsii_struct_bases=[],
@@ -9846,8 +7339,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCate
         types: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
-        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__415f06f44ad299017efbec44dd754f1a005aecfd7d5e55678159ac0810d6b213)
@@ -9861,14 +7354,14 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCate
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
         result = self._values.get("types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -9882,142 +7375,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCate
         return "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__addcbd8921016ae4471ace779d91ab445d0863d770915995d19938d81be44a51)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f61fe442b3c7ddac0da84db473c12f1246f987320751557a4cea53bb93605dae)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__34ab2a0f8bb7d70c17ae70a8c364cbc3e018798cc7ca567a9f45d93f12809acd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e79b36d27a8125813e7eb0b41b726efd10e9973729663ca3cc763a6d5a43e2a8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetTypes")
-    def reset_types(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTypes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typesInput")
-    def types_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "typesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__089f9234c04b100172612e9a2a4a5a9084e5581bab63a4b567e57c2f62013bee)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="types")
-    def types(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "types"))
-
-    @types.setter
-    def types(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4b6ee28bf3630aa005e47dfa6b7c364ec2e3256c094a00f72d872f592f1247c3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "types", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9e7d9c429961720d45eebd9dd5d9e4611aaeeadaee068d2659fc7bc42712fbe1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionList(
@@ -10138,15 +7495,15 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageExtractionOutp
     @jsii.member(jsii_name="boundingBox")
     def bounding_box(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxList", jsii.get(self, "boundingBox"))
+    ) -> "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList":
+        return typing.cast("BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList", jsii.get(self, "boundingBox"))
 
     @builtins.property
     @jsii.member(jsii_name="category")
     def category(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryList", jsii.get(self, "category"))
+    ) -> "BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeFieldList":
+        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeFieldList", jsii.get(self, "category"))
 
     @builtins.property
     @jsii.member(jsii_name="boundingBoxInput")
@@ -10193,8 +7550,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFiel
         types: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
-        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5e341e1f66c46f135a43a4ee457cc7b52855d4cc678888ec8e0ebbf696f2098a)
@@ -10208,14 +7565,14 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFiel
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
         result = self._values.get("types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -10229,142 +7586,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFiel
         return "BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1a1d25d39e4587a2f8edddc6ff9683328b3e661f2ea773a81150c8d1623e8092)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6d1dc16231eaf62e18b26683e114427079a01b3cc5938b3f6a46f9b00dc2513b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6f176fbd7707a6c32a69979f1184d15c2568815f1fc6bc67129526639ee746af)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2fe0df7a5a128e271ea2272502b31a52e22671fda9f2a825997ed208752772c4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetTypes")
-    def reset_types(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTypes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typesInput")
-    def types_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "typesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c1b749ffe6ef376c21c3e7bc47e8d9af7db2ae77061f26a765ee892fff3d4dc6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="types")
-    def types(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "types"))
-
-    @types.setter
-    def types(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8d8abdb70c3f0600d9e06919f9f24c86df895dddf3e1ab6c50d5c33ebf0e44bd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "types", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee454413eace134c9e4344c1629554dd33d5e1969cd5064d909678d2559a1f3b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockdataautomationProjectStandardOutputConfigurationImageList(
@@ -10492,8 +7713,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationImageOutputReferenc
     @jsii.member(jsii_name="generativeField")
     def generative_field(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldList", jsii.get(self, "generativeField"))
+    ) -> "BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeFieldList":
+        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeFieldList", jsii.get(self, "generativeField"))
 
     @builtins.property
     @jsii.member(jsii_name="extractionInput")
@@ -10700,8 +7921,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationOutputReference(
     @jsii.member(jsii_name="video")
     def video(
         self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoList", jsii.get(self, "video"))
+    ) -> "BedrockdataautomationProjectStandardOutputConfigurationImageList":
+        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationImageList", jsii.get(self, "video"))
 
     @builtins.property
     @jsii.member(jsii_name="audioInput")
@@ -10762,8 +7983,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideo:
         generative_field: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param extraction: extraction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
-        :param generative_field: generative_field block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
+        :param extraction: extraction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
+        :param generative_field: generative_field block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__577fa2b5e4ee8c2679b7f3086f1555fcde9576cb8ba2e2f2897a89e8415a170a)
@@ -10781,7 +8002,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideo:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]]]:
         '''extraction block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#extraction BedrockdataautomationProject#extraction}
         '''
         result = self._values.get("extraction")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]]], result)
@@ -10792,7 +8013,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideo:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]]]:
         '''generative_field block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#generative_field BedrockdataautomationProject#generative_field}
         '''
         result = self._values.get("generative_field")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]]], result)
@@ -10822,8 +8043,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction:
         category: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param bounding_box: bounding_box block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
-        :param category: category block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
+        :param bounding_box: bounding_box block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
+        :param category: category block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__38580cfdbdd9fba88e1c46ed6d19f64f732744a24eb27cc5acbe72600d27bffc)
@@ -10841,7 +8062,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]]]:
         '''bounding_box block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#bounding_box BedrockdataautomationProject#bounding_box}
         '''
         result = self._values.get("bounding_box")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]]], result)
@@ -10852,7 +8073,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]]]:
         '''category block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#category BedrockdataautomationProject#category}
         '''
         result = self._values.get("category")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]]], result)
@@ -10877,7 +8098,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction:
 class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox:
     def __init__(self, *, state: builtins.str) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a38b8ecece2072fae7af7aa43f3bc66914bc6d04e3a4387667c41eeadf7c612b)
@@ -10888,7 +8109,7 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoun
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
@@ -10905,121 +8126,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoun
         )
 
 
-class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__328e0316336f2e3f21c9dfa7a49896ea5472ce7e888c6a9b8b3dab2895252528)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8da09c641bd07dfdbd144545861ab192d146841987e74576caad7404cd62c330)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6b3d94f5d21b8de811e0afc687b5b86b9ab57e0a8638c2ea2fffc302a77e147)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__63c4acb1885828abe3e7abc0f423631ec5b2c6c6a1b842d1e25182427b65802d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ecebf1c4e727d61d935e4065ed9167e47b6ed3bab3c5794d72eb778a9c18b872)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d94476d599bf11bf23c94c27efc8593b065fe9225502200efe79e696d162c616)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory",
     jsii_struct_bases=[],
@@ -11033,8 +8139,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCate
         types: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
-        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fa0c549e51cd0831a9af3d2906f2c9ff4ecbefdf881a1561f4ee164dd05c57ef)
@@ -11048,14 +8154,14 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCate
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
         result = self._values.get("types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -11071,302 +8177,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCate
         )
 
 
-class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__214890f3f404df25d72e4cd0ed407d0aa1502507632679e12a2a623bd79c50c6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b6514bd4073696d66ad929fe106d3665f0279376ddbc7b1967bd37c3814fa163)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be1fd1540269292c945014bc15a3a00b821545e59f02a56df547295f9b7765a0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8fffdf30d7a6797d1fd3f96672c026d4158889ef4c7812336e3585f90de36280)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetTypes")
-    def reset_types(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTypes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typesInput")
-    def types_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "typesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ae93ac66e17b7f45d8e2c2c33a8cabac16b3ce11cde9e229093604d61d939f7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="types")
-    def types(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "types"))
-
-    @types.setter
-    def types(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b18faa690307e7d7ae8f698e84af1afb4dca536571e4ea757909351a299e6b2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "types", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2bbaa137ccd987ccb25a77471179a33fa33f53ea3372320ed38e558feeb842e9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__43b69480d1f0c33e64b1c70431fc1d711155b4713edee5797e350356f11f9dcf)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__75869e619fffa809e8a83fae783928efae98e16bfc21f00e6284f41bbffcabaf)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ab523309508581e128ef3e4d02bc8d235c705c3842c8b9a3fac21b4e339dbd7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__550839b543c841472a5130d7cf993a707c4abc16d84044ad337c07e76de82e0d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putBoundingBox")
-    def put_bounding_box(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f3c51d44d3221800d3d48e5b3841710f49173364332d7e77f12fde2e0a1b1fdc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putBoundingBox", [value]))
-
-    @jsii.member(jsii_name="putCategory")
-    def put_category(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d1e42584c1f98b99894ceb273ccca3d278c330256c43df1ef71d062935790a8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putCategory", [value]))
-
-    @jsii.member(jsii_name="resetBoundingBox")
-    def reset_bounding_box(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBoundingBox", []))
-
-    @jsii.member(jsii_name="resetCategory")
-    def reset_category(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCategory", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="boundingBox")
-    def bounding_box(
-        self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxList", jsii.get(self, "boundingBox"))
-
-    @builtins.property
-    @jsii.member(jsii_name="category")
-    def category(
-        self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryList", jsii.get(self, "category"))
-
-    @builtins.property
-    @jsii.member(jsii_name="boundingBoxInput")
-    def bounding_box_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox"]]], jsii.get(self, "boundingBoxInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="categoryInput")
-    def category_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory"]]], jsii.get(self, "categoryInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a17d73309e3c278093ae377527b8d51024a829af96a3ebae826d26d7c4b2892e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField",
     jsii_struct_bases=[],
@@ -11380,8 +8190,8 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFiel
         types: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
-        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.
+        :param types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6fb364982df86538b08085eb3ce250962100711b8313f22669cd26478aa22d82)
@@ -11395,14 +8205,14 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFiel
 
     @builtins.property
     def state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#state BedrockdataautomationProject#state}.'''
         result = self._values.get("state")
         assert result is not None, "Required property 'state' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#types BedrockdataautomationProject#types}.'''
         result = self._values.get("types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -11416,302 +8226,6 @@ class BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFiel
         return "BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1704ac32d59163648455cc07c0102dc5b95254b18474dcbe39d4a1021e40f16a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3ead0d44e0fd9e2c82fba463ff2428f907ea30e86c29eaa0a70a575188eb6b92)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a3f5eedbe626adf7593b6fe6bc9e02cdab7655ed29984702f67f5cd3e96bb94)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c87665d34dd9d1c24caf325c13b2f51ebe6633f4e1983c3cb37b854fd7990477)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetTypes")
-    def reset_types(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTypes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typesInput")
-    def types_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "typesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__135d3d5579c9ac37ae43c13b1e155a02d367264ecdb02827756877fe7240f56d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="types")
-    def types(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "types"))
-
-    @types.setter
-    def types(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__691c001e8d9d68ae5b268153aa91ae33ca9091a6572400d941a755590e3fb390)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "types", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f2ce5eb5b740e1c31117e15b4a8d9d9e3c97dda21e3a259b1faf1175919eaf54)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationVideoList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__114ad3e4e1d70c851b872be92cd5ae3fea2ac0210f78d566b4fb772b0183d868)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d9ce7576e4b2af069ad08207f7842719a0d431ab20b8e70180a54d59e316d04d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideo"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideo"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideo"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__683ca72858b241dce3634b01ba353a30a677d1e6da20015d2b147650e8a1e222)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockdataautomationProjectStandardOutputConfigurationVideoOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockdataautomationProject.BedrockdataautomationProjectStandardOutputConfigurationVideoOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a18f8c4996dadd4130e92a717970d30ad6688caa845592bc6137b82db0bbf0a3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putExtraction")
-    def put_extraction(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af40ca89fcdcce7752bf5c3e6e5ee6ff18cb3b72bfe20f752d2a86f6565c8feb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putExtraction", [value]))
-
-    @jsii.member(jsii_name="putGenerativeField")
-    def put_generative_field(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1be391124a1598a0dce12c650654444c25d33a141b94f8a80f9f1a7218a08393)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putGenerativeField", [value]))
-
-    @jsii.member(jsii_name="resetExtraction")
-    def reset_extraction(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExtraction", []))
-
-    @jsii.member(jsii_name="resetGenerativeField")
-    def reset_generative_field(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetGenerativeField", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="extraction")
-    def extraction(
-        self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionList", jsii.get(self, "extraction"))
-
-    @builtins.property
-    @jsii.member(jsii_name="generativeField")
-    def generative_field(
-        self,
-    ) -> "BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldList":
-        return typing.cast("BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldList", jsii.get(self, "generativeField"))
-
-    @builtins.property
-    @jsii.member(jsii_name="extractionInput")
-    def extraction_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction"]]], jsii.get(self, "extractionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="generativeFieldInput")
-    def generative_field_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField"]]], jsii.get(self, "generativeFieldInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideo"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideo"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockdataautomationProjectStandardOutputConfigurationVideo"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d0e6f906a735e49da48da18016e0e7592b42b7d7677efbe79a670d78c3c8b53e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -11728,9 +8242,9 @@ class BedrockdataautomationProjectTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#create BedrockdataautomationProject#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#delete BedrockdataautomationProject#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#update BedrockdataautomationProject#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#create BedrockdataautomationProject#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#delete BedrockdataautomationProject#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#update BedrockdataautomationProject#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__753653c65aeb65c71ec47352d3e088bdd92bfaba0e633943723258b6119d1909)
@@ -11749,7 +8263,7 @@ class BedrockdataautomationProjectTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#create BedrockdataautomationProject#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#create BedrockdataautomationProject#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -11758,7 +8272,7 @@ class BedrockdataautomationProjectTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#delete BedrockdataautomationProject#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#delete BedrockdataautomationProject#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -11767,7 +8281,7 @@ class BedrockdataautomationProjectTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrockdataautomation_project#update BedrockdataautomationProject#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrockdataautomation_project#update BedrockdataautomationProject#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -11894,8 +8408,6 @@ __all__ = [
     "BedrockdataautomationProjectCustomOutputConfigurationBlueprintOutputReference",
     "BedrockdataautomationProjectCustomOutputConfigurationDocument",
     "BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint",
-    "BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintList",
-    "BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprintOutputReference",
     "BedrockdataautomationProjectCustomOutputConfigurationDocumentList",
     "BedrockdataautomationProjectCustomOutputConfigurationDocumentOutputReference",
     "BedrockdataautomationProjectCustomOutputConfigurationList",
@@ -11916,8 +8428,6 @@ __all__ = [
     "BedrockdataautomationProjectOverrideConfigurationAudioLanguageConfigurationOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationAudioList",
     "BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing",
-    "BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingList",
-    "BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessingOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationAudioOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfiguration",
     "BedrockdataautomationProjectOverrideConfigurationAudioSensitiveDataConfigurationList",
@@ -11928,47 +8438,27 @@ __all__ = [
     "BedrockdataautomationProjectOverrideConfigurationDocument",
     "BedrockdataautomationProjectOverrideConfigurationDocumentList",
     "BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing",
-    "BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingList",
-    "BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessingOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationDocumentOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration",
-    "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationList",
-    "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration",
-    "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationList",
-    "BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationDocumentSplitter",
     "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterList",
     "BedrockdataautomationProjectOverrideConfigurationDocumentSplitterOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationImage",
     "BedrockdataautomationProjectOverrideConfigurationImageList",
     "BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing",
-    "BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingList",
-    "BedrockdataautomationProjectOverrideConfigurationImageModalityProcessingOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationImageOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration",
-    "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationList",
-    "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration",
-    "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationList",
-    "BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationList",
     "BedrockdataautomationProjectOverrideConfigurationModalityRouting",
     "BedrockdataautomationProjectOverrideConfigurationModalityRoutingList",
     "BedrockdataautomationProjectOverrideConfigurationModalityRoutingOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationVideo",
-    "BedrockdataautomationProjectOverrideConfigurationVideoList",
     "BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing",
-    "BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingList",
-    "BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessingOutputReference",
-    "BedrockdataautomationProjectOverrideConfigurationVideoOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration",
-    "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationList",
-    "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationOutputReference",
     "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration",
-    "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationList",
-    "BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfigurationOutputReference",
     "BedrockdataautomationProjectStandardOutputConfiguration",
     "BedrockdataautomationProjectStandardOutputConfigurationAudio",
     "BedrockdataautomationProjectStandardOutputConfigurationAudioExtraction",
@@ -11980,13 +8470,9 @@ __all__ = [
     "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscript",
     "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling",
-    "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingList",
-    "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabelingOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptList",
     "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling",
-    "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingList",
-    "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabelingOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionList",
     "BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationAudioGenerativeField",
@@ -11997,40 +8483,26 @@ __all__ = [
     "BedrockdataautomationProjectStandardOutputConfigurationDocument",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtraction",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox",
-    "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxList",
-    "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBoxOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionGranularity",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionGranularityList",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionGranularityOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionList",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField",
-    "BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldList",
-    "BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeFieldOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentList",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormat",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat",
-    "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatList",
-    "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormatOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatList",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat",
-    "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatList",
-    "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormatOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationImage",
     "BedrockdataautomationProjectStandardOutputConfigurationImageExtraction",
     "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox",
-    "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxList",
-    "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBoxOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory",
-    "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryList",
-    "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategoryOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionList",
     "BedrockdataautomationProjectStandardOutputConfigurationImageExtractionOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField",
-    "BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldList",
-    "BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeFieldOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationImageList",
     "BedrockdataautomationProjectStandardOutputConfigurationImageOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationList",
@@ -12038,18 +8510,8 @@ __all__ = [
     "BedrockdataautomationProjectStandardOutputConfigurationVideo",
     "BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction",
     "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxList",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBoxOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryList",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategoryOutputReference",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionList",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionOutputReference",
     "BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldList",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeFieldOutputReference",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoList",
-    "BedrockdataautomationProjectStandardOutputConfigurationVideoOutputReference",
     "BedrockdataautomationProjectTimeouts",
     "BedrockdataautomationProjectTimeoutsOutputReference",
 ]
@@ -12257,59 +8719,6 @@ def _typecheckingstub__ca98cf83f054cd234b403290705b0e2ef6fbb7737d6369bc8c389e721
     blueprint_arn: builtins.str,
     blueprint_stage: typing.Optional[builtins.str] = None,
     blueprint_version: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__71aec7f6560b5c74ad63e67ed2b258d1b2479d54cb07e429bec0ad1d812f0a63(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9736f9927f45d51d8e8e0ee647bc5fe41e185d0d84e054ea9818e3cd5bdeaeae(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d463bbe22f8df67cfa721cac693b3b64fb32ea9268e103597cf2f896f6fd6fc1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4d2c743ec98c3bcb250db2760cdec0c7b2e377a11590395914405a33f4227537(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0f16f0f8f503b58759d6bf15821eda0b734e3f2b5d52a15318aca83408f72bb7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0246e22391db7fa7a9c563c8da59ffb6db7bb1f5a73c9a52bb16e2f7a0e122fe(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e4fe6bbb8d3965c86effc6fcc41941101839448a5714ab15b79f667b7d6f1b32(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__40f60d423262d0e780a32d876bb98d30627d2b9c09c9aff3d854517f300e8397(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectCustomOutputConfigurationDocumentFallbackBlueprint]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12662,47 +9071,6 @@ def _typecheckingstub__9c5eef0f878b374c0ff92f22815f20912fd9bb3128bd94f1489efeae5
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3e8e015864599917005d08f695875dfcd37a3d657bdde0015b05c67159993949(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aaacf5dc895b1a5b3206d3bd7e7eaeeb94e51bf372e7bf6fba4f2d40bae2b452(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8c722ec1303790b90959e59aee5151602a2b55b0dee0562b25fff260d4c7c599(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__67a6c4c4c03eebc7f8e338089bacd05bb6bf8a3ba3e7b1d2bf395cbd1dcc22ef(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__822cae31c63710478a3f1fd41f15f0110a155bec5b796680282ff5c4a7cdbc68(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__adcf12f1bb63fa848876a02e0b847bda730e5246b9e9222ac31c64fd7e51afe7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationAudioModalityProcessing]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__9c5ed6506117497142565fcbcfc19061afeba53f47f6f632d90cb42098a432fe(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -12889,47 +9257,6 @@ def _typecheckingstub__aef508f51d06bd6bff8f3c61a83ae151ec85c5e4c3455ef1b12631a74
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__b3bbc8ea7f1aa71b923ea3cfe8e7d157d65bb343c9e677dee09887c7d30913c5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1103b3e23e714c8e2d6c46a74759813272e4f455ceff5fb75a6e71e5ea2f7159(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__48289f9ead2f6134732431c6b59ab6cd3b971cf2f0fd77b64f49abd0046b88af(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4272830e656384cf1c931e4cefbb8f4a7d6f5dd270296c19e116195c542b5ae4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__090cc64b49f64788b95493d31d650b638dfb8321529e379b660ba243e60d3167(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6e9d15d1563722d8c66a209f1fec0d311d065e6890c0a0c6ebf751cb1c02a1ad(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationDocumentModalityProcessing]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__ab3ce9ecf3cb6ff460b97f0580578c7fe837718a5a394170a75e137179535a07(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -12972,110 +9299,10 @@ def _typecheckingstub__dbf4877dfbb78841e9645f203b2c19509378cd5740b6da5c72efde7de
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__d21ddb64ca194bf69b1d7cb327d8639f56b7f629c4878c4c04f8a33429a2876d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a54480fa396dd178eadb4ff521a28acd6a0eb144523527fc058aeea681b7f04a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2087ff441afc389cb226e10896fa09b8a46bd332ac8a5a6e77378de458872982(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f7e9d9f8cf7e7dfdac5ff724e693d093c8937f2568e08c02bf46780cb9d40a68(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d1a8acda6766541f4f5fa2ffbd19dd98baf5b67614bedc4983cee20a88738890(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f442b86d1fa6f8d942e9a37e546f52d93b12fad75f16ddc9cc0f347dd1523e72(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a13a4efc15baf3fad464d093e17fd35d7b8b42ae07e94a57e9611f82e2cd0937(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__17386b83ccf8c9a7f602d153aedbde13a468a6cb206edb2659a7716211bd2c14(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfiguration]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3a102c737e91c343f5aed22f4217184aac3fe8edb233aed5fb59d99f3e410ff4(
     *,
     pii_entity_types: typing.Optional[typing.Sequence[builtins.str]] = None,
     redaction_mask_mode: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f1388fe7afb7ff3034f14fb3fb173fd52dce438f408cbf3e5e98b60bca176573(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6b7a98d5ea0bf30d39ecdfda78f368acc8676f5aa572c4ecc3d908ebc4583009(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a939d30a2b65cc2b4779956e974f39c551635f43e3b74888c0ced198d71095b1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c440a9182ad292065cf9086e4203d5872eb2af1847c2fb5e70ac8a617f75a4d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e284d8c584aff9c7334edb0f0e44f5c011dfbe6d4fb763677a10b4512c8d70e(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__92d2cd307251ba75855e42fe933fb0063c81806202974ba9acff77f3c6be3e1f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__324bae7e5d64f94ea743f6cef17dd693a1b0e4890af5557bfface858a63a75b7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationDocumentSensitiveDataConfigurationPiiEntitiesConfiguration]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13163,47 +9390,6 @@ def _typecheckingstub__da1b18a4cfad86b852ca0318f7459b1b1809e49952adf665e965bc16e
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a70226b34ff04dc88aa77496f41dc9176990b7a05a1435897af638700241d5de(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b694ed1b5697f84149035c0c1ca1b353afe9c771d97226cd97b9eedad0b286cc(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b4d0e7d845065f9f71151a9f884db7f865e0ae9e8bf902d5a71c5357a04bd29e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ba3bc035e9048054747a3c8f4744cc554c6351cb4386b79046f522afc99aec78(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__11e69e8b59bd366b3ee723df0db68322585245d240a1fe777dbb642238b7f216(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__268bdd1167ead6c77e9e7baf0f0bdb20d25a3f3bde714fa31ceceae1e9fe97aa(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationImageModalityProcessing]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2a459f59acd77fd790ec0be8199d04537fb4947f779e48aedf1c1e9f8313659c(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -13240,110 +9426,10 @@ def _typecheckingstub__1dcc95c12641a447ab6ce757d7962ebdb0a4497a519033306f9c0817e
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__4ed444a2650baa178509b5f3aef1b9597147a2539a52acc912f1ef3c24a887ea(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1d5ac2e6c2d6a19f6d10e12373fa04527c52f4c694f056b06da76fc3d6fdd7e1(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6895e626c7b1318c4101c8368c93e088ee7308a583e698fd5fb4f777a265337e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e9c869dab92bdde9e7dab94e915499e3cbae7a50a1a951db37f35e313bdb1d21(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bab8eed10a1b724633480fb0739cdbe1739eaa8b734e821849576d80b9e07055(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__885b852932f49df505b6b6682ba86595bbb739d9616d25ecf014445c3c57fd4c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__83fb4e1b4a7426e76b97335ece499820e2785daa3ec3975eec258bd713c9353f(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__65bc7882a5a94205fba8bb94e51ac5c1152a23b4baa2189932b809194d568ae4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfiguration]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3923a1109a8061ade8846c82ab3719d3028af818821f2421b678ad5bc2fd8e74(
     *,
     pii_entity_types: typing.Optional[typing.Sequence[builtins.str]] = None,
     redaction_mask_mode: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f3e228f64c4f2551d2244c5346d2c011fb6984a052642d2b6a19c1e78a2e513f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__180f832c357443e1d12b9eed6cc01bd82a26286097c6bb78fe66c9aa456b1e9f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4fbefa2466a77ac1fb8c20001c0e9e20f9793b61efad6f10470ac49235f93ad1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__55fce593d510c6cbf5c6b1228f820a2bb81d11d1f8b8485d509c2b7d18a09287(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e24ed40b62c1da5ec5936193720f7bcfa1dfbaf4092d0916a86878617787a5b8(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d28b7ff8de82573efc80337e529b55d8f849186a4d8d0601c5f376b41ec9050d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__80e597edf76409fc3f8cf388db62eaf96469be4f3135ca1a7e67da1e74c94447(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationImageSensitiveDataConfigurationPiiEntitiesConfiguration]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13490,97 +9576,9 @@ def _typecheckingstub__4ed7dfbea6c6fb129bea3bd14230152c06ed931e02fdea2ff5af5977e
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__5642ca92f8faeeac492eb7a77b8e79088e2a14c6d6019286e71e90838d7a099b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__391dca46f149f2330e012e68013b4eac47bc9914a799fd737796cf620718ab51(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1fb6ce9c4fe050c197d2e0bccfeb88dbd44982513b980b2d0d9de6370310669e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationVideo]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__34c312bb80d48261fe0ab56e3137a8f9ec1da475ccbd2d3c2baad20268242ce0(
     *,
     state: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6d5a1e669142c81e527d7d2ff759c8a9ddacef6f37bc4b39154a0bce101fc21f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f7ccf2fc8f655c1c6cb6b234218aeb273b519f46f0a46f4a7bd5da271969bd41(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cd8af1d1ed406c0e3383bfc54bbe830a0fd4fc7c128406cc3dd3da4a85c535a6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__771fb3386264f676c65acf03e3490a2b1ab8535e3caf868a08174749022b4b65(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8ea59dff83032a55b5ba21f094a71294965130e43f6727a8ff2d4cac04495368(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1d6fee448e2d112bfaff30fddc83c3be33fc6e05c023fd14d5a719e9c44a77b3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__55c0e4f63eab4474ea630045d1a1bc0ae7d6fd0657dc69a50a027080ff4ed800(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f98a9ddbd1d7c69cee446211ab2435faa1b9a50777796ae6d1b0dbbd68f0c836(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockdataautomationProjectOverrideConfigurationVideoModalityProcessing, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a99b38cccbe264a8325c2ab5224ee28e06b78e37e324228f3f2838f939fc92c1(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__22b021d28c254a5bbe4973c80b94cb11949fc057adf3cb77c1e0b8bccd326978(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationVideo]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13594,110 +9592,10 @@ def _typecheckingstub__90830e17aa4d7ede832a82f287a132e16e4bd93ec9e09683846662a40
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__f8e8fd10683ca11c1ffe6425248a9ffde77e76c3037b301ac92a068e0fdcf478(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3d57de657fce4b833fe65cb359c8d60288cb4c1bb019909fd4c89daa093362ae(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1a0fa26293a02ed5b4e4b8d39b03ed0dd40834bfc6c27b388b1c32c014284e9b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__07b0f7ed62c380e677e88d026b72e577a223209e14ca811c21b5e2c27f814025(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2b627701e9775c2fc456a8120365b1fff589709dc093b8bc33e77b6daaad0aa0(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3f582ba2efd815d49a8098b4062d28757b1ed14f3d43fc688decb15e0b1c72e7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a0614c840551e6c94944ac4d6a1280d113fa57287d56e3593cd58a5d9117c027(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__54b60e56e1a63b97746eee07cc52339391872ed5fddcb92e0736ab839a7deca5(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfiguration]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__63ce000ed17d37ad8c41b1894aa5632a2cc2085abcf13309f7bc5d67765b3faf(
     *,
     pii_entity_types: typing.Optional[typing.Sequence[builtins.str]] = None,
     redaction_mask_mode: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cfebe0c37db8214e396b298bb12a701e97466735b20abe71c082b63daa3e59a4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7a940ef32168994c5023fb86620aab9b7025f5ecd1dfa7838f53976987933a99(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__91a6cbcb22503bc63ecffbc3e1360d5a7a53ff525abad3f70dc8e6abec7a6abf(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90c4d091771402a6e41e3bc6c8fc5105a4c139f745a49860e8f63afabde3b8cc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e83023fbfe6c08bdd43c9cddeb60631d410f6da0cc47270d9f1878b94448676b(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd5d1c0d31a0143e72f10d6635917d61c4e48c8136ffaff3748f6e734580c6fd(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__33d59c49d368f925d5d4a404ad87781a60eb3737fc668caf63dd0168215cad1b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectOverrideConfigurationVideoSensitiveDataConfigurationPiiEntitiesConfiguration]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13852,47 +9750,6 @@ def _typecheckingstub__1acd55fb5bb2b2f7011ac13c35582799ccb73a5cc7c78728198e08ede
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__73875b6d007bd5bd6556b4c88648e6ddaf4b64c3ae9532315dd92078ed9e0bc6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__adadd6f4207c759d4f1e8ec95b116e08b2072481013cbf84fc6d54d622ed3821(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3c920918c7b94f2e402e106597206cdcdad28490024ba3c33079da9af77c92ca(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c40e27d1b5410ce51761ab45f37ea4fe0000acbb97a406c064120d1e88fe176(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__de9b1cb584adce108a5c6f3f920687a8776402bc07deb2a3198d7cb2673d6c52(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a75cb80fdf5847ebf965ab565d6ce3ce03c9d6f13070e6ef8e8a6b04c6551cfb(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptChannelLabeling]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__344fec78da4e9e177565b0276b6df3202aa31862e50cc6f807b622e73dfafda6(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -13943,47 +9800,6 @@ def _typecheckingstub__9aa675cabbe127d6df39f098f043f00df4bbb310cc8102c8c8b6133e2
 def _typecheckingstub__b39b98894910af085441dfe045596adc25552855806ada54fdc0508127bc632e(
     *,
     state: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3e92731474dabbefc625e29d8f2160c7a9b92b6a37f2b40d932cce7b08e76861(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__58127352e4e13ef455f73aad1a2fe9ce16a68704b21731ff29a38a394a6cf3ec(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d27fe73dd6f483dc4ca1877a451e51a643708cd62c42fc26498ded2f7352e014(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__60bd635208c4c07034db8d99ace5d53159d46518d56a2f1ba4c9cadd6267d77d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6c9b4a90a72efe32fd25071f4e9d80c5ff1074e340d533fea8a0f3d1f1c37d12(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dae263fcbd93a97208aece4eb28e6d2ba7322e669a5b278655d39b62b284a12e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationAudioExtractionCategoryTypeConfigurationTranscriptSpeakerLabeling]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14155,47 +9971,6 @@ def _typecheckingstub__52f4cc0329b377abdd72f7d0e8e1c3db663fb3ea57f36922e030e9e38
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3463977e1a456f669ffc5bf36a41b503f3cae7b7ddd52be18bb1d33b5b56a032(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0ccdbbe9329a293ae538b4ee75a172a19f591b244b584639ed682cb36047c71d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6ad4e54a542e9cdc18ade050e869aecdf60de098fcd8c3affca10be99923f24c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db0abefb322068a2b9424570d7fe612c55b12339a4d6875d65a64e70333054eb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c787d2a693389a8200b155a64feaafd727360c38b621bf4b26f888c65275137e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c5e982e5add966ff1fb8f5d75b40c6434f6ba7c3ac8d459c6599f6620df35e8b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationDocumentExtractionBoundingBox]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__fa6d3fde0dd793ec9fe0194795f767c55b437adf7dcce6ef26f44ae4bf18887b(
     *,
     types: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -14298,47 +10073,6 @@ def _typecheckingstub__02412c1d1c218d14a17379f45c57de32239c5e488bd9b5902f3a2cb6b
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__640809615b997bae52646376ae9864223741ec5f19b10aaad2253e8d3c1bdfc7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__219f1bc0ff2a15386731405a8dc96255421dbeac410e051fb196c03aae30fc94(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__21fe60360ed781961551b4d80b3287a02cb992953d42cd69d5e465d72ebbc5fe(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__36e7d60fc14b725aabd590cd01125ec785b7753901c30a959763473459cfda82(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a9c171483097e1206a433bbec0626cdb8485297d79c82ad1f840369ef9720003(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__24afade03b1a9b60a593ae7e7d3827ef78f8ec93499abac567ee7a223bd89c41(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationDocumentGenerativeField]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f50d7545c8b79e9199f91c0d0b7498165faf22a7ff2bff565a44b2e03e1ba6a6(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -14370,47 +10104,6 @@ def _typecheckingstub__2fa56df7d754b389e224260923d9d7afb63c4c0f19f0d664e457123c0
 def _typecheckingstub__6770dd0563d79478f21a514fb15309779a9834b82c6df5be19b0003b7925262b(
     *,
     state: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6f8b3bddada73c1a0bfdc6cf9b1538b0abc2b0043922e309af70111f09c01b3c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1d6f521b93a0fc4af50ac3fd4e8c486eac93c686c8e72cd1ecdff242b299d7a4(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2b6fab076989c52ddae5da3105e67ffc2853206bef9be19ac8f7b549f5943de8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b302ddab6be01bd8b4281cac5778e7196a289001d8d8f7f37f4c38dc6c729c70(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ca4cbaba3c62bb92c3669dec94777d13d258bad6505fd09b7018bc4fd426503(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3dfef9d4bdf86910105e9ea5bbf40f21678a1b894ffdb47eaa7ab80fabcac0ea(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatAdditionalFileFormat]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14465,47 +10158,6 @@ def _typecheckingstub__0dd0866a25003466dbab7391b46c1c0dc10160c70ee2ef72a4e5b43df
 def _typecheckingstub__de333e49f607870d46da186b0cdf24fefc2f1007979c8e34caa41669ce7e18e6(
     *,
     types: typing.Optional[typing.Sequence[builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0766100f8b44cd3284a6225bc6944184745727ce4aaddcad908c42a6314e0c14(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__47b8320b0594263f9320849cbd0cdc623a7434767c8ab7e3bd01b88b4b5d7eb8(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff85fcdbd01cc8e920781fbbe591aa8e496400b170e16125170e86499cd9de46(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0904cb6d5393e388adb3684e5483b00d86ca7939164af3a6d8daea5c368016b1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6db45308e780e5859df3c88b0275280bd47838d5bd9f8b34fdd9eae7953129b6(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6473e7d2b5f32474c84252dc8a6352abf00c7d9457848bdddcfe8b49af8dd9c9(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationDocumentOutputFormatTextFormat]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14566,98 +10218,10 @@ def _typecheckingstub__110ff784ce47edbc78ed3f7e9deea98bc7a07dda5d392cbcc077d3270
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__2ec47e0666f705ee8a65871cc32a1a79f73b73259bdd5996c91954386dbdcfce(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__64990a86057bd4b9fbc5edbd7b248968710df971effbd76709d05935294d3898(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b1575150199531aa14cfb627c2c64fabddaa5177765d78e1ee0019363a760bc2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__52380d0c05d682036208e05a2601227f4e76a841594188c0c2179d1571c49714(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cda965523c8ebdddc9580299f6b429c5300a5fdf84842bff4776e8b77b4b56c1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4a93d64dc9b391329c62a522171ea9bc2c3159c4de0cffbb8fa73ff137d8c695(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationImageExtractionBoundingBox]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__415f06f44ad299017efbec44dd754f1a005aecfd7d5e55678159ac0810d6b213(
     *,
     state: builtins.str,
     types: typing.Optional[typing.Sequence[builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__addcbd8921016ae4471ace779d91ab445d0863d770915995d19938d81be44a51(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f61fe442b3c7ddac0da84db473c12f1246f987320751557a4cea53bb93605dae(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__34ab2a0f8bb7d70c17ae70a8c364cbc3e018798cc7ca567a9f45d93f12809acd(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e79b36d27a8125813e7eb0b41b726efd10e9973729663ca3cc763a6d5a43e2a8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__089f9234c04b100172612e9a2a4a5a9084e5581bab63a4b567e57c2f62013bee(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4b6ee28bf3630aa005e47dfa6b7c364ec2e3256c094a00f72d872f592f1247c3(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9e7d9c429961720d45eebd9dd5d9e4611aaeeadaee068d2659fc7bc42712fbe1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationImageExtractionCategory]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14713,53 +10277,6 @@ def _typecheckingstub__5e341e1f66c46f135a43a4ee457cc7b52855d4cc678888ec8e0ebbf69
     *,
     state: builtins.str,
     types: typing.Optional[typing.Sequence[builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1a1d25d39e4587a2f8edddc6ff9683328b3e661f2ea773a81150c8d1623e8092(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6d1dc16231eaf62e18b26683e114427079a01b3cc5938b3f6a46f9b00dc2513b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6f176fbd7707a6c32a69979f1184d15c2568815f1fc6bc67129526639ee746af(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2fe0df7a5a128e271ea2272502b31a52e22671fda9f2a825997ed208752772c4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c1b749ffe6ef376c21c3e7bc47e8d9af7db2ae77061f26a765ee892fff3d4dc6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8d8abdb70c3f0600d9e06919f9f24c86df895dddf3e1ab6c50d5c33ebf0e44bd(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ee454413eace134c9e4344c1629554dd33d5e1969cd5064d909678d2559a1f3b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationImageGenerativeField]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14893,47 +10410,6 @@ def _typecheckingstub__a38b8ecece2072fae7af7aa43f3bc66914bc6d04e3a4387667c41eead
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__328e0316336f2e3f21c9dfa7a49896ea5472ce7e888c6a9b8b3dab2895252528(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8da09c641bd07dfdbd144545861ab192d146841987e74576caad7404cd62c330(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6b3d94f5d21b8de811e0afc687b5b86b9ab57e0a8638c2ea2fffc302a77e147(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__63c4acb1885828abe3e7abc0f423631ec5b2c6c6a1b842d1e25182427b65802d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ecebf1c4e727d61d935e4065ed9167e47b6ed3bab3c5794d72eb778a9c18b872(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d94476d599bf11bf23c94c27efc8593b065fe9225502200efe79e696d162c616(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__fa0c549e51cd0831a9af3d2906f2c9ff4ecbefdf881a1561f4ee164dd05c57ef(
     *,
     state: builtins.str,
@@ -14942,198 +10418,10 @@ def _typecheckingstub__fa0c549e51cd0831a9af3d2906f2c9ff4ecbefdf881a1561f4ee164dd
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__214890f3f404df25d72e4cd0ed407d0aa1502507632679e12a2a623bd79c50c6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b6514bd4073696d66ad929fe106d3665f0279376ddbc7b1967bd37c3814fa163(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be1fd1540269292c945014bc15a3a00b821545e59f02a56df547295f9b7765a0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8fffdf30d7a6797d1fd3f96672c026d4158889ef4c7812336e3585f90de36280(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ae93ac66e17b7f45d8e2c2c33a8cabac16b3ce11cde9e229093604d61d939f7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b18faa690307e7d7ae8f698e84af1afb4dca536571e4ea757909351a299e6b2(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2bbaa137ccd987ccb25a77471179a33fa33f53ea3372320ed38e558feeb842e9(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__43b69480d1f0c33e64b1c70431fc1d711155b4713edee5797e350356f11f9dcf(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__75869e619fffa809e8a83fae783928efae98e16bfc21f00e6284f41bbffcabaf(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ab523309508581e128ef3e4d02bc8d235c705c3842c8b9a3fac21b4e339dbd7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__550839b543c841472a5130d7cf993a707c4abc16d84044ad337c07e76de82e0d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f3c51d44d3221800d3d48e5b3841710f49173364332d7e77f12fde2e0a1b1fdc(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionBoundingBox, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d1e42584c1f98b99894ceb273ccca3d278c330256c43df1ef71d062935790a8(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockdataautomationProjectStandardOutputConfigurationVideoExtractionCategory, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a17d73309e3c278093ae377527b8d51024a829af96a3ebae826d26d7c4b2892e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__6fb364982df86538b08085eb3ce250962100711b8313f22669cd26478aa22d82(
     *,
     state: builtins.str,
     types: typing.Optional[typing.Sequence[builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1704ac32d59163648455cc07c0102dc5b95254b18474dcbe39d4a1021e40f16a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3ead0d44e0fd9e2c82fba463ff2428f907ea30e86c29eaa0a70a575188eb6b92(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a3f5eedbe626adf7593b6fe6bc9e02cdab7655ed29984702f67f5cd3e96bb94(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c87665d34dd9d1c24caf325c13b2f51ebe6633f4e1983c3cb37b854fd7990477(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__135d3d5579c9ac37ae43c13b1e155a02d367264ecdb02827756877fe7240f56d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__691c001e8d9d68ae5b268153aa91ae33ca9091a6572400d941a755590e3fb390(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f2ce5eb5b740e1c31117e15b4a8d9d9e3c97dda21e3a259b1faf1175919eaf54(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__114ad3e4e1d70c851b872be92cd5ae3fea2ac0210f78d566b4fb772b0183d868(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d9ce7576e4b2af069ad08207f7842719a0d431ab20b8e70180a54d59e316d04d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__683ca72858b241dce3634b01ba353a30a677d1e6da20015d2b147650e8a1e222(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockdataautomationProjectStandardOutputConfigurationVideo]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a18f8c4996dadd4130e92a717970d30ad6688caa845592bc6137b82db0bbf0a3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__af40ca89fcdcce7752bf5c3e6e5ee6ff18cb3b72bfe20f752d2a86f6565c8feb(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockdataautomationProjectStandardOutputConfigurationVideoExtraction, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1be391124a1598a0dce12c650654444c25d33a141b94f8a80f9f1a7218a08393(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockdataautomationProjectStandardOutputConfigurationVideoGenerativeField, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d0e6f906a735e49da48da18016e0e7592b42b7d7677efbe79a670d78c3c8b53e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockdataautomationProjectStandardOutputConfigurationVideo]],
 ) -> None:
     """Type checking stubs"""
     pass

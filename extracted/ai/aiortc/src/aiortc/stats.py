@@ -60,6 +60,8 @@ class RTCInboundRtpStreamStats(RTCReceivedRtpStreamStats):
     "Total number of payload bytes received for this SSRC, including retransmissions."
     nackCount: int
     "Total number of NACK packets sent for this SSRC."
+    framesDropped: Optional[int] = None
+    "Total number of frames dropped prior to decode for this SSRC, for video only."
 
 
 @dataclass(kw_only=True)
@@ -107,6 +109,12 @@ class RTCRemoteOutboundRtpStreamStats(RTCSentRtpStreamStats):
     "The ID of the local inbound statistics for this SSRC."
     remoteTimestamp: Optional[datetime.datetime] = None
     "The time at which the remote endpoint sent the RTCP sender report."
+    roundTripTime: Optional[float] = None
+    "Estimated round trip time in seconds, if the last RTCP SR came with a DLRR block."
+    totalRoundTripTime: float
+    "Sum of all round trip times in seconds measured using DLRR blocks."
+    roundTripTimeMeasurements: int
+    "Total number of round trip times measured using DLRR blocks."
 
 
 @dataclass(kw_only=True)

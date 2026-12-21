@@ -139,11 +139,15 @@ def sync_detailed(
     method and the credit in the one checkout panel before money moves. A repeat within 24 hours returns
     the SAME order. A $0 extra is not held and answers `201` as before.
 
-    **WordPress-only add-ons.** AI Update Guard, Site Translation, database maintenance and AccelerateWP
-    run only on WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP,
-    Node.js, any other application), the request is refused `422` with the refusal key
-    `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
-    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
+    **WordPress-only add-ons.** AI Update Guard, Site Translation and AccelerateWP run only on
+    WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP, Node.js, any
+    other application), the request is refused `422` with the refusal key `refusal.extras.wordpressOnly`
+    BEFORE any price is captured or anything is charged. The basket refuses the same line with
+    `refusal.cart.extraWordpressOnly` when it is added.
+    **Database Maintenance** runs on WordPress and on the Joomla, Drupal, OpenCart, AbanteCart,
+    PrestaShop and MediaWiki applications. On a site running any other application both the order step
+    (`422`) and the basket refuse it with `refusal.extras.databaseMaintenanceUnsupported`, before
+    anything is charged.
 
     Args:
         code (str):
@@ -218,11 +222,15 @@ def sync(
     method and the credit in the one checkout panel before money moves. A repeat within 24 hours returns
     the SAME order. A $0 extra is not held and answers `201` as before.
 
-    **WordPress-only add-ons.** AI Update Guard, Site Translation, database maintenance and AccelerateWP
-    run only on WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP,
-    Node.js, any other application), the request is refused `422` with the refusal key
-    `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
-    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
+    **WordPress-only add-ons.** AI Update Guard, Site Translation and AccelerateWP run only on
+    WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP, Node.js, any
+    other application), the request is refused `422` with the refusal key `refusal.extras.wordpressOnly`
+    BEFORE any price is captured or anything is charged. The basket refuses the same line with
+    `refusal.cart.extraWordpressOnly` when it is added.
+    **Database Maintenance** runs on WordPress and on the Joomla, Drupal, OpenCart, AbanteCart,
+    PrestaShop and MediaWiki applications. On a site running any other application both the order step
+    (`422`) and the basket refuse it with `refusal.extras.databaseMaintenanceUnsupported`, before
+    anything is charged.
 
     Args:
         code (str):
@@ -292,11 +300,15 @@ async def asyncio_detailed(
     method and the credit in the one checkout panel before money moves. A repeat within 24 hours returns
     the SAME order. A $0 extra is not held and answers `201` as before.
 
-    **WordPress-only add-ons.** AI Update Guard, Site Translation, database maintenance and AccelerateWP
-    run only on WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP,
-    Node.js, any other application), the request is refused `422` with the refusal key
-    `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
-    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
+    **WordPress-only add-ons.** AI Update Guard, Site Translation and AccelerateWP run only on
+    WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP, Node.js, any
+    other application), the request is refused `422` with the refusal key `refusal.extras.wordpressOnly`
+    BEFORE any price is captured or anything is charged. The basket refuses the same line with
+    `refusal.cart.extraWordpressOnly` when it is added.
+    **Database Maintenance** runs on WordPress and on the Joomla, Drupal, OpenCart, AbanteCart,
+    PrestaShop and MediaWiki applications. On a site running any other application both the order step
+    (`422`) and the basket refuse it with `refusal.extras.databaseMaintenanceUnsupported`, before
+    anything is charged.
 
     Args:
         code (str):
@@ -369,11 +381,15 @@ async def asyncio(
     method and the credit in the one checkout panel before money moves. A repeat within 24 hours returns
     the SAME order. A $0 extra is not held and answers `201` as before.
 
-    **WordPress-only add-ons.** AI Update Guard, Site Translation, database maintenance and AccelerateWP
-    run only on WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP,
-    Node.js, any other application), the request is refused `422` with the refusal key
-    `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
-    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
+    **WordPress-only add-ons.** AI Update Guard, Site Translation and AccelerateWP run only on
+    WordPress. Bought with a `site_id` whose site does not run WordPress (static, PHP, Node.js, any
+    other application), the request is refused `422` with the refusal key `refusal.extras.wordpressOnly`
+    BEFORE any price is captured or anything is charged. The basket refuses the same line with
+    `refusal.cart.extraWordpressOnly` when it is added.
+    **Database Maintenance** runs on WordPress and on the Joomla, Drupal, OpenCart, AbanteCart,
+    PrestaShop and MediaWiki applications. On a site running any other application both the order step
+    (`422`) and the basket refuse it with `refusal.extras.databaseMaintenanceUnsupported`, before
+    anything is charged.
 
     Args:
         code (str):

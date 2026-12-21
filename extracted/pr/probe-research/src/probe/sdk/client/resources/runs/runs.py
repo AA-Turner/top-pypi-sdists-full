@@ -46,6 +46,7 @@ from ....delivery.transport.deadlines import pause_patience, without_patience
 from ....run.run import Run  # noqa: E402
 from ....run.closing.pod_spill import save_spill_url  # noqa: E402
 from probe.sdk.client.ids import _id_ref, is_new_slug, to_kebab_slug
+from probe.sdk.client.resources.runs.allow_file import AllowedFile, allow_file
 from probe.sdk.client.resources.runs.logs import LogsResource
 from probe.sdk.client.resources.runs.ordering import DEFAULT_ORDER, parse_run_order
 from probe.sdk.client.resources.runs.listing import RECENT_ORDER
@@ -653,6 +654,11 @@ class RunsResource(Resource):
     def list_writers(self, run_id: str) -> builtins.list[WriterOut]:
         """`Client.list_writers` as `WriterOut`s."""
         return self._to_models(WriterOut, self._client.list_writers(run_id))
+
+    def allow_file(self, run: str, path: str, *, cwd: str | None = None, is_this_run_only: bool = False) -> AllowedFile:
+        """Upload one file run ``run``'s snapshot held back as a possible key, and pin its bytes in `.probeallow`
+        when it is committed (`allow_file.allow_file`; `probe run allow-file`)."""
+        return allow_file(self._client, run, path, cwd=cwd, is_this_run_only=is_this_run_only)
 
     @property
     def logs(self) -> LogsResource:

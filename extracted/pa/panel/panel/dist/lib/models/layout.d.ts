@@ -19,6 +19,15 @@ import type { ResourceSpec } from "./resources";
  */
 export declare function prepare_nested_layouts(view: View): LayoutDOMView[];
 /**
+ * Removes the child views a build created for a view that was removed while
+ * the build was pending, and returns whether it was.
+ *
+ * `build_views` stores and connects the views it creates after awaiting their
+ * initialization, so a build that outlives its parent leaves views that are
+ * never rendered nor removed, yet still react to their models.
+ */
+export declare function discard_if_removed(view: View, created: Iterable<View>): boolean;
+/**
  * Re-renders a view, including its layout.
  *
  * Bokeh's own `rerender` runs the whole render walk before `update_layout`,

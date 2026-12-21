@@ -104,8 +104,11 @@ def mission_trace(session_id: Optional[str], agent: Optional[str], user_id: Opti
     otherwise (on 1 Dec every mission trace was named `lifecycle.completion`)."""
     from guardianhub.observability.context_utils import is_bound, run_session, trace_root
     if is_bound(session_id):
-        # Part of a run Sutram traces: Sutram names the trace; the agent only adds its tags
-        return {"session_id": run_session(trace_root(session_id)), "tags": [t for t in (tags or []) if t] or None}
+        # Part of a run Sutram traces: the run's name (record_run_root's), never the agent's. Langfuse names a trace
+        # after a span that sets trace attributes without a name (Test 10, 20 Dec: "lifecycle.completion").
+        root = trace_root(session_id)
+        return {"name": run_trace_name(root), "session_id": run_session(root),
+                "tags": [t for t in (tags or []) if t] or None}
     return {"name": f"mission:{agent or 'agent'}", "session_id": run_session(session_id) if session_id else None,
             "user_id": user_id, "tags": [t for t in (tags or []) if t] or None}
 
@@ -380,6 +383,7 @@ def flush(tenant_id: Optional[str] = None) -> None:
 # Spans whose ids are fixed (the run's root, each agent's span) are written through Langfuse's ingestion API, the only
 # way to give an observation a chosen id; OTel spans and Langfuse spans that name them as parent then hang under them.
 _RECORDED: "dict[str, None]" = {}
+_RUN_ROOTS: "dict[str, str]" = {}          # runs whose root this process recorded (Sutram): run -> root span hex
 
 
 def _ingest(lf, trace_body: Optional[Dict[str, Any]], span_body: Dict[str, Any]) -> bool:
@@ -430,10 +434,25 @@ def record_run_root(root: str, name: str, input: Any = None, user_id: Optional[s
     session (the mission key) and user. Returns the root span's hex id."""
     from guardianhub.observability.context_utils import root_anchor_span_id, run_session, span_hex
     hex_id = span_hex(root_anchor_span_id(root))
+    name = name or run_trace_name(root)
+    _RUN_ROOTS[root] = hex_id
+    if len(_RUN_ROOTS) > 20000:
+        _RUN_ROOTS.pop(next(iter(_RUN_ROOTS)))
     record_span(root, hex_id, name, input=input, metadata=metadata, tenant_id=tenant_id, trace={
         "name": name, "session_id": run_session(root), "user_id": user_id,
         "tags": [t for t in (tags or []) if t] or None, "input": preview(input)})
     return hex_id
+
+
+def run_trace_name(root: str) -> str:
+    return f"mission {root}"
+
+
+def owns_run_io(session_id: Optional[str]) -> bool:
+    """Whether this session's input and answer are the run's (the trace's input and output): the run's own session,
+    or an unbound one. A gate's session (dna_resolution_<mission>, ...) is part of the run but not its answer."""
+    from guardianhub.observability.context_utils import trace_root
+    return not session_id or trace_root(session_id) == str(session_id)
 
 
 def child_span_hex(root: str, key: str) -> str:
@@ -447,7 +466,8 @@ def _agent_parent(session_id: Optional[str], tenant_id: Optional[str] = None) ->
     from guardianhub.observability.context_utils import (_service, agent_anchor_span_id, is_bound, root_anchor_span_id,
                                                          span_hex, trace_parent, trace_root)
     if not is_bound(session_id):
-        return None
+        # The run's own process (Sutram): its spans for the run hang under the run's root span
+        return _RUN_ROOTS.get(str(session_id)) if session_id else None
     hex_id = span_hex(agent_anchor_span_id(str(session_id)))
     if hex_id not in _RECORDED:
         parent = trace_parent(session_id) or span_hex(root_anchor_span_id(trace_root(session_id)))

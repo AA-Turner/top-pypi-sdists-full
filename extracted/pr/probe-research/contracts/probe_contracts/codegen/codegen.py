@@ -85,6 +85,8 @@ TARGETS = (
     Target("agent/src/probe/generated/text.py", make_file_render("text.py")),
     # One rule for an artifact name: the CLI refuses what the server would 422, before a write is queued.
     Target("agent/src/probe/generated/artifact_names.py", make_file_render("artifact_names.py")),
+    # Why a snapshot held a file back, in words (D14 rev 2): the alert and the CLI say it the same way.
+    Target("agent/src/probe/generated/hold_reasons.py", make_file_render("hold_reasons.py")),
 )
 
 

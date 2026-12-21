@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from bleak.backends.scanner import AdvertisementData, AdvertisementDataCallback
 
     from .base_scanner import BaseHaScanner
+    from .scanner_bleak import HaScanner
     from .wrappers import HaBleakClientWrapper
 
 
@@ -423,6 +424,19 @@ class BluetoothManager:
 
         Subclasses can override this to perform custom actions when a scanner starts.
         """
+
+    def async_adapter_moved(self, scanner: HaScanner, new_adapter: str) -> None:
+        """
+        Called when a reset finds a scanner's adapter under a new name.
+
+        Subclasses should replace the scanner with one for new_adapter.
+        The scanner stays stopped and refuses to start until then.
+        """
+        _LOGGER.warning(
+            "%s: adapter moved to %s; nothing replaces the scanner",
+            scanner.name,
+            new_adapter,
+        )
 
     def async_scanner_count(self, connectable: bool = True) -> int:
         """Return the number of scanners."""
@@ -810,9 +824,17 @@ class BluetoothManager:
             self._connectable_history[service_info.address] = service_info
             return
         self._connectable_history[service_info.address] = service_info
+        self._async_dispatch_connectable(service_info)
+
+    def _async_dispatch_connectable(
+        self, service_info: BluetoothServiceInfoBleak
+    ) -> None:
+        """Dispatch a connectable advertisement to bleak callbacks and discovery."""
         if self._bleak_callbacks:
             advertisement_data = service_info._advertisement_internal()
-            for bleak_callback in self._bleak_callbacks:
+            # Copy the callbacks, because one may cancel itself while it runs
+            # and this announcement is not repeated
+            for bleak_callback in tuple(self._bleak_callbacks):
                 _dispatch_bleak_callback(
                     bleak_callback, service_info.device, advertisement_data
                 )
@@ -1554,6 +1576,15 @@ class BluetoothManager:
                     return
 
                 self._connectable_history[service_info.address] = service_info
+                if old_connectable_service_info is None:
+                    # Announce the first connectable path here, since later
+                    # identical advertisements return before any dispatch. Send
+                    # the owner's advertisement, because the held one lost
+                    # arbitration. The event-driven copy sends the held one,
+                    # because the latest event shows it is current. The owner
+                    # can be connectable too, once the unavailable check has
+                    # dropped its connectable history
+                    self._async_dispatch_connectable(old_service_info._as_connectable())
 
             return
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cayu
-Version: 0.29.0
+Version: 0.30.0
 Summary: Python runtime for long-running agents: durable sessions that survive restarts, human approval before side effects, spend caps, multi-agent collaboration, and Claude Code or Codex runs recorded as sessions.
 Project-URL: Homepage, https://cayu.dev
 Project-URL: Repository, https://github.com/cayu-dev/cayu
@@ -60,9 +60,9 @@ Requires-Dist: boto3[crt]<2,>=1.43.44; extra == 'aws'
 Provides-Extra: browser
 Requires-Dist: playwright>=1.61; extra == 'browser'
 Provides-Extra: claude-agent-sdk
-Requires-Dist: claude-agent-sdk<0.3,>=0.2.168; extra == 'claude-agent-sdk'
+Requires-Dist: claude-agent-sdk<0.3,>=0.2.199; extra == 'claude-agent-sdk'
 Provides-Extra: codex
-Requires-Dist: openai-codex==0.163.0; extra == 'codex'
+Requires-Dist: openai-codex==0.179.0; extra == 'codex'
 Provides-Extra: console
 Requires-Dist: ipython<10,>=9; extra == 'console'
 Provides-Extra: dev

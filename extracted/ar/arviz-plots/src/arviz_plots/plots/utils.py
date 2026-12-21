@@ -1,6 +1,7 @@
 """Utilities for batteries included plots."""
 
 import warnings
+from collections.abc import Mapping
 from copy import copy
 from importlib import import_module
 
@@ -80,13 +81,31 @@ def get_visual_kwargs(visuals, name, default=None):
     return vis_kwargs
 
 
+def split_stat_kwargs(stats, name):
+    """Copy a statistical options mapping and remove its optional sample weights."""
+    kwargs = stats.get(name, {})
+    if isinstance(kwargs, xr.Dataset) or not isinstance(kwargs, Mapping):
+        raise TypeError(f"stats[{name!r}] must be a mapping of statistical options")
+    kwargs = kwargs.copy()
+    weights = kwargs.pop("weights", None)
+    return kwargs, weights
+
+
 def process_group_variables_coords(dt, group, var_names, filter_vars, coords, allow_dict=True):
     """Process main input arguments of batteries included plotting functions."""
     if coords is None:
         coords = {}
     if isinstance(dt, dict) and not allow_dict:
         raise ValueError("Input data as dictionary not supported")
+    if isinstance(dt, xr.DataArray):
+        dt = dt.to_dataset(name=dt.name or "_x_")
     if isinstance(dt, dict):
+        dt = {
+            key: value.to_dataset(name=value.name or "_x_")
+            if isinstance(value, xr.DataArray)
+            else value
+            for key, value in dt.items()
+        }
         distribution = {}
         all_vars = []
         all_data_vars = []
@@ -118,6 +137,32 @@ def process_group_variables_coords(dt, group, var_names, filter_vars, coords, al
             distribution = distribution[var_names]
         distribution = distribution.sel(coords)
     return distribution
+
+
+def warn_low_ess(distribution, sample_dims):
+    """Warn when any parameter's ESS low.
+
+    Low effective sample size makes rank-based diagnostics unreliable, so plots
+    that report a single p-value warn instead of silently producing a number.
+
+    Parameters
+    ----------
+    distribution : Dataset
+        Sample group of the plotted data.
+    sample_dims : sequence of hashable
+        Chain and draw dimensions of ``distribution``.
+    """
+    if "chain" not in distribution.sizes:
+        return
+    threshold = 100 * distribution.sizes["chain"]
+    ess = distribution.azstats.ess(sample_dims=sample_dims)
+    if any(bool((v < threshold).any()) for v in ess.data_vars.values()):
+        warnings.warn(
+            f"At least one parameter has an ESS below {threshold}. "
+            "A higher ESS is recommended for reliable results.",
+            UserWarning,
+            stacklevel=2,
+        )
 
 
 def filter_aes(pc, aes_by_visuals, visual, sample_dims):
@@ -291,6 +336,12 @@ def compute_dist(data, reduce_dims, active_dims, kind=None, stats=None):
     """
     if stats is None:
         stats = {}
+
+    if kind == "auto" and any(stats.values()):
+        warnings.warn(
+            "The 'stats' argument is ignored when 'kind' is set to 'auto'.",
+            stacklevel=2,
+        )
     # quick exit if pre-computed elements in `stats`
     stats_dist_value = stats.get("dist", {})
     if isinstance(stats_dist_value, xr.Dataset):

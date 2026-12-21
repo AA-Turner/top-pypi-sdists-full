@@ -15,13 +15,22 @@ use crate::utils::frontmatter_values::{self, FrontMatterLink};
 use crate::workspace_index::{FileIndex, LinkOrigin, Md057LinkTarget};
 use pulldown_cmark::LinkType;
 
+/// A clipped image has a target and a diagnostic position, but no complete source.
+pub(crate) struct ImageDestination<'a> {
+    pub line: usize,
+    pub start_col: usize,
+    pub url: &'a str,
+    pub is_reference: bool,
+    pub source: Option<&'a ParsedImage<'a>>,
+}
+
 /// Where in the document a candidate is written, with the parse data that a
 /// report on it needs.
 pub(crate) enum CandidateKind<'c> {
     /// A link in the body.
     Body(BodyLinkDestination<'c>),
     /// An image in the body.
-    Image(&'c ParsedImage<'c>),
+    Image(ImageDestination<'c>),
     /// A reference definition in the body.
     Reference(BodyDefinition<'c>),
     /// An inline link in an HTML comment.
@@ -39,6 +48,36 @@ pub(crate) struct LinkCandidate<'c> {
 }
 
 impl LinkCandidate<'_> {
+    /// The whole destination as the parser read it: Markdown escapes resolved,
+    /// not percent-decoded, `?query` and `#fragment` attached.
+    pub(crate) fn destination(&self) -> std::borrow::Cow<'_, str> {
+        match &self.kind {
+            CandidateKind::Body(destination) => destination.full_url(),
+            CandidateKind::HtmlComment(link) => link.destination.full_url(),
+            CandidateKind::Image(_) | CandidateKind::Reference(_) | CandidateKind::FrontMatter(_) => {
+                std::borrow::Cow::Borrowed(self.url)
+            }
+        }
+    }
+
+    /// The byte offset in the document where a report on this candidate
+    /// points: the destination, or the start of an image.
+    pub(crate) fn offset(&self, ctx: &LintContext<'_>) -> usize {
+        match &self.kind {
+            CandidateKind::Body(destination) => destination.url_range.start,
+            CandidateKind::Image(image) => {
+                let column = image.start_col + 1;
+                ctx.line_text_byte_range(image.line, column, column).start
+            }
+            CandidateKind::Reference(definition) => definition
+                .destination
+                .as_ref()
+                .map_or(definition.start, |range| range.start),
+            CandidateKind::HtmlComment(link) => link.destination.url_range.start,
+            CandidateKind::FrontMatter(link) => ctx.line_start_byte(link.line).unwrap_or(0) + link.range.start,
+        }
+    }
+
     /// The origin that the workspace index records for this candidate.
     pub(crate) fn origin(&self) -> LinkOrigin {
         match &self.kind {
@@ -112,21 +151,47 @@ pub(crate) fn link_candidates<'c>(ctx: &'c LintContext<'_>) -> Vec<LinkCandidate
         });
     }
 
-    for image in ctx.images() {
+    let images = ctx
+        .images()
+        .iter()
+        .filter(|image| !matches!(image.link_type, LinkType::WikiLink { .. }))
+        .map(|image| {
+            (
+                image.byte_offset,
+                ImageDestination {
+                    line: image.line,
+                    start_col: image.start_col,
+                    url: &image.url,
+                    is_reference: image.is_reference,
+                    source: Some(image),
+                },
+            )
+        });
+    let clipped = ctx.clipped_labels.iter().filter_map(|label| {
+        Some((
+            label.span.start,
+            ImageDestination {
+                line: label.line,
+                start_col: label.start_col,
+                url: label.image_url.as_deref()?,
+                is_reference: label.reference_id.is_some(),
+                source: None,
+            },
+        ))
+    });
+    for (start, image) in images.chain(clipped) {
         if ctx
             .line_info(image.line)
             .is_some_and(|info| info.in_front_matter || info.in_pymdown_block)
-            || matches!(image.link_type, LinkType::WikiLink { .. })
-            || ctx.is_in_shortcode(image.byte_offset)
+            || ctx.is_in_shortcode(start)
         {
             continue;
         }
-        let url = image.url.as_ref();
-        if is_backtick_reference(url) || !names_file(url, flavor) {
+        if is_backtick_reference(image.url) || !names_file(image.url, flavor) {
             continue;
         }
         candidates.push(LinkCandidate {
-            url,
+            url: image.url,
             kind: CandidateKind::Image(image),
         });
     }

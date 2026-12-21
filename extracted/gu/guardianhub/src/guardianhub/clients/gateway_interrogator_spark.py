@@ -949,6 +949,26 @@ class GatewayInterrogatorSpark:
                 return None          # only failures after the latest prompt count
         return None
 
+    # Assistant rows OpenClaw writes into a session itself, not the agent's reply (OpenClaw
+    # transcript-only-openclaw-assistant: provider "openclaw" with these models, or an openclawDeliveryMirror marker):
+    # skill-review "💾 Learned: ..." notices, model-fallback notices, channel delivery mirrors.
+    _OPENCLAW_NOTE_MODELS = ("delivery-mirror", "gateway-injected", "automation-result")
+    _OPENCLAW_NOTE_TEXT = ("💾 Learned:",)
+
+    @classmethod
+    def _is_openclaw_note(cls, m: Any) -> bool:
+        """A row OpenClaw added to the transcript (a notice), not something the agent said. The skill review's
+        "💾 Learned: ..." notice, appended after the agent's turn, was read as the investigator's answer in 7 aiops
+        runs on 20-21 Dec (UNPARSED: no AIOPS_INVESTIGATION_RESULT)."""
+        if not isinstance(m, dict) or m.get("role") != "assistant":
+            return False
+        if str(m.get("provider") or "") == "openclaw" and str(m.get("model") or "") in cls._OPENCLAW_NOTE_MODELS:
+            return True
+        if isinstance(m.get("openclawDeliveryMirror"), dict) and m["openclawDeliveryMirror"].get("kind"):
+            return True
+        text = "".join(b.get("text", "") for b in cls._blocks(m) if b.get("type") == "text").lstrip()
+        return text.startswith(cls._OPENCLAW_NOTE_TEXT)
+
     @classmethod
     def _is_empty_final(cls, m: Dict[str, Any]) -> bool:
         """An assistant turn that ended with no text and no tool call."""
@@ -1032,6 +1052,8 @@ class GatewayInterrogatorSpark:
                 except Exception as e:      # streaming is best effort; the task carries on
                     logger.warning(f"⚠️ [OPENCLAW_TASK] {key}: on_messages failed: {e}")
             streamed = max(streamed, len(messages))
+            # The agent's own rows only: OpenClaw's notices are neither its answer nor its last word
+            messages = [m for m in messages if not self._is_openclaw_note(m)]
             # The agent gave up (the model returned nothing it could use): OpenClaw records the failure and the
             # session goes quiet. Waiting out the timeout only delayed the step by ~10 min (2026-11-23).
             failed = self._run_failure(messages)

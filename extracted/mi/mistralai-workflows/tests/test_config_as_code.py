@@ -167,6 +167,20 @@ class ReusableTestWorkerWorkflow:
         return "done"
 
 
+@workflow.define(name="greet")
+class GreetWorkflow:
+    @workflow.entrypoint
+    async def run(self) -> str:
+        return "hello"
+
+
+@workflow.define(name="greet-formal")
+class FormalGreetWorkflow(GreetWorkflow):
+    @workflow.entrypoint
+    async def run(self) -> str:
+        return "good morning"
+
+
 def _clear_temporal_definition(workflow_type: type) -> None:
     # Test-only process isolation: production code must use workflow.defn() and must never
     # read, replace, or delete Temporal's private class definition.
@@ -921,6 +935,32 @@ async def test_test_worker_releases_workflow_config_registration(
             task_queue=task_queue,
         ):
             pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "workflows",
+    [
+        [GreetWorkflow, FormalGreetWorkflow],
+        [FormalGreetWorkflow, GreetWorkflow],
+        [FormalGreetWorkflow],
+    ],
+    ids=["parent-first", "subclass-first", "subclass-only"],
+)
+async def test_worker_runs_a_workflow_that_subclasses_another_workflow(
+    temporal_env: WorkflowEnvironment,
+    workflows: list[type],
+) -> None:
+    expected = {GreetWorkflow: "hello", FormalGreetWorkflow: "good morning"}
+    async with create_test_worker(temporal_env, workflows=workflows):
+        for workflow_type in workflows:
+            result = await temporal_env.client.execute_workflow(
+                get_workflow_definition(workflow_type).name,
+                {},
+                id=f"inherited-{get_workflow_definition(workflow_type).name}-{len(workflows)}-{workflows[0].__name__}",
+                task_queue="test-task-queue",
+            )
+            assert result["result"] == expected[workflow_type]
 
 
 @pytest.mark.asyncio

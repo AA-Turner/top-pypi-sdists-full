@@ -1,7 +1,7 @@
 r'''
 # `aws_rekognition_stream_processor`
 
-Refer to the Terraform Registry for docs: [`aws_rekognition_stream_processor`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor).
+Refer to the Terraform Registry for docs: [`aws_rekognition_stream_processor`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class RekognitionStreamProcessor(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.rekognitionStreamProcessor.RekognitionStreamProcessor",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor aws_rekognition_stream_processor}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor aws_rekognition_stream_processor}.'''
 
     def __init__(
         self,
@@ -75,22 +75,22 @@ class RekognitionStreamProcessor(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor aws_rekognition_stream_processor} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor aws_rekognition_stream_processor} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: An identifier you assign to the stream processor. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#name RekognitionStreamProcessor#name}
-        :param role_arn: The Amazon Resource Number (ARN) of the IAM role that allows access to the stream processor. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#role_arn RekognitionStreamProcessor#role_arn}
-        :param data_sharing_preference: data_sharing_preference block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#data_sharing_preference RekognitionStreamProcessor#data_sharing_preference}
-        :param input: input block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#input RekognitionStreamProcessor#input}
-        :param kms_key_id: The identifier for your AWS Key Management Service key (AWS KMS key). You can supply the Amazon Resource Name (ARN) of your KMS key, the ID of your KMS key, an alias for your KMS key, or an alias ARN. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#kms_key_id RekognitionStreamProcessor#kms_key_id}
-        :param notification_channel: notification_channel block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#notification_channel RekognitionStreamProcessor#notification_channel}
-        :param output: output block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#output RekognitionStreamProcessor#output}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#region RekognitionStreamProcessor#region}
-        :param regions_of_interest: regions_of_interest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#regions_of_interest RekognitionStreamProcessor#regions_of_interest}
-        :param settings: settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#settings RekognitionStreamProcessor#settings}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#tags RekognitionStreamProcessor#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#timeouts RekognitionStreamProcessor#timeouts}
+        :param name: An identifier you assign to the stream processor. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#name RekognitionStreamProcessor#name}
+        :param role_arn: The Amazon Resource Number (ARN) of the IAM role that allows access to the stream processor. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#role_arn RekognitionStreamProcessor#role_arn}
+        :param data_sharing_preference: data_sharing_preference block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#data_sharing_preference RekognitionStreamProcessor#data_sharing_preference}
+        :param input: input block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#input RekognitionStreamProcessor#input}
+        :param kms_key_id: The identifier for your AWS Key Management Service key (AWS KMS key). You can supply the Amazon Resource Name (ARN) of your KMS key, the ID of your KMS key, an alias for your KMS key, or an alias ARN. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#kms_key_id RekognitionStreamProcessor#kms_key_id}
+        :param notification_channel: notification_channel block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#notification_channel RekognitionStreamProcessor#notification_channel}
+        :param output: output block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#output RekognitionStreamProcessor#output}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#region RekognitionStreamProcessor#region}
+        :param regions_of_interest: regions_of_interest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#regions_of_interest RekognitionStreamProcessor#regions_of_interest}
+        :param settings: settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#settings RekognitionStreamProcessor#settings}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#tags RekognitionStreamProcessor#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#timeouts RekognitionStreamProcessor#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -140,7 +140,7 @@ class RekognitionStreamProcessor(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the RekognitionStreamProcessor to import.
-        :param import_from_id: The id of the existing RekognitionStreamProcessor that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing RekognitionStreamProcessor that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the RekognitionStreamProcessor to import is found.
         '''
         if __debug__:
@@ -238,9 +238,9 @@ class RekognitionStreamProcessor(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#create RekognitionStreamProcessor#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#delete RekognitionStreamProcessor#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#update RekognitionStreamProcessor#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#create RekognitionStreamProcessor#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#delete RekognitionStreamProcessor#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#update RekognitionStreamProcessor#update}
         '''
         value = RekognitionStreamProcessorTimeouts(
             create=create, delete=delete, update=update
@@ -548,18 +548,18 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: An identifier you assign to the stream processor. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#name RekognitionStreamProcessor#name}
-        :param role_arn: The Amazon Resource Number (ARN) of the IAM role that allows access to the stream processor. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#role_arn RekognitionStreamProcessor#role_arn}
-        :param data_sharing_preference: data_sharing_preference block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#data_sharing_preference RekognitionStreamProcessor#data_sharing_preference}
-        :param input: input block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#input RekognitionStreamProcessor#input}
-        :param kms_key_id: The identifier for your AWS Key Management Service key (AWS KMS key). You can supply the Amazon Resource Name (ARN) of your KMS key, the ID of your KMS key, an alias for your KMS key, or an alias ARN. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#kms_key_id RekognitionStreamProcessor#kms_key_id}
-        :param notification_channel: notification_channel block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#notification_channel RekognitionStreamProcessor#notification_channel}
-        :param output: output block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#output RekognitionStreamProcessor#output}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#region RekognitionStreamProcessor#region}
-        :param regions_of_interest: regions_of_interest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#regions_of_interest RekognitionStreamProcessor#regions_of_interest}
-        :param settings: settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#settings RekognitionStreamProcessor#settings}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#tags RekognitionStreamProcessor#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#timeouts RekognitionStreamProcessor#timeouts}
+        :param name: An identifier you assign to the stream processor. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#name RekognitionStreamProcessor#name}
+        :param role_arn: The Amazon Resource Number (ARN) of the IAM role that allows access to the stream processor. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#role_arn RekognitionStreamProcessor#role_arn}
+        :param data_sharing_preference: data_sharing_preference block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#data_sharing_preference RekognitionStreamProcessor#data_sharing_preference}
+        :param input: input block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#input RekognitionStreamProcessor#input}
+        :param kms_key_id: The identifier for your AWS Key Management Service key (AWS KMS key). You can supply the Amazon Resource Name (ARN) of your KMS key, the ID of your KMS key, an alias for your KMS key, or an alias ARN. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#kms_key_id RekognitionStreamProcessor#kms_key_id}
+        :param notification_channel: notification_channel block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#notification_channel RekognitionStreamProcessor#notification_channel}
+        :param output: output block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#output RekognitionStreamProcessor#output}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#region RekognitionStreamProcessor#region}
+        :param regions_of_interest: regions_of_interest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#regions_of_interest RekognitionStreamProcessor#regions_of_interest}
+        :param settings: settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#settings RekognitionStreamProcessor#settings}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#tags RekognitionStreamProcessor#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#timeouts RekognitionStreamProcessor#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -695,7 +695,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def name(self) -> builtins.str:
         '''An identifier you assign to the stream processor.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#name RekognitionStreamProcessor#name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#name RekognitionStreamProcessor#name}
         '''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
@@ -705,7 +705,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def role_arn(self) -> builtins.str:
         '''The Amazon Resource Number (ARN) of the IAM role that allows access to the stream processor.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#role_arn RekognitionStreamProcessor#role_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#role_arn RekognitionStreamProcessor#role_arn}
         '''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
@@ -717,7 +717,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorDataSharingPreference"]]]:
         '''data_sharing_preference block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#data_sharing_preference RekognitionStreamProcessor#data_sharing_preference}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#data_sharing_preference RekognitionStreamProcessor#data_sharing_preference}
         '''
         result = self._values.get("data_sharing_preference")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorDataSharingPreference"]]], result)
@@ -728,7 +728,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorInput"]]]:
         '''input block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#input RekognitionStreamProcessor#input}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#input RekognitionStreamProcessor#input}
         '''
         result = self._values.get("input")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorInput"]]], result)
@@ -739,7 +739,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
         You can supply the Amazon Resource Name (ARN) of your KMS key, the ID of your KMS key, an alias for your KMS key, or an alias ARN.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#kms_key_id RekognitionStreamProcessor#kms_key_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#kms_key_id RekognitionStreamProcessor#kms_key_id}
         '''
         result = self._values.get("kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -750,7 +750,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorNotificationChannel"]]]:
         '''notification_channel block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#notification_channel RekognitionStreamProcessor#notification_channel}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#notification_channel RekognitionStreamProcessor#notification_channel}
         '''
         result = self._values.get("notification_channel")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorNotificationChannel"]]], result)
@@ -761,7 +761,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorOutput"]]]:
         '''output block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#output RekognitionStreamProcessor#output}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#output RekognitionStreamProcessor#output}
         '''
         result = self._values.get("output")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorOutput"]]], result)
@@ -770,7 +770,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#region RekognitionStreamProcessor#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#region RekognitionStreamProcessor#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -781,7 +781,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorRegionsOfInterest"]]]:
         '''regions_of_interest block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#regions_of_interest RekognitionStreamProcessor#regions_of_interest}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#regions_of_interest RekognitionStreamProcessor#regions_of_interest}
         '''
         result = self._values.get("regions_of_interest")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorRegionsOfInterest"]]], result)
@@ -792,14 +792,14 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorSettings"]]]:
         '''settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#settings RekognitionStreamProcessor#settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#settings RekognitionStreamProcessor#settings}
         '''
         result = self._values.get("settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorSettings"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#tags RekognitionStreamProcessor#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#tags RekognitionStreamProcessor#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -807,7 +807,7 @@ class RekognitionStreamProcessorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["RekognitionStreamProcessorTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#timeouts RekognitionStreamProcessor#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#timeouts RekognitionStreamProcessor#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["RekognitionStreamProcessorTimeouts"], result)
@@ -836,7 +836,7 @@ class RekognitionStreamProcessorDataSharingPreference:
         opt_in: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param opt_in: Do you want to share data with Rekognition to improve model performance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#opt_in RekognitionStreamProcessor#opt_in}
+        :param opt_in: Do you want to share data with Rekognition to improve model performance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#opt_in RekognitionStreamProcessor#opt_in}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1a34a939ca677c21621ac6c0704080939eeb76d9607dddcfe8d731a10c87b376)
@@ -849,7 +849,7 @@ class RekognitionStreamProcessorDataSharingPreference:
     def opt_in(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
         '''Do you want to share data with Rekognition to improve model performance.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#opt_in RekognitionStreamProcessor#opt_in}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#opt_in RekognitionStreamProcessor#opt_in}
         '''
         result = self._values.get("opt_in")
         assert result is not None, "Required property 'opt_in' is missing"
@@ -999,7 +999,7 @@ class RekognitionStreamProcessorInput:
         kinesis_video_stream: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["RekognitionStreamProcessorInputKinesisVideoStream", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param kinesis_video_stream: kinesis_video_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#kinesis_video_stream RekognitionStreamProcessor#kinesis_video_stream}
+        :param kinesis_video_stream: kinesis_video_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#kinesis_video_stream RekognitionStreamProcessor#kinesis_video_stream}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__36b739c8a693758390c11548245b826bee091459aa57f4802b5f7542767a3b77)
@@ -1014,7 +1014,7 @@ class RekognitionStreamProcessorInput:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorInputKinesisVideoStream"]]]:
         '''kinesis_video_stream block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#kinesis_video_stream RekognitionStreamProcessor#kinesis_video_stream}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#kinesis_video_stream RekognitionStreamProcessor#kinesis_video_stream}
         '''
         result = self._values.get("kinesis_video_stream")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorInputKinesisVideoStream"]]], result)
@@ -1039,7 +1039,7 @@ class RekognitionStreamProcessorInput:
 class RekognitionStreamProcessorInputKinesisVideoStream:
     def __init__(self, *, arn: builtins.str) -> None:
         '''
-        :param arn: ARN of the Kinesis video stream stream that streams the source video. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#arn RekognitionStreamProcessor#arn}
+        :param arn: ARN of the Kinesis video stream stream that streams the source video. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#arn RekognitionStreamProcessor#arn}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__bd60f0ef08d34ce135d1539fc3ffa93d14638d8019ec7633e822ad15aebd4932)
@@ -1052,7 +1052,7 @@ class RekognitionStreamProcessorInputKinesisVideoStream:
     def arn(self) -> builtins.str:
         '''ARN of the Kinesis video stream stream that streams the source video.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#arn RekognitionStreamProcessor#arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#arn RekognitionStreamProcessor#arn}
         '''
         result = self._values.get("arn")
         assert result is not None, "Required property 'arn' is missing"
@@ -1322,7 +1322,7 @@ class RekognitionStreamProcessorInputOutputReference(
 class RekognitionStreamProcessorNotificationChannel:
     def __init__(self, *, sns_topic_arn: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param sns_topic_arn: The Amazon Resource Number (ARN) of the Amazon Amazon Simple Notification Service topic to which Amazon Rekognition posts the completion status. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#sns_topic_arn RekognitionStreamProcessor#sns_topic_arn}
+        :param sns_topic_arn: The Amazon Resource Number (ARN) of the Amazon Amazon Simple Notification Service topic to which Amazon Rekognition posts the completion status. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#sns_topic_arn RekognitionStreamProcessor#sns_topic_arn}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__68314adccf9adadb971ca7eb958a61c27dc98489daefbcc462aeaa99a9c75f1b)
@@ -1335,7 +1335,7 @@ class RekognitionStreamProcessorNotificationChannel:
     def sns_topic_arn(self) -> typing.Optional[builtins.str]:
         '''The Amazon Resource Number (ARN) of the Amazon Amazon Simple Notification Service topic to which Amazon Rekognition posts the completion status.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#sns_topic_arn RekognitionStreamProcessor#sns_topic_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#sns_topic_arn RekognitionStreamProcessor#sns_topic_arn}
         '''
         result = self._values.get("sns_topic_arn")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1487,8 +1487,8 @@ class RekognitionStreamProcessorOutput:
         s3_destination: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["RekognitionStreamProcessorOutputS3Destination", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param kinesis_data_stream: kinesis_data_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#kinesis_data_stream RekognitionStreamProcessor#kinesis_data_stream}
-        :param s3_destination: s3_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#s3_destination RekognitionStreamProcessor#s3_destination}
+        :param kinesis_data_stream: kinesis_data_stream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#kinesis_data_stream RekognitionStreamProcessor#kinesis_data_stream}
+        :param s3_destination: s3_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#s3_destination RekognitionStreamProcessor#s3_destination}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__10e8e9407ce568bb19679a5fa736764c60589f91633428024571d5deea381940)
@@ -1506,7 +1506,7 @@ class RekognitionStreamProcessorOutput:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorOutputKinesisDataStream"]]]:
         '''kinesis_data_stream block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#kinesis_data_stream RekognitionStreamProcessor#kinesis_data_stream}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#kinesis_data_stream RekognitionStreamProcessor#kinesis_data_stream}
         '''
         result = self._values.get("kinesis_data_stream")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorOutputKinesisDataStream"]]], result)
@@ -1517,7 +1517,7 @@ class RekognitionStreamProcessorOutput:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorOutputS3Destination"]]]:
         '''s3_destination block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#s3_destination RekognitionStreamProcessor#s3_destination}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#s3_destination RekognitionStreamProcessor#s3_destination}
         '''
         result = self._values.get("s3_destination")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorOutputS3Destination"]]], result)
@@ -1542,7 +1542,7 @@ class RekognitionStreamProcessorOutput:
 class RekognitionStreamProcessorOutputKinesisDataStream:
     def __init__(self, *, arn: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param arn: ARN of the output Amazon Kinesis Data Streams stream. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#arn RekognitionStreamProcessor#arn}
+        :param arn: ARN of the output Amazon Kinesis Data Streams stream. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#arn RekognitionStreamProcessor#arn}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__94b8c8a79417e926f1933b838151d9bc05bc58d3e5ca023e4d263809801b2d21)
@@ -1555,7 +1555,7 @@ class RekognitionStreamProcessorOutputKinesisDataStream:
     def arn(self) -> typing.Optional[builtins.str]:
         '''ARN of the output Amazon Kinesis Data Streams stream.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#arn RekognitionStreamProcessor#arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#arn RekognitionStreamProcessor#arn}
         '''
         result = self._values.get("arn")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1862,8 +1862,8 @@ class RekognitionStreamProcessorOutputS3Destination:
         key_prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket: The name of the Amazon S3 bucket you want to associate with the streaming video project. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#bucket RekognitionStreamProcessor#bucket}
-        :param key_prefix: The prefix value of the location within the bucket that you want the information to be published to. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#key_prefix RekognitionStreamProcessor#key_prefix}
+        :param bucket: The name of the Amazon S3 bucket you want to associate with the streaming video project. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#bucket RekognitionStreamProcessor#bucket}
+        :param key_prefix: The prefix value of the location within the bucket that you want the information to be published to. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#key_prefix RekognitionStreamProcessor#key_prefix}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ad119faf600f8bd8920b3c80e73de930e4de14e9fc04bb228c8386c34512069a)
@@ -1879,7 +1879,7 @@ class RekognitionStreamProcessorOutputS3Destination:
     def bucket(self) -> typing.Optional[builtins.str]:
         '''The name of the Amazon S3 bucket you want to associate with the streaming video project.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#bucket RekognitionStreamProcessor#bucket}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#bucket RekognitionStreamProcessor#bucket}
         '''
         result = self._values.get("bucket")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1888,7 +1888,7 @@ class RekognitionStreamProcessorOutputS3Destination:
     def key_prefix(self) -> typing.Optional[builtins.str]:
         '''The prefix value of the location within the bucket that you want the information to be published to.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#key_prefix RekognitionStreamProcessor#key_prefix}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#key_prefix RekognitionStreamProcessor#key_prefix}
         '''
         result = self._values.get("key_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2058,8 +2058,8 @@ class RekognitionStreamProcessorRegionsOfInterest:
         polygon: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["RekognitionStreamProcessorRegionsOfInterestPolygon", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param bounding_box: bounding_box block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#bounding_box RekognitionStreamProcessor#bounding_box}
-        :param polygon: polygon block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#polygon RekognitionStreamProcessor#polygon}
+        :param bounding_box: bounding_box block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#bounding_box RekognitionStreamProcessor#bounding_box}
+        :param polygon: polygon block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#polygon RekognitionStreamProcessor#polygon}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7e385b4cc2e8cbafc4f6146ad675fa2d30b98ea41edd56392f1707c53bb0d1a8)
@@ -2077,7 +2077,7 @@ class RekognitionStreamProcessorRegionsOfInterest:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorRegionsOfInterestBoundingBox"]]]:
         '''bounding_box block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#bounding_box RekognitionStreamProcessor#bounding_box}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#bounding_box RekognitionStreamProcessor#bounding_box}
         '''
         result = self._values.get("bounding_box")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorRegionsOfInterestBoundingBox"]]], result)
@@ -2088,7 +2088,7 @@ class RekognitionStreamProcessorRegionsOfInterest:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorRegionsOfInterestPolygon"]]]:
         '''polygon block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#polygon RekognitionStreamProcessor#polygon}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#polygon RekognitionStreamProcessor#polygon}
         '''
         result = self._values.get("polygon")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorRegionsOfInterestPolygon"]]], result)
@@ -2120,10 +2120,10 @@ class RekognitionStreamProcessorRegionsOfInterestBoundingBox:
         width: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param height: Height of the bounding box as a ratio of the overall image height. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#height RekognitionStreamProcessor#height}
-        :param left: Left coordinate of the bounding box as a ratio of overall image width. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#left RekognitionStreamProcessor#left}
-        :param top: Top coordinate of the bounding box as a ratio of overall image height. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#top RekognitionStreamProcessor#top}
-        :param width: Width of the bounding box as a ratio of the overall image width. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#width RekognitionStreamProcessor#width}
+        :param height: Height of the bounding box as a ratio of the overall image height. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#height RekognitionStreamProcessor#height}
+        :param left: Left coordinate of the bounding box as a ratio of overall image width. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#left RekognitionStreamProcessor#left}
+        :param top: Top coordinate of the bounding box as a ratio of overall image height. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#top RekognitionStreamProcessor#top}
+        :param width: Width of the bounding box as a ratio of the overall image width. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#width RekognitionStreamProcessor#width}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__77897fc2f4e670cb2be589a99c67a8f1eeb04025966b8f29ebe834ee8677e136)
@@ -2145,7 +2145,7 @@ class RekognitionStreamProcessorRegionsOfInterestBoundingBox:
     def height(self) -> typing.Optional[jsii.Number]:
         '''Height of the bounding box as a ratio of the overall image height.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#height RekognitionStreamProcessor#height}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#height RekognitionStreamProcessor#height}
         '''
         result = self._values.get("height")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2154,7 +2154,7 @@ class RekognitionStreamProcessorRegionsOfInterestBoundingBox:
     def left(self) -> typing.Optional[jsii.Number]:
         '''Left coordinate of the bounding box as a ratio of overall image width.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#left RekognitionStreamProcessor#left}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#left RekognitionStreamProcessor#left}
         '''
         result = self._values.get("left")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2163,7 +2163,7 @@ class RekognitionStreamProcessorRegionsOfInterestBoundingBox:
     def top(self) -> typing.Optional[jsii.Number]:
         '''Top coordinate of the bounding box as a ratio of overall image height.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#top RekognitionStreamProcessor#top}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#top RekognitionStreamProcessor#top}
         '''
         result = self._values.get("top")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2172,7 +2172,7 @@ class RekognitionStreamProcessorRegionsOfInterestBoundingBox:
     def width(self) -> typing.Optional[jsii.Number]:
         '''Width of the bounding box as a ratio of the overall image width.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#width RekognitionStreamProcessor#width}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#width RekognitionStreamProcessor#width}
         '''
         result = self._values.get("width")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2542,8 +2542,8 @@ class RekognitionStreamProcessorRegionsOfInterestPolygon:
         y: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param x: The value of the X coordinate for a point on a Polygon. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#x RekognitionStreamProcessor#x}
-        :param y: The value of the Y coordinate for a point on a Polygon. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#y RekognitionStreamProcessor#y}
+        :param x: The value of the X coordinate for a point on a Polygon. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#x RekognitionStreamProcessor#x}
+        :param y: The value of the Y coordinate for a point on a Polygon. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#y RekognitionStreamProcessor#y}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__abf1b67c98c77096d82ddff2bcb106afe7479925a817ee1447f6935082ad920a)
@@ -2559,7 +2559,7 @@ class RekognitionStreamProcessorRegionsOfInterestPolygon:
     def x(self) -> typing.Optional[jsii.Number]:
         '''The value of the X coordinate for a point on a Polygon.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#x RekognitionStreamProcessor#x}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#x RekognitionStreamProcessor#x}
         '''
         result = self._values.get("x")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2568,7 +2568,7 @@ class RekognitionStreamProcessorRegionsOfInterestPolygon:
     def y(self) -> typing.Optional[jsii.Number]:
         '''The value of the Y coordinate for a point on a Polygon.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#y RekognitionStreamProcessor#y}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#y RekognitionStreamProcessor#y}
         '''
         result = self._values.get("y")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2738,8 +2738,8 @@ class RekognitionStreamProcessorSettings:
         face_search: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["RekognitionStreamProcessorSettingsFaceSearch", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param connected_home: connected_home block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#connected_home RekognitionStreamProcessor#connected_home}
-        :param face_search: face_search block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#face_search RekognitionStreamProcessor#face_search}
+        :param connected_home: connected_home block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#connected_home RekognitionStreamProcessor#connected_home}
+        :param face_search: face_search block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#face_search RekognitionStreamProcessor#face_search}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0da8e65310d6891664a5f26f0561aeb7dfc4ed03613214e8b5e95ff6b468d69e)
@@ -2757,7 +2757,7 @@ class RekognitionStreamProcessorSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorSettingsConnectedHome"]]]:
         '''connected_home block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#connected_home RekognitionStreamProcessor#connected_home}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#connected_home RekognitionStreamProcessor#connected_home}
         '''
         result = self._values.get("connected_home")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorSettingsConnectedHome"]]], result)
@@ -2768,7 +2768,7 @@ class RekognitionStreamProcessorSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorSettingsFaceSearch"]]]:
         '''face_search block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#face_search RekognitionStreamProcessor#face_search}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#face_search RekognitionStreamProcessor#face_search}
         '''
         result = self._values.get("face_search")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RekognitionStreamProcessorSettingsFaceSearch"]]], result)
@@ -2798,8 +2798,8 @@ class RekognitionStreamProcessorSettingsConnectedHome:
         min_confidence: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param labels: Specifies what you want to detect in the video, such as people, packages, or pets. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#labels RekognitionStreamProcessor#labels}
-        :param min_confidence: The minimum confidence required to label an object in the video. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#min_confidence RekognitionStreamProcessor#min_confidence}
+        :param labels: Specifies what you want to detect in the video, such as people, packages, or pets. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#labels RekognitionStreamProcessor#labels}
+        :param min_confidence: The minimum confidence required to label an object in the video. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#min_confidence RekognitionStreamProcessor#min_confidence}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__05f1e5cd9239e9711ffc6699b82866fa4fe5fcd017d5c4b96f0fc111910577f4)
@@ -2815,7 +2815,7 @@ class RekognitionStreamProcessorSettingsConnectedHome:
     def labels(self) -> typing.Optional[typing.List[builtins.str]]:
         '''Specifies what you want to detect in the video, such as people, packages, or pets.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#labels RekognitionStreamProcessor#labels}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#labels RekognitionStreamProcessor#labels}
         '''
         result = self._values.get("labels")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
@@ -2824,7 +2824,7 @@ class RekognitionStreamProcessorSettingsConnectedHome:
     def min_confidence(self) -> typing.Optional[jsii.Number]:
         '''The minimum confidence required to label an object in the video.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#min_confidence RekognitionStreamProcessor#min_confidence}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#min_confidence RekognitionStreamProcessor#min_confidence}
         '''
         result = self._values.get("min_confidence")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -2997,8 +2997,8 @@ class RekognitionStreamProcessorSettingsFaceSearch:
         face_match_threshold: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param collection_id: The ID of a collection that contains faces that you want to search for. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#collection_id RekognitionStreamProcessor#collection_id}
-        :param face_match_threshold: Minimum face match confidence score that must be met to return a result for a recognized face. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#face_match_threshold RekognitionStreamProcessor#face_match_threshold}
+        :param collection_id: The ID of a collection that contains faces that you want to search for. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#collection_id RekognitionStreamProcessor#collection_id}
+        :param face_match_threshold: Minimum face match confidence score that must be met to return a result for a recognized face. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#face_match_threshold RekognitionStreamProcessor#face_match_threshold}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f7956871de591361d63499b096b35229b768999e5fd1fdc88da6186fdd67c46a)
@@ -3014,7 +3014,7 @@ class RekognitionStreamProcessorSettingsFaceSearch:
     def collection_id(self) -> builtins.str:
         '''The ID of a collection that contains faces that you want to search for.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#collection_id RekognitionStreamProcessor#collection_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#collection_id RekognitionStreamProcessor#collection_id}
         '''
         result = self._values.get("collection_id")
         assert result is not None, "Required property 'collection_id' is missing"
@@ -3024,7 +3024,7 @@ class RekognitionStreamProcessorSettingsFaceSearch:
     def face_match_threshold(self) -> typing.Optional[jsii.Number]:
         '''Minimum face match confidence score that must be met to return a result for a recognized face.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#face_match_threshold RekognitionStreamProcessor#face_match_threshold}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#face_match_threshold RekognitionStreamProcessor#face_match_threshold}
         '''
         result = self._values.get("face_match_threshold")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -3347,9 +3347,9 @@ class RekognitionStreamProcessorTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#create RekognitionStreamProcessor#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#delete RekognitionStreamProcessor#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#update RekognitionStreamProcessor#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#create RekognitionStreamProcessor#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#delete RekognitionStreamProcessor#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#update RekognitionStreamProcessor#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b9d8eaf88cf5aba70601abb0fbb513d5465d687800fd86db3e03b19df91b75c4)
@@ -3368,7 +3368,7 @@ class RekognitionStreamProcessorTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#create RekognitionStreamProcessor#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#create RekognitionStreamProcessor#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -3377,7 +3377,7 @@ class RekognitionStreamProcessorTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#delete RekognitionStreamProcessor#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#delete RekognitionStreamProcessor#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -3386,7 +3386,7 @@ class RekognitionStreamProcessorTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/rekognition_stream_processor#update RekognitionStreamProcessor#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/rekognition_stream_processor#update RekognitionStreamProcessor#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)

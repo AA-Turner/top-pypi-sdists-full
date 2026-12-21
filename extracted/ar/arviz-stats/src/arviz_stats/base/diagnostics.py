@@ -1,16 +1,19 @@
 # pylint: disable=too-many-lines, too-many-function-args, redefined-outer-name
 """Diagnostic functions for ArviZ."""
 
+import logging
 import warnings
 from collections.abc import Sequence
 
 import numpy as np
 from scipy import stats
-from scipy.special import logsumexp
+from scipy.special import gammaln, logsumexp  # pylint: disable=no-name-in-module
 
 from arviz_stats.base.circular_utils import circular_diff, circular_mean, circular_sd, circular_var
 from arviz_stats.base.core import _CoreBase
 from arviz_stats.base.stats_utils import not_valid as _not_valid
+
+_log = logging.getLogger(__name__)
 
 
 class _DiagnosticsBase(_CoreBase):
@@ -71,6 +74,14 @@ class _DiagnosticsBase(_CoreBase):
         ary = abs(ary - np.median(ary))
         ary = self._z_scale(ary)
         return ary
+
+    def _circular_center(self, ary):
+        """Express angles as wrapped deviations from their pooled circular mean."""
+        return self._circular_standardize(ary - self.circular_mean(ary))
+
+    def _circular(self, ary, func, **kwargs):
+        """Apply a diagnostic to angles on their deviations from the circular mean."""
+        return func(self._circular_center(ary), **kwargs)
 
     def _rhat(self, ary):  # pylint: disable=no-self-use
         """Compute the rhat for a 2d array."""
@@ -137,51 +148,20 @@ class _DiagnosticsBase(_CoreBase):
     def _ess(self, ary, relative=False):
         """Compute the effective sample size for a 2D array."""
         ary = np.asarray(ary, dtype=float)
-        if (np.max(ary) - np.min(ary)) < np.finfo(float).resolution:  # pylint: disable=no-member
+        spread = np.max(ary) - np.min(ary)
+        scale = np.max(np.abs(ary))
+        if np.isfinite(spread) and spread <= np.finfo(float).resolution * scale:  # pylint: disable=no-member
             return ary.size
+
         n_chain, n_draw = ary.shape
         acov = self.autocov(ary, axis=1)
         chain_mean = ary.mean(axis=1)
-        mean_var = np.mean(acov[:, 0]) * n_draw / (n_draw - 1.0)
-        var_plus = mean_var * (n_draw - 1.0) / n_draw
-        if n_chain > 1:
-            var_plus += np.var(chain_mean, axis=None, ddof=1)
-
-        rho_hat_t = np.zeros(n_draw)
-        rho_hat_even = 1.0
-        rho_hat_t[0] = rho_hat_even
-        rho_hat_odd = 1.0 - (mean_var - np.mean(acov[:, 1])) / var_plus
-        rho_hat_t[1] = rho_hat_odd
-
-        # Geyer's initial positive sequence
-        t = 1
-        while t < (n_draw - 3) and (rho_hat_even + rho_hat_odd) > 0.0:
-            rho_hat_even = 1.0 - (mean_var - np.mean(acov[:, t + 1])) / var_plus
-            rho_hat_odd = 1.0 - (mean_var - np.mean(acov[:, t + 2])) / var_plus
-            if (rho_hat_even + rho_hat_odd) >= 0:
-                rho_hat_t[t + 1] = rho_hat_even
-                rho_hat_t[t + 2] = rho_hat_odd
-            t += 2
-
-        max_t = t - 2
-        # improve estimation
-        if rho_hat_even > 0:
-            rho_hat_t[max_t + 1] = rho_hat_even
-        # Geyer's initial monotone sequence
-        t = 1
-        while t <= max_t - 2:
-            if (rho_hat_t[t + 1] + rho_hat_t[t + 2]) > (rho_hat_t[t - 1] + rho_hat_t[t]):
-                rho_hat_t[t + 1] = (rho_hat_t[t - 1] + rho_hat_t[t]) / 2.0
-                rho_hat_t[t + 2] = rho_hat_t[t + 1]
-            t += 2
-
+        chain_mean_term = np.var(chain_mean, axis=None, ddof=1) if n_chain > 1 else 0.0
+        tau_hat, rho_hat = self._geyer_ess(acov, chain_mean_term)
         ess = n_chain * n_draw
-        tau_hat = (
-            -1.0 + 2.0 * np.sum(rho_hat_t[: max_t + 1]) + np.sum(rho_hat_t[max_t + 1 : max_t + 2])
-        )
         tau_hat = max(tau_hat, 1 / np.log10(ess))
         ess = (1 if relative else ess) / tau_hat
-        if np.isnan(rho_hat_t).any():
+        if np.isnan(rho_hat).any():
             ess = np.nan
         return ess
 
@@ -199,6 +179,8 @@ class _DiagnosticsBase(_CoreBase):
 
         If `prob` defined, ess = min(qess(prob), qess(1-prob))
         """
+        if prob is None:
+            raise TypeError("Prob not defined.")
         if not isinstance(prob, Sequence):
             prob = sorted((prob, 1 - prob))
 
@@ -293,6 +275,8 @@ class _DiagnosticsBase(_CoreBase):
         ary = np.asarray(ary)
         if _not_valid(ary, shape_kwargs={"min_draws": 4, "min_chains": 1}):
             return np.nan
+        if circular:
+            ary = self._circular_center(ary)
         ess = self._ess_mean(ary)
         if circular:
             sd = stats.circstd(ary, high=np.pi, low=-np.pi, normalize=True)
@@ -321,23 +305,24 @@ class _DiagnosticsBase(_CoreBase):
     def _mcse_quantile(self, ary, prob, circular=False):
         """Compute the Markov Chain quantile error at quantile=prob."""
         ary = np.asarray(ary)
+        if ary.dtype.kind == "b":
+            ary = ary.astype(int)
         if _not_valid(ary, shape_kwargs={"min_draws": 4, "min_chains": 1}):
             return np.nan
+        if circular:
+            ary = self._circular_center(ary)
         ess = self._ess_quantile(ary, prob)
         probability = [0.1586553, 0.8413447]
         with np.errstate(invalid="ignore"):
             ppf = stats.beta.ppf(probability, ess * prob + 1, ess * (1 - prob) + 1)
-        if circular:
-            mean = np.angle(np.mean(np.exp(1j * ary)))
-            ary = np.angle(np.exp(1j * (ary - mean)))
         sorted_ary = np.sort(ary.ravel())
         size = sorted_ary.size
         ppf_size = ppf * size - 1
         th1 = sorted_ary[int(np.floor(np.nanmax((ppf_size[0], 0))))]
         th2 = sorted_ary[int(np.ceil(np.nanmin((ppf_size[1], size - 1))))]
-        return (th2 - th1) / 2
+        return np.subtract(th2, th1, dtype=float) / 2
 
-    def _pareto_min_ss(self, ary):
+    def _pareto_min_ss(self, ary, prob):
         """Compute the minimum effective sample size."""
         ary = np.asarray(ary)
         if _not_valid(ary, check_nan=False, shape_kwargs={"min_draws": 4, "min_chains": 1}):
@@ -352,8 +337,10 @@ class _DiagnosticsBase(_CoreBase):
             )
             return np.nan
 
-        _, kappa = self._pareto_khat(ary, tail="both", log_weights=False)
+        _, kappa = self._pareto_khat(ary, prob, tail="both", log_weights=False)
 
+        if np.isnan(kappa):
+            return np.nan
         # This should be 1, but to avoid overflow we use 0.99
         # we could even use a lower value as this will give
         # a ridiculously large number of samples needed
@@ -556,10 +543,38 @@ class _DiagnosticsBase(_CoreBase):
             else:
                 urvs = rng.uniform(size=pit_lower.shape)
                 pit = pit_lower + urvs * pit_at_obs
+            pit = np.minimum(pit, 1)
 
         if obs_shape:
             return pit.reshape(obs_shape)
         return pit[0]
+
+    @staticmethod
+    def _loo_resample(ary, log_weights, rng):
+        """Resample draws using PSIS-LOO importance weights.
+
+        Parameters
+        ----------
+        ary : np.ndarray
+            Array of samples with flattened sample axis last.
+        log_weights : np.ndarray
+            Array of pre-computed PSIS log weights with flattened sample axis last.
+        rng : np.random.Generator
+            Random number generator for resampling.
+
+        Returns
+        -------
+        resamples : np.ndarray
+            Resampled draws. Axes over which `log_weights` is broadcast share the same
+            draw indices.
+        """
+        n_draws = log_weights.shape[-1]
+        probs = np.exp(log_weights - logsumexp(log_weights, axis=-1, keepdims=True))
+        indices = np.empty(log_weights.shape, dtype=np.intp)
+        for idx in np.ndindex(log_weights.shape[:-1]):
+            indices[idx] = rng.choice(n_draws, size=n_draws, p=probs[idx])
+        ary, indices = np.broadcast_arrays(ary, indices)
+        return np.take_along_axis(ary, indices, axis=-1)
 
     def _loo_expectation(self, ary, log_weights, kind):
         """
@@ -682,6 +697,44 @@ class _DiagnosticsBase(_CoreBase):
         return loo_r_squared
 
     @staticmethod
+    def _log_lik_nonfactorized(resid, prec, df=None):
+        """
+        Compute pointwise conditional log-likelihoods of a multivariate normal or Student-t.
+
+        Parameters
+        ----------
+        resid : np.ndarray
+            Observed values minus the mean, with shape (..., n_obs).
+        prec : np.ndarray
+            Precision matrix with shape (..., n_obs, n_obs).
+        df : np.ndarray, optional
+            Degrees of freedom of the Student-t with shape (...). If None, the
+            distribution is normal.
+
+        Returns
+        -------
+        log_lik : np.ndarray
+            Log-likelihood of each observation given all the others, with shape (..., n_obs).
+        """
+        prec_diag = np.diagonal(prec, axis1=-2, axis2=-1)
+        prec_resid = (prec @ resid[..., None])[..., 0]
+        quad = prec_resid**2 / prec_diag
+
+        if df is None:
+            return 0.5 * (np.log(prec_diag) - quad - np.log(2 * np.pi))
+
+        df = np.asarray(df)[..., None]
+        alpha = 0.5 * (df + resid.shape[-1])
+        beta = df + np.sum(resid * prec_resid, axis=-1, keepdims=True) - quad
+        return (
+            gammaln(alpha)
+            - gammaln(alpha - 0.5)
+            - 0.5 * np.log(np.pi)
+            + 0.5 * (np.log(prec_diag) - np.log(beta))
+            - alpha * np.log1p(quad / beta)
+        )
+
+    @staticmethod
     def _mixture(ary, obs_axes, sample_axes, log_jacobian=None):
         """
         Compute mixture importance sampling LOO (Mix-IS-LOO).
@@ -707,15 +760,14 @@ class _DiagnosticsBase(_CoreBase):
             Mixture log weights
         """
         ary = np.asarray(ary)
-        n_samples = np.prod([ary.shape[ax] for ax in sample_axes])
 
         l_common = logsumexp(-ary, axis=obs_axes, keepdims=True)
         mix_log_weights = -ary - l_common
-        l_common_squeezed = l_common.squeeze(axis=obs_axes)
+        log_weights_norm = logsumexp(mix_log_weights, axis=sample_axes, keepdims=True)
 
-        log_norm = logsumexp(-l_common_squeezed, axis=sample_axes)
-        elpd_i = log_norm - logsumexp(mix_log_weights, axis=sample_axes)
-        lppd_i = logsumexp(ary, axis=sample_axes, b=1 / n_samples)
+        log_norm = logsumexp(-l_common, axis=sample_axes)
+        elpd_i = log_norm - np.squeeze(log_weights_norm, axis=sample_axes)
+        lppd_i = logsumexp(ary - l_common, axis=sample_axes) - log_norm
 
         if log_jacobian is not None:
             log_jacobian = np.asarray(log_jacobian)
@@ -723,6 +775,7 @@ class _DiagnosticsBase(_CoreBase):
             lppd_i = lppd_i + log_jacobian
 
         p_loo_i = lppd_i - elpd_i
+        mix_log_weights = mix_log_weights - log_weights_norm
         return elpd_i, p_loo_i, mix_log_weights
 
     @staticmethod
@@ -836,7 +889,7 @@ class _DiagnosticsBase(_CoreBase):
                 )
 
                 lpd_approx_sq_sum_all = np.nansum(approx_all**2)
-                mean_sq_diff = np.nanmean(elpd_valid**2 - approx_valid**2)
+                mean_sq_diff = np.nanmean(pointwise_diff * (elpd_valid + approx_valid))
                 scaled_mean_sq_diff = n_data_points * mean_sq_diff
 
                 total_variance_estimate = (
@@ -935,7 +988,7 @@ class _DiagnosticsBase(_CoreBase):
         lppd = elpd + p_loo
         return elpd, se, p_loo, lppd
 
-    def _pareto_pit_vec(self, draws_matrix, y_obs_array, log_weights=None, rng=None):
+    def _pareto_pit_vec(self, draws_matrix, y_obs_array, rng, log_weights=None):
         """Compute Pareto-smoothed PIT.
 
         Compute PIT value using the ECDF, then refine in the tails by fitting a
@@ -949,11 +1002,11 @@ class _DiagnosticsBase(_CoreBase):
             2D array of posterior predictive draws with shape (n_obs, n_draws).
         y_obs_array : np.ndarray of shape (n_obs,)
             1D array of observed values with shape (n_obs,).
+        rng : np.random.Generator
+            Random number generator for the within-cell randomization of the PIT.
         log_weights : np.ndarray of shape (n_obs, n_draws) and dtype float, optional
             1D array of normalized log weights matching ary.
             If None, uniform weights are used.
-        rng : np.random.Generator, optional
-            Random number generator for tie-breaking. If None, midpoint is used.
 
         Returns
         -------
@@ -963,11 +1016,8 @@ class _DiagnosticsBase(_CoreBase):
         n_draws = draws_matrix.shape[-1]
         ndraws_tail = self._get_ps_tails(n_draws, 1, tail="right")
 
-        gpd_ok = ndraws_tail >= 5
-        if gpd_ok and ndraws_tail > n_draws // 2:
-            ndraws_tail = n_draws // 2
-        if gpd_ok and ndraws_tail >= n_draws:
-            gpd_ok = False
+        ndraws_tail = min(ndraws_tail, n_draws // 2)
+        gpd_ok = 5 <= ndraws_tail < n_draws
 
         tail_ids = np.arange(n_draws - ndraws_tail, n_draws, dtype=int)
         min_tail_prob = 1.0 / n_draws / 1e4
@@ -993,27 +1043,29 @@ class _DiagnosticsBase(_CoreBase):
         draws = np.asarray(draws, dtype=float).ravel()
         y_val = float(y_val)
         n_draws = len(draws)
+        min_tail_prob = 1.0 / n_draws / 1e4
+        u_val = rng.uniform()
 
         # --- raw PIT ---
         sel_below = draws < y_val
-        if not np.any(sel_below):
-            raw_pit = 0.0
-        elif lw is None:
-            raw_pit = np.mean(sel_below)
-        else:
-            raw_pit = np.exp(logsumexp(lw[sel_below]))
-
         sel_equal = draws == y_val
-        if np.any(sel_equal):
-            if lw is None:
-                pit_upper = raw_pit + np.mean(sel_equal)
+
+        if lw is None:
+            n_below = int(np.count_nonzero(sel_below))
+            n_equal = int(np.count_nonzero(sel_equal))
+            raw_pit = (n_below + (n_equal + 1) * u_val) / (n_draws + 1)
+        else:
+            if not np.any(sel_below):
+                raw_pit = 0.0
             else:
+                raw_pit = np.exp(logsumexp(lw[sel_below]))
+
+            if np.any(sel_equal):
                 pit_upper = raw_pit + np.exp(logsumexp(lw[sel_equal]))
-            raw_pit = rng.uniform(raw_pit, pit_upper)
+                raw_pit = raw_pit + u_val * (pit_upper - raw_pit)
 
         # --- GPD tail refinement ---
         if not gpd_ok or not np.all(np.isfinite(draws)):
-            min_tail_prob = 1.0 / n_draws / 1e4
             return float(np.clip(raw_pit, min_tail_prob, 1.0 - min_tail_prob))
 
         ord_idx = np.argsort(draws)
@@ -1023,7 +1075,8 @@ class _DiagnosticsBase(_CoreBase):
         if lw_sorted is not None:
             tail_proportion = np.exp(logsumexp(lw_sorted[tail_ids]))
         else:
-            tail_proportion = ndraws_tail / n_draws
+            # Using n_draws + 1 instead of n_draws to match the scaling used for the bulk
+            tail_proportion = ndraws_tail / (n_draws + 1)
 
         # --- right tail ---
         right_tail = sorted_draws[tail_ids]
@@ -1070,9 +1123,9 @@ class _DiagnosticsBase(_CoreBase):
                     )
                     raw_pit = left_proportion * (1.0 - gpd_cdf)
 
-        return raw_pit
+        return float(np.clip(raw_pit, min_tail_prob, 1.0 - min_tail_prob))
 
-    def _pareto_khat(self, ary, r_eff=None, tail="both", log_weights=False):
+    def _pareto_khat(self, ary, prob, r_eff=None, tail="both", log_weights=False):
         """
         Compute Pareto k-hat diagnostic.
 
@@ -1081,6 +1134,8 @@ class _DiagnosticsBase(_CoreBase):
         Parameters
         ----------
         ary : Array
+        prob : float
+            Probability for the tail ESS used to compute `r_eff` when it is not given.
         r_eff : float, optional
             Relative efficiency. Effective sample size divided the number of samples.
         tail : srt, optional
@@ -1098,20 +1153,25 @@ class _DiagnosticsBase(_CoreBase):
             tail = "right"
 
         if r_eff is None:
-            r_eff = self._ess_tail(ary, prob=0.05, relative=True)
+            r_eff = self._ess_tail(ary, prob=prob, relative=True)
 
         ary = ary.flatten()
+        if ary.dtype.kind == "b":
+            ary = ary.astype(float)
         n_draws = len(ary)
 
         n_draws_tail = self._get_ps_tails(n_draws, r_eff, tail=tail)
 
         if tail == "both":
-            khat = max(
+            khat_both = [
                 self._ps_tail(ary, n_draws, n_draws_tail, smooth_draws=False, tail=t)[1]
                 for t in ("left", "right")
-            )
+            ]
+            khat = np.nan if np.all(np.isnan(khat_both)) else np.nanmax(khat_both)
         else:
-            ary, khat = self._ps_tail(ary, n_draws, n_draws_tail, smooth_draws=False, tail=tail)
+            ary, khat = self._ps_tail(
+                ary, n_draws, n_draws_tail, smooth_draws=False, tail=tail, log_weights=log_weights
+            )
 
         return ary, khat
 
@@ -1122,19 +1182,23 @@ class _DiagnosticsBase(_CoreBase):
         else:
             n_draws_tail = np.floor(n_draws / 5)
 
-        if tail == "both":
-            half_n_draws = n_draws // 2
-            if n_draws_tail > half_n_draws:
-                warnings.warn(
-                    "Number of tail draws cannot be more than half "
-                    "the total number of draws if both tails are fit, "
-                    f"changing to {half_n_draws}"
-                )
-                n_draws_tail = half_n_draws
+        if n_draws_tail < 5:
+            warnings.warn("Number of tail draws cannot be less than 5. Changing to 5.")
+            n_draws_tail = 5
 
-            if n_draws_tail < 5:
-                warnings.warn("Number of tail draws cannot be less than 5. Changing to 5")
-                n_draws_tail = 5
+        if n_draws_tail >= n_draws:
+            warnings.warn(
+                f"Tail draws ({n_draws_tail}) not strictly less than total draws ({n_draws}). "
+                "Fitting of generalized Pareto distribution not performed."
+            )
+        elif tail == "both" and n_draws_tail > n_draws // 2:
+            half_n_draws = n_draws // 2
+            warnings.warn(
+                "Number of tail draws cannot be more than half "
+                "the total number of draws if both tails are fit, "
+                f"changing to {half_n_draws}"
+            )
+            n_draws_tail = half_n_draws
 
         return n_draws_tail
 
@@ -1164,10 +1228,14 @@ class _DiagnosticsBase(_CoreBase):
         ary : array
             Array with smoothed tail values.
         k : float
-            Estimated shape parameter.
+            Estimated shape parameter. ``nan`` when the tail is not fitted, either
+            because the input is degenerate or because the fit is undefined.
         """
         # JAX arrays are immutable; copy to a plain numpy array so in-place assignments work.
-        ary = np.asarray(ary).copy()
+        ary = np.asarray(ary)
+        if ary.dtype.kind in "bu":
+            ary = ary.astype(float)
+        ary = ary.copy()
 
         if log_weights:
             ary = ary - np.max(ary)
@@ -1175,47 +1243,56 @@ class _DiagnosticsBase(_CoreBase):
         if tail not in ["right", "left", "both"]:
             raise ValueError('tail must be one of "right", "left", or "both"')
 
-        tail_ids = np.arange(n_draws - n_draws_tail, n_draws, dtype=int)
+        khat = np.nan
+        smoothed = None
 
-        if tail == "left":
-            ary = -ary
-
-        ordered = np.argsort(ary)
-        draws_tail = ary[ordered[tail_ids]]
-
-        cutoff = ary[ordered[tail_ids[0] - 1]]  # largest value smaller than tail values
-
-        max_tail = np.max(draws_tail)
-        min_tail = np.min(draws_tail)
-
-        if n_draws_tail >= 5:
-            if abs(max_tail - min_tail) < np.finfo(float).tiny:
-                raise ValueError("All tail values are the same")
-
-            if log_weights:
-                draws_tail = np.exp(draws_tail)
-                cutoff = np.exp(cutoff)
-
-            khat, sigma = self._gpdfit(draws_tail - cutoff)
-
-            if np.isfinite(khat) and smooth_draws:
-                p = np.arange(0.5, n_draws_tail) / n_draws_tail
-                smoothed = self._gpinv(p, khat, sigma, cutoff)
-
-                if log_weights:
-                    smoothed = np.log(smoothed)
-
-            else:
-                smoothed = None
+        if not np.all(np.isfinite(ary)) or abs(np.max(ary) - np.min(ary)) < np.finfo(float).eps:
+            warnings.warn(
+                "Input contains infinite or NA values, is constant or has constant tail. "
+                "Fitting of generalized Pareto distribution not performed."
+            )
+        elif n_draws_tail >= n_draws:
+            pass
+        elif n_draws_tail < 5:
+            warnings.warn(
+                "Can't fit generalized Pareto distribution because ndraws_tail is less than 5."
+            )
         else:
-            raise ValueError("n_draws_tail must be at least 5")
+            tail_ids = np.arange(n_draws - n_draws_tail, n_draws, dtype=int)
 
-        if smoothed is not None:
-            smoothed[smoothed > max_tail] = max_tail
-            ary[ordered[tail_ids]] = smoothed
+            if tail == "left":
+                ary = -ary
 
-        if tail == "left":
-            ary = -ary
+            ordered = np.argsort(ary)
+            draws_tail = ary[ordered[tail_ids]]
+
+            cutoff = ary[ordered[tail_ids[0] - 1]]  # largest value smaller than tail values
+
+            max_tail = np.max(draws_tail)
+            min_tail = np.min(draws_tail)
+
+            if abs(max_tail - min_tail) >= np.finfo(float).eps:
+                if log_weights:
+                    exceedances = -np.exp(draws_tail) * np.expm1(cutoff - draws_tail)
+                    cutoff = np.exp(cutoff)
+                else:
+                    exceedances = draws_tail - cutoff
+
+                khat, sigma = self._gpdfit(exceedances)
+
+                if np.isfinite(khat) and smooth_draws:
+                    p = np.arange(0.5, n_draws_tail) / n_draws_tail
+                    smoothed = self._gpinv(p, khat, sigma, cutoff)
+
+                    if log_weights:
+                        smoothed = np.log(smoothed)
+
+            if smoothed is not None:
+                smoothed[smoothed > max_tail] = max_tail
+                ary[ordered[tail_ids]] = smoothed
+
+            if tail == "left":
+                ary = -ary
 
         # normalise weights
         if log_weights:
@@ -1326,19 +1403,21 @@ class _DiagnosticsBase(_CoreBase):
 
         z = (q - mu) / sigma
 
-        if abs(k) < 1e-15:
-            p = -np.expm1(-z)
+        if k == 0:
+            log_sf = -z
         else:
             with np.errstate(divide="ignore"):
-                p = -np.expm1(np.log1p(np.maximum(k * z, -1)) / -k)
+                log_sf = np.log1p(np.maximum(k * z, -1)) / -k
 
-        p = np.clip(p, 0, 1)
+        log_sf = np.minimum(log_sf, 0)
 
-        if not lower_tail:
-            p = 1 - p
-
-        if log_p:
-            p = np.log(p)
+        if lower_tail:
+            p = -np.expm1(log_sf)
+            if log_p:
+                with np.errstate(divide="ignore"):
+                    p = np.log(p)
+        else:
+            p = log_sf if log_p else np.exp(log_sf)
 
         return p
 
@@ -1353,15 +1432,15 @@ class _DiagnosticsBase(_CoreBase):
         upper_grad = upper_cjs / np.log2(upper_alpha)
         return (lower_grad + upper_grad) / 2
 
-    def _power_scale_lw(self, ary, alpha):
+    def _power_scale_lw(self, ary, alpha, prob):
         """Compute log weights for power-scaling component by alpha."""
         shape = ary.shape
         ary = np.ravel(ary)
         log_weights = (alpha - 1) * ary
         n_draws = len(log_weights)
-        r_eff = self._ess_tail(ary, prob=0.05, relative=True)
+        r_eff = self._ess_tail(ary, prob=prob, relative=True)
         n_draws_tail = self._get_ps_tails(n_draws, r_eff, tail="both")
-        log_weights, _ = self._ps_tail(
+        log_weights, pareto_k = self._ps_tail(
             log_weights,
             n_draws,
             n_draws_tail,
@@ -1369,7 +1448,7 @@ class _DiagnosticsBase(_CoreBase):
             log_weights=True,
         )
 
-        return log_weights.reshape(shape)
+        return log_weights.reshape(shape), pareto_k
 
     @staticmethod
     def _cjs_dist(ary, weights):
@@ -1417,7 +1496,7 @@ class _DiagnosticsBase(_CoreBase):
         Computation follows https://arxiv.org/abs/1903.08008
         """
         ary = np.asarray(ary)
-        if _not_valid(ary, shape_kwargs={"min_draws": 4, "min_chains": 2}):
+        if _not_valid(ary, shape_kwargs={"min_draws": 2, "min_chains": 2}):
             return np.nan
         split_ary = self._split_chains(ary)
         # splitting we "duplicate the number of chains so we need to update
@@ -1435,7 +1514,7 @@ class _DiagnosticsBase(_CoreBase):
     def _rhat_nested_folded(self, ary, superchain_ids):
         """Calculate split-Rhat for folded z-values."""
         ary = np.asarray(ary)
-        if _not_valid(ary, shape_kwargs={"min_draws": 4, "min_chains": 2}):
+        if _not_valid(ary, shape_kwargs={"min_draws": 2, "min_chains": 2}):
             return np.nan
         ary = self._z_fold(self._split_chains(ary))
         superchain_ids = np.hstack((superchain_ids, superchain_ids))
@@ -1443,7 +1522,7 @@ class _DiagnosticsBase(_CoreBase):
 
     def _rhat_nested_z_scale(self, ary, superchain_ids):
         ary = np.asarray(ary)
-        if _not_valid(ary, shape_kwargs={"min_draws": 4, "min_chains": 2}):
+        if _not_valid(ary, shape_kwargs={"min_draws": 2, "min_chains": 2}):
             return np.nan
         ary = self._z_scale(self._split_chains(ary))
         superchain_ids = np.hstack((superchain_ids, superchain_ids))
@@ -1451,20 +1530,21 @@ class _DiagnosticsBase(_CoreBase):
 
     def _rhat_nested_split(self, ary, superchain_ids):
         ary = np.asarray(ary)
-        if _not_valid(ary, shape_kwargs={"min_draws": 4, "min_chains": 2}):
+        if _not_valid(ary, shape_kwargs={"min_draws": 2, "min_chains": 2}):
             return np.nan
         superchain_ids = np.hstack((superchain_ids, superchain_ids))
         return self._rhat_nested(self._split_chains(ary), superchain_ids)
 
     def _rhat_nested_identity(self, ary, superchain_ids):
         ary = np.asarray(ary)
-        if _not_valid(ary, shape_kwargs={"min_draws": 4, "min_chains": 2}):
+        if _not_valid(ary, shape_kwargs={"min_draws": 1, "min_chains": 2}):
             return np.nan
         return self._rhat_nested(ary, superchain_ids)
 
     @staticmethod
     def _rhat_nested(ary, superchain_ids):
         ary = np.asarray(ary)
+        superchain_ids = np.asarray(superchain_ids)
         nchains, niterations = ary.shape
 
         # Check that all chains are assigned a superchain
@@ -1472,17 +1552,24 @@ class _DiagnosticsBase(_CoreBase):
             raise ValueError("Length of superchain_ids not equal to number of chains")
 
         # Check that superchains have equal length
-        superchain_counts = np.bincount(superchain_ids)
+        superchains, superchain_counts = np.unique(superchain_ids, return_counts=True)
         nchains_per_superchain = np.max(superchain_counts)
 
         if nchains_per_superchain != np.min(superchain_counts):
             raise ValueError("Number of chains per superchain is not the same for each superchain")
 
-        superchains = np.unique(superchain_ids)
+        if len(superchains) < 2:
+            _log.info("Nested rhat is undefined: need at least 2 superchains")
+            return np.nan
 
-        # Compute chain means and variances
+        if niterations == 1 and nchains_per_superchain == 1:
+            _log.info(
+                "Nested rhat is undefined: need at least 2 draws per chain "
+                "or 2 chains per superchain"
+            )
+            return np.nan
+
         chain_mean = np.mean(ary, axis=1)
-        chain_var = np.var(ary, axis=1, ddof=1)
 
         # mean of superchains calculated by only including specified chains
         # (equation 4 in Margossian et al. 2024)
@@ -1500,8 +1587,9 @@ class _DiagnosticsBase(_CoreBase):
         if niterations == 1:
             var_within_chain = np.zeros(len(superchains))
         else:
+            chain_var = np.var(ary, axis=1, ddof=1)
             var_within_chain = np.array(
-                [np.mean(chain_var[np.where(superchain_ids == k)[0]]) for k in superchains]
+                [np.mean(chain_var[superchain_ids == k]) for k in superchains]
             )
 
         # between-superchain variance (Bhat_nu in equation 6 in Margossian et al. 2024)
@@ -1715,14 +1803,15 @@ class _DiagnosticsBase(_CoreBase):
         std_error: float
             Standard error of the balanced accuracy.
         """
-        n_obs = len(observed)
         yhat = predicted > 0.5
         mask = observed == 0
+        n_neg = np.count_nonzero(mask)
+        n_pos = len(observed) - n_neg
         true_neg = np.mean(yhat[mask] == observed[mask])
         true_pos = np.mean(yhat[~mask] == observed[~mask])
         mean = (true_pos + true_neg) / 2
-        # This approximation has quite large bias for small samples
-        bls_acc_var = (true_pos * (1 - true_pos) + true_neg * (1 - true_neg)) / 4
-        std_error = (bls_acc_var / n_obs) ** 0.5
+        # Each class rate is a proportion, so its variance uses that class count
+        bls_acc_var = (true_pos * (1 - true_pos) / n_pos + true_neg * (1 - true_neg) / n_neg) / 4
+        std_error = bls_acc_var**0.5
 
         return mean, std_error

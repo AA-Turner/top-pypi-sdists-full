@@ -1,7 +1,7 @@
 r'''
 # `aws_connect_user_hierarchy_structure`
 
-Refer to the Terraform Registry for docs: [`aws_connect_user_hierarchy_structure`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure).
+Refer to the Terraform Registry for docs: [`aws_connect_user_hierarchy_structure`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class ConnectUserHierarchyStructure(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.connectUserHierarchyStructure.ConnectUserHierarchyStructure",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure aws_connect_user_hierarchy_structure}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure aws_connect_user_hierarchy_structure}.'''
 
     def __init__(
         self,
@@ -67,14 +67,14 @@ class ConnectUserHierarchyStructure(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure aws_connect_user_hierarchy_structure} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure aws_connect_user_hierarchy_structure} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param hierarchy_structure: hierarchy_structure block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#hierarchy_structure ConnectUserHierarchyStructure#hierarchy_structure}
-        :param instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#instance_id ConnectUserHierarchyStructure#instance_id}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#id ConnectUserHierarchyStructure#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#region ConnectUserHierarchyStructure#region}
+        :param hierarchy_structure: hierarchy_structure block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#hierarchy_structure ConnectUserHierarchyStructure#hierarchy_structure}
+        :param instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#instance_id ConnectUserHierarchyStructure#instance_id}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#id ConnectUserHierarchyStructure#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#region ConnectUserHierarchyStructure#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -116,7 +116,7 @@ class ConnectUserHierarchyStructure(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the ConnectUserHierarchyStructure to import.
-        :param import_from_id: The id of the existing ConnectUserHierarchyStructure that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing ConnectUserHierarchyStructure that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the ConnectUserHierarchyStructure to import is found.
         '''
         if __debug__:
@@ -138,11 +138,11 @@ class ConnectUserHierarchyStructure(
         level_two: typing.Optional[typing.Union["ConnectUserHierarchyStructureHierarchyStructureLevelTwo", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param level_five: level_five block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_five ConnectUserHierarchyStructure#level_five}
-        :param level_four: level_four block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_four ConnectUserHierarchyStructure#level_four}
-        :param level_one: level_one block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_one ConnectUserHierarchyStructure#level_one}
-        :param level_three: level_three block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_three ConnectUserHierarchyStructure#level_three}
-        :param level_two: level_two block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_two ConnectUserHierarchyStructure#level_two}
+        :param level_five: level_five block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_five ConnectUserHierarchyStructure#level_five}
+        :param level_four: level_four block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_four ConnectUserHierarchyStructure#level_four}
+        :param level_one: level_one block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_one ConnectUserHierarchyStructure#level_one}
+        :param level_three: level_three block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_three ConnectUserHierarchyStructure#level_three}
+        :param level_two: level_two block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_two ConnectUserHierarchyStructure#level_two}
         '''
         value = ConnectUserHierarchyStructureHierarchyStructure(
             level_five=level_five,
@@ -283,10 +283,10 @@ class ConnectUserHierarchyStructureConfig(_cdktn_78ede62e.TerraformMetaArguments
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param hierarchy_structure: hierarchy_structure block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#hierarchy_structure ConnectUserHierarchyStructure#hierarchy_structure}
-        :param instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#instance_id ConnectUserHierarchyStructure#instance_id}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#id ConnectUserHierarchyStructure#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#region ConnectUserHierarchyStructure#region}
+        :param hierarchy_structure: hierarchy_structure block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#hierarchy_structure ConnectUserHierarchyStructure#hierarchy_structure}
+        :param instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#instance_id ConnectUserHierarchyStructure#instance_id}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#id ConnectUserHierarchyStructure#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#region ConnectUserHierarchyStructure#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -398,7 +398,7 @@ class ConnectUserHierarchyStructureConfig(_cdktn_78ede62e.TerraformMetaArguments
     def hierarchy_structure(self) -> "ConnectUserHierarchyStructureHierarchyStructure":
         '''hierarchy_structure block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#hierarchy_structure ConnectUserHierarchyStructure#hierarchy_structure}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#hierarchy_structure ConnectUserHierarchyStructure#hierarchy_structure}
         '''
         result = self._values.get("hierarchy_structure")
         assert result is not None, "Required property 'hierarchy_structure' is missing"
@@ -406,14 +406,14 @@ class ConnectUserHierarchyStructureConfig(_cdktn_78ede62e.TerraformMetaArguments
 
     @builtins.property
     def instance_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#instance_id ConnectUserHierarchyStructure#instance_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#instance_id ConnectUserHierarchyStructure#instance_id}.'''
         result = self._values.get("instance_id")
         assert result is not None, "Required property 'instance_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#id ConnectUserHierarchyStructure#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#id ConnectUserHierarchyStructure#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -425,7 +425,7 @@ class ConnectUserHierarchyStructureConfig(_cdktn_78ede62e.TerraformMetaArguments
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#region ConnectUserHierarchyStructure#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#region ConnectUserHierarchyStructure#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -464,11 +464,11 @@ class ConnectUserHierarchyStructureHierarchyStructure:
         level_two: typing.Optional[typing.Union["ConnectUserHierarchyStructureHierarchyStructureLevelTwo", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param level_five: level_five block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_five ConnectUserHierarchyStructure#level_five}
-        :param level_four: level_four block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_four ConnectUserHierarchyStructure#level_four}
-        :param level_one: level_one block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_one ConnectUserHierarchyStructure#level_one}
-        :param level_three: level_three block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_three ConnectUserHierarchyStructure#level_three}
-        :param level_two: level_two block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_two ConnectUserHierarchyStructure#level_two}
+        :param level_five: level_five block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_five ConnectUserHierarchyStructure#level_five}
+        :param level_four: level_four block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_four ConnectUserHierarchyStructure#level_four}
+        :param level_one: level_one block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_one ConnectUserHierarchyStructure#level_one}
+        :param level_three: level_three block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_three ConnectUserHierarchyStructure#level_three}
+        :param level_two: level_two block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_two ConnectUserHierarchyStructure#level_two}
         '''
         if isinstance(level_five, dict):
             level_five = ConnectUserHierarchyStructureHierarchyStructureLevelFive(**level_five)
@@ -505,7 +505,7 @@ class ConnectUserHierarchyStructureHierarchyStructure:
     ) -> typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFive"]:
         '''level_five block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_five ConnectUserHierarchyStructure#level_five}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_five ConnectUserHierarchyStructure#level_five}
         '''
         result = self._values.get("level_five")
         return typing.cast(typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFive"], result)
@@ -516,7 +516,7 @@ class ConnectUserHierarchyStructureHierarchyStructure:
     ) -> typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFour"]:
         '''level_four block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_four ConnectUserHierarchyStructure#level_four}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_four ConnectUserHierarchyStructure#level_four}
         '''
         result = self._values.get("level_four")
         return typing.cast(typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFour"], result)
@@ -527,7 +527,7 @@ class ConnectUserHierarchyStructureHierarchyStructure:
     ) -> typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelOne"]:
         '''level_one block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_one ConnectUserHierarchyStructure#level_one}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_one ConnectUserHierarchyStructure#level_one}
         '''
         result = self._values.get("level_one")
         return typing.cast(typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelOne"], result)
@@ -538,7 +538,7 @@ class ConnectUserHierarchyStructureHierarchyStructure:
     ) -> typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelThree"]:
         '''level_three block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_three ConnectUserHierarchyStructure#level_three}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_three ConnectUserHierarchyStructure#level_three}
         '''
         result = self._values.get("level_three")
         return typing.cast(typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelThree"], result)
@@ -549,7 +549,7 @@ class ConnectUserHierarchyStructureHierarchyStructure:
     ) -> typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelTwo"]:
         '''level_two block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#level_two ConnectUserHierarchyStructure#level_two}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#level_two ConnectUserHierarchyStructure#level_two}
         '''
         result = self._values.get("level_two")
         return typing.cast(typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelTwo"], result)
@@ -574,7 +574,7 @@ class ConnectUserHierarchyStructureHierarchyStructure:
 class ConnectUserHierarchyStructureHierarchyStructureLevelFive:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__acd70981898149cfceaef7504bb81afacf0850cc7d012c564d788dd0d7f2cea2)
@@ -585,7 +585,7 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelFive:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -602,71 +602,6 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelFive:
         )
 
 
-class ConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.connectUserHierarchyStructure.ConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__36247e1dca3a786bb8871eda57e641fd66ed0dab12ff6cfcb0864ade85cb01a9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="arn")
-    def arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "arn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="id")
-    def id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "id"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4f60e04470919676de25bc0dfd2bc8b171000c41ef67b9f456c5298814508e05)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFive"]:
-        return typing.cast(typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFive"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFive"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c7317595633d41dc4b0caee24ad22b472d5c679633e21834c177176672ac189a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.connectUserHierarchyStructure.ConnectUserHierarchyStructureHierarchyStructureLevelFour",
     jsii_struct_bases=[],
@@ -675,7 +610,7 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference(
 class ConnectUserHierarchyStructureHierarchyStructureLevelFour:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d45b70353c068b622d6809fd5b396c68f69c91a8bcaf7523112198dd7c73ee57)
@@ -686,7 +621,7 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelFour:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -703,71 +638,6 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelFour:
         )
 
 
-class ConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.connectUserHierarchyStructure.ConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d665c87345cb4ede9d497bd9f513d22194b6c02e12797b7c3b567963d8bae29)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="arn")
-    def arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "arn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="id")
-    def id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "id"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cabfe8749ea3acd20bdf3dbd027c31e7a75343d0486267d0799f8e4bfc5ac3d9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFour"]:
-        return typing.cast(typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFour"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelFour"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__542bbe734cfd8186f4ae74a4122215b70d01039849b2c3597ca665cb82e293e6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.connectUserHierarchyStructure.ConnectUserHierarchyStructureHierarchyStructureLevelOne",
     jsii_struct_bases=[],
@@ -776,7 +646,7 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference(
 class ConnectUserHierarchyStructureHierarchyStructureLevelOne:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8dad7bd45f5800e3ef2d24cced1cdc8c2fd6e9cbc7031a0729865621453d3d3b)
@@ -787,7 +657,7 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelOne:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -877,7 +747,7 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference(
 class ConnectUserHierarchyStructureHierarchyStructureLevelThree:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9b60e5f7da69914898d8c9c286712a70d7c7e9c687f1a8b4b90b857465fbb015)
@@ -888,7 +758,7 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelThree:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -905,71 +775,6 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelThree:
         )
 
 
-class ConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.connectUserHierarchyStructure.ConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6a985f6bc26026256023c3bad56f8cc29118ad5b903fe71de9dbfb45833d6d5e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="arn")
-    def arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "arn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="id")
-    def id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "id"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__754ff00db43f55929f7c99161e1f19260befd76fab9d48ca2006795e0deb4b4c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelThree"]:
-        return typing.cast(typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelThree"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelThree"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__46f379442b342b40b312b6e1181e0567804ac33ecef7047621c2cd85330b9707)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.connectUserHierarchyStructure.ConnectUserHierarchyStructureHierarchyStructureLevelTwo",
     jsii_struct_bases=[],
@@ -978,7 +783,7 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference(
 class ConnectUserHierarchyStructureHierarchyStructureLevelTwo:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2d43332b9fcbad8f95944cea4449351b6cb245233468f0ca07cb48cc3c63e27c)
@@ -989,7 +794,7 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelTwo:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -1004,71 +809,6 @@ class ConnectUserHierarchyStructureHierarchyStructureLevelTwo:
         return "ConnectUserHierarchyStructureHierarchyStructureLevelTwo(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class ConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.connectUserHierarchyStructure.ConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b83a7a68c8c5f731ec23fd2890e4abca7c3fb7d753fb399cc607f989355f3474)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="arn")
-    def arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "arn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="id")
-    def id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "id"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d5a7ddc36008c80b84c68556213475a276c05bedf94b69fe45163c9fdaf89956)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelTwo"]:
-        return typing.cast(typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelTwo"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["ConnectUserHierarchyStructureHierarchyStructureLevelTwo"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d776648f214ac6e8842259f814166ea20cbfed29ba696028f99ddc48c3be524a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class ConnectUserHierarchyStructureHierarchyStructureOutputReference(
@@ -1094,7 +834,7 @@ class ConnectUserHierarchyStructureHierarchyStructureOutputReference(
     @jsii.member(jsii_name="putLevelFive")
     def put_level_five(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         value = ConnectUserHierarchyStructureHierarchyStructureLevelFive(name=name)
 
@@ -1103,7 +843,7 @@ class ConnectUserHierarchyStructureHierarchyStructureOutputReference(
     @jsii.member(jsii_name="putLevelFour")
     def put_level_four(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         value = ConnectUserHierarchyStructureHierarchyStructureLevelFour(name=name)
 
@@ -1112,7 +852,7 @@ class ConnectUserHierarchyStructureHierarchyStructureOutputReference(
     @jsii.member(jsii_name="putLevelOne")
     def put_level_one(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         value = ConnectUserHierarchyStructureHierarchyStructureLevelOne(name=name)
 
@@ -1121,7 +861,7 @@ class ConnectUserHierarchyStructureHierarchyStructureOutputReference(
     @jsii.member(jsii_name="putLevelThree")
     def put_level_three(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         value = ConnectUserHierarchyStructureHierarchyStructureLevelThree(name=name)
 
@@ -1130,7 +870,7 @@ class ConnectUserHierarchyStructureHierarchyStructureOutputReference(
     @jsii.member(jsii_name="putLevelTwo")
     def put_level_two(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/connect_user_hierarchy_structure#name ConnectUserHierarchyStructure#name}.
         '''
         value = ConnectUserHierarchyStructureHierarchyStructureLevelTwo(name=name)
 
@@ -1160,15 +900,15 @@ class ConnectUserHierarchyStructureHierarchyStructureOutputReference(
     @jsii.member(jsii_name="levelFive")
     def level_five(
         self,
-    ) -> "ConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference":
-        return typing.cast("ConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference", jsii.get(self, "levelFive"))
+    ) -> "ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference":
+        return typing.cast("ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference", jsii.get(self, "levelFive"))
 
     @builtins.property
     @jsii.member(jsii_name="levelFour")
     def level_four(
         self,
-    ) -> "ConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference":
-        return typing.cast("ConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference", jsii.get(self, "levelFour"))
+    ) -> "ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference":
+        return typing.cast("ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference", jsii.get(self, "levelFour"))
 
     @builtins.property
     @jsii.member(jsii_name="levelOne")
@@ -1181,15 +921,15 @@ class ConnectUserHierarchyStructureHierarchyStructureOutputReference(
     @jsii.member(jsii_name="levelThree")
     def level_three(
         self,
-    ) -> "ConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference":
-        return typing.cast("ConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference", jsii.get(self, "levelThree"))
+    ) -> "ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference":
+        return typing.cast("ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference", jsii.get(self, "levelThree"))
 
     @builtins.property
     @jsii.member(jsii_name="levelTwo")
     def level_two(
         self,
-    ) -> "ConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference":
-        return typing.cast("ConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference", jsii.get(self, "levelTwo"))
+    ) -> "ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference":
+        return typing.cast("ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference", jsii.get(self, "levelTwo"))
 
     @builtins.property
     @jsii.member(jsii_name="levelFiveInput")
@@ -1249,15 +989,11 @@ __all__ = [
     "ConnectUserHierarchyStructureConfig",
     "ConnectUserHierarchyStructureHierarchyStructure",
     "ConnectUserHierarchyStructureHierarchyStructureLevelFive",
-    "ConnectUserHierarchyStructureHierarchyStructureLevelFiveOutputReference",
     "ConnectUserHierarchyStructureHierarchyStructureLevelFour",
-    "ConnectUserHierarchyStructureHierarchyStructureLevelFourOutputReference",
     "ConnectUserHierarchyStructureHierarchyStructureLevelOne",
     "ConnectUserHierarchyStructureHierarchyStructureLevelOneOutputReference",
     "ConnectUserHierarchyStructureHierarchyStructureLevelThree",
-    "ConnectUserHierarchyStructureHierarchyStructureLevelThreeOutputReference",
     "ConnectUserHierarchyStructureHierarchyStructureLevelTwo",
-    "ConnectUserHierarchyStructureHierarchyStructureLevelTwoOutputReference",
     "ConnectUserHierarchyStructureHierarchyStructureOutputReference",
 ]
 
@@ -1344,47 +1080,9 @@ def _typecheckingstub__acd70981898149cfceaef7504bb81afacf0850cc7d012c564d788dd0d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__36247e1dca3a786bb8871eda57e641fd66ed0dab12ff6cfcb0864ade85cb01a9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4f60e04470919676de25bc0dfd2bc8b171000c41ef67b9f456c5298814508e05(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c7317595633d41dc4b0caee24ad22b472d5c679633e21834c177176672ac189a(
-    value: typing.Optional[ConnectUserHierarchyStructureHierarchyStructureLevelFive],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d45b70353c068b622d6809fd5b396c68f69c91a8bcaf7523112198dd7c73ee57(
     *,
     name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d665c87345cb4ede9d497bd9f513d22194b6c02e12797b7c3b567963d8bae29(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cabfe8749ea3acd20bdf3dbd027c31e7a75343d0486267d0799f8e4bfc5ac3d9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__542bbe734cfd8186f4ae74a4122215b70d01039849b2c3597ca665cb82e293e6(
-    value: typing.Optional[ConnectUserHierarchyStructureHierarchyStructureLevelFour],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -1422,47 +1120,9 @@ def _typecheckingstub__9b60e5f7da69914898d8c9c286712a70d7c7e9c687f1a8b4b90b85746
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__6a985f6bc26026256023c3bad56f8cc29118ad5b903fe71de9dbfb45833d6d5e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__754ff00db43f55929f7c99161e1f19260befd76fab9d48ca2006795e0deb4b4c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__46f379442b342b40b312b6e1181e0567804ac33ecef7047621c2cd85330b9707(
-    value: typing.Optional[ConnectUserHierarchyStructureHierarchyStructureLevelThree],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2d43332b9fcbad8f95944cea4449351b6cb245233468f0ca07cb48cc3c63e27c(
     *,
     name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b83a7a68c8c5f731ec23fd2890e4abca7c3fb7d753fb399cc607f989355f3474(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d5a7ddc36008c80b84c68556213475a276c05bedf94b69fe45163c9fdaf89956(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d776648f214ac6e8842259f814166ea20cbfed29ba696028f99ddc48c3be524a(
-    value: typing.Optional[ConnectUserHierarchyStructureHierarchyStructureLevelTwo],
 ) -> None:
     """Type checking stubs"""
     pass

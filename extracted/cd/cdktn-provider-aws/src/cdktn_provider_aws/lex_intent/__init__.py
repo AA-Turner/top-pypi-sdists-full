@@ -1,7 +1,7 @@
 r'''
 # `aws_lex_intent`
 
-Refer to the Terraform Registry for docs: [`aws_lex_intent`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent).
+Refer to the Terraform Registry for docs: [`aws_lex_intent`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class LexIntent(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.lexIntent.LexIntent",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent aws_lex_intent}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent aws_lex_intent}.'''
 
     def __init__(
         self,
@@ -78,25 +78,25 @@ class LexIntent(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent aws_lex_intent} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent aws_lex_intent} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param fulfillment_activity: fulfillment_activity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#fulfillment_activity LexIntent#fulfillment_activity}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#name LexIntent#name}.
-        :param conclusion_statement: conclusion_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#conclusion_statement LexIntent#conclusion_statement}
-        :param confirmation_prompt: confirmation_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#confirmation_prompt LexIntent#confirmation_prompt}
-        :param create_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#create_version LexIntent#create_version}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#description LexIntent#description}.
-        :param dialog_code_hook: dialog_code_hook block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#dialog_code_hook LexIntent#dialog_code_hook}
-        :param follow_up_prompt: follow_up_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#follow_up_prompt LexIntent#follow_up_prompt}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#id LexIntent#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param parent_intent_signature: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#parent_intent_signature LexIntent#parent_intent_signature}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#region LexIntent#region}
-        :param rejection_statement: rejection_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
-        :param sample_utterances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.
-        :param slot: slot block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#slot LexIntent#slot}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#timeouts LexIntent#timeouts}
+        :param fulfillment_activity: fulfillment_activity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#fulfillment_activity LexIntent#fulfillment_activity}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#name LexIntent#name}.
+        :param conclusion_statement: conclusion_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#conclusion_statement LexIntent#conclusion_statement}
+        :param confirmation_prompt: confirmation_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#confirmation_prompt LexIntent#confirmation_prompt}
+        :param create_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#create_version LexIntent#create_version}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#description LexIntent#description}.
+        :param dialog_code_hook: dialog_code_hook block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#dialog_code_hook LexIntent#dialog_code_hook}
+        :param follow_up_prompt: follow_up_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#follow_up_prompt LexIntent#follow_up_prompt}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#id LexIntent#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param parent_intent_signature: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#parent_intent_signature LexIntent#parent_intent_signature}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#region LexIntent#region}
+        :param rejection_statement: rejection_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
+        :param sample_utterances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.
+        :param slot: slot block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#slot LexIntent#slot}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#timeouts LexIntent#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -149,7 +149,7 @@ class LexIntent(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the LexIntent to import.
-        :param import_from_id: The id of the existing LexIntent that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing LexIntent that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the LexIntent to import is found.
         '''
         if __debug__:
@@ -168,8 +168,8 @@ class LexIntent(
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         value = LexIntentConclusionStatement(
             message=message, response_card=response_card
@@ -186,9 +186,9 @@ class LexIntent(
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         value = LexIntentConfirmationPrompt(
             max_attempts=max_attempts, message=message, response_card=response_card
@@ -204,8 +204,8 @@ class LexIntent(
         uri: builtins.str,
     ) -> None:
         '''
-        :param message_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message_version LexIntent#message_version}.
-        :param uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#uri LexIntent#uri}.
+        :param message_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message_version LexIntent#message_version}.
+        :param uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#uri LexIntent#uri}.
         '''
         value = LexIntentDialogCodeHook(message_version=message_version, uri=uri)
 
@@ -219,8 +219,8 @@ class LexIntent(
         rejection_statement: typing.Union["LexIntentFollowUpPromptRejectionStatement", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param prompt: prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#prompt LexIntent#prompt}
-        :param rejection_statement: rejection_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
+        :param prompt: prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#prompt LexIntent#prompt}
+        :param rejection_statement: rejection_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
         '''
         value = LexIntentFollowUpPrompt(
             prompt=prompt, rejection_statement=rejection_statement
@@ -236,8 +236,8 @@ class LexIntent(
         code_hook: typing.Optional[typing.Union["LexIntentFulfillmentActivityCodeHook", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#type LexIntent#type}.
-        :param code_hook: code_hook block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#code_hook LexIntent#code_hook}
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#type LexIntent#type}.
+        :param code_hook: code_hook block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#code_hook LexIntent#code_hook}
         '''
         value = LexIntentFulfillmentActivity(type=type, code_hook=code_hook)
 
@@ -251,8 +251,8 @@ class LexIntent(
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         value = LexIntentRejectionStatement(
             message=message, response_card=response_card
@@ -282,9 +282,9 @@ class LexIntent(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#create LexIntent#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#delete LexIntent#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#update LexIntent#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#create LexIntent#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#delete LexIntent#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#update LexIntent#update}.
         '''
         value = LexIntentTimeouts(create=create, delete=delete, update=update)
 
@@ -368,8 +368,8 @@ class LexIntent(
 
     @builtins.property
     @jsii.member(jsii_name="conclusionStatement")
-    def conclusion_statement(self) -> "LexIntentConclusionStatementOutputReference":
-        return typing.cast("LexIntentConclusionStatementOutputReference", jsii.get(self, "conclusionStatement"))
+    def conclusion_statement(self) -> "LexIntentRejectionStatementOutputReference":
+        return typing.cast("LexIntentRejectionStatementOutputReference", jsii.get(self, "conclusionStatement"))
 
     @builtins.property
     @jsii.member(jsii_name="confirmationPrompt")
@@ -613,8 +613,8 @@ class LexIntentConclusionStatement:
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a3499f83ea5c616290b8d6966c74dd90e9dffb4a2da0c5260e730ae2cd75fcd5)
@@ -632,7 +632,7 @@ class LexIntentConclusionStatement:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentConclusionStatementMessage"]]:
         '''message block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
         '''
         result = self._values.get("message")
         assert result is not None, "Required property 'message' is missing"
@@ -640,7 +640,7 @@ class LexIntentConclusionStatement:
 
     @builtins.property
     def response_card(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
         result = self._values.get("response_card")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -674,9 +674,9 @@ class LexIntentConclusionStatementMessage:
         group_number: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.
-        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
-        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
+        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.
+        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
+        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8e454ec4eeaed80f69ef62bd7ea498ba6d9ed31b8bf53fe43c239cf766cc0f2d)
@@ -692,21 +692,21 @@ class LexIntentConclusionStatementMessage:
 
     @builtins.property
     def content(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.'''
         result = self._values.get("content")
         assert result is not None, "Required property 'content' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def content_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
         result = self._values.get("content_type")
         assert result is not None, "Required property 'content_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def group_number(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
         result = self._values.get("group_number")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -720,241 +720,6 @@ class LexIntentConclusionStatementMessage:
         return "LexIntentConclusionStatementMessage(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class LexIntentConclusionStatementMessageList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentConclusionStatementMessageList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af24de87ba3be73b62d554fb40877a29d93fad64481ca2bf31469cbe41da87e2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "LexIntentConclusionStatementMessageOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__91a8bcc0239ee01c49c1a6761cd848855e760aeed388aa0fc1f56224f91c771e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("LexIntentConclusionStatementMessageOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentConclusionStatementMessage"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentConclusionStatementMessage"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentConclusionStatementMessage"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b815d01ce84dc8ffebfb4c490ad41019a7dab1eb10181c9a541f9483293db37d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class LexIntentConclusionStatementMessageOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentConclusionStatementMessageOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd2f05d082f49c25dbf6a8f33edb24d17b5131c5b47a80a8215a8d9cead85dbb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetGroupNumber")
-    def reset_group_number(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetGroupNumber", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentInput")
-    def content_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentTypeInput")
-    def content_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumberInput")
-    def group_number_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "groupNumberInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="content")
-    def content(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "content"))
-
-    @content.setter
-    def content(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ebf30ea567a4a5db2a19687908736a767fedfbe71061d029a9fd536a50dc4229)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "content", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="contentType")
-    def content_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "contentType"))
-
-    @content_type.setter
-    def content_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__674632209759468bbf94fee41f83544f8f9cb41430929403cc2dbe455eed1390)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "contentType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumber")
-    def group_number(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "groupNumber"))
-
-    @group_number.setter
-    def group_number(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be49adf19cd0c68deac1f1ab5d2809f66c63d45a340e06f9360f2e0167dff0a5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "groupNumber", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentConclusionStatementMessage"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentConclusionStatementMessage"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentConclusionStatementMessage"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__09b6c724a39d698ffdf00808df83cf6bb33ca72eb31d01802a978bd4405badc7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class LexIntentConclusionStatementOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentConclusionStatementOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b3c02a7a806ddc9646c40be5bcacdc3b4dd272637908f8355e0c36e80f8b22cc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putMessage")
-    def put_message(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["LexIntentConclusionStatementMessage", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__356909beb91b0c7099d1ef279746b3cd3a9d9de1ca49f6405247d1f89dcfa3f7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putMessage", [value]))
-
-    @jsii.member(jsii_name="resetResponseCard")
-    def reset_response_card(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetResponseCard", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="message")
-    def message(self) -> "LexIntentConclusionStatementMessageList":
-        return typing.cast("LexIntentConclusionStatementMessageList", jsii.get(self, "message"))
-
-    @builtins.property
-    @jsii.member(jsii_name="messageInput")
-    def message_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentConclusionStatementMessage"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentConclusionStatementMessage"]]], jsii.get(self, "messageInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="responseCardInput")
-    def response_card_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "responseCardInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="responseCard")
-    def response_card(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "responseCard"))
-
-    @response_card.setter
-    def response_card(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8c253a7a9f7a45d245df38bdeff191615ae4fc6164013f58f38cabed3fdcce8a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "responseCard", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["LexIntentConclusionStatement"]:
-        return typing.cast(typing.Optional["LexIntentConclusionStatement"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["LexIntentConclusionStatement"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b8e39b45072252dbc827d3d155cb1110a8934430fdd3fe2e005b4d68f2b63cd4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1020,21 +785,21 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param fulfillment_activity: fulfillment_activity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#fulfillment_activity LexIntent#fulfillment_activity}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#name LexIntent#name}.
-        :param conclusion_statement: conclusion_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#conclusion_statement LexIntent#conclusion_statement}
-        :param confirmation_prompt: confirmation_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#confirmation_prompt LexIntent#confirmation_prompt}
-        :param create_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#create_version LexIntent#create_version}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#description LexIntent#description}.
-        :param dialog_code_hook: dialog_code_hook block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#dialog_code_hook LexIntent#dialog_code_hook}
-        :param follow_up_prompt: follow_up_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#follow_up_prompt LexIntent#follow_up_prompt}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#id LexIntent#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param parent_intent_signature: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#parent_intent_signature LexIntent#parent_intent_signature}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#region LexIntent#region}
-        :param rejection_statement: rejection_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
-        :param sample_utterances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.
-        :param slot: slot block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#slot LexIntent#slot}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#timeouts LexIntent#timeouts}
+        :param fulfillment_activity: fulfillment_activity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#fulfillment_activity LexIntent#fulfillment_activity}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#name LexIntent#name}.
+        :param conclusion_statement: conclusion_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#conclusion_statement LexIntent#conclusion_statement}
+        :param confirmation_prompt: confirmation_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#confirmation_prompt LexIntent#confirmation_prompt}
+        :param create_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#create_version LexIntent#create_version}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#description LexIntent#description}.
+        :param dialog_code_hook: dialog_code_hook block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#dialog_code_hook LexIntent#dialog_code_hook}
+        :param follow_up_prompt: follow_up_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#follow_up_prompt LexIntent#follow_up_prompt}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#id LexIntent#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param parent_intent_signature: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#parent_intent_signature LexIntent#parent_intent_signature}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#region LexIntent#region}
+        :param rejection_statement: rejection_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
+        :param sample_utterances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.
+        :param slot: slot block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#slot LexIntent#slot}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#timeouts LexIntent#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1191,7 +956,7 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def fulfillment_activity(self) -> "LexIntentFulfillmentActivity":
         '''fulfillment_activity block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#fulfillment_activity LexIntent#fulfillment_activity}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#fulfillment_activity LexIntent#fulfillment_activity}
         '''
         result = self._values.get("fulfillment_activity")
         assert result is not None, "Required property 'fulfillment_activity' is missing"
@@ -1199,7 +964,7 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#name LexIntent#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#name LexIntent#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -1208,7 +973,7 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def conclusion_statement(self) -> typing.Optional["LexIntentConclusionStatement"]:
         '''conclusion_statement block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#conclusion_statement LexIntent#conclusion_statement}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#conclusion_statement LexIntent#conclusion_statement}
         '''
         result = self._values.get("conclusion_statement")
         return typing.cast(typing.Optional["LexIntentConclusionStatement"], result)
@@ -1217,7 +982,7 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def confirmation_prompt(self) -> typing.Optional["LexIntentConfirmationPrompt"]:
         '''confirmation_prompt block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#confirmation_prompt LexIntent#confirmation_prompt}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#confirmation_prompt LexIntent#confirmation_prompt}
         '''
         result = self._values.get("confirmation_prompt")
         return typing.cast(typing.Optional["LexIntentConfirmationPrompt"], result)
@@ -1226,13 +991,13 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def create_version(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#create_version LexIntent#create_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#create_version LexIntent#create_version}.'''
         result = self._values.get("create_version")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#description LexIntent#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#description LexIntent#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1240,7 +1005,7 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def dialog_code_hook(self) -> typing.Optional["LexIntentDialogCodeHook"]:
         '''dialog_code_hook block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#dialog_code_hook LexIntent#dialog_code_hook}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#dialog_code_hook LexIntent#dialog_code_hook}
         '''
         result = self._values.get("dialog_code_hook")
         return typing.cast(typing.Optional["LexIntentDialogCodeHook"], result)
@@ -1249,14 +1014,14 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def follow_up_prompt(self) -> typing.Optional["LexIntentFollowUpPrompt"]:
         '''follow_up_prompt block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#follow_up_prompt LexIntent#follow_up_prompt}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#follow_up_prompt LexIntent#follow_up_prompt}
         '''
         result = self._values.get("follow_up_prompt")
         return typing.cast(typing.Optional["LexIntentFollowUpPrompt"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#id LexIntent#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#id LexIntent#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1266,7 +1031,7 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def parent_intent_signature(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#parent_intent_signature LexIntent#parent_intent_signature}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#parent_intent_signature LexIntent#parent_intent_signature}.'''
         result = self._values.get("parent_intent_signature")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1274,7 +1039,7 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#region LexIntent#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#region LexIntent#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1283,14 +1048,14 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def rejection_statement(self) -> typing.Optional["LexIntentRejectionStatement"]:
         '''rejection_statement block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
         '''
         result = self._values.get("rejection_statement")
         return typing.cast(typing.Optional["LexIntentRejectionStatement"], result)
 
     @builtins.property
     def sample_utterances(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.'''
         result = self._values.get("sample_utterances")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1300,7 +1065,7 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentSlot"]]]:
         '''slot block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#slot LexIntent#slot}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#slot LexIntent#slot}
         '''
         result = self._values.get("slot")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentSlot"]]], result)
@@ -1309,7 +1074,7 @@ class LexIntentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["LexIntentTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#timeouts LexIntent#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#timeouts LexIntent#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["LexIntentTimeouts"], result)
@@ -1344,9 +1109,9 @@ class LexIntentConfirmationPrompt:
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__069b083d5851c6d8af449ba59329e5f19a26aa341d44a1e87bf87b60ed98bec0)
@@ -1362,7 +1127,7 @@ class LexIntentConfirmationPrompt:
 
     @builtins.property
     def max_attempts(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.'''
         result = self._values.get("max_attempts")
         assert result is not None, "Required property 'max_attempts' is missing"
         return typing.cast(jsii.Number, result)
@@ -1373,7 +1138,7 @@ class LexIntentConfirmationPrompt:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentConfirmationPromptMessage"]]:
         '''message block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
         '''
         result = self._values.get("message")
         assert result is not None, "Required property 'message' is missing"
@@ -1381,7 +1146,7 @@ class LexIntentConfirmationPrompt:
 
     @builtins.property
     def response_card(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
         result = self._values.get("response_card")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1415,9 +1180,9 @@ class LexIntentConfirmationPromptMessage:
         group_number: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.
-        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
-        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
+        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.
+        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
+        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__df59af37a3ed9eef06c13187efb053178d19e9022f385284636324fa4211e5a3)
@@ -1433,21 +1198,21 @@ class LexIntentConfirmationPromptMessage:
 
     @builtins.property
     def content(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.'''
         result = self._values.get("content")
         assert result is not None, "Required property 'content' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def content_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
         result = self._values.get("content_type")
         assert result is not None, "Required property 'content_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def group_number(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
         result = self._values.get("group_number")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1723,8 +1488,8 @@ class LexIntentConfirmationPromptOutputReference(
 class LexIntentDialogCodeHook:
     def __init__(self, *, message_version: builtins.str, uri: builtins.str) -> None:
         '''
-        :param message_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message_version LexIntent#message_version}.
-        :param uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#uri LexIntent#uri}.
+        :param message_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message_version LexIntent#message_version}.
+        :param uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#uri LexIntent#uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__abaf6712bc968dcb04290fa0a0c6a02bae7bc2a4d818f3835cbf7200d4e2c533)
@@ -1737,14 +1502,14 @@ class LexIntentDialogCodeHook:
 
     @builtins.property
     def message_version(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message_version LexIntent#message_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message_version LexIntent#message_version}.'''
         result = self._values.get("message_version")
         assert result is not None, "Required property 'message_version' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#uri LexIntent#uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#uri LexIntent#uri}.'''
         result = self._values.get("uri")
         assert result is not None, "Required property 'uri' is missing"
         return typing.cast(builtins.str, result)
@@ -1841,8 +1606,8 @@ class LexIntentFollowUpPrompt:
         rejection_statement: typing.Union["LexIntentFollowUpPromptRejectionStatement", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param prompt: prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#prompt LexIntent#prompt}
-        :param rejection_statement: rejection_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
+        :param prompt: prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#prompt LexIntent#prompt}
+        :param rejection_statement: rejection_statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
         '''
         if isinstance(prompt, dict):
             prompt = LexIntentFollowUpPromptPrompt(**prompt)
@@ -1861,7 +1626,7 @@ class LexIntentFollowUpPrompt:
     def prompt(self) -> "LexIntentFollowUpPromptPrompt":
         '''prompt block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#prompt LexIntent#prompt}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#prompt LexIntent#prompt}
         '''
         result = self._values.get("prompt")
         assert result is not None, "Required property 'prompt' is missing"
@@ -1871,7 +1636,7 @@ class LexIntentFollowUpPrompt:
     def rejection_statement(self) -> "LexIntentFollowUpPromptRejectionStatement":
         '''rejection_statement block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#rejection_statement LexIntent#rejection_statement}
         '''
         result = self._values.get("rejection_statement")
         assert result is not None, "Required property 'rejection_statement' is missing"
@@ -1918,9 +1683,9 @@ class LexIntentFollowUpPromptOutputReference(
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         value = LexIntentFollowUpPromptPrompt(
             max_attempts=max_attempts, message=message, response_card=response_card
@@ -1936,8 +1701,8 @@ class LexIntentFollowUpPromptOutputReference(
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         value = LexIntentFollowUpPromptRejectionStatement(
             message=message, response_card=response_card
@@ -1947,15 +1712,13 @@ class LexIntentFollowUpPromptOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="prompt")
-    def prompt(self) -> "LexIntentFollowUpPromptPromptOutputReference":
-        return typing.cast("LexIntentFollowUpPromptPromptOutputReference", jsii.get(self, "prompt"))
+    def prompt(self) -> "LexIntentConfirmationPromptOutputReference":
+        return typing.cast("LexIntentConfirmationPromptOutputReference", jsii.get(self, "prompt"))
 
     @builtins.property
     @jsii.member(jsii_name="rejectionStatement")
-    def rejection_statement(
-        self,
-    ) -> "LexIntentFollowUpPromptRejectionStatementOutputReference":
-        return typing.cast("LexIntentFollowUpPromptRejectionStatementOutputReference", jsii.get(self, "rejectionStatement"))
+    def rejection_statement(self) -> "LexIntentRejectionStatementOutputReference":
+        return typing.cast("LexIntentRejectionStatementOutputReference", jsii.get(self, "rejectionStatement"))
 
     @builtins.property
     @jsii.member(jsii_name="promptInput")
@@ -2000,9 +1763,9 @@ class LexIntentFollowUpPromptPrompt:
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ff6953579615d403cc6ee6c7e62f75a5103c4abcc8a3dadfb3f46ff6ccb6c173)
@@ -2018,7 +1781,7 @@ class LexIntentFollowUpPromptPrompt:
 
     @builtins.property
     def max_attempts(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.'''
         result = self._values.get("max_attempts")
         assert result is not None, "Required property 'max_attempts' is missing"
         return typing.cast(jsii.Number, result)
@@ -2029,7 +1792,7 @@ class LexIntentFollowUpPromptPrompt:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptPromptMessage"]]:
         '''message block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
         '''
         result = self._values.get("message")
         assert result is not None, "Required property 'message' is missing"
@@ -2037,7 +1800,7 @@ class LexIntentFollowUpPromptPrompt:
 
     @builtins.property
     def response_card(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
         result = self._values.get("response_card")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2071,9 +1834,9 @@ class LexIntentFollowUpPromptPromptMessage:
         group_number: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.
-        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
-        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
+        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.
+        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
+        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ad6b879b20672f9bcbec5ea577b0f96ec0179ac994a2ca5540f1bbb379c4adf3)
@@ -2089,21 +1852,21 @@ class LexIntentFollowUpPromptPromptMessage:
 
     @builtins.property
     def content(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.'''
         result = self._values.get("content")
         assert result is not None, "Required property 'content' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def content_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
         result = self._values.get("content_type")
         assert result is not None, "Required property 'content_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def group_number(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
         result = self._values.get("group_number")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2119,258 +1882,6 @@ class LexIntentFollowUpPromptPromptMessage:
         )
 
 
-class LexIntentFollowUpPromptPromptMessageList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentFollowUpPromptPromptMessageList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a06c0980f82c28d28732d8f57634f4a60fb9cfd94a9c548b29e7606179ff3a35)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "LexIntentFollowUpPromptPromptMessageOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b091dfa8eac8015fcdac65fc59d7b45eefa07e6f412e437209338a299298ad4c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("LexIntentFollowUpPromptPromptMessageOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptPromptMessage"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptPromptMessage"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptPromptMessage"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0ed61d3b025f81aa1672bf94fca7592c469cb0651da8b6115d979919ced7ff11)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class LexIntentFollowUpPromptPromptMessageOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentFollowUpPromptPromptMessageOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__43b6d3fbd6a01cde526dddc4eea84bf38706be87d0f9d5a09f7f84e20daba6b7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetGroupNumber")
-    def reset_group_number(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetGroupNumber", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentInput")
-    def content_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentTypeInput")
-    def content_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumberInput")
-    def group_number_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "groupNumberInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="content")
-    def content(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "content"))
-
-    @content.setter
-    def content(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4e58cc1627b6781c2e80f25999b441c33ce6fd6da722c01676c6c8ff8e9c4653)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "content", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="contentType")
-    def content_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "contentType"))
-
-    @content_type.setter
-    def content_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__555e41232eadf51e3a0d11187093917d7549fca01d2efe5c48532ef1be30df5d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "contentType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumber")
-    def group_number(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "groupNumber"))
-
-    @group_number.setter
-    def group_number(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9dfbdf45e46af0916e3e2bd943cd86c84e5ecfe1cf328b089a2f59472c6ecb6b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "groupNumber", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentFollowUpPromptPromptMessage"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentFollowUpPromptPromptMessage"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentFollowUpPromptPromptMessage"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eed2cbbe3999e318d61824dfac82497744d18037ba985fb38ddcbecd5a115b7d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class LexIntentFollowUpPromptPromptOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentFollowUpPromptPromptOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2ed903d25fec93da994690bd5b831bf55cd7fd4ba7055f2d865e19e500d8e80c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putMessage")
-    def put_message(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["LexIntentFollowUpPromptPromptMessage", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a5f223cac5ac5b04a1ad9f653c2f2063c660ffbc4b2d1d1febbc7389dd720e7d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putMessage", [value]))
-
-    @jsii.member(jsii_name="resetResponseCard")
-    def reset_response_card(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetResponseCard", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="message")
-    def message(self) -> "LexIntentFollowUpPromptPromptMessageList":
-        return typing.cast("LexIntentFollowUpPromptPromptMessageList", jsii.get(self, "message"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxAttemptsInput")
-    def max_attempts_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxAttemptsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="messageInput")
-    def message_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptPromptMessage"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptPromptMessage"]]], jsii.get(self, "messageInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="responseCardInput")
-    def response_card_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "responseCardInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxAttempts")
-    def max_attempts(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxAttempts"))
-
-    @max_attempts.setter
-    def max_attempts(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__267f79aa1e754f7e408ccb8f9560bc083e3e93a44fd88313adbdce24ff32f8bd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxAttempts", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="responseCard")
-    def response_card(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "responseCard"))
-
-    @response_card.setter
-    def response_card(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6dc4c7e21413c2151b782213a14a0485b52111b4f98478550c6d9e91d02eb7a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "responseCard", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["LexIntentFollowUpPromptPrompt"]:
-        return typing.cast(typing.Optional["LexIntentFollowUpPromptPrompt"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["LexIntentFollowUpPromptPrompt"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__87360d1fd197a69d7722007901009375aacf1cf526e828409eaa4595ebe814ea)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.lexIntent.LexIntentFollowUpPromptRejectionStatement",
     jsii_struct_bases=[],
@@ -2384,8 +1895,8 @@ class LexIntentFollowUpPromptRejectionStatement:
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d700d1e64714b35f6483cbe17dd38c369c9f6a01dd45a50d0f747debdc7a7c4c)
@@ -2403,7 +1914,7 @@ class LexIntentFollowUpPromptRejectionStatement:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptRejectionStatementMessage"]]:
         '''message block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
         '''
         result = self._values.get("message")
         assert result is not None, "Required property 'message' is missing"
@@ -2411,7 +1922,7 @@ class LexIntentFollowUpPromptRejectionStatement:
 
     @builtins.property
     def response_card(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
         result = self._values.get("response_card")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2445,9 +1956,9 @@ class LexIntentFollowUpPromptRejectionStatementMessage:
         group_number: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.
-        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
-        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
+        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.
+        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
+        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__bddc3db4c6d0f36c1040005784e7037bec891a7a0723663e9a3135d27549ab83)
@@ -2463,21 +1974,21 @@ class LexIntentFollowUpPromptRejectionStatementMessage:
 
     @builtins.property
     def content(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.'''
         result = self._values.get("content")
         assert result is not None, "Required property 'content' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def content_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
         result = self._values.get("content_type")
         assert result is not None, "Required property 'content_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def group_number(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
         result = self._values.get("group_number")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2493,243 +2004,6 @@ class LexIntentFollowUpPromptRejectionStatementMessage:
         )
 
 
-class LexIntentFollowUpPromptRejectionStatementMessageList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentFollowUpPromptRejectionStatementMessageList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc4cfd77de05610235c8a4a7b9bba8640f4b5b978e8a6e884d7735a6336160d8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "LexIntentFollowUpPromptRejectionStatementMessageOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6443e2810bd33db9901c28219b0d50b136b5817521c73c615b739cd62557d226)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("LexIntentFollowUpPromptRejectionStatementMessageOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptRejectionStatementMessage"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptRejectionStatementMessage"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptRejectionStatementMessage"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e61b068cb94884ef3c1e7a8e76e036422919bbf229cabc21681ad609289e585e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class LexIntentFollowUpPromptRejectionStatementMessageOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentFollowUpPromptRejectionStatementMessageOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aff029365fa5e6a5e4e4da79217cbe78a871ae3724216bbf99c64b414f3a1e3c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetGroupNumber")
-    def reset_group_number(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetGroupNumber", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentInput")
-    def content_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentTypeInput")
-    def content_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumberInput")
-    def group_number_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "groupNumberInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="content")
-    def content(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "content"))
-
-    @content.setter
-    def content(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0283293e53a2a02dc2c1588ad1495579d04a92674ff1a9a8f7f2c919a11df3e1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "content", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="contentType")
-    def content_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "contentType"))
-
-    @content_type.setter
-    def content_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e0f4f507ac0d1762506cab975ae14084b0bfe5605c24ed9912faacdf91c563ba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "contentType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumber")
-    def group_number(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "groupNumber"))
-
-    @group_number.setter
-    def group_number(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__77abb3ca729cdb3b59ad766cbc2a1a8bd41622a996b52e9ac82f61a139db4ca3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "groupNumber", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentFollowUpPromptRejectionStatementMessage"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentFollowUpPromptRejectionStatementMessage"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentFollowUpPromptRejectionStatementMessage"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__997965c8c0248334ace5f210e83e2e38584834987b6dc6e50b89af0c63ad0782)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class LexIntentFollowUpPromptRejectionStatementOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentFollowUpPromptRejectionStatementOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cf31fddb585476d4e7645cf5ed33a6d186eb875a6e946facb98410dc5a12b252)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putMessage")
-    def put_message(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["LexIntentFollowUpPromptRejectionStatementMessage", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4700a496342f681423a1742af628f9a5e6999e268a8a12b58ef1745583725fb3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putMessage", [value]))
-
-    @jsii.member(jsii_name="resetResponseCard")
-    def reset_response_card(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetResponseCard", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="message")
-    def message(self) -> "LexIntentFollowUpPromptRejectionStatementMessageList":
-        return typing.cast("LexIntentFollowUpPromptRejectionStatementMessageList", jsii.get(self, "message"))
-
-    @builtins.property
-    @jsii.member(jsii_name="messageInput")
-    def message_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptRejectionStatementMessage"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentFollowUpPromptRejectionStatementMessage"]]], jsii.get(self, "messageInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="responseCardInput")
-    def response_card_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "responseCardInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="responseCard")
-    def response_card(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "responseCard"))
-
-    @response_card.setter
-    def response_card(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1392c3f462f83ebdbac48587db747fbb62408823f5536bb9e7ec57f9c7c19f9e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "responseCard", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["LexIntentFollowUpPromptRejectionStatement"]:
-        return typing.cast(typing.Optional["LexIntentFollowUpPromptRejectionStatement"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["LexIntentFollowUpPromptRejectionStatement"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__23c69260760d7ab8da522c09e172c0496ab118acd2b6b71c349e5dedfadb12c9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.lexIntent.LexIntentFulfillmentActivity",
     jsii_struct_bases=[],
@@ -2743,8 +2017,8 @@ class LexIntentFulfillmentActivity:
         code_hook: typing.Optional[typing.Union["LexIntentFulfillmentActivityCodeHook", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#type LexIntent#type}.
-        :param code_hook: code_hook block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#code_hook LexIntent#code_hook}
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#type LexIntent#type}.
+        :param code_hook: code_hook block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#code_hook LexIntent#code_hook}
         '''
         if isinstance(code_hook, dict):
             code_hook = LexIntentFulfillmentActivityCodeHook(**code_hook)
@@ -2760,7 +2034,7 @@ class LexIntentFulfillmentActivity:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#type LexIntent#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#type LexIntent#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -2769,7 +2043,7 @@ class LexIntentFulfillmentActivity:
     def code_hook(self) -> typing.Optional["LexIntentFulfillmentActivityCodeHook"]:
         '''code_hook block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#code_hook LexIntent#code_hook}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#code_hook LexIntent#code_hook}
         '''
         result = self._values.get("code_hook")
         return typing.cast(typing.Optional["LexIntentFulfillmentActivityCodeHook"], result)
@@ -2794,8 +2068,8 @@ class LexIntentFulfillmentActivity:
 class LexIntentFulfillmentActivityCodeHook:
     def __init__(self, *, message_version: builtins.str, uri: builtins.str) -> None:
         '''
-        :param message_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message_version LexIntent#message_version}.
-        :param uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#uri LexIntent#uri}.
+        :param message_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message_version LexIntent#message_version}.
+        :param uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#uri LexIntent#uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__873e1310a6ec5a47f4fc998632d903852514a7b38f60f97b8a033d55995a1087)
@@ -2808,14 +2082,14 @@ class LexIntentFulfillmentActivityCodeHook:
 
     @builtins.property
     def message_version(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message_version LexIntent#message_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message_version LexIntent#message_version}.'''
         result = self._values.get("message_version")
         assert result is not None, "Required property 'message_version' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#uri LexIntent#uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#uri LexIntent#uri}.'''
         result = self._values.get("uri")
         assert result is not None, "Required property 'uri' is missing"
         return typing.cast(builtins.str, result)
@@ -2830,76 +2104,6 @@ class LexIntentFulfillmentActivityCodeHook:
         return "LexIntentFulfillmentActivityCodeHook(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class LexIntentFulfillmentActivityCodeHookOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentFulfillmentActivityCodeHookOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2e1a861fb9a0257d42db59b5727da2ece3b870c30ab798a6b2d8b4f7d4cd77b1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="messageVersionInput")
-    def message_version_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "messageVersionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="uriInput")
-    def uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "uriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="messageVersion")
-    def message_version(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "messageVersion"))
-
-    @message_version.setter
-    def message_version(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1de4e09d9c90fd8e572bbc6ccc30b69de5778e91dcfda383e9686473e023f26e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "messageVersion", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="uri")
-    def uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "uri"))
-
-    @uri.setter
-    def uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4ab1ac4a3c5787a2c419364dacfa9102902f6f70128e667c9fe18dcec3cac0de)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["LexIntentFulfillmentActivityCodeHook"]:
-        return typing.cast(typing.Optional["LexIntentFulfillmentActivityCodeHook"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["LexIntentFulfillmentActivityCodeHook"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9f843236ea1be990c89638500db577ed5b035868c5a4762149d2a30b9eb5ad6c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class LexIntentFulfillmentActivityOutputReference(
@@ -2930,8 +2134,8 @@ class LexIntentFulfillmentActivityOutputReference(
         uri: builtins.str,
     ) -> None:
         '''
-        :param message_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message_version LexIntent#message_version}.
-        :param uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#uri LexIntent#uri}.
+        :param message_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message_version LexIntent#message_version}.
+        :param uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#uri LexIntent#uri}.
         '''
         value = LexIntentFulfillmentActivityCodeHook(
             message_version=message_version, uri=uri
@@ -2945,8 +2149,8 @@ class LexIntentFulfillmentActivityOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="codeHook")
-    def code_hook(self) -> "LexIntentFulfillmentActivityCodeHookOutputReference":
-        return typing.cast("LexIntentFulfillmentActivityCodeHookOutputReference", jsii.get(self, "codeHook"))
+    def code_hook(self) -> "LexIntentDialogCodeHookOutputReference":
+        return typing.cast("LexIntentDialogCodeHookOutputReference", jsii.get(self, "codeHook"))
 
     @builtins.property
     @jsii.member(jsii_name="codeHookInput")
@@ -3001,8 +2205,8 @@ class LexIntentRejectionStatement:
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__58aa22fbf0dd907c468b165f4c719e089e46f0df1141337491a50b937bc66bf4)
@@ -3020,7 +2224,7 @@ class LexIntentRejectionStatement:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentRejectionStatementMessage"]]:
         '''message block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
         '''
         result = self._values.get("message")
         assert result is not None, "Required property 'message' is missing"
@@ -3028,7 +2232,7 @@ class LexIntentRejectionStatement:
 
     @builtins.property
     def response_card(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
         result = self._values.get("response_card")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3062,9 +2266,9 @@ class LexIntentRejectionStatementMessage:
         group_number: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.
-        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
-        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
+        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.
+        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
+        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f90ffe216ca89019b5256c40e7a4e9eec4d0820a0270ccfbada4ac1fe9245024)
@@ -3080,21 +2284,21 @@ class LexIntentRejectionStatementMessage:
 
     @builtins.property
     def content(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.'''
         result = self._values.get("content")
         assert result is not None, "Required property 'content' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def content_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
         result = self._values.get("content_type")
         assert result is not None, "Required property 'content_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def group_number(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
         result = self._values.get("group_number")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3108,159 +2312,6 @@ class LexIntentRejectionStatementMessage:
         return "LexIntentRejectionStatementMessage(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class LexIntentRejectionStatementMessageList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentRejectionStatementMessageList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d7122b803cec0e41d4bfec802e0e166cec7ee986b92da1958a7d1fed2f8bee0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "LexIntentRejectionStatementMessageOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__247176ab6d03a21c07372eb31107f6ed6f7f5fc548017888e3f00c690e267a24)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("LexIntentRejectionStatementMessageOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentRejectionStatementMessage"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentRejectionStatementMessage"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentRejectionStatementMessage"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__66b4ad91e961afd0740061b17ae5961df2f0f2b30fab4a85184f842c001d294c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class LexIntentRejectionStatementMessageOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentRejectionStatementMessageOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5cb8e3f1e50ec5d7acb22765343b76e60800472d2fdb16e38fdb914b9ba2e84c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetGroupNumber")
-    def reset_group_number(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetGroupNumber", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentInput")
-    def content_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentTypeInput")
-    def content_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumberInput")
-    def group_number_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "groupNumberInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="content")
-    def content(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "content"))
-
-    @content.setter
-    def content(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3520dae501e847d1d0cc9994fd80979aed1249848f39abc4aa901637a96e135c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "content", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="contentType")
-    def content_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "contentType"))
-
-    @content_type.setter
-    def content_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a26a2ebf07b1cb677d8ef89247c9e4873058ac0c655c01c1cbd9056eb26a745b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "contentType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumber")
-    def group_number(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "groupNumber"))
-
-    @group_number.setter
-    def group_number(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__204cbe23124636bc6bc3e078f98ade2ba14027668eebc78e56dc84dff6d6aa91)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "groupNumber", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentRejectionStatementMessage"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentRejectionStatementMessage"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentRejectionStatementMessage"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b9cdef1b1a8222951791530c8f8a8b0eebe397a49695411f340cb3984884e3a2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class LexIntentRejectionStatementOutputReference(
@@ -3302,8 +2353,8 @@ class LexIntentRejectionStatementOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="message")
-    def message(self) -> "LexIntentRejectionStatementMessageList":
-        return typing.cast("LexIntentRejectionStatementMessageList", jsii.get(self, "message"))
+    def message(self) -> "LexIntentConfirmationPromptMessageList":
+        return typing.cast("LexIntentConfirmationPromptMessageList", jsii.get(self, "message"))
 
     @builtins.property
     @jsii.member(jsii_name="messageInput")
@@ -3375,15 +2426,15 @@ class LexIntentSlot:
         value_elicitation_prompt: typing.Optional[typing.Union["LexIntentSlotValueElicitationPrompt", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#name LexIntent#name}.
-        :param slot_constraint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#slot_constraint LexIntent#slot_constraint}.
-        :param slot_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#slot_type LexIntent#slot_type}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#description LexIntent#description}.
-        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#priority LexIntent#priority}.
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
-        :param sample_utterances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.
-        :param slot_type_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#slot_type_version LexIntent#slot_type_version}.
-        :param value_elicitation_prompt: value_elicitation_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#value_elicitation_prompt LexIntent#value_elicitation_prompt}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#name LexIntent#name}.
+        :param slot_constraint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#slot_constraint LexIntent#slot_constraint}.
+        :param slot_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#slot_type LexIntent#slot_type}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#description LexIntent#description}.
+        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#priority LexIntent#priority}.
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param sample_utterances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.
+        :param slot_type_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#slot_type_version LexIntent#slot_type_version}.
+        :param value_elicitation_prompt: value_elicitation_prompt block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#value_elicitation_prompt LexIntent#value_elicitation_prompt}
         '''
         if isinstance(value_elicitation_prompt, dict):
             value_elicitation_prompt = LexIntentSlotValueElicitationPrompt(**value_elicitation_prompt)
@@ -3418,52 +2469,52 @@ class LexIntentSlot:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#name LexIntent#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#name LexIntent#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def slot_constraint(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#slot_constraint LexIntent#slot_constraint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#slot_constraint LexIntent#slot_constraint}.'''
         result = self._values.get("slot_constraint")
         assert result is not None, "Required property 'slot_constraint' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def slot_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#slot_type LexIntent#slot_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#slot_type LexIntent#slot_type}.'''
         result = self._values.get("slot_type")
         assert result is not None, "Required property 'slot_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#description LexIntent#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#description LexIntent#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def priority(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#priority LexIntent#priority}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#priority LexIntent#priority}.'''
         result = self._values.get("priority")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def response_card(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
         result = self._values.get("response_card")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sample_utterances(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#sample_utterances LexIntent#sample_utterances}.'''
         result = self._values.get("sample_utterances")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def slot_type_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#slot_type_version LexIntent#slot_type_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#slot_type_version LexIntent#slot_type_version}.'''
         result = self._values.get("slot_type_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3473,7 +2524,7 @@ class LexIntentSlot:
     ) -> typing.Optional["LexIntentSlotValueElicitationPrompt"]:
         '''value_elicitation_prompt block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#value_elicitation_prompt LexIntent#value_elicitation_prompt}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#value_elicitation_prompt LexIntent#value_elicitation_prompt}
         '''
         result = self._values.get("value_elicitation_prompt")
         return typing.cast(typing.Optional["LexIntentSlotValueElicitationPrompt"], result)
@@ -3576,9 +2627,9 @@ class LexIntentSlotOutputReference(
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         value = LexIntentSlotValueElicitationPrompt(
             max_attempts=max_attempts, message=message, response_card=response_card
@@ -3612,10 +2663,8 @@ class LexIntentSlotOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="valueElicitationPrompt")
-    def value_elicitation_prompt(
-        self,
-    ) -> "LexIntentSlotValueElicitationPromptOutputReference":
-        return typing.cast("LexIntentSlotValueElicitationPromptOutputReference", jsii.get(self, "valueElicitationPrompt"))
+    def value_elicitation_prompt(self) -> "LexIntentConfirmationPromptOutputReference":
+        return typing.cast("LexIntentConfirmationPromptOutputReference", jsii.get(self, "valueElicitationPrompt"))
 
     @builtins.property
     @jsii.member(jsii_name="descriptionInput")
@@ -3796,9 +2845,9 @@ class LexIntentSlotValueElicitationPrompt:
         response_card: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
-        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
-        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
+        :param max_attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.
+        :param message: message block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
+        :param response_card: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__49ba8392a646e7747d5cd8a2746abc1950d5304b3dd8742dbea8551c64ae7131)
@@ -3814,7 +2863,7 @@ class LexIntentSlotValueElicitationPrompt:
 
     @builtins.property
     def max_attempts(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#max_attempts LexIntent#max_attempts}.'''
         result = self._values.get("max_attempts")
         assert result is not None, "Required property 'max_attempts' is missing"
         return typing.cast(jsii.Number, result)
@@ -3825,7 +2874,7 @@ class LexIntentSlotValueElicitationPrompt:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentSlotValueElicitationPromptMessage"]]:
         '''message block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#message LexIntent#message}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#message LexIntent#message}
         '''
         result = self._values.get("message")
         assert result is not None, "Required property 'message' is missing"
@@ -3833,7 +2882,7 @@ class LexIntentSlotValueElicitationPrompt:
 
     @builtins.property
     def response_card(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#response_card LexIntent#response_card}.'''
         result = self._values.get("response_card")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3867,9 +2916,9 @@ class LexIntentSlotValueElicitationPromptMessage:
         group_number: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.
-        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
-        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
+        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.
+        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.
+        :param group_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3560bf6576230500a6e2e679222a7269be4bee9f85470fd149d65890a5abbf29)
@@ -3885,21 +2934,21 @@ class LexIntentSlotValueElicitationPromptMessage:
 
     @builtins.property
     def content(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content LexIntent#content}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content LexIntent#content}.'''
         result = self._values.get("content")
         assert result is not None, "Required property 'content' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def content_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#content_type LexIntent#content_type}.'''
         result = self._values.get("content_type")
         assert result is not None, "Required property 'content_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def group_number(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#group_number LexIntent#group_number}.'''
         result = self._values.get("group_number")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3913,258 +2962,6 @@ class LexIntentSlotValueElicitationPromptMessage:
         return "LexIntentSlotValueElicitationPromptMessage(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class LexIntentSlotValueElicitationPromptMessageList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentSlotValueElicitationPromptMessageList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6da25f769a9a25cdc9c185774759ff0def1978b4674ee84f35a9b01b29dea7ed)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "LexIntentSlotValueElicitationPromptMessageOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__378353b0fda5f9179d3cc6af7ecabebd4ece7a71bb4a32663e21e6f088b8b388)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("LexIntentSlotValueElicitationPromptMessageOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentSlotValueElicitationPromptMessage"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentSlotValueElicitationPromptMessage"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentSlotValueElicitationPromptMessage"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0575f2390df0718841c72c7ced1affa64068ea91156adf2fa1c380491e9ce5c6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class LexIntentSlotValueElicitationPromptMessageOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentSlotValueElicitationPromptMessageOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af9cba1ba7f95026a70572de71b733dd46d27a88a13e2137093a66636b18bcbf)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetGroupNumber")
-    def reset_group_number(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetGroupNumber", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentInput")
-    def content_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="contentTypeInput")
-    def content_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contentTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumberInput")
-    def group_number_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "groupNumberInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="content")
-    def content(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "content"))
-
-    @content.setter
-    def content(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__473eef64edafbfe37e99be74c86465cabbcd05d1fcffe928446ccb39f4e54731)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "content", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="contentType")
-    def content_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "contentType"))
-
-    @content_type.setter
-    def content_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9d254b04c9964960a3e75ae5e4200f36358af44efd449b3af5276fe9bd70ae41)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "contentType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="groupNumber")
-    def group_number(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "groupNumber"))
-
-    @group_number.setter
-    def group_number(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3638f60257cf57d2f9631139e5128f9f2692ff409d7290ee6a268c20ea83342d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "groupNumber", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentSlotValueElicitationPromptMessage"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentSlotValueElicitationPromptMessage"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "LexIntentSlotValueElicitationPromptMessage"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__91c2092bfd8212932195abde78aff12e82d0dd85ddae72ae7fc80a6ed047871d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class LexIntentSlotValueElicitationPromptOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.lexIntent.LexIntentSlotValueElicitationPromptOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a67122596febaad59038559f754dc5b1a8be1366149f0de47e83877a715ea2fa)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putMessage")
-    def put_message(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["LexIntentSlotValueElicitationPromptMessage", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1aca8a48ea2eeded9fb359530b6c567da73c01d87d6edeaa15e5538f2519f7aa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putMessage", [value]))
-
-    @jsii.member(jsii_name="resetResponseCard")
-    def reset_response_card(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetResponseCard", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="message")
-    def message(self) -> "LexIntentSlotValueElicitationPromptMessageList":
-        return typing.cast("LexIntentSlotValueElicitationPromptMessageList", jsii.get(self, "message"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxAttemptsInput")
-    def max_attempts_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxAttemptsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="messageInput")
-    def message_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentSlotValueElicitationPromptMessage"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["LexIntentSlotValueElicitationPromptMessage"]]], jsii.get(self, "messageInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="responseCardInput")
-    def response_card_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "responseCardInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxAttempts")
-    def max_attempts(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxAttempts"))
-
-    @max_attempts.setter
-    def max_attempts(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__74bd0133c35e3594d9ee5d8a6f4c3254658f94208a875a0cb07f7a9f214c9d71)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxAttempts", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="responseCard")
-    def response_card(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "responseCard"))
-
-    @response_card.setter
-    def response_card(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ba9ba1b88cd0f9195910bc9de8c549e21b1d5ff16d992ce03fbda65e61f6ea19)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "responseCard", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["LexIntentSlotValueElicitationPrompt"]:
-        return typing.cast(typing.Optional["LexIntentSlotValueElicitationPrompt"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["LexIntentSlotValueElicitationPrompt"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b558f8fbc113a52d9f8c465e1ba8156daebaed01b1962008399b701c3e1b9129)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4181,9 +2978,9 @@ class LexIntentTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#create LexIntent#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#delete LexIntent#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#update LexIntent#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#create LexIntent#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#delete LexIntent#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#update LexIntent#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__300a5b95d9ec6d53edebaaa97caca9e1d84fae5d2b369eecb5f393f1a04c58f2)
@@ -4200,19 +2997,19 @@ class LexIntentTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#create LexIntent#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#create LexIntent#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#delete LexIntent#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#delete LexIntent#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lex_intent#update LexIntent#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lex_intent#update LexIntent#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4333,9 +3130,6 @@ __all__ = [
     "LexIntent",
     "LexIntentConclusionStatement",
     "LexIntentConclusionStatementMessage",
-    "LexIntentConclusionStatementMessageList",
-    "LexIntentConclusionStatementMessageOutputReference",
-    "LexIntentConclusionStatementOutputReference",
     "LexIntentConfig",
     "LexIntentConfirmationPrompt",
     "LexIntentConfirmationPromptMessage",
@@ -4348,31 +3142,19 @@ __all__ = [
     "LexIntentFollowUpPromptOutputReference",
     "LexIntentFollowUpPromptPrompt",
     "LexIntentFollowUpPromptPromptMessage",
-    "LexIntentFollowUpPromptPromptMessageList",
-    "LexIntentFollowUpPromptPromptMessageOutputReference",
-    "LexIntentFollowUpPromptPromptOutputReference",
     "LexIntentFollowUpPromptRejectionStatement",
     "LexIntentFollowUpPromptRejectionStatementMessage",
-    "LexIntentFollowUpPromptRejectionStatementMessageList",
-    "LexIntentFollowUpPromptRejectionStatementMessageOutputReference",
-    "LexIntentFollowUpPromptRejectionStatementOutputReference",
     "LexIntentFulfillmentActivity",
     "LexIntentFulfillmentActivityCodeHook",
-    "LexIntentFulfillmentActivityCodeHookOutputReference",
     "LexIntentFulfillmentActivityOutputReference",
     "LexIntentRejectionStatement",
     "LexIntentRejectionStatementMessage",
-    "LexIntentRejectionStatementMessageList",
-    "LexIntentRejectionStatementMessageOutputReference",
     "LexIntentRejectionStatementOutputReference",
     "LexIntentSlot",
     "LexIntentSlotList",
     "LexIntentSlotOutputReference",
     "LexIntentSlotValueElicitationPrompt",
     "LexIntentSlotValueElicitationPromptMessage",
-    "LexIntentSlotValueElicitationPromptMessageList",
-    "LexIntentSlotValueElicitationPromptMessageOutputReference",
-    "LexIntentSlotValueElicitationPromptOutputReference",
     "LexIntentTimeouts",
     "LexIntentTimeoutsOutputReference",
 ]
@@ -4479,84 +3261,6 @@ def _typecheckingstub__8e454ec4eeaed80f69ef62bd7ea498ba6d9ed31b8bf53fe43c239cf76
     content: builtins.str,
     content_type: builtins.str,
     group_number: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__af24de87ba3be73b62d554fb40877a29d93fad64481ca2bf31469cbe41da87e2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__91a8bcc0239ee01c49c1a6761cd848855e760aeed388aa0fc1f56224f91c771e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b815d01ce84dc8ffebfb4c490ad41019a7dab1eb10181c9a541f9483293db37d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[LexIntentConclusionStatementMessage]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd2f05d082f49c25dbf6a8f33edb24d17b5131c5b47a80a8215a8d9cead85dbb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ebf30ea567a4a5db2a19687908736a767fedfbe71061d029a9fd536a50dc4229(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__674632209759468bbf94fee41f83544f8f9cb41430929403cc2dbe455eed1390(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be49adf19cd0c68deac1f1ab5d2809f66c63d45a340e06f9360f2e0167dff0a5(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__09b6c724a39d698ffdf00808df83cf6bb33ca72eb31d01802a978bd4405badc7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, LexIntentConclusionStatementMessage]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b3c02a7a806ddc9646c40be5bcacdc3b4dd272637908f8355e0c36e80f8b22cc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__356909beb91b0c7099d1ef279746b3cd3a9d9de1ca49f6405247d1f89dcfa3f7(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[LexIntentConclusionStatementMessage, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8c253a7a9f7a45d245df38bdeff191615ae4fc6164013f58f38cabed3fdcce8a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b8e39b45072252dbc827d3d155cb1110a8934430fdd3fe2e005b4d68f2b63cd4(
-    value: typing.Optional[LexIntentConclusionStatement],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -4763,90 +3467,6 @@ def _typecheckingstub__ad6b879b20672f9bcbec5ea577b0f96ec0179ac994a2ca5540f1bbb37
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a06c0980f82c28d28732d8f57634f4a60fb9cfd94a9c548b29e7606179ff3a35(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b091dfa8eac8015fcdac65fc59d7b45eefa07e6f412e437209338a299298ad4c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0ed61d3b025f81aa1672bf94fca7592c469cb0651da8b6115d979919ced7ff11(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[LexIntentFollowUpPromptPromptMessage]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__43b6d3fbd6a01cde526dddc4eea84bf38706be87d0f9d5a09f7f84e20daba6b7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4e58cc1627b6781c2e80f25999b441c33ce6fd6da722c01676c6c8ff8e9c4653(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__555e41232eadf51e3a0d11187093917d7549fca01d2efe5c48532ef1be30df5d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9dfbdf45e46af0916e3e2bd943cd86c84e5ecfe1cf328b089a2f59472c6ecb6b(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eed2cbbe3999e318d61824dfac82497744d18037ba985fb38ddcbecd5a115b7d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, LexIntentFollowUpPromptPromptMessage]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2ed903d25fec93da994690bd5b831bf55cd7fd4ba7055f2d865e19e500d8e80c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a5f223cac5ac5b04a1ad9f653c2f2063c660ffbc4b2d1d1febbc7389dd720e7d(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[LexIntentFollowUpPromptPromptMessage, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__267f79aa1e754f7e408ccb8f9560bc083e3e93a44fd88313adbdce24ff32f8bd(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6dc4c7e21413c2151b782213a14a0485b52111b4f98478550c6d9e91d02eb7a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__87360d1fd197a69d7722007901009375aacf1cf526e828409eaa4595ebe814ea(
-    value: typing.Optional[LexIntentFollowUpPromptPrompt],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d700d1e64714b35f6483cbe17dd38c369c9f6a01dd45a50d0f747debdc7a7c4c(
     *,
     message: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[LexIntentFollowUpPromptRejectionStatementMessage, typing.Dict[builtins.str, typing.Any]]]],
@@ -4864,84 +3484,6 @@ def _typecheckingstub__bddc3db4c6d0f36c1040005784e7037bec891a7a0723663e9a3135d27
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__dc4cfd77de05610235c8a4a7b9bba8640f4b5b978e8a6e884d7735a6336160d8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6443e2810bd33db9901c28219b0d50b136b5817521c73c615b739cd62557d226(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e61b068cb94884ef3c1e7a8e76e036422919bbf229cabc21681ad609289e585e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[LexIntentFollowUpPromptRejectionStatementMessage]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aff029365fa5e6a5e4e4da79217cbe78a871ae3724216bbf99c64b414f3a1e3c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0283293e53a2a02dc2c1588ad1495579d04a92674ff1a9a8f7f2c919a11df3e1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e0f4f507ac0d1762506cab975ae14084b0bfe5605c24ed9912faacdf91c563ba(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__77abb3ca729cdb3b59ad766cbc2a1a8bd41622a996b52e9ac82f61a139db4ca3(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__997965c8c0248334ace5f210e83e2e38584834987b6dc6e50b89af0c63ad0782(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, LexIntentFollowUpPromptRejectionStatementMessage]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cf31fddb585476d4e7645cf5ed33a6d186eb875a6e946facb98410dc5a12b252(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4700a496342f681423a1742af628f9a5e6999e268a8a12b58ef1745583725fb3(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[LexIntentFollowUpPromptRejectionStatementMessage, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1392c3f462f83ebdbac48587db747fbb62408823f5536bb9e7ec57f9c7c19f9e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__23c69260760d7ab8da522c09e172c0496ab118acd2b6b71c349e5dedfadb12c9(
-    value: typing.Optional[LexIntentFollowUpPromptRejectionStatement],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3348b73a2f18871dce9468c07bfd8c904ba3c3c6a223690e0f75d8e9094478dc(
     *,
     type: builtins.str,
@@ -4954,31 +3496,6 @@ def _typecheckingstub__873e1310a6ec5a47f4fc998632d903852514a7b38f60f97b8a033d559
     *,
     message_version: builtins.str,
     uri: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2e1a861fb9a0257d42db59b5727da2ece3b870c30ab798a6b2d8b4f7d4cd77b1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1de4e09d9c90fd8e572bbc6ccc30b69de5778e91dcfda383e9686473e023f26e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4ab1ac4a3c5787a2c419364dacfa9102902f6f70128e667c9fe18dcec3cac0de(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9f843236ea1be990c89638500db577ed5b035868c5a4762149d2a30b9eb5ad6c(
-    value: typing.Optional[LexIntentFulfillmentActivityCodeHook],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5015,59 +3532,6 @@ def _typecheckingstub__f90ffe216ca89019b5256c40e7a4e9eec4d0820a0270ccfbada4ac1fe
     content: builtins.str,
     content_type: builtins.str,
     group_number: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d7122b803cec0e41d4bfec802e0e166cec7ee986b92da1958a7d1fed2f8bee0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__247176ab6d03a21c07372eb31107f6ed6f7f5fc548017888e3f00c690e267a24(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__66b4ad91e961afd0740061b17ae5961df2f0f2b30fab4a85184f842c001d294c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[LexIntentRejectionStatementMessage]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5cb8e3f1e50ec5d7acb22765343b76e60800472d2fdb16e38fdb914b9ba2e84c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3520dae501e847d1d0cc9994fd80979aed1249848f39abc4aa901637a96e135c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a26a2ebf07b1cb677d8ef89247c9e4873058ac0c655c01c1cbd9056eb26a745b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__204cbe23124636bc6bc3e078f98ade2ba14027668eebc78e56dc84dff6d6aa91(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b9cdef1b1a8222951791530c8f8a8b0eebe397a49695411f340cb3984884e3a2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, LexIntentRejectionStatementMessage]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5209,90 +3673,6 @@ def _typecheckingstub__3560bf6576230500a6e2e679222a7269be4bee9f85470fd149d65890a
     content: builtins.str,
     content_type: builtins.str,
     group_number: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6da25f769a9a25cdc9c185774759ff0def1978b4674ee84f35a9b01b29dea7ed(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__378353b0fda5f9179d3cc6af7ecabebd4ece7a71bb4a32663e21e6f088b8b388(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0575f2390df0718841c72c7ced1affa64068ea91156adf2fa1c380491e9ce5c6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[LexIntentSlotValueElicitationPromptMessage]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__af9cba1ba7f95026a70572de71b733dd46d27a88a13e2137093a66636b18bcbf(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__473eef64edafbfe37e99be74c86465cabbcd05d1fcffe928446ccb39f4e54731(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9d254b04c9964960a3e75ae5e4200f36358af44efd449b3af5276fe9bd70ae41(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3638f60257cf57d2f9631139e5128f9f2692ff409d7290ee6a268c20ea83342d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__91c2092bfd8212932195abde78aff12e82d0dd85ddae72ae7fc80a6ed047871d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, LexIntentSlotValueElicitationPromptMessage]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a67122596febaad59038559f754dc5b1a8be1366149f0de47e83877a715ea2fa(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1aca8a48ea2eeded9fb359530b6c567da73c01d87d6edeaa15e5538f2519f7aa(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[LexIntentSlotValueElicitationPromptMessage, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__74bd0133c35e3594d9ee5d8a6f4c3254658f94208a875a0cb07f7a9f214c9d71(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ba9ba1b88cd0f9195910bc9de8c549e21b1d5ff16d992ce03fbda65e61f6ea19(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b558f8fbc113a52d9f8c465e1ba8156daebaed01b1962008399b701c3e1b9129(
-    value: typing.Optional[LexIntentSlotValueElicitationPrompt],
 ) -> None:
     """Type checking stubs"""
     pass

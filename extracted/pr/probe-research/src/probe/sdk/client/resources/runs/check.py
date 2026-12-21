@@ -101,6 +101,10 @@ class RunCheckMixin:
             if launch.get("errors"):
                 advisories.append("launch_errors")
         advisories.extend(_get_input_advisories(self, run_id, launch))
+        withheld, allowed = _get_held_files(self, run_id, snapshot_meta)
+        if any(item["is_alerted"] for item in withheld):
+            # D14 b: files held back as possible keys; each names the command that uploads it.
+            advisories.append("withheld_files")
         n_lockfiles = snapshot_meta.get("n_lockfiles")
         if isinstance(n_lockfiles, int) and n_lockfiles == 0:
             advisories.append("no_lockfiles")
@@ -160,6 +164,9 @@ class RunCheckMixin:
             # Why that data is not stored yet ("accepted 40 s ago; waiting 3 min: ..."); None
             # when nothing is pending or the server says nothing about it (an older one).
             "storing": _describe_storing(ingest),
+            # Files the snapshot held back as possible keys (D14 b), and the held files let through and how.
+            "withheld": withheld,
+            "allowed": allowed,
         }
 
     def _list_kind(self, run_id: str, kind: str | None) -> list[dict] | None:
@@ -207,6 +214,65 @@ def _get_input_advisories(client, run_id: str, launch: dict) -> list[str]:
         if isinstance(edge, dict) and edge.get("relation") == "consumes"
     }
     found.extend(advisory for pin, advisory in _ADVISORY_PINS.items() if pin in pins)
+    return found
+
+
+def _get_held_files(client, run_id: str, snapshot_meta: dict) -> tuple[list[dict], list[dict]]:
+    """``(withheld, allowed)`` from the code-snapshot row (D14 b, c rev). A held file with a complete capture row at
+    its path was let through after the run (`probe run allow-file`); `meta.allowed` lists those `.probeallow`
+    released at capture. ``is_alerted``: what the stderr warning and the chat alert name (content, an unfinished
+    scan, a tracked file's name); an untracked `.env` is expected and listed only."""
+    import shlex
+
+    from ....capture import code as _snapshot
+    from .allow_file import HELD_REASONS
+
+    allowed = [
+        {"path": item.get("path"), "how": item.get("how") or _snapshot.ALLOWED_BY_FILE}
+        for item in snapshot_meta.get("allowed") or [] if isinstance(item, dict)
+    ]
+    held = [
+        item for item in snapshot_meta.get("skipped") or []
+        if isinstance(item, dict) and item.get("reason") in HELD_REASONS and not str(item.get("path")).startswith("<")
+    ]
+    if not held:
+        return [], allowed
+    try:
+        names = _load_captured_names(client, run_id, [_snapshot.wire_name(str(item.get("path"))) for item in held])
+    except Exception:  # noqa: BLE001 -- unread: every held file is still listed as held
+        names = set()
+    withheld: list[dict] = []
+    for item in held:
+        path = str(item.get("path"))
+        if _snapshot.wire_name(path) in names:
+            allowed.append({"path": path, "how": "allow-file"})
+            continue
+        withheld.append({
+            "path": path,
+            "held_because": _snapshot.describe_hold(item),
+            "lines": list(item.get("lines") or []),
+            "command": f"probe run allow-file {run_id} {shlex.quote(path)}",
+            "is_alerted": item.get("found_in") in ("content", "scan_time") or bool(item.get("tracked")),
+        })
+    return withheld, allowed
+
+
+#: Held files asked for by name, one read each; past this, one read of every capture row (a close's check stays short).
+_NAMED_READS_MAX = 20
+
+
+def _load_captured_names(client, run_id: str, names: list[str]) -> set[str]:
+    """Which of ``names`` have a complete capture row on the run."""
+    from ....run.readback.restore import capture_rows
+
+    if len(names) > _NAMED_READS_MAX:
+        return {row.get("name") for row in capture_rows(client, run_id)} & set(names)
+    found: set[str] = set()
+    for name in names:
+        rows = client.list_run_artifacts(run_id, kind="code", name=name) or []
+        if any((row.get("meta") or {}).get("capture") == "code-snapshot" and row.get("status") == "complete"
+               for row in rows):
+            found.add(name)
     return found
 
 

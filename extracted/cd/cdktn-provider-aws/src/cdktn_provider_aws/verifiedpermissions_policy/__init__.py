@@ -1,7 +1,7 @@
 r'''
 # `aws_verifiedpermissions_policy`
 
-Refer to the Terraform Registry for docs: [`aws_verifiedpermissions_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy).
+Refer to the Terraform Registry for docs: [`aws_verifiedpermissions_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class VerifiedpermissionsPolicy(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.verifiedpermissionsPolicy.VerifiedpermissionsPolicy",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy aws_verifiedpermissions_policy}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy aws_verifiedpermissions_policy}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class VerifiedpermissionsPolicy(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy aws_verifiedpermissions_policy} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy aws_verifiedpermissions_policy} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param policy_store_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#policy_store_id VerifiedpermissionsPolicy#policy_store_id}.
-        :param definition: definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#definition VerifiedpermissionsPolicy#definition}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#region VerifiedpermissionsPolicy#region}
+        :param policy_store_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#policy_store_id VerifiedpermissionsPolicy#policy_store_id}.
+        :param definition: definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#definition VerifiedpermissionsPolicy#definition}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#region VerifiedpermissionsPolicy#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class VerifiedpermissionsPolicy(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the VerifiedpermissionsPolicy to import.
-        :param import_from_id: The id of the existing VerifiedpermissionsPolicy that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing VerifiedpermissionsPolicy that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the VerifiedpermissionsPolicy to import is found.
         '''
         if __debug__:
@@ -260,9 +260,9 @@ class VerifiedpermissionsPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param policy_store_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#policy_store_id VerifiedpermissionsPolicy#policy_store_id}.
-        :param definition: definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#definition VerifiedpermissionsPolicy#definition}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#region VerifiedpermissionsPolicy#region}
+        :param policy_store_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#policy_store_id VerifiedpermissionsPolicy#policy_store_id}.
+        :param definition: definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#definition VerifiedpermissionsPolicy#definition}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#region VerifiedpermissionsPolicy#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -368,7 +368,7 @@ class VerifiedpermissionsPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def policy_store_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#policy_store_id VerifiedpermissionsPolicy#policy_store_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#policy_store_id VerifiedpermissionsPolicy#policy_store_id}.'''
         result = self._values.get("policy_store_id")
         assert result is not None, "Required property 'policy_store_id' is missing"
         return typing.cast(builtins.str, result)
@@ -379,7 +379,7 @@ class VerifiedpermissionsPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinition"]]]:
         '''definition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#definition VerifiedpermissionsPolicy#definition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#definition VerifiedpermissionsPolicy#definition}
         '''
         result = self._values.get("definition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinition"]]], result)
@@ -388,7 +388,7 @@ class VerifiedpermissionsPolicyConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#region VerifiedpermissionsPolicy#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#region VerifiedpermissionsPolicy#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -418,8 +418,8 @@ class VerifiedpermissionsPolicyDefinition:
         template_linked: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["VerifiedpermissionsPolicyDefinitionTemplateLinked", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param static: static block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#static VerifiedpermissionsPolicy#static}
-        :param template_linked: template_linked block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#template_linked VerifiedpermissionsPolicy#template_linked}
+        :param static: static block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#static VerifiedpermissionsPolicy#static}
+        :param template_linked: template_linked block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#template_linked VerifiedpermissionsPolicy#template_linked}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__db7402c524763b7049ace6baa83c6be7e7c933ed359ab20be4388318c260886a)
@@ -437,7 +437,7 @@ class VerifiedpermissionsPolicyDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionStatic"]]]:
         '''static block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#static VerifiedpermissionsPolicy#static}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#static VerifiedpermissionsPolicy#static}
         '''
         result = self._values.get("static")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionStatic"]]], result)
@@ -448,7 +448,7 @@ class VerifiedpermissionsPolicyDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionTemplateLinked"]]]:
         '''template_linked block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#template_linked VerifiedpermissionsPolicy#template_linked}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#template_linked VerifiedpermissionsPolicy#template_linked}
         '''
         result = self._values.get("template_linked")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionTemplateLinked"]]], result)
@@ -636,8 +636,8 @@ class VerifiedpermissionsPolicyDefinitionStatic:
         description: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param statement: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#statement VerifiedpermissionsPolicy#statement}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#description VerifiedpermissionsPolicy#description}.
+        :param statement: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#statement VerifiedpermissionsPolicy#statement}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#description VerifiedpermissionsPolicy#description}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2c3aaa9d03fe7349f371a71a8d207a642fa8fa9ab27416d2b98f3a507accfdf0)
@@ -651,14 +651,14 @@ class VerifiedpermissionsPolicyDefinitionStatic:
 
     @builtins.property
     def statement(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#statement VerifiedpermissionsPolicy#statement}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#statement VerifiedpermissionsPolicy#statement}.'''
         result = self._values.get("statement")
         assert result is not None, "Required property 'statement' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#description VerifiedpermissionsPolicy#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#description VerifiedpermissionsPolicy#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -828,9 +828,9 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinked:
         resource: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["VerifiedpermissionsPolicyDefinitionTemplateLinkedResource", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param policy_template_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#policy_template_id VerifiedpermissionsPolicy#policy_template_id}.
-        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#principal VerifiedpermissionsPolicy#principal}
-        :param resource: resource block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#resource VerifiedpermissionsPolicy#resource}
+        :param policy_template_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#policy_template_id VerifiedpermissionsPolicy#policy_template_id}.
+        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#principal VerifiedpermissionsPolicy#principal}
+        :param resource: resource block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#resource VerifiedpermissionsPolicy#resource}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__40d7b618fb14aee0c52399acbe3d01a9310f1661b64aa0abd860a82c0fda08a3)
@@ -847,7 +847,7 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinked:
 
     @builtins.property
     def policy_template_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#policy_template_id VerifiedpermissionsPolicy#policy_template_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#policy_template_id VerifiedpermissionsPolicy#policy_template_id}.'''
         result = self._values.get("policy_template_id")
         assert result is not None, "Required property 'policy_template_id' is missing"
         return typing.cast(builtins.str, result)
@@ -858,7 +858,7 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinked:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal"]]]:
         '''principal block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#principal VerifiedpermissionsPolicy#principal}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#principal VerifiedpermissionsPolicy#principal}
         '''
         result = self._values.get("principal")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal"]]], result)
@@ -869,7 +869,7 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinked:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionTemplateLinkedResource"]]]:
         '''resource block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#resource VerifiedpermissionsPolicy#resource}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#resource VerifiedpermissionsPolicy#resource}
         '''
         result = self._values.get("resource")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionTemplateLinkedResource"]]], result)
@@ -1004,8 +1004,8 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinkedOutputReference(
     @jsii.member(jsii_name="principal")
     def principal(
         self,
-    ) -> "VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalList":
-        return typing.cast("VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalList", jsii.get(self, "principal"))
+    ) -> "VerifiedpermissionsPolicyDefinitionTemplateLinkedResourceList":
+        return typing.cast("VerifiedpermissionsPolicyDefinitionTemplateLinkedResourceList", jsii.get(self, "principal"))
 
     @builtins.property
     @jsii.member(jsii_name="resource")
@@ -1071,8 +1071,8 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinkedOutputReference(
 class VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal:
     def __init__(self, *, entity_id: builtins.str, entity_type: builtins.str) -> None:
         '''
-        :param entity_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#entity_id VerifiedpermissionsPolicy#entity_id}.
-        :param entity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#entity_type VerifiedpermissionsPolicy#entity_type}.
+        :param entity_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#entity_id VerifiedpermissionsPolicy#entity_id}.
+        :param entity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#entity_type VerifiedpermissionsPolicy#entity_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cc4edcfb2d74de58bd2f7e86381c241dbd3530479508a2ff2348ac16d4cb4fa9)
@@ -1085,14 +1085,14 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal:
 
     @builtins.property
     def entity_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#entity_id VerifiedpermissionsPolicy#entity_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#entity_id VerifiedpermissionsPolicy#entity_id}.'''
         result = self._values.get("entity_id")
         assert result is not None, "Required property 'entity_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def entity_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#entity_type VerifiedpermissionsPolicy#entity_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#entity_type VerifiedpermissionsPolicy#entity_type}.'''
         result = self._values.get("entity_type")
         assert result is not None, "Required property 'entity_type' is missing"
         return typing.cast(builtins.str, result)
@@ -1109,138 +1109,6 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal:
         )
 
 
-class VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.verifiedpermissionsPolicy.VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4af2efbfc8f7f2fd6d14f3a4774fb6d70bc9509963807a4f84de49fe6d001e4e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cff92f9f4400c83bb3a6dd448c14e75ba81c6e9dda30cbd0891fc384bb016615)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0459071eead10c369404222b7e7893fcffc035a0954d58c3d5bd5cf8d22024c3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.verifiedpermissionsPolicy.VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__17596f6c7e547b5cd87a47266b657bced6105430c3a26ff4f9fd939b56808f26)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="entityIdInput")
-    def entity_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "entityIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="entityTypeInput")
-    def entity_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "entityTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="entityId")
-    def entity_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "entityId"))
-
-    @entity_id.setter
-    def entity_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6df58c126245510f43ad49e5ae70ef59e9487ec6385bee151544eeba87774a37)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "entityId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="entityType")
-    def entity_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "entityType"))
-
-    @entity_type.setter
-    def entity_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__75b6b87aab7f1a2995fe817005f5251af81c40047e32a8a6ee7283b0618a6723)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "entityType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7fdca6fa8f248e92320b4e9b063584d02405edf987c0006ced1f02c8fc00aa51)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.verifiedpermissionsPolicy.VerifiedpermissionsPolicyDefinitionTemplateLinkedResource",
     jsii_struct_bases=[],
@@ -1249,8 +1117,8 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalOutputReference(
 class VerifiedpermissionsPolicyDefinitionTemplateLinkedResource:
     def __init__(self, *, entity_id: builtins.str, entity_type: builtins.str) -> None:
         '''
-        :param entity_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#entity_id VerifiedpermissionsPolicy#entity_id}.
-        :param entity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#entity_type VerifiedpermissionsPolicy#entity_type}.
+        :param entity_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#entity_id VerifiedpermissionsPolicy#entity_id}.
+        :param entity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#entity_type VerifiedpermissionsPolicy#entity_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__154d89ed2d48cd45869a99cf6a8211845259e09abe62e8eeabd2e9231004ad24)
@@ -1263,14 +1131,14 @@ class VerifiedpermissionsPolicyDefinitionTemplateLinkedResource:
 
     @builtins.property
     def entity_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#entity_id VerifiedpermissionsPolicy#entity_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#entity_id VerifiedpermissionsPolicy#entity_id}.'''
         result = self._values.get("entity_id")
         assert result is not None, "Required property 'entity_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def entity_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/verifiedpermissions_policy#entity_type VerifiedpermissionsPolicy#entity_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/verifiedpermissions_policy#entity_type VerifiedpermissionsPolicy#entity_type}.'''
         result = self._values.get("entity_type")
         assert result is not None, "Required property 'entity_type' is missing"
         return typing.cast(builtins.str, result)
@@ -1432,8 +1300,6 @@ __all__ = [
     "VerifiedpermissionsPolicyDefinitionTemplateLinkedList",
     "VerifiedpermissionsPolicyDefinitionTemplateLinkedOutputReference",
     "VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal",
-    "VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalList",
-    "VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipalOutputReference",
     "VerifiedpermissionsPolicyDefinitionTemplateLinkedResource",
     "VerifiedpermissionsPolicyDefinitionTemplateLinkedResourceList",
     "VerifiedpermissionsPolicyDefinitionTemplateLinkedResourceOutputReference",
@@ -1678,53 +1544,6 @@ def _typecheckingstub__cc4edcfb2d74de58bd2f7e86381c241dbd3530479508a2ff2348ac16d
     *,
     entity_id: builtins.str,
     entity_type: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4af2efbfc8f7f2fd6d14f3a4774fb6d70bc9509963807a4f84de49fe6d001e4e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cff92f9f4400c83bb3a6dd448c14e75ba81c6e9dda30cbd0891fc384bb016615(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0459071eead10c369404222b7e7893fcffc035a0954d58c3d5bd5cf8d22024c3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__17596f6c7e547b5cd87a47266b657bced6105430c3a26ff4f9fd939b56808f26(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6df58c126245510f43ad49e5ae70ef59e9487ec6385bee151544eeba87774a37(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__75b6b87aab7f1a2995fe817005f5251af81c40047e32a8a6ee7283b0618a6723(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7fdca6fa8f248e92320b4e9b063584d02405edf987c0006ced1f02c8fc00aa51(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, VerifiedpermissionsPolicyDefinitionTemplateLinkedPrincipal]],
 ) -> None:
     """Type checking stubs"""
     pass

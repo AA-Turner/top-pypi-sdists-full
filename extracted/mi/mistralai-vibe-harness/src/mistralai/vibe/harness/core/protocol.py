@@ -42,6 +42,7 @@ type HookPoint = Literal[
     "pre_agent_turn",
     "pre_llm_call",
     "post_llm_call",
+    "post_compaction",
     "post_agent_turn",
     "pre_tool_call",
     "post_tool_call",
@@ -386,8 +387,30 @@ class PowerShellCommandEnvironment(ProtocolModel):
     mode: Literal["powershell"] = "powershell"
 
 
+InMemoryBashUnavailableCapability = Literal[
+    "network",
+    "archives",
+    "timing",
+    "binary_documents",
+]
+
+
 class InMemoryBashCommandEnvironment(ProtocolModel):
     mode: Literal["in_memory_bash"] = "in_memory_bash"
+    unavailable_capabilities: list[InMemoryBashUnavailableCapability] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        json_schema_extra={"uniqueItems": True},
+    )
+
+    @field_validator("unavailable_capabilities")
+    @classmethod
+    def reject_duplicate_capabilities(
+        cls,
+        value: list[InMemoryBashUnavailableCapability],
+    ) -> list[InMemoryBashUnavailableCapability]:
+        _reject_duplicates("unavailable capability", list(value))
+        return value
 
 
 class DisabledCommandEnvironment(ProtocolModel):
@@ -436,6 +459,9 @@ OutputLimitRecovery = Annotated[
 
 
 class TurnSettings(ProtocolModel):
+    post_compaction_context_percent: int = Field(
+        default=25, strict=True, ge=0, le=100, exclude_if=lambda value: value == 25
+    )
     max_iterations: Annotated[int, Field(gt=0)] | None = None
     # Omitted when unset, so settings without the limit serialize unchanged.
     max_identical_tool_failures: Annotated[int, Field(gt=0)] | None = Field(
@@ -1528,6 +1554,22 @@ class PreLlmCallHookAction(HookCallActionBase):
     hook: Literal["pre_llm_call"] = "pre_llm_call"
 
 
+class PostCompactionHookInput(ProtocolModel):
+    compaction_threshold: int | None
+    compaction_id: str
+    trigger: Literal["automatic", "manual"]
+    attempt: Annotated[int, Field(gt=0)]
+    summary: str
+    tokens_before: Annotated[int, Field(ge=0)]
+    tokens_after: Annotated[int, Field(ge=0)]
+
+
+class PostCompactionHookAction(HookCallActionBase):
+    turn_id: str = Field(default="", exclude_if=lambda value: not value)
+    hook: Literal["post_compaction"] = "post_compaction"
+    input: PostCompactionHookInput
+
+
 class PostLlmCallHookAction(HookCallActionBase):
     hook: Literal["post_llm_call"] = "post_llm_call"
     input: CompletionHookInput
@@ -1551,6 +1593,7 @@ class PostToolCallHookAction(HookCallActionBase):
 HookCallAction = Annotated[
     PreAgentTurnHookAction
     | PreLlmCallHookAction
+    | PostCompactionHookAction
     | PostLlmCallHookAction
     | PostAgentTurnHookAction
     | PreToolCallHookAction
@@ -1871,6 +1914,8 @@ type WarningCode = Literal[
     "compaction_summary_cut_off",
     "compaction_inputs_reduced",
     "post_tool_call_result_inconsistent",
+    "post_compaction_context_skipped",
+    "post_compaction_hook_failed",
     "pre_tool_call_arguments_invalid",
 ]
 
@@ -2270,6 +2315,16 @@ class PreLlmCallHookResult(ProtocolModel):
     output: Annotated[HookContinue | HookSkip, Field(discriminator="type")]
 
 
+class PostCompactionContinue(ProtocolModel):
+    type: Literal["continue"] = "continue"
+    additions: list[str | None]
+
+
+class PostCompactionHookResult(ProtocolModel):
+    hook: Literal["post_compaction"] = "post_compaction"
+    output: PostCompactionContinue
+
+
 class PostLlmCallHookResult(ProtocolModel):
     hook: Literal["post_llm_call"] = "post_llm_call"
     output: CompletionHookOutput
@@ -2297,6 +2352,7 @@ class PostToolCallHookResult(ProtocolModel):
 HookResult = Annotated[
     PreAgentTurnHookResult
     | PreLlmCallHookResult
+    | PostCompactionHookResult
     | PostLlmCallHookResult
     | PostAgentTurnHookResult
     | PreToolCallHookResult
@@ -2878,6 +2934,7 @@ __all__ = [
     "ImageContentBlock",
     "ImageCostRule",
     "InMemoryBashCommandEnvironment",
+    "InMemoryBashUnavailableCapability",
     "InputConflictRejection",
     "InterruptEvent",
     "InterruptedTurn",
@@ -2936,7 +2993,10 @@ __all__ = [
     "PluginsChange",
     "PostAgentTurnHookAction",
     "PostAgentTurnHookResult",
+    "PostCompactionHookAction",
     "PostLlmCallHookAction",
+    "PostCompactionContinue",
+    "PostCompactionHookResult",
     "PostLlmCallHookResult",
     "PostToolCallHookAction",
     "PostToolCallHookResult",

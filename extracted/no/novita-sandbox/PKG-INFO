@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: novita-sandbox
-Version: 2.1.6
+Version: 2.1.7
 Summary: Novita Agent Sandbox SDK - Python library for Novita Agent Sandbox
 Project-URL: Homepage, https://novita.ai
 Project-URL: Documentation, https://novita.ai/docs/guides/sandbox-overview
@@ -224,3 +224,19 @@ to create fresh authenticated instances.
 
 Complete or await connect/reset before issuing further commands or file requests
 on the same instance, and avoid overlapping connect/reset calls on it.
+
+## Rotate sandbox access tokens
+
+On v1 and v2 clusters, rotate credentials on a secure sandbox without restarting it.
+Traffic token rotation also requires private application ports.
+
+```python
+envd_token = sandbox.rotate_access_token()
+traffic_token = sandbox.rotate_traffic_access_token()
+```
+
+Use `await` with the same methods on `AsyncSandbox`.
+
+Each call returns the new token for its scope. The instance uses the new envd
+token for subsequent requests and signed URLs. Update external port clients
+with the returned traffic token after rotating it.

@@ -1,7 +1,7 @@
 r'''
 # `aws_odb_network`
 
-Refer to the Terraform Registry for docs: [`aws_odb_network`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network).
+Refer to the Terraform Registry for docs: [`aws_odb_network`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class OdbNetwork(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.odbNetwork.OdbNetwork",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network aws_odb_network}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network aws_odb_network}.'''
 
     def __init__(
         self,
@@ -82,29 +82,29 @@ class OdbNetwork(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network aws_odb_network} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network aws_odb_network} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param availability_zone_id: The AZ ID of the AZ where the ODB network is located. Changing this will force terraform to create new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#availability_zone_id OdbNetwork#availability_zone_id}
-        :param backup_subnet_cidr: The CIDR range of the backup subnet for the ODB network. Changing this will force terraform to create new resource. Constraints: - Must not overlap with the CIDR range of the client subnet. - Must not overlap with the CIDR ranges of the VPCs that are connected to the ODB network. - Must not use the following CIDR ranges that are reserved by OCI: - 100.106.0.0/16 and 100.107.0.0/16 - 169.254.0.0/16 - 224.0.0.0 - 239.255.255.255 - 240.0.0.0 - 255.255.255.255 Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#backup_subnet_cidr OdbNetwork#backup_subnet_cidr}
-        :param client_subnet_cidr: The CIDR notation for the network resource. Changing this will force terraform to create new resource. Constraints: - Must not overlap with the CIDR range of the backup subnet. - Must not overlap with the CIDR ranges of the VPCs that are connected to the ODB network. - Must not use the following CIDR ranges that are reserved by OCI: - 100.106.0.0/16 and 100.107.0.0/16 - 169.254.0.0/16 - 224.0.0.0 - 239.255.255.255 - 240.0.0.0 - 255.255.255.255 Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#client_subnet_cidr OdbNetwork#client_subnet_cidr}
-        :param display_name: The user-friendly name for the odb network. Changing this will force terraform to create a new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#display_name OdbNetwork#display_name}
-        :param s3_access: Specifies the configuration for Amazon S3 access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#s3_access OdbNetwork#s3_access}
-        :param zero_etl_access: Specifies the configuration for Zero-ETL access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#zero_etl_access OdbNetwork#zero_etl_access}
-        :param availability_zone: The name of the Availability Zone (AZ) where the odb network is located. Changing this will force terraform to create new resource Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#availability_zone OdbNetwork#availability_zone}
-        :param cross_region_s3_restore_sources_access: The list of regions enabled for cross-region restore in the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#cross_region_s3_restore_sources_access OdbNetwork#cross_region_s3_restore_sources_access}
-        :param custom_domain_name: The name of the custom domain that the network is located. custom_domain_name and default_dns_prefix both can't be given. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#custom_domain_name OdbNetwork#custom_domain_name}
-        :param default_dns_prefix: The default DNS prefix for the network resource. Changing this will force terraform to create new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#default_dns_prefix OdbNetwork#default_dns_prefix}
-        :param delete_associated_resources: If set to true deletes associated OCI resources. Default false. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#delete_associated_resources OdbNetwork#delete_associated_resources}
-        :param kms_access: Specifies the configuration for Amazon KMS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#kms_access OdbNetwork#kms_access}
-        :param kms_policy_document: Specifies the endpoint policy for Amazon KMS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#kms_policy_document OdbNetwork#kms_policy_document}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#region OdbNetwork#region}
-        :param s3_policy_document: Specifies the endpoint policy for Amazon S3 access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#s3_policy_document OdbNetwork#s3_policy_document}
-        :param sts_access: Specifies the configuration for Amazon STS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#sts_access OdbNetwork#sts_access}
-        :param sts_policy_document: Specifies the endpoint policy for Amazon STS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#sts_policy_document OdbNetwork#sts_policy_document}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#tags OdbNetwork#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#timeouts OdbNetwork#timeouts}
+        :param availability_zone_id: The AZ ID of the AZ where the ODB network is located. Changing this will force terraform to create new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#availability_zone_id OdbNetwork#availability_zone_id}
+        :param backup_subnet_cidr: The CIDR range of the backup subnet for the ODB network. Changing this will force terraform to create new resource. Constraints: - Must not overlap with the CIDR range of the client subnet. - Must not overlap with the CIDR ranges of the VPCs that are connected to the ODB network. - Must not use the following CIDR ranges that are reserved by OCI: - 100.106.0.0/16 and 100.107.0.0/16 - 169.254.0.0/16 - 224.0.0.0 - 239.255.255.255 - 240.0.0.0 - 255.255.255.255 Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#backup_subnet_cidr OdbNetwork#backup_subnet_cidr}
+        :param client_subnet_cidr: The CIDR notation for the network resource. Changing this will force terraform to create new resource. Constraints: - Must not overlap with the CIDR range of the backup subnet. - Must not overlap with the CIDR ranges of the VPCs that are connected to the ODB network. - Must not use the following CIDR ranges that are reserved by OCI: - 100.106.0.0/16 and 100.107.0.0/16 - 169.254.0.0/16 - 224.0.0.0 - 239.255.255.255 - 240.0.0.0 - 255.255.255.255 Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#client_subnet_cidr OdbNetwork#client_subnet_cidr}
+        :param display_name: The user-friendly name for the odb network. Changing this will force terraform to create a new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#display_name OdbNetwork#display_name}
+        :param s3_access: Specifies the configuration for Amazon S3 access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#s3_access OdbNetwork#s3_access}
+        :param zero_etl_access: Specifies the configuration for Zero-ETL access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#zero_etl_access OdbNetwork#zero_etl_access}
+        :param availability_zone: The name of the Availability Zone (AZ) where the odb network is located. Changing this will force terraform to create new resource Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#availability_zone OdbNetwork#availability_zone}
+        :param cross_region_s3_restore_sources_access: The list of regions enabled for cross-region restore in the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#cross_region_s3_restore_sources_access OdbNetwork#cross_region_s3_restore_sources_access}
+        :param custom_domain_name: The name of the custom domain that the network is located. custom_domain_name and default_dns_prefix both can't be given. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#custom_domain_name OdbNetwork#custom_domain_name}
+        :param default_dns_prefix: The default DNS prefix for the network resource. Changing this will force terraform to create new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#default_dns_prefix OdbNetwork#default_dns_prefix}
+        :param delete_associated_resources: If set to true deletes associated OCI resources. Default false. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#delete_associated_resources OdbNetwork#delete_associated_resources}
+        :param kms_access: Specifies the configuration for Amazon KMS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#kms_access OdbNetwork#kms_access}
+        :param kms_policy_document: Specifies the endpoint policy for Amazon KMS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#kms_policy_document OdbNetwork#kms_policy_document}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#region OdbNetwork#region}
+        :param s3_policy_document: Specifies the endpoint policy for Amazon S3 access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#s3_policy_document OdbNetwork#s3_policy_document}
+        :param sts_access: Specifies the configuration for Amazon STS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#sts_access OdbNetwork#sts_access}
+        :param sts_policy_document: Specifies the endpoint policy for Amazon STS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#sts_policy_document OdbNetwork#sts_policy_document}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#tags OdbNetwork#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#timeouts OdbNetwork#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -161,7 +161,7 @@ class OdbNetwork(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the OdbNetwork to import.
-        :param import_from_id: The id of the existing OdbNetwork that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing OdbNetwork that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the OdbNetwork to import is found.
         '''
         if __debug__:
@@ -181,9 +181,9 @@ class OdbNetwork(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#create OdbNetwork#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#delete OdbNetwork#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#update OdbNetwork#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#create OdbNetwork#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#delete OdbNetwork#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#update OdbNetwork#update}
         '''
         value = OdbNetworkTimeouts(create=create, delete=delete, update=update)
 
@@ -737,25 +737,25 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param availability_zone_id: The AZ ID of the AZ where the ODB network is located. Changing this will force terraform to create new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#availability_zone_id OdbNetwork#availability_zone_id}
-        :param backup_subnet_cidr: The CIDR range of the backup subnet for the ODB network. Changing this will force terraform to create new resource. Constraints: - Must not overlap with the CIDR range of the client subnet. - Must not overlap with the CIDR ranges of the VPCs that are connected to the ODB network. - Must not use the following CIDR ranges that are reserved by OCI: - 100.106.0.0/16 and 100.107.0.0/16 - 169.254.0.0/16 - 224.0.0.0 - 239.255.255.255 - 240.0.0.0 - 255.255.255.255 Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#backup_subnet_cidr OdbNetwork#backup_subnet_cidr}
-        :param client_subnet_cidr: The CIDR notation for the network resource. Changing this will force terraform to create new resource. Constraints: - Must not overlap with the CIDR range of the backup subnet. - Must not overlap with the CIDR ranges of the VPCs that are connected to the ODB network. - Must not use the following CIDR ranges that are reserved by OCI: - 100.106.0.0/16 and 100.107.0.0/16 - 169.254.0.0/16 - 224.0.0.0 - 239.255.255.255 - 240.0.0.0 - 255.255.255.255 Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#client_subnet_cidr OdbNetwork#client_subnet_cidr}
-        :param display_name: The user-friendly name for the odb network. Changing this will force terraform to create a new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#display_name OdbNetwork#display_name}
-        :param s3_access: Specifies the configuration for Amazon S3 access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#s3_access OdbNetwork#s3_access}
-        :param zero_etl_access: Specifies the configuration for Zero-ETL access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#zero_etl_access OdbNetwork#zero_etl_access}
-        :param availability_zone: The name of the Availability Zone (AZ) where the odb network is located. Changing this will force terraform to create new resource Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#availability_zone OdbNetwork#availability_zone}
-        :param cross_region_s3_restore_sources_access: The list of regions enabled for cross-region restore in the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#cross_region_s3_restore_sources_access OdbNetwork#cross_region_s3_restore_sources_access}
-        :param custom_domain_name: The name of the custom domain that the network is located. custom_domain_name and default_dns_prefix both can't be given. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#custom_domain_name OdbNetwork#custom_domain_name}
-        :param default_dns_prefix: The default DNS prefix for the network resource. Changing this will force terraform to create new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#default_dns_prefix OdbNetwork#default_dns_prefix}
-        :param delete_associated_resources: If set to true deletes associated OCI resources. Default false. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#delete_associated_resources OdbNetwork#delete_associated_resources}
-        :param kms_access: Specifies the configuration for Amazon KMS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#kms_access OdbNetwork#kms_access}
-        :param kms_policy_document: Specifies the endpoint policy for Amazon KMS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#kms_policy_document OdbNetwork#kms_policy_document}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#region OdbNetwork#region}
-        :param s3_policy_document: Specifies the endpoint policy for Amazon S3 access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#s3_policy_document OdbNetwork#s3_policy_document}
-        :param sts_access: Specifies the configuration for Amazon STS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#sts_access OdbNetwork#sts_access}
-        :param sts_policy_document: Specifies the endpoint policy for Amazon STS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#sts_policy_document OdbNetwork#sts_policy_document}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#tags OdbNetwork#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#timeouts OdbNetwork#timeouts}
+        :param availability_zone_id: The AZ ID of the AZ where the ODB network is located. Changing this will force terraform to create new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#availability_zone_id OdbNetwork#availability_zone_id}
+        :param backup_subnet_cidr: The CIDR range of the backup subnet for the ODB network. Changing this will force terraform to create new resource. Constraints: - Must not overlap with the CIDR range of the client subnet. - Must not overlap with the CIDR ranges of the VPCs that are connected to the ODB network. - Must not use the following CIDR ranges that are reserved by OCI: - 100.106.0.0/16 and 100.107.0.0/16 - 169.254.0.0/16 - 224.0.0.0 - 239.255.255.255 - 240.0.0.0 - 255.255.255.255 Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#backup_subnet_cidr OdbNetwork#backup_subnet_cidr}
+        :param client_subnet_cidr: The CIDR notation for the network resource. Changing this will force terraform to create new resource. Constraints: - Must not overlap with the CIDR range of the backup subnet. - Must not overlap with the CIDR ranges of the VPCs that are connected to the ODB network. - Must not use the following CIDR ranges that are reserved by OCI: - 100.106.0.0/16 and 100.107.0.0/16 - 169.254.0.0/16 - 224.0.0.0 - 239.255.255.255 - 240.0.0.0 - 255.255.255.255 Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#client_subnet_cidr OdbNetwork#client_subnet_cidr}
+        :param display_name: The user-friendly name for the odb network. Changing this will force terraform to create a new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#display_name OdbNetwork#display_name}
+        :param s3_access: Specifies the configuration for Amazon S3 access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#s3_access OdbNetwork#s3_access}
+        :param zero_etl_access: Specifies the configuration for Zero-ETL access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#zero_etl_access OdbNetwork#zero_etl_access}
+        :param availability_zone: The name of the Availability Zone (AZ) where the odb network is located. Changing this will force terraform to create new resource Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#availability_zone OdbNetwork#availability_zone}
+        :param cross_region_s3_restore_sources_access: The list of regions enabled for cross-region restore in the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#cross_region_s3_restore_sources_access OdbNetwork#cross_region_s3_restore_sources_access}
+        :param custom_domain_name: The name of the custom domain that the network is located. custom_domain_name and default_dns_prefix both can't be given. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#custom_domain_name OdbNetwork#custom_domain_name}
+        :param default_dns_prefix: The default DNS prefix for the network resource. Changing this will force terraform to create new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#default_dns_prefix OdbNetwork#default_dns_prefix}
+        :param delete_associated_resources: If set to true deletes associated OCI resources. Default false. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#delete_associated_resources OdbNetwork#delete_associated_resources}
+        :param kms_access: Specifies the configuration for Amazon KMS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#kms_access OdbNetwork#kms_access}
+        :param kms_policy_document: Specifies the endpoint policy for Amazon KMS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#kms_policy_document OdbNetwork#kms_policy_document}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#region OdbNetwork#region}
+        :param s3_policy_document: Specifies the endpoint policy for Amazon S3 access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#s3_policy_document OdbNetwork#s3_policy_document}
+        :param sts_access: Specifies the configuration for Amazon STS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#sts_access OdbNetwork#sts_access}
+        :param sts_policy_document: Specifies the endpoint policy for Amazon STS access from the ODB network. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#sts_policy_document OdbNetwork#sts_policy_document}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#tags OdbNetwork#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#timeouts OdbNetwork#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -910,7 +910,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
         Changing this will force terraform to create new resource.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#availability_zone_id OdbNetwork#availability_zone_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#availability_zone_id OdbNetwork#availability_zone_id}
         '''
         result = self._values.get("availability_zone_id")
         assert result is not None, "Required property 'availability_zone_id' is missing"
@@ -932,7 +932,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
         - 224.0.0.0 - 239.255.255.255
         - 240.0.0.0 - 255.255.255.255
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#backup_subnet_cidr OdbNetwork#backup_subnet_cidr}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#backup_subnet_cidr OdbNetwork#backup_subnet_cidr}
         '''
         result = self._values.get("backup_subnet_cidr")
         assert result is not None, "Required property 'backup_subnet_cidr' is missing"
@@ -954,7 +954,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
         - 224.0.0.0 - 239.255.255.255
         - 240.0.0.0 - 255.255.255.255
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#client_subnet_cidr OdbNetwork#client_subnet_cidr}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#client_subnet_cidr OdbNetwork#client_subnet_cidr}
         '''
         result = self._values.get("client_subnet_cidr")
         assert result is not None, "Required property 'client_subnet_cidr' is missing"
@@ -964,7 +964,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def display_name(self) -> builtins.str:
         '''The user-friendly name for the odb network. Changing this will force terraform to create a new resource.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#display_name OdbNetwork#display_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#display_name OdbNetwork#display_name}
         '''
         result = self._values.get("display_name")
         assert result is not None, "Required property 'display_name' is missing"
@@ -974,7 +974,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def s3_access(self) -> builtins.str:
         '''Specifies the configuration for Amazon S3 access from the ODB network.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#s3_access OdbNetwork#s3_access}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#s3_access OdbNetwork#s3_access}
         '''
         result = self._values.get("s3_access")
         assert result is not None, "Required property 's3_access' is missing"
@@ -984,7 +984,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def zero_etl_access(self) -> builtins.str:
         '''Specifies the configuration for Zero-ETL access from the ODB network.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#zero_etl_access OdbNetwork#zero_etl_access}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#zero_etl_access OdbNetwork#zero_etl_access}
         '''
         result = self._values.get("zero_etl_access")
         assert result is not None, "Required property 'zero_etl_access' is missing"
@@ -996,7 +996,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
         Changing this will force terraform to create new resource
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#availability_zone OdbNetwork#availability_zone}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#availability_zone OdbNetwork#availability_zone}
         '''
         result = self._values.get("availability_zone")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1007,7 +1007,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.List[builtins.str]]:
         '''The list of regions enabled for cross-region restore in the ODB network.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#cross_region_s3_restore_sources_access OdbNetwork#cross_region_s3_restore_sources_access}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#cross_region_s3_restore_sources_access OdbNetwork#cross_region_s3_restore_sources_access}
         '''
         result = self._values.get("cross_region_s3_restore_sources_access")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
@@ -1016,7 +1016,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def custom_domain_name(self) -> typing.Optional[builtins.str]:
         '''The name of the custom domain that the network is located. custom_domain_name and default_dns_prefix both can't be given.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#custom_domain_name OdbNetwork#custom_domain_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#custom_domain_name OdbNetwork#custom_domain_name}
         '''
         result = self._values.get("custom_domain_name")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1025,7 +1025,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def default_dns_prefix(self) -> typing.Optional[builtins.str]:
         '''The default DNS prefix for the network resource. Changing this will force terraform to create new resource.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#default_dns_prefix OdbNetwork#default_dns_prefix}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#default_dns_prefix OdbNetwork#default_dns_prefix}
         '''
         result = self._values.get("default_dns_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1036,7 +1036,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''If set to true deletes associated OCI resources. Default false.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#delete_associated_resources OdbNetwork#delete_associated_resources}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#delete_associated_resources OdbNetwork#delete_associated_resources}
         '''
         result = self._values.get("delete_associated_resources")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -1045,7 +1045,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def kms_access(self) -> typing.Optional[builtins.str]:
         '''Specifies the configuration for Amazon KMS access from the ODB network.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#kms_access OdbNetwork#kms_access}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#kms_access OdbNetwork#kms_access}
         '''
         result = self._values.get("kms_access")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1054,7 +1054,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def kms_policy_document(self) -> typing.Optional[builtins.str]:
         '''Specifies the endpoint policy for Amazon KMS access from the ODB network.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#kms_policy_document OdbNetwork#kms_policy_document}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#kms_policy_document OdbNetwork#kms_policy_document}
         '''
         result = self._values.get("kms_policy_document")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1063,7 +1063,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#region OdbNetwork#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#region OdbNetwork#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1072,7 +1072,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def s3_policy_document(self) -> typing.Optional[builtins.str]:
         '''Specifies the endpoint policy for Amazon S3 access from the ODB network.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#s3_policy_document OdbNetwork#s3_policy_document}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#s3_policy_document OdbNetwork#s3_policy_document}
         '''
         result = self._values.get("s3_policy_document")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1081,7 +1081,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def sts_access(self) -> typing.Optional[builtins.str]:
         '''Specifies the configuration for Amazon STS access from the ODB network.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#sts_access OdbNetwork#sts_access}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#sts_access OdbNetwork#sts_access}
         '''
         result = self._values.get("sts_access")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1090,14 +1090,14 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def sts_policy_document(self) -> typing.Optional[builtins.str]:
         '''Specifies the endpoint policy for Amazon STS access from the ODB network.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#sts_policy_document OdbNetwork#sts_policy_document}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#sts_policy_document OdbNetwork#sts_policy_document}
         '''
         result = self._values.get("sts_policy_document")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#tags OdbNetwork#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#tags OdbNetwork#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1105,7 +1105,7 @@ class OdbNetworkConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["OdbNetworkTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#timeouts OdbNetwork#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#timeouts OdbNetwork#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["OdbNetworkTimeouts"], result)
@@ -2212,9 +2212,9 @@ class OdbNetworkTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#create OdbNetwork#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#delete OdbNetwork#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#update OdbNetwork#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#create OdbNetwork#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#delete OdbNetwork#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#update OdbNetwork#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8b560d33753cd3a01741250cfb15b84ffd6dfa3bdacaf9207d98bb2084367bcd)
@@ -2233,7 +2233,7 @@ class OdbNetworkTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#create OdbNetwork#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#create OdbNetwork#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2242,7 +2242,7 @@ class OdbNetworkTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#delete OdbNetwork#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#delete OdbNetwork#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2251,7 +2251,7 @@ class OdbNetworkTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/odb_network#update OdbNetwork#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/odb_network#update OdbNetwork#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)

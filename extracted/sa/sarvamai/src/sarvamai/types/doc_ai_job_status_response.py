@@ -4,6 +4,8 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .doc_ai_job_failure import DocAiJobFailure
+from .doc_ai_status_document import DocAiStatusDocument
 from .doc_ai_usage import DocAiUsage
 
 
@@ -64,10 +66,12 @@ class DocAiJobStatusResponse(UniversalBaseModel):
     Path to fetch the results from.
     """
 
-    documents: typing.Optional[typing.List[typing.Dict[str, typing.Any]]] = pydantic.Field(default=None)
+    documents: typing.Optional[typing.List[DocAiStatusDocument]] = pydantic.Field(default=None)
     """
-    For a batch, one entry per submitted document with its own `job_id`, `status` and URLs.
+    Parse and Extract: always present, one entry per document, with its status, language and any error. Split and Classify: present when you sent several documents, with each document's own `job_id` and URLs.
     """
+
+    error: typing.Optional[DocAiJobFailure] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

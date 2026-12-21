@@ -3,8 +3,11 @@ import { Markup } from "@bokehjs/models/widgets/markup";
 import { PanelMarkupView } from "./layout";
 export declare class PDFView extends PanelMarkupView {
     model: PDF;
+    private _object_url;
     connect_signals(): void;
     render(): void;
+    remove(): void;
+    private _revoke_object_url;
     update(): void;
     protected convert_base64_to_blob(): Blob;
 }

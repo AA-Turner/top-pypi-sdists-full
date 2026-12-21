@@ -4,24 +4,29 @@
 
 from __future__ import annotations
 
+import copy
 import enum
 import ipaddress
-import urllib.parse
-import struct
-import copy
 import string
+import struct
+import urllib.parse
 from collections import namedtuple
 from warnings import warn
 
-from . import error, optiontypes
-from .numbers.codes import Code, CHANGED
-from .numbers.types import Type
-from .numbers.constants import TransportTuning, MAX_REGULAR_BLOCK_SIZE_EXP
+from . import error, interfaces, optiontypes
 from .numbers import uri_path_abbrev
+from .numbers.codes import CHANGED, Code
+from .numbers.constants import MAX_REGULAR_BLOCK_SIZE_EXP, TransportTuning
+from .numbers.types import Type
 from .options import Options
-from .util import hostportjoin, hostportsplit, Sentinel, quote_nonascii
-from .util.uri import quote_factory, unreserved, sub_delims
-from . import interfaces
+from .util import (
+    DeprecationWarning,
+    Sentinel,
+    hostportjoin,
+    hostportsplit,
+    quote_nonascii,
+)
+from .util.uri import quote_factory, sub_delims, unreserved
 
 __all__ = ["Message", "NoResponse"]
 
@@ -64,7 +69,7 @@ class Message:
       ``unresolved_remote``, or by the stack by echoing the incoming
       request's. Follows the :class:`.interfaces.EndpointAddress` interface.
       Non-roundtrippable.
-    * :attr:`direction`: A :cls:`.Direction` that distinguishes parsed from
+    * :attr:`direction`: A :class:`.Direction` that distinguishes parsed from
        to-be-serialized messages, and thus sets the meaning of the remote on
        whether it is "from" there (incoming) or "to" there (outgoing).
        Managed by the parsers (everything that is not a parsing result defaults
@@ -279,7 +284,7 @@ class Message:
             if defaults.prettyprint_missing_modules():
                 return f"<code>{html.escape(repr(self.payload))}</code>"
             else:
-                from .util.prettyprint import pretty_print, lexer_for_mime
+                from .util.prettyprint import lexer_for_mime, pretty_print
 
                 (notes, mediatype, text) = pretty_print(self)
                 import pygments
@@ -426,7 +431,7 @@ class Message:
             raise error.BadRequest("Block request out of bounds")
 
         end = start + size if start + size < len(self.payload) else len(self.payload)
-        more = True if end < len(self.payload) else False
+        more = bool(end < len(self.payload))
 
         payload = self.payload[start:end]
         blockopt = (number, more, size_exp)
@@ -571,12 +576,6 @@ class Message:
         # maybe this function does not belong exactly *here*, but it belongs to
         # the results of .request(message), which is currently a message itself.
 
-        if hasattr(self, "_original_request_uri"):
-            # During server-side processing, a message's options may be altered
-            # to the point where its options don't accurately reflect its URI
-            # any more. In that case, this is stored.
-            return self._original_request_uri
-
         inferred_local_is_server = (
             self.direction is Direction.INCOMING
         ) ^ self.code.is_response()
@@ -625,7 +624,13 @@ class Message:
                     f"Path could not be determined: Unknown Uri-Path-Abbrev value {refmsg.opt.uri_path!r}"
                 ) from None
         else:
-            path = refmsg.opt.uri_path
+            if hasattr(self, "_original_request_path"):
+                # During server-side processing, a message's options may be altered
+                # to the point where its options don't accurately reflect its URI
+                # any more. In that case, this is stored.
+                path = self._original_request_path
+            else:
+                path = refmsg.opt.uri_path
 
         if multicast_netloc_override is not None:
             netloc = multicast_netloc_override
@@ -835,6 +840,12 @@ class UndecidedRemote(
             hostinfo = hostportjoin(host, port)
 
         return super().__new__(cls, scheme, hostinfo)
+
+    @property
+    def hostinfo_local(self):
+        # Could also raise AnonymousHost, but there might also be a sensible
+        # value to come, so we better point out the issue.
+        raise RuntimeError(f"Access to {self}.hostinfo_local is premature.")
 
     @classmethod
     def from_pathless_uri(cls, uri: str) -> UndecidedRemote:

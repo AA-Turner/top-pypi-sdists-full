@@ -67,7 +67,12 @@ def legend(
         kwargs.setdefault("margin", -55)
 
     target_plot = plot_collection.iget_target(*legend_target)
-    if target_plot.legend:
+    known_legends = (
+        [value.item() for value in plot_collection.viz["legend"].dataset.data_vars.values()]
+        if "legend" in plot_collection.viz.children
+        else []
+    )
+    if any(not any(legend is known for known in known_legends) for legend in target_plot.legend):
         warnings.warn("This target plot already contains a legend")
     glyph_list = []
     if visual_type == "line":
@@ -77,11 +82,16 @@ def legend(
         raise NotImplementedError("Only line type legends supported for now")
 
     for kws in kwarg_list:
-        glyph = visual_fun(**{**visual_kwargs, **kws})
-        glyph_list.append(glyph)
+        marker = kws.pop("marker", None)
+        glyphs = [visual_fun(**{**visual_kwargs, **kws})]
+        if marker is not None:
+            # lines have no marker in bokeh, overlay it on the line miniature
+            marker_kws = {key: kws[key] for key in ("color", "alpha") if key in kws}
+            glyphs.append(target_plot.scatter(marker=marker, **marker_kws))
+        glyph_list.append(glyphs)
 
     leg = Legend(
-        items=[(str(label), [glyph]) for label, glyph in zip(label_list, glyph_list)],
+        items=[(str(label), glyphs) for label, glyphs in zip(label_list, glyph_list)],
         title=title,
         **kwargs,
     )

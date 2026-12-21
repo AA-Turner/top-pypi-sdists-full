@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import tempfile
 from collections.abc import Sequence
 from contextlib import suppress
@@ -38,10 +39,13 @@ from ..definitions import (
 )
 from ..files import (
     FileSource,
+    HostFolderRefusedError,
     ResolvedFile,
     SandboxWriteFilesRequest,
     SandboxWriteFilesResult,
+    make_private_host_folder,
     normalized_sandbox_root,
+    private_host_folders,
     remove_file_root,
     remove_tree,
     resolve_file_source,
@@ -65,6 +69,7 @@ from .bashkit_tools import BashkitInterpreter
 from .bashkit_tools import dispatch as dispatch_bashkit_tool
 from .bashkit_tools import sandbox_path as bashkit_sandbox_path
 
+_WORKSPACES_PARENT = "mistral-vibe-harness-bashkit"
 _FILE_ROOTS_PARENT = "mistral-vibe-harness-bashkit-files"
 # The operation the Agents SDK sends, as the literal "hook.execute", for a command a hook runs.
 _HOOK_EXECUTE_OPERATION = "hook.execute"
@@ -138,11 +143,7 @@ class BashkitSandboxDriver(SandboxDriver):
         del identity
         host_workspace = self._state.get("host_workspace")
         if not isinstance(host_workspace, str):
-            host_workspace = str(
-                Path(tempfile.gettempdir())
-                / "mistral-vibe-harness-bashkit"
-                / self._definition.instance_id
-            )
+            host_workspace = str(_user_folder(_WORKSPACES_PARENT) / self._definition.instance_id)
         await self._calls.create(
             BashkitCreateRequest(
                 instance_id=self._definition.instance_id, host_workspace=host_workspace
@@ -179,8 +180,7 @@ class BashkitSandboxDriver(SandboxDriver):
             if root != request.root and sandbox_paths_overlap(root, request.root):
                 raise ValueError(f"files at {request.root!r} would overlap the files at {root!r}")
         host_folder = file_roots.get(request.root) or str(
-            Path(tempfile.gettempdir())
-            / _FILE_ROOTS_PARENT
+            _user_folder(_FILE_ROOTS_PARENT)
             / self._definition.instance_id
             / hashlib.sha256(request.root.encode()).hexdigest()[:16]
         )
@@ -277,9 +277,21 @@ class BashkitReadFileRequest(RuntimeModel):
 
 
 async def create_bashkit_workspace(request: BashkitCreateRequest) -> None:
-    """Create the host folder the virtual filesystem mounts as the workspace."""
+    """Create the host folder the virtual filesystem mounts as the workspace.
 
-    Path(request.host_workspace).mkdir(parents=True, exist_ok=True)
+    The folders that hold the workspaces and the written files, and the workspace itself, are
+    made private first, so a folder the driver cannot use fails the create, not each command and
+    write after it. A workspace in the shared folder of earlier releases comes from a state one
+    of them saved: its written files are in the shared folder of written files, and the files it
+    writes next in the user's, so both are made private.
+    """
+
+    workspace = _workspace_path(request.host_workspace)
+    file_folders: tuple[Path, ...] = (_user_folder(_FILE_ROOTS_PARENT),)
+    if workspace.parent != _user_folder(_WORKSPACES_PARENT):
+        file_folders = _host_folders(_FILE_ROOTS_PARENT)
+    for folder in (workspace.parent, *file_folders, workspace):
+        make_private_host_folder(folder)
 
 
 async def run_bashkit_command(request: BashkitExecuteRequest) -> SandboxExecuteResult:
@@ -306,7 +318,7 @@ async def run_bashkit_command(request: BashkitExecuteRequest) -> SandboxExecuteR
             arguments=arguments,
             cwd=request.cwd,
         )
-    except (OSError, RuntimeError, UnicodeError, ValueError) as error:
+    except (HostFolderRefusedError, OSError, RuntimeError, UnicodeError, ValueError) as error:
         return SandboxExecuteResult(
             stdout="",
             stderr=str(error),
@@ -330,6 +342,18 @@ def _bashkit_shell(
     timeout_seconds: int = 300,
     network: BashkitNetworkDefinition | None = None,
 ) -> BashkitInterpreter:
+    workspace = _workspace_path(host_workspace)
+    folders = {root: _file_folder_path(folder) for root, folder in file_roots.items()}
+    for folder in dict.fromkeys(
+        [
+            workspace.parent,
+            *(file_folder.parent.parent for file_folder in folders.values()),
+            workspace,
+            *(file_folder.parent for file_folder in folders.values()),
+            *folders.values(),
+        ]
+    ):
+        make_private_host_folder(folder)
     try:
         import bashkit  # type: ignore[reportMissingImports]  # noqa: PLC0415
     except ImportError as error:
@@ -343,13 +367,13 @@ def _bashkit_shell(
         timeout_seconds=timeout_seconds,
         python=False,
         mounts=[
-            {"host_path": host_workspace, "vfs_path": DEFAULT_WORKSPACE, "writable": True},
+            {"host_path": str(workspace), "vfs_path": DEFAULT_WORKSPACE, "writable": True},
             *(
-                {"host_path": folder, "vfs_path": root, "writable": False}
-                for root, folder in file_roots.items()
+                {"host_path": str(folder), "vfs_path": root, "writable": False}
+                for root, folder in folders.items()
             ),
         ],
-        allowed_mount_paths=[host_workspace, *file_roots.values()],
+        allowed_mount_paths=[str(workspace), *map(str, folders.values())],
         network=_bashkit_network(network),
     )
 
@@ -378,16 +402,22 @@ async def read_bashkit_file(request: BashkitReadFileRequest) -> SandboxReadFileR
 async def write_bashkit_files(request: BashkitWriteFilesRequest) -> BashkitWriteFilesResult:
     """Write files into a host folder the virtual filesystem mounts read-only."""
 
+    folder = _file_folder_path(request.host_folder)
     resolved = await resolve_file_source(request.source)
-    folder = _owned_file_folder(request.host_folder)
     await asyncio.to_thread(_write_folder, folder, resolved.files, replace=request.replace)
     return BashkitWriteFilesResult(source_result=resolved.result)
 
 
 def _write_folder(folder: Path, files: Sequence[ResolvedFile], *, replace: bool) -> None:
+    """Write ``files`` in ``folder`` once it and the folders above it are private, checked in the
+    same call as the write, so no wait comes between them."""
+
+    for level in (folder.parent.parent, folder.parent, folder):
+        make_private_host_folder(level)
     if replace:
         # A file left behind would mix stale content into the new root, so a failure propagates.
         remove_tree(folder)
+        make_private_host_folder(folder)
     write_files_to_folder(folder, files)
 
 
@@ -398,24 +428,80 @@ async def delete_bashkit(request: BashkitDeleteRequest) -> None:
 
 
 def _delete_folders(request: BashkitDeleteRequest) -> None:
+    """Delete the workspace, then the file roots, once every path is checked.
+
+    A restored state that names a folder the driver did not make deletes nothing. A refused
+    host folder, such as a link or a folder others can write to, is named in a warning and left
+    as it is with what it holds: the driver never writes in such a folder, and a removal in it
+    could reach files that are not the driver's. A host folder already gone, as after the
+    temporary directory's cleanup, is not made again.
+    """
+
+    folders = [_file_folder_path(folder) for folder in request.file_roots.values()]
+    workspace = _workspace_path(request.host_workspace)
+    refused: set[Path] = set()
     # The workspace holds whatever the agent's commands left, so its removal stays best effort.
-    with suppress(OSError):
-        remove_tree(Path(request.host_workspace))
-    for folder in request.file_roots.values():
-        owned = _owned_file_folder(folder)
-        remove_file_root(owned)
+    if private_host_folders((workspace.parent, workspace), refused):
+        with suppress(OSError):
+            remove_tree(workspace)
+    for folder in dict.fromkeys(folders):
+        if not private_host_folders((folder.parent.parent, folder.parent), refused):
+            continue
+        if private_host_folders((folder,), refused):
+            remove_file_root(folder)
         # The parent holds one sandbox's folders; rmdir only removes it once it is empty.
         with suppress(OSError):
-            owned.parent.rmdir()
+            folder.parent.rmdir()
 
 
-def _owned_file_folder(host_folder: str) -> Path:
-    """Refuse a folder this driver did not create: a restored state must not redirect a delete."""
+def _workspace_path(host_workspace: str) -> Path:
+    """Refuse a workspace this driver did not create.
+
+    A restored state must not point the driver at another folder of the user: a command mounts
+    the workspace writable, and the delete removes it.
+    """
+
+    workspace = Path(host_workspace)
+    if workspace.parent not in _host_folders(_WORKSPACES_PARENT) or workspace.name == "..":
+        raise HostFolderRefusedError(
+            f"Bashkit workspace folder {workspace} is not directly in the workspaces folder "
+            f"{_user_folder(_WORKSPACES_PARENT)}. Reopen the session with the TMPDIR it started "
+            "with."
+        )
+    return workspace
+
+
+def _file_folder_path(host_folder: str) -> Path:
+    """Refuse a folder of written files this driver did not create.
+
+    A restored state must not redirect a write, a mount or a delete to another folder.
+    """
 
     folder = Path(host_folder)
-    if folder.parent.parent != Path(tempfile.gettempdir()) / _FILE_ROOTS_PARENT:
-        raise RuntimeError(f"refusing to use unexpected Bashkit file folder {folder}")
+    if folder.parent.parent not in _host_folders(_FILE_ROOTS_PARENT) or ".." in (
+        folder.parent.name,
+        folder.name,
+    ):
+        raise HostFolderRefusedError(f"refusing to use unexpected Bashkit file folder {folder}")
     return folder
+
+
+def _host_folders(name: str) -> tuple[Path, Path]:
+    """The host folders ``name`` a state may name: the user's own, and the one earlier releases
+    shared between the users of the temporary directory, which a restored state still names."""
+
+    return _user_folder(name), Path(tempfile.gettempdir()) / name
+
+
+def _user_folder(name: str) -> Path:
+    """The host folder ``name`` of the effective user, in the temporary directory.
+
+    Its name ends with the user id, so users who share the temporary directory never share it.
+    Windows gives each user a temporary directory of their own, and has no user id to add.
+    """
+
+    suffix = "" if os.name == "nt" else f"-{os.geteuid()}"
+    return Path(tempfile.gettempdir()) / f"{name}{suffix}"
 
 
 class _BashkitSandboxToolExecutor(SandboxToolExecutor):

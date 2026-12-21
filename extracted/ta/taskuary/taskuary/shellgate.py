@@ -138,6 +138,7 @@ UNDONE = pp.why('delete_outside')          # said as the one rulebook says it (p
 # the calls that delete from a snippet or a PowerShell line, whatever runs them: .NET, Python, Node
 _API_DEL = re.compile(r'\[(?:system\.)?io\.(?:file|directory)\]::delete\b|shutil\.rmtree\b|\bos\.(?:remove|unlink|rmdir|removedirs)\b'
                       r'|\bfs\.(?:rm|rmdir|unlink)(?:sync)?\b|\.delete\(\s*(?:\$true)?\s*\)|\.unlink\(\s*(?:missing_ok\s*=\s*true)?\s*\)', re.I)
+_TRIPLE = re.compile(r"'''[\s\S]*?'''|\"\"\"[\s\S]*?\"\"\"")
 _DEL_WORDS = ('rm', 'del', 'erase', 'remove', 'unlink', 'shred', 'rd', 'rmtree', 'robocopy', 'rsync')
 _VALUED_DEL = frozenset('-erroraction -ea -filter -include -exclude -depth -credential -stream -warningaction -wa'.split())
 
@@ -301,7 +302,9 @@ def _deletes(raw: str, cwd: str, env: dict, since=None) -> dict:
             tools.append(tool)
             if said: named.append(said); places.append(place); paths.append(_real(os.path.join(place, os.path.basename(os.path.normpath(_path(j or _x(a, c.env)))))))
             else: blind = True
-    if _API_DEL.search(raw): blind = True; tools.append('snippet')
+    # ...never one a snippet only WRITES, as text in a triple-quoted string (his live task, 2026-12-20: a script splicing source code with
+    # `.unlink(` in it into a file was "delete files on this computer")
+    if _API_DEL.search(_TRIPLE.sub("''", raw)): blind = True; tools.append('snippet')
     # VisualBasic's FileSystem.DeleteDirectory/DeleteFile: to the Recycle Bin it can be undone (the agent's own pick, 2026-11-03), else it can't
     low = raw.lower()
     if re.search(r'filesystem\]::delete(?:directory|file)\b', low) and 'sendtorecyclebin' not in low: blind = True; tools.append('snippet')
@@ -924,7 +927,7 @@ def check(store, tid: int, sid: str, cmd: str, shell: str = 'Bash', cwd: str = '
                                          'what': '; '.join(dict.fromkeys(gate.words(a, cwd) for a in todo)) or what, 'why': why,
                                          # ...or the checkout a `git -C` runs in (walk 38: a force-push card read "In TQ-0001", its scratch folder)
                                          'where': next((a.get('where') or folder(cwd, a['to']) for a in todo if a.get('where') or str(a.get('to') or '').startswith('@')), ''),
-                                         'keys': gate.keys(todo, cwd, cmd),
+                                         'keys': gate.keys(todo, cwd, cmd), 'kinds': sorted({str(a.get('kind')) for a in todo}),
                                          **({'argv': [str(x) for x in argv]} if argv else {}),
                                          **({'reads': folders, 'write_folders': writable} if folders else {}),
                                          **({'about': ' '.join(str(about).split())[:300]} if str(about or '').strip() else {})}, 'agent', refused=(miss := [])) or {}).get('reviewId')
@@ -1536,7 +1539,7 @@ def ran_out(store, m: dict, st: dict) -> None:
         from . import commandrun
         if not st.get('stopped') and rc == 0 and not _FAILED_LINE.search(said):
             commandrun.settle(store, int(review), rid, st)
-        elif st.get('stopped'):
+        elif st.get('stopped') or (m.get('heard') and rc is None):
             commandrun.settle(store, int(review), rid, st)
     came = lambda: came_of(p.get('cwd'), rc, said, serve.OUT, left, log)
     ran = f"Not run by you - on his press Taskuary ran `{cmd[:300]}` as him, in {p.get('cwd') or 'its folder'}. "

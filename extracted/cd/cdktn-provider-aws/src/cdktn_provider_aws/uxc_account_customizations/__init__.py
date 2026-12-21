@@ -1,7 +1,7 @@
 r'''
 # `aws_uxc_account_customizations`
 
-Refer to the Terraform Registry for docs: [`aws_uxc_account_customizations`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations).
+Refer to the Terraform Registry for docs: [`aws_uxc_account_customizations`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class UxcAccountCustomizations(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.uxcAccountCustomizations.UxcAccountCustomizations",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations aws_uxc_account_customizations}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations aws_uxc_account_customizations}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class UxcAccountCustomizations(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations aws_uxc_account_customizations} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations aws_uxc_account_customizations} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param account_color: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#account_color UxcAccountCustomizations#account_color}.
-        :param visible_regions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#visible_regions UxcAccountCustomizations#visible_regions}.
-        :param visible_services: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#visible_services UxcAccountCustomizations#visible_services}.
+        :param account_color: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#account_color UxcAccountCustomizations#account_color}.
+        :param visible_regions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#visible_regions UxcAccountCustomizations#visible_regions}.
+        :param visible_services: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#visible_services UxcAccountCustomizations#visible_services}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class UxcAccountCustomizations(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the UxcAccountCustomizations to import.
-        :param import_from_id: The id of the existing UxcAccountCustomizations that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing UxcAccountCustomizations that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the UxcAccountCustomizations to import is found.
         '''
         if __debug__:
@@ -241,9 +241,9 @@ class UxcAccountCustomizationsConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param account_color: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#account_color UxcAccountCustomizations#account_color}.
-        :param visible_regions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#visible_regions UxcAccountCustomizations#visible_regions}.
-        :param visible_services: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#visible_services UxcAccountCustomizations#visible_services}.
+        :param account_color: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#account_color UxcAccountCustomizations#account_color}.
+        :param visible_regions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#visible_regions UxcAccountCustomizations#visible_regions}.
+        :param visible_services: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#visible_services UxcAccountCustomizations#visible_services}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -349,19 +349,19 @@ class UxcAccountCustomizationsConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def account_color(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#account_color UxcAccountCustomizations#account_color}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#account_color UxcAccountCustomizations#account_color}.'''
         result = self._values.get("account_color")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def visible_regions(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#visible_regions UxcAccountCustomizations#visible_regions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#visible_regions UxcAccountCustomizations#visible_regions}.'''
         result = self._values.get("visible_regions")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def visible_services(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/uxc_account_customizations#visible_services UxcAccountCustomizations#visible_services}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/uxc_account_customizations#visible_services UxcAccountCustomizations#visible_services}.'''
         result = self._values.get("visible_services")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 

@@ -21,31 +21,35 @@ Known Caveats:
 .. _RFC9176: https://datatracker.ietf.org/doc/html/rfc9176
 """
 
+import argparse
+import asyncio
+import itertools
+import logging
 import string
 import sys
-import logging
-import asyncio
-import argparse
 from urllib.parse import urljoin
-import itertools
 
 import aiocoap
+import aiocoap.proxy.server
+import aiocoap.util.uri
+from aiocoap import error
+from aiocoap.cli.common import (
+    add_server_arguments,
+    add_verbosity_arguments,
+    server_context_from_arguments,
+    set_up_logging,
+)
+from aiocoap.numbers import ContentFormat, codes
+from aiocoap.proxy.server import Proxy
 from aiocoap.resource import (
-    Site,
-    Resource,
     ObservableResource,
     PathCapable,
+    Resource,
+    Site,
     WKCResource,
     link_format_to_message,
 )
-from aiocoap.proxy.server import Proxy
 from aiocoap.util.cli import AsyncCLIDaemon
-import aiocoap.util.uri
-from aiocoap import error
-from aiocoap.cli.common import add_server_arguments, server_context_from_arguments
-from aiocoap.numbers import codes, ContentFormat
-import aiocoap.proxy.server
-
 from aiocoap.util.linkformat import Link, LinkFormat, parse
 
 from ..util.linkformat import link_header
@@ -324,8 +328,14 @@ class CommonRD:
 
         proxy = pop_single_arg(registration_parameters, "proxy")
 
-        if proxy is not None and proxy != "on":
+        if proxy is not None and proxy not in ("on", "yes", "ondemand"):
             raise error.BadRequest("Unsupported proxy value")
+
+        if proxy == "on":
+            # FIXME: Deprecate more visibly -- but this has been in the impl
+            # for quite some time, and is presumably used, given that the
+            # missing "yes" went uncontested for years.
+            self.log.warning("Client uses old proprietary value proxy=on")
 
         key = (ep, d)
 
@@ -407,13 +417,13 @@ def link_format_from_message(message):
     This expects an explicit media type set on the response (or was explicitly requested)
     """
     certain_format = message.opt.content_format
-    if certain_format is None and hasattr(message, "request"):
+    if certain_format is None and message.request is not None:
         certain_format = message.request.opt.accept
     try:
         if certain_format == ContentFormat.LINKFORMAT:
             return parse(message.payload.decode("utf8"))
         else:
-            raise error.UnsupportedMediaType()
+            raise error.UnsupportedContentFormat()
     except (UnicodeDecodeError, link_header.ParseException):
         raise error.BadRequest()
 
@@ -692,8 +702,12 @@ class SimpleRegistration(ThingWithCommonRD, Resource):
         get.code = aiocoap.GET
         get.opt.accept = ContentFormat.LINKFORMAT
 
-        # not trying to catch anything here -- the errors are most likely well renderable into the final response
-        response = await self.context.request(get).response_raising
+        try:
+            response = await self.context.request(get).response_raising
+        except error.ResponseWrappingError as e:
+            # Note that ResponseWrappingError is *not* itself renderable
+            raise error.BadRequest(f"got error {e.coapmessage.code.dotted}")
+        # No handling needed here: This raises renderable error
         links = link_format_from_message(response)
 
         if self.registration_warning:
@@ -819,6 +833,7 @@ def build_parser():
     p = argparse.ArgumentParser(description=__doc__)
 
     add_server_arguments(p)
+    add_verbosity_arguments(p)
 
     p.add_argument(
         "--version", action="version", version="%(prog)s " + aiocoap.meta.version
@@ -840,12 +855,6 @@ def build_parser():
         action="store_false",
         dest="lwm2m_compat",
     )
-    p.add_argument(
-        "--verbose",
-        help="Increase debug log output (repeat for increased verbosity)",
-        action="count",
-        default=0,
-    )
 
     return p
 
@@ -855,14 +864,11 @@ class Main(AsyncCLIDaemon):
         parser = build_parser()
         options = parser.parse_args(args if args is not None else sys.argv[1:])
 
+        self.log = logging.getLogger("resource-directory")
+        set_up_logging(options, [self.log])
+
         # Putting in an empty site to construct the site with a context
         self.context = await server_context_from_arguments(None, options)
-
-        self.log = logging.getLogger("resource-directory")
-        if options.verbose >= 2:
-            self.log.setLevel(logging.DEBUG)
-        elif options.verbose == 1:
-            self.log.setLevel(logging.INFO)
 
         self.site = StandaloneResourceDirectory(
             context=self.context,

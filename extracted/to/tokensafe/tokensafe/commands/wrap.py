@@ -1,6 +1,7 @@
 """Auto-modularized CLI command handlers for ``tokensafe.cli``."""
 
 from __future__ import annotations
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 from typing import Any, List
 
@@ -196,6 +197,26 @@ def _run_wrapped_command(
     """
     started = time.monotonic()
     limit = _wrap_timeout() if timeout is None else max(0.0, float(timeout))
+    import threading as _threading
+    _hb_stop = _threading.Event()
+
+    def _heartbeat() -> None:
+        interval = 60.0
+        while not _hb_stop.wait(interval):
+            try:
+                elapsed_s = int(time.monotonic() - started)
+                short_cmd = " ".join(str(sub_cmd).split())
+                if len(short_cmd) > 80:
+                    short_cmd = short_cmd[:77] + "..."
+                sys.stderr.write(f"[tokensafe wrap] still running ({elapsed_s}s elapsed): {short_cmd}\n")
+                sys.stderr.flush()
+            except Exception:
+                return
+
+    _hb_thread = None
+    if not emit_json:
+        _hb_thread = _threading.Thread(target=_heartbeat, daemon=True)
+        _hb_thread.start()
     try:
         from tokensafe.proc_run import run_cancellable
 
@@ -209,6 +230,8 @@ def _run_wrapped_command(
         else:
             print(f"Error running command: {e}")
         return 1
+    finally:
+        _hb_stop.set()
     elapsed = time.monotonic() - started
     rc = proc.returncode
     if rc is None:
@@ -238,8 +261,8 @@ def _run_wrapped_command(
         from tokensafe.secret_redactor import SecretRedactor
         _redacted = SecretRedactor.redact_text(raw)
         raw = _redacted[0] if isinstance(_redacted, tuple) else _redacted
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('commands.wrap', _ts_exc)
 
     # Blender profile: fold Fra:/Time: progress, keep Traceback, and flag a
     # Python exception even when Blender exits 0 (its CLI does that often).
@@ -257,8 +280,8 @@ def _run_wrapped_command(
                 ):
                     rc = 1
                 return rc
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('commands.wrap', _ts_exc)
 
     compacted, was_test = TestOutputParser.compact(raw)
     if was_test:
@@ -277,8 +300,8 @@ def _run_wrapped_command(
         if was_docker:
             _emit_wrapped(compacted_docker, note)
             return rc
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('commands.wrap', _ts_exc)
 
     # Structured NDJSON / JSON log reducer
     try:
@@ -288,8 +311,8 @@ def _run_wrapped_command(
             if was_logs:
                 _emit_wrapped(compacted_logs, note)
                 return rc
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('commands.wrap', _ts_exc)
 
     lines = raw.splitlines()
     if len(lines) > 40:
@@ -525,6 +548,14 @@ def handle_tests(command: str, args: List[str], cli: Any) -> None:
         # explicit command like `tokensafe tests "bun test ..."`: delegate to
         # the current project's runner instead of TokenSafe's own unittest suite.
         explicit = " ".join(raw_args).strip() if raw_args and not raw_args[0].startswith("-") else ""
+        if first_arg == "pytest":
+            extra = raw_args[1:]
+            pytest_bin = shutil.which("pytest")
+            resolved_cmd = [pytest_bin, *extra] if pytest_bin else [sys.executable, "-m", "pytest", *extra]
+            explicit = shlex.join(resolved_cmd)
+        elif first_arg == "unittest":
+            extra = raw_args[1:] or ["discover", "tests"]
+            explicit = shlex.join([sys.executable, "-m", "unittest", *extra])
         if not explicit:
             from tokensafe.batch_editor import detect_verify_command
             detected = detect_verify_command(os.getcwd())

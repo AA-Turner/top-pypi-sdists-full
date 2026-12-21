@@ -28,19 +28,28 @@ for their results. Every other caller, a client's message, a local Session, an a
 and Hooks, client tool and sign-in answers and v1 history included, passes none, and refuses such
 an image as it refuses any URI that is neither an HTTP(S) URL nor a base64 image data URI.
 
+A *web image* is a source image whose URI is an HTTP(S) URL: what any caller's ``image`` block
+with such a URL becomes, so history keeps it an image and a resource link stays a link. No
+resolver reads its bytes: a model that reads images gets its link (``content.web_image_link``),
+and one without image input its ``[Image]`` text, until web images are fetched when they enter
+history (ADR 0045). It names no bytes the platform holds, so a
+Hook may hand one back that it was not shown.
+
 The ``ai.mistral.agents/`` and ``mistralai.vibe.harness/`` ``_meta`` namespaces belong to the
 Runtime: every ingress strips the source key from content it did not produce
 (``strip_image_sources``).
 """
 
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from types import MappingProxyType
 from typing import Final
+from urllib.parse import quote
 
-from pydantic import JsonValue
+from pydantic import HttpUrl, JsonValue, TypeAdapter, ValidationError
 
 from ..app_server.session.models import content as session_content
-from ..app_server.session.upload_uris import UPLOAD_URI_SCHEME, parse_upload_uri
+from ..app_server.session.upload_uris import UPLOAD_URI_SCHEME, parse_upload_reference
 from ..core import protocol as core_protocol
 from .meta_keys import AGENTS_META_KEY_PREFIX
 
@@ -57,7 +66,7 @@ IMAGE_SOURCE_TYPE_URI: Final = "uri"
 """The source value type that names the bytes by its ``uri``, the only type version 1 knows."""
 
 IMAGE_REFERENCE_URI_PARSERS: Final[Mapping[str, Callable[[str], object]]] = MappingProxyType(
-    {UPLOAD_URI_SCHEME: parse_upload_uri}
+    {UPLOAD_URI_SCHEME: parse_upload_reference}
 )
 """The image reference schemes, each with the parser that checks a URI's shape.
 
@@ -68,6 +77,13 @@ MODEL_IMAGE_MEDIA_TYPES: Final = frozenset({"image/png", "image/jpeg", "image/gi
 """The image media types every image model reads, as ``model_image_media_type`` names them."""
 
 _MEDIA_TYPE_ALIASES: Final = MappingProxyType({"image/jpg": "image/jpeg"})
+
+_WEB_IMAGE_SCHEMES: Final = frozenset({"http", "https"})
+_HTTP_URL_ADAPTER: Final = TypeAdapter(HttpUrl)
+_HTTP_URL_SAFE_CHARACTERS: Final = ":/?#[]@!$&'()*+,;=%"
+_INVALID_PERCENT_ESCAPE_PATTERN: Final = re.compile(r"%(?![0-9A-Fa-f]{2})")
+# What a URL parser skips before the scheme: the C0 controls and the space.
+_C0_CONTROL_OR_SPACE: Final = "".join(map(chr, range(0x21)))
 
 
 def model_image_media_type(media_type: str | None) -> str | None:
@@ -156,6 +172,54 @@ def image_source_uri(block: core_protocol.ImageContentBlock) -> str | None:
         return None
     uri = source.get("uri")
     return uri if isinstance(uri, str) and uri.strip() else None
+
+
+def has_web_scheme(uri: str) -> bool:
+    """Whether ``uri``'s scheme is ``http`` or ``https``, in any case.
+
+    C0 controls and spaces before the scheme are skipped, as a URL parser skips them.
+    """
+
+    # Not ``urlparse``, which raises for a malformed authority of any scheme.
+    scheme, separator, _ = uri.lstrip(_C0_CONTROL_OR_SPACE).partition(":")
+    return bool(separator) and scheme.lower() in _WEB_IMAGE_SCHEMES
+
+
+def check_web_image_url(uri: str) -> str:
+    """``uri`` without surrounding spaces, if a web image may name it, else ``ValueError``.
+
+    It must be a valid HTTP(S) URL that needs no escaping. The refusal texts are fixed: none
+    quotes the URL.
+    """
+
+    if not has_web_scheme(uri):
+        raise ValueError("images must use an HTTP(S) URL or a base64 image data URI")
+    uri = uri.strip()
+    if quote(uri, safe=_HTTP_URL_SAFE_CHARACTERS) != uri or _INVALID_PERCENT_ESCAPE_PATTERN.search(
+        uri
+    ):
+        raise ValueError("image URLs must not require escaping")
+    try:
+        _HTTP_URL_ADAPTER.validate_python(uri)
+    except ValidationError as error:
+        raise ValueError("images must use a valid HTTP URL") from error
+    return uri
+
+
+def web_image_uri(block: core_protocol.ImageContentBlock) -> str | None:
+    """The URL of the Core image ``block`` if it is a web image, else ``None``.
+
+    A web image is a valid source image whose URI is a URL ``check_web_image_url`` accepts, as
+    the Session mapping made it: a Hook cannot make one of another URI.
+    """
+
+    uri = image_source_uri(block)
+    if uri is None:
+        return None
+    try:
+        return uri if check_web_image_url(uri) == uri else None
+    except ValueError:
+        return None
 
 
 def image_reference(

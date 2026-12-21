@@ -92,6 +92,13 @@ def sync_detailed(
     through that connection (the linked driver's own nameserver update, after the same empty-apex
     refusal) and the row carries `via`. One refused domain never undoes another.
 
+    `mail_records` publishes each domain's SPF, DKIM and DMARC through the same write as
+    `applyMailDeliverability` and needs `mail.manage` too: a domain whose records are already right is
+    `no_change`, one with no email with us is `no_change` with `mail: none`, and one whose zone holds
+    records the fix would replace (or whose apex MX is somebody else's) is `refused` with the one-domain
+    refusal - bulk never confirms a replacement; that stays a deliberate act on the domain's own Email
+    page.
+
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
     dashboard and MCP clients do), rendering each call's rows as they return; a longer list is refused,
@@ -136,6 +143,13 @@ def sync(
     through that connection (the linked driver's own nameserver update, after the same empty-apex
     refusal) and the row carries `via`. One refused domain never undoes another.
 
+    `mail_records` publishes each domain's SPF, DKIM and DMARC through the same write as
+    `applyMailDeliverability` and needs `mail.manage` too: a domain whose records are already right is
+    `no_change`, one with no email with us is `no_change` with `mail: none`, and one whose zone holds
+    records the fix would replace (or whose apex MX is somebody else's) is `refused` with the one-domain
+    refusal - bulk never confirms a replacement; that stays a deliberate act on the domain's own Email
+    page.
+
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
     dashboard and MCP clients do), rendering each call's rows as they return; a longer list is refused,
@@ -174,6 +188,13 @@ async def asyncio_detailed(
     holds; never sent to one). A nameserver change to a domain held in a linked account is written
     through that connection (the linked driver's own nameserver update, after the same empty-apex
     refusal) and the row carries `via`. One refused domain never undoes another.
+
+    `mail_records` publishes each domain's SPF, DKIM and DMARC through the same write as
+    `applyMailDeliverability` and needs `mail.manage` too: a domain whose records are already right is
+    `no_change`, one with no email with us is `no_change` with `mail: none`, and one whose zone holds
+    records the fix would replace (or whose apex MX is somebody else's) is `refused` with the one-domain
+    refusal - bulk never confirms a replacement; that stays a deliberate act on the domain's own Email
+    page.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
@@ -216,6 +237,13 @@ async def asyncio(
     holds; never sent to one). A nameserver change to a domain held in a linked account is written
     through that connection (the linked driver's own nameserver update, after the same empty-apex
     refusal) and the row carries `via`. One refused domain never undoes another.
+
+    `mail_records` publishes each domain's SPF, DKIM and DMARC through the same write as
+    `applyMailDeliverability` and needs `mail.manage` too: a domain whose records are already right is
+    `no_change`, one with no email with us is `no_change` with `mail: none`, and one whose zone holds
+    records the fix would replace (or whose apex MX is somebody else's) is `refused` with the one-domain
+    refusal - bulk never confirms a replacement; that stays a deliberate act on the domain's own Email
+    page.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the

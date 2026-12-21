@@ -119,6 +119,11 @@ ROUTE_CONTRACT_MAP: list[tuple[str, str, str]] = [
     # trust_reason="focus_session_note" (graph_persist pattern), so it never
     # needs a contract authorization in scope.
 
+    ("PUT", "/api/agent-runs/ci/learning/lessons", "write_vault"),
+    ("PUT", "/api/agent-runs/ci/learning", "write_vault"),
+    ("POST", "/api/agent-runs/ci/learning/check", "write_vault"),
+    ("PUT", "/api/agent-runs/ci/github-app", "write_vault"),
+    ("DELETE", "/api/agent-runs/ci/github-app", "write_vault"),
     ("PUT", "/api/agent-runs/ci/settings", "write_vault"),  # config.toml [agent_runs], like PUT /api/settings
     # Pause / resume / dismiss a GitHub Actions run: cancels or re-runs it on GitHub, an
     # outward-facing change, so it has its own action (confirm tier in the template).

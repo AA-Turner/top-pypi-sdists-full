@@ -19,12 +19,16 @@ class EmailMarketingColdMailboxUpdate:
         daily_cap (int | Unset):
         min_gap_seconds (int | Unset):
         paused (bool | Unset):
+        send_ramp (bool | Unset): The new-box send ramp: prospect mail climbs 10, 20, 30 a day over the box's first two
+            weeks (never above daily_cap) instead of opening at the full cap. On for every box connected from 2026-12-20;
+            false sends the full daily_cap from today.
     """
 
     display_name: str | Unset = UNSET
     daily_cap: int | Unset = UNSET
     min_gap_seconds: int | Unset = UNSET
     paused: bool | Unset = UNSET
+    send_ramp: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -35,6 +39,8 @@ class EmailMarketingColdMailboxUpdate:
         min_gap_seconds = self.min_gap_seconds
 
         paused = self.paused
+
+        send_ramp = self.send_ramp
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -47,6 +53,8 @@ class EmailMarketingColdMailboxUpdate:
             field_dict["min_gap_seconds"] = min_gap_seconds
         if paused is not UNSET:
             field_dict["paused"] = paused
+        if send_ramp is not UNSET:
+            field_dict["send_ramp"] = send_ramp
 
         return field_dict
 
@@ -61,11 +69,14 @@ class EmailMarketingColdMailboxUpdate:
 
         paused = d.pop("paused", UNSET)
 
+        send_ramp = d.pop("send_ramp", UNSET)
+
         email_marketing_cold_mailbox_update = cls(
             display_name=display_name,
             daily_cap=daily_cap,
             min_gap_seconds=min_gap_seconds,
             paused=paused,
+            send_ramp=send_ramp,
         )
 
         email_marketing_cold_mailbox_update.additional_properties = d

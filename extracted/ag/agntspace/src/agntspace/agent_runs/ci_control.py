@@ -54,6 +54,8 @@ class CiControl:
         """Cancel a queued or running run on GitHub and remember it so it can be resumed."""
         self._ready()
         repo = check_repo(repo)
+        if self._source and hasattr(self._source, "enabled") and not self._source.enabled(repo, "actions"):
+            raise CiControlError("github_forbidden", "Enable pause and resume in Settings > Integrations > GitHub.")
         run = await self._github.get_run(repo, run_id)
         if not run:
             raise CiControlError("unknown_run", f"GitHub has no run {run_id} in {repo}.")
@@ -77,6 +79,8 @@ class CiControl:
         """Run again the jobs a paused run did not finish."""
         self._ready()
         repo = check_repo(repo)
+        if self._source and hasattr(self._source, "enabled") and not self._source.enabled(repo, "actions"):
+            raise CiControlError("github_forbidden", "Enable pause and resume in Settings > Integrations > GitHub.")
         row = await self._store.paused_run(repo, run_id)
         if row is None:
             raise CiControlError(

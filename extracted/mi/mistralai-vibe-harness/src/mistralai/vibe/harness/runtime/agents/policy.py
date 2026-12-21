@@ -27,7 +27,7 @@ class SubagentPolicy:
     # Experimental, the root's declared `experimentalIdleStarts.holdAfterStop`. When the
     # user, an app or a parent stops an agent, the Runtime starts no Turn on its own in that
     # agent or in any agent below it, idle or running, until each agent's own user or parent
-    # sends its next input: see `idle_start_held`. Which inputs start such a Turn is
+    # sends its next input: see `AgentInputAdmitter`. Which inputs start such a Turn is
     # `builtins.wake_idle_on_commands`.
     hold_after_stop: bool = False
 

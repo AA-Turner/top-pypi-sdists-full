@@ -132,8 +132,7 @@ namespace e57
       uint64_t dataLogicalOffset =
          imf->file_->physicalToLogical( sectionHeader.dataPhysicalOffset );
 
-      //??? what if fault in this constructor?
-      cache_ = new PacketReadCache( imf->file_, 32 );
+      cache_ = std::make_unique<PacketReadCache>( imf->file_, 32 );
 
       // Verify that packet given by dataPhysicalOffset is actually a data packet,
       // init channels
@@ -232,7 +231,7 @@ namespace e57
       // Check compatible with current dbufs
       setBuffers( dbufs );
 
-      return ( read() );
+      return read();
    }
 
    unsigned CompressedVectorReaderImpl::read()
@@ -307,18 +306,16 @@ namespace e57
       unsigned earliestChannel = 0;
 #endif
 
-      for ( unsigned i = 0; i < channels_.size(); i++ )
+      for ( const auto &channel : channels_ )
       {
-         const DecodeChannel *chan = &channels_[i];
-
          // Test if channel needs more input.
          // Important to call inputProcess just before this, so these tests work.
-         if ( !chan->isOutputBlocked() && !chan->inputFinished )
+         if ( !channel.isOutputBlocked() && !channel.inputFinished )
          {
             // Check if earliest so far
-            if ( chan->currentPacketLogicalOffset < earliestPacketLogicalOffset )
+            if ( channel.currentPacketLogicalOffset < earliestPacketLogicalOffset )
             {
-               earliestPacketLogicalOffset = chan->currentPacketLogicalOffset;
+               earliestPacketLogicalOffset = channel.currentPacketLogicalOffset;
 #ifdef E57_VERBOSE
                earliestChannel = i;
 #endif
@@ -554,13 +551,13 @@ namespace e57
    {
       // don't checkImageFileOpen(__FILE__, __LINE__, __FUNCTION__), or
       // checkReaderOpen()
-      return ( isOpen_ );
+      return isOpen_;
    }
 
    std::shared_ptr<CompressedVectorNodeImpl> CompressedVectorReaderImpl::compressedVectorNode()
       const
    {
-      return ( cVector_ );
+      return cVector_;
    }
 
    void CompressedVectorReaderImpl::close()
@@ -580,8 +577,7 @@ namespace e57
       // Destroy decoders
       channels_.clear();
 
-      delete cache_;
-      cache_ = nullptr;
+      cache_.reset();
 
       isOpen_ = false;
    }
@@ -590,9 +586,9 @@ namespace e57
                                                         const char *srcFunctionName ) const
    {
       // unimplemented...
-      UNUSED( srcFileName );
-      UNUSED( srcLineNumber );
-      UNUSED( srcFunctionName );
+      E57_UNUSED( srcFileName );
+      E57_UNUSED( srcLineNumber );
+      E57_UNUSED( srcFunctionName );
    }
 
    void CompressedVectorReaderImpl::checkReaderOpen( const char *srcFileName, int srcLineNumber,

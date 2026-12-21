@@ -99,8 +99,9 @@ async def run_with_credentials[ResultT](
         if ok and isinstance(result, McpHttpAuthRequired):
             if result.reason == "unavailable":
                 raise McpCredentialUnavailableError(result.message) from None
-            err = McpOAuthRequiredError if result.oauth else McpCredentialRejectedError
-            raise err(result.message) from None
+            if result.oauth:
+                raise McpOAuthRequiredError(result.message, host_managed=True) from None
+            raise McpCredentialRejectedError(result.message) from None
         if ok and isinstance(result, McpHttpCredentialSnapshot):
             # Validate before HTTPX, which quotes illegal header values in its errors.
             if (validated := validate_http_headers(result.headers)) is not None:
@@ -132,6 +133,8 @@ async def run_with_credentials[ResultT](
         try:
             return await operation(headers)
         except McpCredentialRejectedError as error:
+            if isinstance(error, McpOAuthRequiredError):
+                error.host_managed = True
             if (status := refusal_status(error)) is None:
                 raise
             reason: McpHttpRejectionReason = (

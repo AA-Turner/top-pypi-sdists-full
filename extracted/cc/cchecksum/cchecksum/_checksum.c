@@ -4,6 +4,7 @@
 {
     "distutils": {
         "depends": [
+            "cchecksum/_cache.h",
             "cchecksum/_keccak.h"
         ],
         "include_dirs": [
@@ -1320,6 +1321,7 @@ static int __Pyx_init_tpflags_variables(void) {
     
 #include <stddef.h>
 #include "_keccak.h"
+#include "_cache.h"
 #include "pythread.h"
 
     typedef int (*__pyx_memoryview_to_dtype_func_type)(char*, PyObject*);
@@ -2937,6 +2939,12 @@ static PyTypeObject *__Pyx_ImportType_3_3_2(PyObject* module, const char *module
 /* ImportFrom.export */
 static PyObject* __Pyx_ImportFrom(PyObject* module, PyObject* name);
 
+/* UnicodeEquals_uchar.proto */
+#define __Pyx_PyObject_Equals_obj_ch48(s1, s2, equals)  __Pyx_PyObject_Equals_uchar(s1, s2, 48, equals, 0)
+
+/* PyObjectCompare.proto */
+static CYTHON_INLINE int __Pyx_PyObject_CompareBoolNe_object_str(PyObject *op1, PyObject *op2, int pyop);
+
 /* dict_setdefault.proto (used by FetchCommonType) */
 static CYTHON_INLINE PyObject *__Pyx_PyDict_SetDefault(PyObject *d, PyObject *key, PyObject *default_value);
 
@@ -3244,6 +3252,9 @@ static PyObject *__Pyx_Object_VectorcallMethodKwds(PyObject *name, PyObject *con
 /* CIntToPy.proto */
 static CYTHON_INLINE PyObject* __Pyx_PyLong_From_unsigned_char(unsigned char value);
 
+/* CIntToPy.proto */
+static CYTHON_INLINE PyObject* __Pyx_PyLong_From_long(long value);
+
 /* PyObjectCallMethod1.proto (used by UpdateUnpickledDict) */
 static CYTHON_INLINE PyObject* __Pyx_PyObject_CallMethod1(PyObject* obj, PyObject* method_name, PyObject* arg);
 
@@ -3264,9 +3275,6 @@ static CYTHON_INLINE long __Pyx_PyLong_As_long(PyObject *);
 
 /* CIntToPy.proto */
 static CYTHON_INLINE PyObject* __Pyx_PyLong_From_int(int value);
-
-/* CIntToPy.proto */
-static CYTHON_INLINE PyObject* __Pyx_PyLong_From_long(long value);
 
 /* CIntFromPy.proto */
 static CYTHON_INLINE char __Pyx_PyLong_As_char(PyObject *);
@@ -3416,9 +3424,9 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_hexlify(__Pyx_memviewslice, int _
 static __Pyx_memviewslice __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__Pyx_memviewslice, Py_ssize_t); /*proto*/
 static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_memview_to_buffer(__Pyx_memviewslice, __Pyx_memviewslice, Py_ssize_t); /*proto*/
 static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buffer(unsigned char const *, unsigned char *, Py_ssize_t); /*proto*/
+static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_apply_checksum_case(char *, unsigned char const *, unsigned char const *); /*proto*/
 static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_checksum_address_to_buffer(char *, unsigned char const *, unsigned char const *); /*proto*/
 static void __pyx_f_9cchecksum_9_checksum_populate_result_buffer(char *, unsigned char const *, unsigned char const *); /*proto*/
-static CYTHON_INLINE unsigned char __pyx_f_9cchecksum_9_checksum_get_char(unsigned char); /*proto*/
 static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_is_hex_lower(unsigned char); /*proto*/
 static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyObject *); /*proto*/
 static int __pyx_array_allocate_buffer(struct __pyx_array_obj *); /*proto*/
@@ -3533,7 +3541,10 @@ static PyObject *__pyx_pf___pyx_memoryviewslice_2__setstate_cython__(CYTHON_UNUS
 static PyObject *__pyx_pf_15View_dot_MemoryView___pyx_unpickle_Enum(CYTHON_UNUSED PyObject *__pyx_self, PyObject *__pyx_v___pyx_type, long __pyx_v___pyx_checksum, PyObject *__pyx_v___pyx_state); /* proto */
 static PyObject *__pyx_pf_9cchecksum_9_checksum_to_checksum_address(CYTHON_UNUSED PyObject *__pyx_self, PyObject *__pyx_v_value); /* proto */
 static PyObject *__pyx_pf_9cchecksum_9_checksum_2to_checksum_address_many(CYTHON_UNUSED PyObject *__pyx_self, PyObject *__pyx_v_values); /* proto */
-static PyObject *__pyx_pf_9cchecksum_9_checksum_4hexlify(CYTHON_UNUSED PyObject *__pyx_self, __Pyx_memviewslice __pyx_v_src_buffer); /* proto */
+static PyObject *__pyx_pf_9cchecksum_9_checksum_4_cache_enabled(CYTHON_UNUSED PyObject *__pyx_self); /* proto */
+static PyObject *__pyx_pf_9cchecksum_9_checksum_6_set_cache_enabled(CYTHON_UNUSED PyObject *__pyx_self, int __pyx_v_enabled); /* proto */
+static PyObject *__pyx_pf_9cchecksum_9_checksum_8_cache_slot(CYTHON_UNUSED PyObject *__pyx_self, PyObject *__pyx_v_normalized); /* proto */
+static PyObject *__pyx_pf_9cchecksum_9_checksum_10hexlify(CYTHON_UNUSED PyObject *__pyx_self, __Pyx_memviewslice __pyx_v_src_buffer); /* proto */
 static PyObject *__pyx_tp_new__initialisation_array(PyObject *o, 
 #if CYTHON_VECTORCALL_TPNEW
     PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames
@@ -3668,9 +3679,9 @@ namespace {
     __Pyx_CachedCFunction __pyx_umethod_PyDict_Type_pop;
     __Pyx_CachedCFunction __pyx_umethod_PyDict_Type_values;
     PyObject *__pyx_slice[1];
-    PyObject *__pyx_tuple[2];
-    PyObject *__pyx_codeobj_tab[3];
-    PyObject *__pyx_string_tab[119];
+    PyObject *__pyx_tuple[3];
+    PyObject *__pyx_codeobj_tab[6];
+    PyObject *__pyx_string_tab[144];
     PyObject *__pyx_number_tab[4];
 /* #### Code section: module_state_contents ### */
 /* PyFrozenDict.module_state_decls */
@@ -3727,118 +3738,143 @@ static __pyx_mstatetype * const __pyx_mstate_global = &__pyx_mstate_global_stati
 #define __pyx_kp_u_Must_be_one_of_bool_str_bytes_b __pyx_string_tab[4]
 #define __pyx_kp_u_attempted_to_normalize_to_0x __pyx_string_tab[5]
 #define __pyx_kp_u__3 __pyx_string_tab[6]
-#define __pyx_kp_u__2 __pyx_string_tab[7]
-#define __pyx_kp_u_MemoryView_of __pyx_string_tab[8]
-#define __pyx_kp_u_contiguous_and_direct __pyx_string_tab[9]
-#define __pyx_kp_u_contiguous_and_indirect __pyx_string_tab[10]
-#define __pyx_kp_u_strided_and_direct_or_indirect __pyx_string_tab[11]
-#define __pyx_kp_u_strided_and_direct __pyx_string_tab[12]
-#define __pyx_kp_u_strided_and_indirect __pyx_string_tab[13]
-#define __pyx_kp_u__4 __pyx_string_tab[14]
-#define __pyx_kp_u_ __pyx_string_tab[15]
-#define __pyx_kp_u_Cannot_assign_to_read_only_memor __pyx_string_tab[16]
-#define __pyx_kp_u_Invalid_mode_expected_c_or_fortr __pyx_string_tab[17]
-#define __pyx_kp_u_Invalid_shape_in_axis __pyx_string_tab[18]
-#define __pyx_kp_u_None __pyx_string_tab[19]
-#define __pyx_kp_u_Note_that_Cython_is_deliberately __pyx_string_tab[20]
-#define __pyx_kp_u_Packed_address_bytes_length_must __pyx_string_tab[21]
-#define __pyx_kp_u_Packed_addresses_must_be_a_conti __pyx_string_tab[22]
-#define __pyx_kp_u_Union_AnyAddress_str_bytes __pyx_string_tab[23]
-#define __pyx_kp_u_Unknown_format __pyx_string_tab[24]
-#define __pyx_kp_u_Unsupported_type __pyx_string_tab[25]
-#define __pyx_kp_u_add_note __pyx_string_tab[26]
-#define __pyx_kp_u_cchecksum__checksum_pyx __pyx_string_tab[27]
-#define __pyx_kp_u_collections_abc __pyx_string_tab[28]
-#define __pyx_kp_u_disable __pyx_string_tab[29]
-#define __pyx_kp_u_enable __pyx_string_tab[30]
-#define __pyx_kp_u_gc __pyx_string_tab[31]
-#define __pyx_kp_u_isenabled __pyx_string_tab[32]
-#define __pyx_kp_u_no_default___reduce___due_to_non __pyx_string_tab[33]
-#define __pyx_kp_u_to_checksum_address_line_40 __pyx_string_tab[34]
-#define __pyx_kp_u_to_checksum_address_many_expects __pyx_string_tab[35]
-#define __pyx_kp_u_unable_to_allocate_array_data __pyx_string_tab[36]
-#define __pyx_kp_u_unable_to_allocate_shape_and_str __pyx_string_tab[37]
-#define __pyx_kp_u_when_sending_a_str_it_must_be_a __pyx_string_tab[38]
-#define __pyx_n_u_ASCII __pyx_string_tab[39]
-#define __pyx_n_u_AnyAddress __pyx_string_tab[40]
-#define __pyx_n_u_ChecksumAddress __pyx_string_tab[41]
-#define __pyx_n_u_Ellipsis __pyx_string_tab[42]
-#define __pyx_n_u_Sequence __pyx_string_tab[43]
-#define __pyx_n_u_View_MemoryView __pyx_string_tab[44]
-#define __pyx_n_u_Pyx_PyDict_NextRef __pyx_string_tab[45]
-#define __pyx_n_u_annotate __pyx_string_tab[46]
-#define __pyx_n_u_class __pyx_string_tab[47]
-#define __pyx_n_u_class_getitem __pyx_string_tab[48]
-#define __pyx_n_u_dict __pyx_string_tab[49]
-#define __pyx_n_u_func __pyx_string_tab[50]
-#define __pyx_n_u_getstate __pyx_string_tab[51]
-#define __pyx_n_u_import __pyx_string_tab[52]
-#define __pyx_n_u_main __pyx_string_tab[53]
-#define __pyx_n_u_module __pyx_string_tab[54]
-#define __pyx_n_u_name_2 __pyx_string_tab[55]
-#define __pyx_n_u_new __pyx_string_tab[56]
-#define __pyx_n_u_pyx_checksum __pyx_string_tab[57]
-#define __pyx_n_u_pyx_state __pyx_string_tab[58]
-#define __pyx_n_u_pyx_type __pyx_string_tab[59]
-#define __pyx_n_u_pyx_unpickle_Enum __pyx_string_tab[60]
-#define __pyx_n_u_pyx_vtable __pyx_string_tab[61]
-#define __pyx_n_u_qualname __pyx_string_tab[62]
-#define __pyx_n_u_reduce __pyx_string_tab[63]
-#define __pyx_n_u_reduce_cython __pyx_string_tab[64]
-#define __pyx_n_u_reduce_ex __pyx_string_tab[65]
-#define __pyx_n_u_set_name __pyx_string_tab[66]
-#define __pyx_n_u_setstate __pyx_string_tab[67]
-#define __pyx_n_u_setstate_cython __pyx_string_tab[68]
-#define __pyx_n_u_test __pyx_string_tab[69]
-#define __pyx_n_u_is_coroutine __pyx_string_tab[70]
-#define __pyx_n_u_abc __pyx_string_tab[71]
-#define __pyx_n_u_allocate_buffer __pyx_string_tab[72]
-#define __pyx_n_u_asyncio_coroutines __pyx_string_tab[73]
-#define __pyx_n_u_base __pyx_string_tab[74]
-#define __pyx_n_u_c __pyx_string_tab[75]
-#define __pyx_n_u_cchecksum__checksum __pyx_string_tab[76]
-#define __pyx_n_u_cline_in_traceback __pyx_string_tab[77]
-#define __pyx_n_u_count __pyx_string_tab[78]
-#define __pyx_n_u_dtype_is_object __pyx_string_tab[79]
-#define __pyx_n_u_encode __pyx_string_tab[80]
-#define __pyx_n_u_enumerate __pyx_string_tab[81]
-#define __pyx_n_u_error __pyx_string_tab[82]
-#define __pyx_n_u_eth_typing __pyx_string_tab[83]
-#define __pyx_n_u_flags __pyx_string_tab[84]
-#define __pyx_n_u_format __pyx_string_tab[85]
-#define __pyx_n_u_fortran __pyx_string_tab[86]
-#define __pyx_n_u_hexlify __pyx_string_tab[87]
-#define __pyx_n_u_id __pyx_string_tab[88]
-#define __pyx_n_u_index __pyx_string_tab[89]
-#define __pyx_n_u_items __pyx_string_tab[90]
-#define __pyx_n_u_itemsize __pyx_string_tab[91]
-#define __pyx_n_u_memview __pyx_string_tab[92]
-#define __pyx_n_u_mode __pyx_string_tab[93]
-#define __pyx_n_u_name __pyx_string_tab[94]
-#define __pyx_n_u_ndim __pyx_string_tab[95]
-#define __pyx_n_u_obj __pyx_string_tab[96]
-#define __pyx_n_u_pack __pyx_string_tab[97]
-#define __pyx_n_u_pop __pyx_string_tab[98]
-#define __pyx_n_u_register __pyx_string_tab[99]
-#define __pyx_n_u_setdefault __pyx_string_tab[100]
-#define __pyx_n_u_shape __pyx_string_tab[101]
-#define __pyx_n_u_size __pyx_string_tab[102]
-#define __pyx_n_u_src_buffer __pyx_string_tab[103]
-#define __pyx_n_u_start __pyx_string_tab[104]
-#define __pyx_n_u_step __pyx_string_tab[105]
-#define __pyx_n_u_stop __pyx_string_tab[106]
-#define __pyx_n_u_struct __pyx_string_tab[107]
-#define __pyx_n_u_to_checksum_address __pyx_string_tab[108]
-#define __pyx_n_u_to_checksum_address_many __pyx_string_tab[109]
-#define __pyx_n_u_unpack __pyx_string_tab[110]
-#define __pyx_n_u_update __pyx_string_tab[111]
-#define __pyx_n_u_value __pyx_string_tab[112]
-#define __pyx_n_u_values __pyx_string_tab[113]
-#define __pyx_n_u_x __pyx_string_tab[114]
-#define __pyx_n_b_O __pyx_string_tab[115]
-#define __pyx_kp_b_iso88591_5_q_Cq __pyx_string_tab[116]
-#define __pyx_kp_b_iso88591_z_7_Q_a_fCr_Kz_Bc_HTUUXX_1A_aq __pyx_string_tab[117]
-#define __pyx_kp_b_iso88591_J_q_q_Ql_a_l_at1_a_Qi_a_q_z_8_9 __pyx_string_tab[118]
+#define __pyx_kp_u_0 __pyx_string_tab[7]
+#define __pyx_kp_u_1 __pyx_string_tab[8]
+#define __pyx_kp_u__2 __pyx_string_tab[9]
+#define __pyx_kp_u_MemoryView_of __pyx_string_tab[10]
+#define __pyx_kp_u_contiguous_and_direct __pyx_string_tab[11]
+#define __pyx_kp_u_contiguous_and_indirect __pyx_string_tab[12]
+#define __pyx_kp_u_strided_and_direct_or_indirect __pyx_string_tab[13]
+#define __pyx_kp_u_strided_and_direct __pyx_string_tab[14]
+#define __pyx_kp_u_strided_and_indirect __pyx_string_tab[15]
+#define __pyx_kp_u__4 __pyx_string_tab[16]
+#define __pyx_kp_u_ __pyx_string_tab[17]
+#define __pyx_kp_u_Cannot_assign_to_read_only_memor __pyx_string_tab[18]
+#define __pyx_kp_u_Expected_40_lowercase_hex_charac __pyx_string_tab[19]
+#define __pyx_kp_u_Invalid_mode_expected_c_or_fortr __pyx_string_tab[20]
+#define __pyx_kp_u_Invalid_shape_in_axis __pyx_string_tab[21]
+#define __pyx_kp_u_None __pyx_string_tab[22]
+#define __pyx_kp_u_Note_that_Cython_is_deliberately __pyx_string_tab[23]
+#define __pyx_kp_u_Packed_address_bytes_length_must __pyx_string_tab[24]
+#define __pyx_kp_u_Packed_addresses_must_be_a_conti __pyx_string_tab[25]
+#define __pyx_kp_u_Union_AnyAddress_str_bytes __pyx_string_tab[26]
+#define __pyx_kp_u_Unknown_format __pyx_string_tab[27]
+#define __pyx_kp_u_Unsupported_type __pyx_string_tab[28]
+#define __pyx_kp_u_add_note __pyx_string_tab[29]
+#define __pyx_kp_u_cchecksum__checksum_pyx __pyx_string_tab[30]
+#define __pyx_kp_u_collections_abc __pyx_string_tab[31]
+#define __pyx_kp_u_disable __pyx_string_tab[32]
+#define __pyx_kp_u_enable __pyx_string_tab[33]
+#define __pyx_kp_u_gc __pyx_string_tab[34]
+#define __pyx_kp_u_isenabled __pyx_string_tab[35]
+#define __pyx_kp_u_no_default___reduce___due_to_non __pyx_string_tab[36]
+#define __pyx_kp_u_to_checksum_address_line_54 __pyx_string_tab[37]
+#define __pyx_kp_u_to_checksum_address_many_expects __pyx_string_tab[38]
+#define __pyx_kp_u_unable_to_allocate_array_data __pyx_string_tab[39]
+#define __pyx_kp_u_unable_to_allocate_shape_and_str __pyx_string_tab[40]
+#define __pyx_kp_u_when_sending_a_str_it_must_be_a __pyx_string_tab[41]
+#define __pyx_n_u_ASCII __pyx_string_tab[42]
+#define __pyx_n_u_AnyAddress __pyx_string_tab[43]
+#define __pyx_n_u_CCHECKSUM_CACHE __pyx_string_tab[44]
+#define __pyx_n_u_ChecksumAddress __pyx_string_tab[45]
+#define __pyx_n_u_Ellipsis __pyx_string_tab[46]
+#define __pyx_n_u_None __pyx_string_tab[47]
+#define __pyx_n_u_Sequence __pyx_string_tab[48]
+#define __pyx_n_u_View_MemoryView __pyx_string_tab[49]
+#define __pyx_n_u_Pyx_PyDict_NextRef __pyx_string_tab[50]
+#define __pyx_n_u_annotate __pyx_string_tab[51]
+#define __pyx_n_u_class __pyx_string_tab[52]
+#define __pyx_n_u_class_getitem __pyx_string_tab[53]
+#define __pyx_n_u_dict __pyx_string_tab[54]
+#define __pyx_n_u_func __pyx_string_tab[55]
+#define __pyx_n_u_getstate __pyx_string_tab[56]
+#define __pyx_n_u_import __pyx_string_tab[57]
+#define __pyx_n_u_main __pyx_string_tab[58]
+#define __pyx_n_u_module __pyx_string_tab[59]
+#define __pyx_n_u_name_2 __pyx_string_tab[60]
+#define __pyx_n_u_new __pyx_string_tab[61]
+#define __pyx_n_u_pyx_checksum __pyx_string_tab[62]
+#define __pyx_n_u_pyx_state __pyx_string_tab[63]
+#define __pyx_n_u_pyx_type __pyx_string_tab[64]
+#define __pyx_n_u_pyx_unpickle_Enum __pyx_string_tab[65]
+#define __pyx_n_u_pyx_vtable __pyx_string_tab[66]
+#define __pyx_n_u_qualname __pyx_string_tab[67]
+#define __pyx_n_u_reduce __pyx_string_tab[68]
+#define __pyx_n_u_reduce_cython __pyx_string_tab[69]
+#define __pyx_n_u_reduce_ex __pyx_string_tab[70]
+#define __pyx_n_u_set_name __pyx_string_tab[71]
+#define __pyx_n_u_setstate __pyx_string_tab[72]
+#define __pyx_n_u_setstate_cython __pyx_string_tab[73]
+#define __pyx_n_u_test __pyx_string_tab[74]
+#define __pyx_n_u_cache_enabled __pyx_string_tab[75]
+#define __pyx_n_u_cache_slot __pyx_string_tab[76]
+#define __pyx_n_u_is_coroutine __pyx_string_tab[77]
+#define __pyx_n_u_set_cache_enabled __pyx_string_tab[78]
+#define __pyx_n_u_abc __pyx_string_tab[79]
+#define __pyx_n_u_allocate_buffer __pyx_string_tab[80]
+#define __pyx_n_u_asyncio_coroutines __pyx_string_tab[81]
+#define __pyx_n_u_base __pyx_string_tab[82]
+#define __pyx_n_u_bool __pyx_string_tab[83]
+#define __pyx_n_u_c __pyx_string_tab[84]
+#define __pyx_n_u_cchecksum__checksum __pyx_string_tab[85]
+#define __pyx_n_u_cline_in_traceback __pyx_string_tab[86]
+#define __pyx_n_u_count __pyx_string_tab[87]
+#define __pyx_n_u_dtype_is_object __pyx_string_tab[88]
+#define __pyx_n_u_enabled __pyx_string_tab[89]
+#define __pyx_n_u_encode __pyx_string_tab[90]
+#define __pyx_n_u_enumerate __pyx_string_tab[91]
+#define __pyx_n_u_environ __pyx_string_tab[92]
+#define __pyx_n_u_error __pyx_string_tab[93]
+#define __pyx_n_u_eth_typing __pyx_string_tab[94]
+#define __pyx_n_u_false __pyx_string_tab[95]
+#define __pyx_n_u_flags __pyx_string_tab[96]
+#define __pyx_n_u_format __pyx_string_tab[97]
+#define __pyx_n_u_fortran __pyx_string_tab[98]
+#define __pyx_n_u_get __pyx_string_tab[99]
+#define __pyx_n_u_hexlify __pyx_string_tab[100]
+#define __pyx_n_u_id __pyx_string_tab[101]
+#define __pyx_n_u_index __pyx_string_tab[102]
+#define __pyx_n_u_items __pyx_string_tab[103]
+#define __pyx_n_u_itemsize __pyx_string_tab[104]
+#define __pyx_n_u_lower __pyx_string_tab[105]
+#define __pyx_n_u_memview __pyx_string_tab[106]
+#define __pyx_n_u_mode __pyx_string_tab[107]
+#define __pyx_n_u_name __pyx_string_tab[108]
+#define __pyx_n_u_ndim __pyx_string_tab[109]
+#define __pyx_n_u_no __pyx_string_tab[110]
+#define __pyx_n_u_normalized __pyx_string_tab[111]
+#define __pyx_n_u_obj __pyx_string_tab[112]
+#define __pyx_n_u_off __pyx_string_tab[113]
+#define __pyx_n_u_os __pyx_string_tab[114]
+#define __pyx_n_u_pack __pyx_string_tab[115]
+#define __pyx_n_u_pop __pyx_string_tab[116]
+#define __pyx_n_u_position __pyx_string_tab[117]
+#define __pyx_n_u_register __pyx_string_tab[118]
+#define __pyx_n_u_return __pyx_string_tab[119]
+#define __pyx_n_u_setdefault __pyx_string_tab[120]
+#define __pyx_n_u_shape __pyx_string_tab[121]
+#define __pyx_n_u_size __pyx_string_tab[122]
+#define __pyx_n_u_src_buffer __pyx_string_tab[123]
+#define __pyx_n_u_start __pyx_string_tab[124]
+#define __pyx_n_u_step __pyx_string_tab[125]
+#define __pyx_n_u_stop __pyx_string_tab[126]
+#define __pyx_n_u_strip __pyx_string_tab[127]
+#define __pyx_n_u_struct __pyx_string_tab[128]
+#define __pyx_n_u_to_checksum_address __pyx_string_tab[129]
+#define __pyx_n_u_to_checksum_address_many __pyx_string_tab[130]
+#define __pyx_n_u_tuple __pyx_string_tab[131]
+#define __pyx_n_u_unpack __pyx_string_tab[132]
+#define __pyx_n_u_update __pyx_string_tab[133]
+#define __pyx_n_u_value __pyx_string_tab[134]
+#define __pyx_n_u_values __pyx_string_tab[135]
+#define __pyx_n_u_x __pyx_string_tab[136]
+#define __pyx_n_b_O __pyx_string_tab[137]
+#define __pyx_kp_b_iso88591_5_q_Cq __pyx_string_tab[138]
+#define __pyx_kp_b_iso88591_4_z_7_Q_a_fCr_Kz_Bc_HTUUXX_1A_a __pyx_string_tab[139]
+#define __pyx_kp_b_iso88591_c_2 __pyx_string_tab[140]
+#define __pyx_kp_b_iso88591_Q_q_Cq_j_EQd_1_q_OqPQ_9Cs_2Q __pyx_string_tab[141]
+#define __pyx_kp_b_iso88591_m1 __pyx_string_tab[142]
+#define __pyx_kp_b_iso88591_L_q_q_a_1_at1_g_1A_1E_1E_1L_q_z __pyx_string_tab[143]
 #define __pyx_int_0 __pyx_number_tab[0]
 #define __pyx_int_neg_1 __pyx_number_tab[1]
 #define __pyx_int_1 __pyx_number_tab[2]
@@ -3870,9 +3906,9 @@ static CYTHON_SMALL_CODE int __pyx_m_clear(PyObject *m) {
   Py_CLEAR(clear_module_state->__pyx_umethod_PyDict_Type_pop.method);
   Py_CLEAR(clear_module_state->__pyx_umethod_PyDict_Type_values.method);
   for (int i=0; i<1; ++i) { Py_CLEAR(clear_module_state->__pyx_slice[i]); }
-  for (int i=0; i<2; ++i) { Py_CLEAR(clear_module_state->__pyx_tuple[i]); }
-  for (int i=0; i<3; ++i) { Py_CLEAR(clear_module_state->__pyx_codeobj_tab[i]); }
-  for (int i=0; i<119; ++i) { Py_CLEAR(clear_module_state->__pyx_string_tab[i]); }
+  for (int i=0; i<3; ++i) { Py_CLEAR(clear_module_state->__pyx_tuple[i]); }
+  for (int i=0; i<6; ++i) { Py_CLEAR(clear_module_state->__pyx_codeobj_tab[i]); }
+  for (int i=0; i<144; ++i) { Py_CLEAR(clear_module_state->__pyx_string_tab[i]); }
   for (int i=0; i<4; ++i) { Py_CLEAR(clear_module_state->__pyx_number_tab[i]); }
 /* #### Code section: module_state_clear_contents ### */
 /* CommonTypesMetaclass.module_state_clear */
@@ -3909,9 +3945,9 @@ static CYTHON_SMALL_CODE int __pyx_m_traverse(PyObject *m, visitproc visit, void
   Py_VISIT(traverse_module_state->__pyx_umethod_PyDict_Type_pop.method);
   Py_VISIT(traverse_module_state->__pyx_umethod_PyDict_Type_values.method);
   for (int i=0; i<1; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_slice[i]); }
-  for (int i=0; i<2; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_tuple[i]); }
-  for (int i=0; i<3; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_codeobj_tab[i]); }
-  for (int i=0; i<119; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_string_tab[i]); }
+  for (int i=0; i<3; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_tuple[i]); }
+  for (int i=0; i<6; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_codeobj_tab[i]); }
+  for (int i=0; i<144; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_string_tab[i]); }
   for (int i=0; i<4; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_number_tab[i]); }
 /* #### Code section: module_state_traverse_contents ### */
 /* CommonTypesMetaclass.module_state_traverse */
@@ -18098,7 +18134,7 @@ static PyObject *__pyx_unpickle_Enum__set_state(struct __pyx_MemviewEnum_obj *__
   return __pyx_r;
 }
 
-/* "cchecksum/_checksum.pyx":40
+/* "cchecksum/_checksum.pyx":54
  * 
  * 
  * cpdef unicode to_checksum_address(value: Union[AnyAddress, str, bytes]):             # <<<<<<<<<<<<<<
@@ -18120,6 +18156,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
   unsigned char __pyx_v_hash_out[32];
   unsigned char __pyx_v_normalized[40];
   PyObject *__pyx_v_result = 0;
+  char *__pyx_v_result_data;
   char __pyx_v_result_buffer[42];
   Py_ssize_t __pyx_v_num_bytes;
   Py_ssize_t __pyx_v_i;
@@ -18147,7 +18184,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("to_checksum_address", 0);
 
-  /* "cchecksum/_checksum.pyx":77
+  /* "cchecksum/_checksum.pyx":92
  *     # 2 for "0x" prefix and 40 for the address itself
  *     cdef char result_buffer[42]
  *     result_buffer[0] = 48  # '0'             # <<<<<<<<<<<<<<
@@ -18156,7 +18193,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 */
   (__pyx_v_result_buffer[0]) = 48;
 
-  /* "cchecksum/_checksum.pyx":78
+  /* "cchecksum/_checksum.pyx":93
  *     cdef char result_buffer[42]
  *     result_buffer[0] = 48  # '0'
  *     result_buffer[1] = 120  # 'x'             # <<<<<<<<<<<<<<
@@ -18165,59 +18202,77 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 */
   (__pyx_v_result_buffer[1]) = 0x78;
 
-  /* "cchecksum/_checksum.pyx":82
+  /* "cchecksum/_checksum.pyx":97
  *     # Well-formed input in a common form is read straight from the object it arrived in.
  *     # Everything else, including every input that has to raise, takes the general path below.
  *     if normalize_directly(value, normalized):             # <<<<<<<<<<<<<<
- *         keccak_256_40(normalized, hash_out)
- *         populate_result_buffer(result_buffer, normalized, hash_out)
+ *         # The hash comes from the cache when this address was seen recently. The GIL is
+ *         # held from here to the return, which the cache relies on in regular builds.
 */
-  __pyx_t_1 = __pyx_f_9cchecksum_9_checksum_normalize_directly(__pyx_v_value, __pyx_v_normalized); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 82, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_9cchecksum_9_checksum_normalize_directly(__pyx_v_value, __pyx_v_normalized); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 97, __pyx_L1_error)
   if (__pyx_t_1) {
 
 
-    /* "cchecksum/_checksum.pyx":83
- *     # Everything else, including every input that has to raise, takes the general path below.
- *     if normalize_directly(value, normalized):
- *         keccak_256_40(normalized, hash_out)             # <<<<<<<<<<<<<<
- *         populate_result_buffer(result_buffer, normalized, hash_out)
- *         # A new str is filled in here before anything else can hold a reference to it.
-*/
-    keccak_256_40(__pyx_v_normalized, __pyx_v_hash_out);
-
-    /* "cchecksum/_checksum.pyx":84
- *     if normalize_directly(value, normalized):
- *         keccak_256_40(normalized, hash_out)
- *         populate_result_buffer(result_buffer, normalized, hash_out)             # <<<<<<<<<<<<<<
+    /* "cchecksum/_checksum.pyx":100
+ *         # The hash comes from the cache when this address was seen recently. The GIL is
+ *         # held from here to the return, which the cache relies on in regular builds.
+ *         cchecksum_address_hash(normalized, hash_out)             # <<<<<<<<<<<<<<
  *         # A new str is filled in here before anything else can hold a reference to it.
  *         result = PyUnicode_New(42, 127)
 */
-    __pyx_f_9cchecksum_9_checksum_populate_result_buffer(__pyx_v_result_buffer, __pyx_v_normalized, __pyx_v_hash_out);
+    cchecksum_address_hash(__pyx_v_normalized, __pyx_v_hash_out);
 
-    /* "cchecksum/_checksum.pyx":86
- *         populate_result_buffer(result_buffer, normalized, hash_out)
+    /* "cchecksum/_checksum.pyx":102
+ *         cchecksum_address_hash(normalized, hash_out)
  *         # A new str is filled in here before anything else can hold a reference to it.
  *         result = PyUnicode_New(42, 127)             # <<<<<<<<<<<<<<
- *         memcpy(PyUnicode_DATA(result), result_buffer, 42)
- *         return result
+ *         result_data = <char*>PyUnicode_DATA(result)
+ *         result_data[0] = 48  # '0'
 */
-    __pyx_t_2 = PyUnicode_New(42, 0x7F); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 86, __pyx_L1_error)
+    __pyx_t_2 = PyUnicode_New(42, 0x7F); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 102, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_2);
     __pyx_v_result = ((PyObject*)__pyx_t_2);
     __pyx_t_2 = 0;
 
-    /* "cchecksum/_checksum.pyx":87
+    /* "cchecksum/_checksum.pyx":103
  *         # A new str is filled in here before anything else can hold a reference to it.
  *         result = PyUnicode_New(42, 127)
- *         memcpy(PyUnicode_DATA(result), result_buffer, 42)             # <<<<<<<<<<<<<<
+ *         result_data = <char*>PyUnicode_DATA(result)             # <<<<<<<<<<<<<<
+ *         result_data[0] = 48  # '0'
+ *         result_data[1] = 120  # 'x'
+*/
+    __pyx_v_result_data = ((char *)PyUnicode_DATA(__pyx_v_result));
+
+    /* "cchecksum/_checksum.pyx":104
+ *         result = PyUnicode_New(42, 127)
+ *         result_data = <char*>PyUnicode_DATA(result)
+ *         result_data[0] = 48  # '0'             # <<<<<<<<<<<<<<
+ *         result_data[1] = 120  # 'x'
+ *         apply_checksum_case(result_data + 2, normalized, hash_out)
+*/
+    (__pyx_v_result_data[0]) = 48;
+
+    /* "cchecksum/_checksum.pyx":105
+ *         result_data = <char*>PyUnicode_DATA(result)
+ *         result_data[0] = 48  # '0'
+ *         result_data[1] = 120  # 'x'             # <<<<<<<<<<<<<<
+ *         apply_checksum_case(result_data + 2, normalized, hash_out)
+ *         return result
+*/
+    (__pyx_v_result_data[1]) = 0x78;
+
+    /* "cchecksum/_checksum.pyx":106
+ *         result_data[0] = 48  # '0'
+ *         result_data[1] = 120  # 'x'
+ *         apply_checksum_case(result_data + 2, normalized, hash_out)             # <<<<<<<<<<<<<<
  *         return result
  * 
 */
-    (void)(memcpy(PyUnicode_DATA(__pyx_v_result), __pyx_v_result_buffer, 42));
+    __pyx_f_9cchecksum_9_checksum_apply_checksum_case((__pyx_v_result_data + 2), __pyx_v_normalized, __pyx_v_hash_out);
 
-    /* "cchecksum/_checksum.pyx":88
- *         result = PyUnicode_New(42, 127)
- *         memcpy(PyUnicode_DATA(result), result_buffer, 42)
+    /* "cchecksum/_checksum.pyx":107
+ *         result_data[1] = 120  # 'x'
+ *         apply_checksum_case(result_data + 2, normalized, hash_out)
  *         return result             # <<<<<<<<<<<<<<
  * 
  *     if isinstance(value, str):
@@ -18233,16 +18288,16 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
     }
     goto __pyx_L0;
 
-    /* "cchecksum/_checksum.pyx":82
+    /* "cchecksum/_checksum.pyx":97
  *     # Well-formed input in a common form is read straight from the object it arrived in.
  *     # Everything else, including every input that has to raise, takes the general path below.
  *     if normalize_directly(value, normalized):             # <<<<<<<<<<<<<<
- *         keccak_256_40(normalized, hash_out)
- *         populate_result_buffer(result_buffer, normalized, hash_out)
+ *         # The hash comes from the cache when this address was seen recently. The GIL is
+ *         # held from here to the return, which the cache relies on in regular builds.
 */
   }
 
-  /* "cchecksum/_checksum.pyx":90
+  /* "cchecksum/_checksum.pyx":109
  *         return result
  * 
  *     if isinstance(value, str):             # <<<<<<<<<<<<<<
@@ -18253,23 +18308,23 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
   if (__pyx_t_1) {
 
 
-    /* "cchecksum/_checksum.pyx":91
+    /* "cchecksum/_checksum.pyx":110
  * 
  *     if isinstance(value, str):
  *         hex_address_bytes = lowercase_ascii_and_validate(PyUnicode_AsEncodedString(value, b"ascii", NULL))             # <<<<<<<<<<<<<<
  *         hex_address_bytestr = hex_address_bytes
  * 
 */
-    __pyx_t_2 = PyUnicode_AsEncodedString(__pyx_v_value, ((char *)"ascii"), NULL); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 91, __pyx_L1_error)
+    __pyx_t_2 = PyUnicode_AsEncodedString(__pyx_v_value, ((char *)"ascii"), NULL); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 110, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_2);
-    if (!(likely(PyBytes_CheckExact(__pyx_t_2))||((__pyx_t_2) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_2))) __PYX_ERR(0, 91, __pyx_L1_error)
-    __pyx_t_3 = __pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(((PyObject*)__pyx_t_2)); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 91, __pyx_L1_error)
+    if (!(likely(PyBytes_CheckExact(__pyx_t_2))||((__pyx_t_2) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_2))) __PYX_ERR(0, 110, __pyx_L1_error)
+    __pyx_t_3 = __pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(((PyObject*)__pyx_t_2)); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 110, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
     __pyx_v_hex_address_bytes = ((PyObject*)__pyx_t_3);
     __pyx_t_3 = 0;
 
-    /* "cchecksum/_checksum.pyx":92
+    /* "cchecksum/_checksum.pyx":111
  *     if isinstance(value, str):
  *         hex_address_bytes = lowercase_ascii_and_validate(PyUnicode_AsEncodedString(value, b"ascii", NULL))
  *         hex_address_bytestr = hex_address_bytes             # <<<<<<<<<<<<<<
@@ -18278,12 +18333,12 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 */
     if (unlikely(__pyx_v_hex_address_bytes == Py_None)) {
       PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-      __PYX_ERR(0, 92, __pyx_L1_error)
+      __PYX_ERR(0, 111, __pyx_L1_error)
     }
-    __pyx_t_4 = __Pyx_PyBytes_AsUString(__pyx_v_hex_address_bytes); if (unlikely((!__pyx_t_4) && PyErr_Occurred())) __PYX_ERR(0, 92, __pyx_L1_error)
+    __pyx_t_4 = __Pyx_PyBytes_AsUString(__pyx_v_hex_address_bytes); if (unlikely((!__pyx_t_4) && PyErr_Occurred())) __PYX_ERR(0, 111, __pyx_L1_error)
     __pyx_v_hex_address_bytestr = __pyx_t_4;
 
-    /* "cchecksum/_checksum.pyx":90
+    /* "cchecksum/_checksum.pyx":109
  *         return result
  * 
  *     if isinstance(value, str):             # <<<<<<<<<<<<<<
@@ -18293,7 +18348,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
     goto __pyx_L4;
   }
 
-  /* "cchecksum/_checksum.pyx":94
+  /* "cchecksum/_checksum.pyx":113
  *         hex_address_bytestr = hex_address_bytes
  * 
  *     elif isinstance(value, (bytes, bytearray)):             # <<<<<<<<<<<<<<
@@ -18317,21 +18372,21 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
   if (likely(__pyx_t_1)) {
 
 
-    /* "cchecksum/_checksum.pyx":95
+    /* "cchecksum/_checksum.pyx":114
  * 
  *     elif isinstance(value, (bytes, bytearray)):
  *         hex_address_bytes = hexlify(value)             # <<<<<<<<<<<<<<
  *         hex_address_bytestr = hex_address_bytes
  *         num_bytes = PyBytes_GET_SIZE(hex_address_bytes)
 */
-    __pyx_t_6 = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char__const__(__pyx_v_value, 0); if (unlikely(!__pyx_t_6.memview)) __PYX_ERR(0, 95, __pyx_L1_error)
-    __pyx_t_3 = __pyx_f_9cchecksum_9_checksum_hexlify(__pyx_t_6, 0); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 95, __pyx_L1_error)
+    __pyx_t_6 = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char__const__(__pyx_v_value, 0); if (unlikely(!__pyx_t_6.memview)) __PYX_ERR(0, 114, __pyx_L1_error)
+    __pyx_t_3 = __pyx_f_9cchecksum_9_checksum_hexlify(__pyx_t_6, 0); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 114, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     __PYX_XCLEAR_MEMVIEW(&__pyx_t_6, 1);; __pyx_t_6.memview = NULL; __pyx_t_6.data = NULL;
     __pyx_v_hex_address_bytes = ((PyObject*)__pyx_t_3);
     __pyx_t_3 = 0;
 
-    /* "cchecksum/_checksum.pyx":96
+    /* "cchecksum/_checksum.pyx":115
  *     elif isinstance(value, (bytes, bytearray)):
  *         hex_address_bytes = hexlify(value)
  *         hex_address_bytestr = hex_address_bytes             # <<<<<<<<<<<<<<
@@ -18340,12 +18395,12 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 */
     if (unlikely(__pyx_v_hex_address_bytes == Py_None)) {
       PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-      __PYX_ERR(0, 96, __pyx_L1_error)
+      __PYX_ERR(0, 115, __pyx_L1_error)
     }
-    __pyx_t_4 = __Pyx_PyBytes_AsUString(__pyx_v_hex_address_bytes); if (unlikely((!__pyx_t_4) && PyErr_Occurred())) __PYX_ERR(0, 96, __pyx_L1_error)
+    __pyx_t_4 = __Pyx_PyBytes_AsUString(__pyx_v_hex_address_bytes); if (unlikely((!__pyx_t_4) && PyErr_Occurred())) __PYX_ERR(0, 115, __pyx_L1_error)
     __pyx_v_hex_address_bytestr = __pyx_t_4;
 
-    /* "cchecksum/_checksum.pyx":97
+    /* "cchecksum/_checksum.pyx":116
  *         hex_address_bytes = hexlify(value)
  *         hex_address_bytestr = hex_address_bytes
  *         num_bytes = PyBytes_GET_SIZE(hex_address_bytes)             # <<<<<<<<<<<<<<
@@ -18354,7 +18409,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 */
     __pyx_v_num_bytes = PyBytes_GET_SIZE(__pyx_v_hex_address_bytes);
 
-    /* "cchecksum/_checksum.pyx":99
+    /* "cchecksum/_checksum.pyx":118
  *         num_bytes = PyBytes_GET_SIZE(hex_address_bytes)
  * 
  *         with nogil:             # <<<<<<<<<<<<<<
@@ -18367,7 +18422,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
         __Pyx_FastGIL_Remember();
         /*try:*/ {
 
-          /* "cchecksum/_checksum.pyx":100
+          /* "cchecksum/_checksum.pyx":119
  * 
  *         with nogil:
  *             for i in range(num_bytes):             # <<<<<<<<<<<<<<
@@ -18381,7 +18436,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
           for (__pyx_t_9 = 0; __pyx_t_9 < __pyx_t_8; __pyx_t_9+=1) {
             __pyx_v_i = __pyx_t_9;
 
-            /* "cchecksum/_checksum.pyx":101
+            /* "cchecksum/_checksum.pyx":120
  *         with nogil:
  *             for i in range(num_bytes):
  *                 c = hex_address_bytestr[i]             # <<<<<<<<<<<<<<
@@ -18390,7 +18445,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 */
             __pyx_v_c = (__pyx_v_hex_address_bytestr[__pyx_v_i]);
 
-            /* "cchecksum/_checksum.pyx":103
+            /* "cchecksum/_checksum.pyx":122
  *                 c = hex_address_bytestr[i]
  * 
  *                 if not is_hex_lower(c):             # <<<<<<<<<<<<<<
@@ -18402,7 +18457,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
             if (unlikely(__pyx_t_1)) {
 
 
-              /* "cchecksum/_checksum.pyx":104
+              /* "cchecksum/_checksum.pyx":123
  * 
  *                 if not is_hex_lower(c):
  *                     raise ValueError(             # <<<<<<<<<<<<<<
@@ -18414,23 +18469,23 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
                   /*try:*/ {
                     __pyx_t_2 = NULL;
 
-                    /* "cchecksum/_checksum.pyx":105
+                    /* "cchecksum/_checksum.pyx":124
  *                 if not is_hex_lower(c):
  *                     raise ValueError(
  *                         f"Unknown format {repr(value)}, attempted to normalize to '0x{hex_address_bytes.decode()}'"             # <<<<<<<<<<<<<<
  *                     )
  * 
 */
-                    __pyx_t_10 = PyObject_Repr(__pyx_v_value); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 105, __pyx_L16_error)
+                    __pyx_t_10 = PyObject_Repr(__pyx_v_value); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 124, __pyx_L16_error)
                     __Pyx_GOTREF(__pyx_t_10);
-                    __pyx_t_11 = __Pyx_PyUnicode_Unicode(__pyx_t_10); if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 105, __pyx_L16_error)
+                    __pyx_t_11 = __Pyx_PyUnicode_Unicode(__pyx_t_10); if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 124, __pyx_L16_error)
                     __Pyx_GOTREF(__pyx_t_11);
                     __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
                     if (unlikely(__pyx_v_hex_address_bytes == Py_None)) {
                       PyErr_Format(PyExc_AttributeError, "\047NoneType\047 object has no attribute \047%.30s\047", "decode");
-                      __PYX_ERR(0, 105, __pyx_L16_error)
+                      __PYX_ERR(0, 124, __pyx_L16_error)
                     }
-                    __pyx_t_10 = __Pyx_decode_bytes(__pyx_v_hex_address_bytes, 0, PY_SSIZE_T_MAX, NULL, NULL, NULL); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 105, __pyx_L16_error)
+                    __pyx_t_10 = __Pyx_decode_bytes(__pyx_v_hex_address_bytes, 0, PY_SSIZE_T_MAX, NULL, NULL, NULL); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 124, __pyx_L16_error)
                     __Pyx_GOTREF(__pyx_t_10);
                     __pyx_t_12[0] = __pyx_mstate_global->__pyx_kp_u_Unknown_format;
                     __pyx_t_12[1] = __pyx_t_11;
@@ -18446,7 +18501,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
                     __pyx_t_14 |= __Pyx_PyUnicode_KIND_04(__pyx_t_12[1]) | __Pyx_PyUnicode_KIND_04(__pyx_t_12[3]);
                     #endif
                     __pyx_t_15 = __Pyx_PyUnicode_Join(__pyx_t_12, 5, __pyx_t_13, __pyx_t_14);
-                    if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 105, __pyx_L16_error)
+                    if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 124, __pyx_L16_error)
                     __Pyx_GOTREF(__pyx_t_15);
                     __Pyx_DECREF(__pyx_t_11); __pyx_t_11 = 0;
                     __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
@@ -18456,15 +18511,15 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
                       __pyx_t_3 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_16, (2-__pyx_t_16) | (__pyx_t_16*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
                       __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
                       __Pyx_DECREF(__pyx_t_15); __pyx_t_15 = 0;
-                      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 104, __pyx_L16_error)
+                      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 123, __pyx_L16_error)
                       __Pyx_GOTREF(__pyx_t_3);
                     }
                     __Pyx_Raise(__pyx_t_3, 0, 0, 0);
                     __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-                    __PYX_ERR(0, 104, __pyx_L16_error)
+                    __PYX_ERR(0, 123, __pyx_L16_error)
                   }
 
-                  /* "cchecksum/_checksum.pyx":104
+                  /* "cchecksum/_checksum.pyx":123
  * 
  *                 if not is_hex_lower(c):
  *                     raise ValueError(             # <<<<<<<<<<<<<<
@@ -18479,7 +18534,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
                   }
               }
 
-              /* "cchecksum/_checksum.pyx":103
+              /* "cchecksum/_checksum.pyx":122
  *                 c = hex_address_bytestr[i]
  * 
  *                 if not is_hex_lower(c):             # <<<<<<<<<<<<<<
@@ -18491,7 +18546,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 
         }
 
-        /* "cchecksum/_checksum.pyx":99
+        /* "cchecksum/_checksum.pyx":118
  *         num_bytes = PyBytes_GET_SIZE(hex_address_bytes)
  * 
  *         with nogil:             # <<<<<<<<<<<<<<
@@ -18513,7 +18568,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
         }
     }
 
-    /* "cchecksum/_checksum.pyx":94
+    /* "cchecksum/_checksum.pyx":113
  *         hex_address_bytestr = hex_address_bytes
  * 
  *     elif isinstance(value, (bytes, bytearray)):             # <<<<<<<<<<<<<<
@@ -18523,7 +18578,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
     goto __pyx_L4;
   }
 
-  /* "cchecksum/_checksum.pyx":109
+  /* "cchecksum/_checksum.pyx":128
  * 
  *     else:
  *         raise TypeError(             # <<<<<<<<<<<<<<
@@ -18533,16 +18588,16 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
   /*else*/ {
     __pyx_t_15 = NULL;
 
-    /* "cchecksum/_checksum.pyx":110
+    /* "cchecksum/_checksum.pyx":129
  *     else:
  *         raise TypeError(
  *             f"Unsupported type: '{repr(type(value))}'. Must be one of: bool, str, bytes, bytearray or int."             # <<<<<<<<<<<<<<
  *         )
  * 
 */
-    __pyx_t_2 = PyObject_Repr(((PyObject *)Py_TYPE(__pyx_v_value))); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 110, __pyx_L1_error)
+    __pyx_t_2 = PyObject_Repr(((PyObject *)Py_TYPE(__pyx_v_value))); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 129, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_2);
-    __pyx_t_10 = __Pyx_PyUnicode_Unicode(__pyx_t_2); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 110, __pyx_L1_error)
+    __pyx_t_10 = __Pyx_PyUnicode_Unicode(__pyx_t_2); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 129, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_10);
     __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
     __pyx_t_17[0] = __pyx_mstate_global->__pyx_kp_u_Unsupported_type;
@@ -18557,7 +18612,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
     __pyx_t_14 |= __Pyx_PyUnicode_KIND_04(__pyx_t_17[1]);
     #endif
     __pyx_t_2 = __Pyx_PyUnicode_Join(__pyx_t_17, 3, __pyx_t_7, __pyx_t_14);
-    if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 110, __pyx_L1_error)
+    if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 129, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_2);
     __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
     __pyx_t_16 = 1;
@@ -18566,16 +18621,16 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
       __pyx_t_3 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_16, (2-__pyx_t_16) | (__pyx_t_16*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_15); __pyx_t_15 = 0;
       __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 109, __pyx_L1_error)
+      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 128, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_3);
     }
     __Pyx_Raise(__pyx_t_3, 0, 0, 0);
     __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    __PYX_ERR(0, 109, __pyx_L1_error)
+    __PYX_ERR(0, 128, __pyx_L1_error)
   }
   __pyx_L4:;
 
-  /* "cchecksum/_checksum.pyx":113
+  /* "cchecksum/_checksum.pyx":132
  *         )
  * 
  *     if PyBytes_GET_SIZE(hex_address_bytes) != 40:             # <<<<<<<<<<<<<<
@@ -18587,7 +18642,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
   if (unlikely(__pyx_t_1)) {
 
 
-    /* "cchecksum/_checksum.pyx":114
+    /* "cchecksum/_checksum.pyx":133
  * 
  *     if PyBytes_GET_SIZE(hex_address_bytes) != 40:
  *         raise ValueError(             # <<<<<<<<<<<<<<
@@ -18596,23 +18651,23 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 */
     __pyx_t_2 = NULL;
 
-    /* "cchecksum/_checksum.pyx":115
+    /* "cchecksum/_checksum.pyx":134
  *     if PyBytes_GET_SIZE(hex_address_bytes) != 40:
  *         raise ValueError(
  *             f"Unknown format {repr(value)}, attempted to normalize to '0x{hex_address_bytes.decode()}'"             # <<<<<<<<<<<<<<
  *         )
  * 
 */
-    __pyx_t_15 = PyObject_Repr(__pyx_v_value); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 115, __pyx_L1_error)
+    __pyx_t_15 = PyObject_Repr(__pyx_v_value); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 134, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_15);
-    __pyx_t_10 = __Pyx_PyUnicode_Unicode(__pyx_t_15); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 115, __pyx_L1_error)
+    __pyx_t_10 = __Pyx_PyUnicode_Unicode(__pyx_t_15); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 134, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_10);
     __Pyx_DECREF(__pyx_t_15); __pyx_t_15 = 0;
     if (unlikely(__pyx_v_hex_address_bytes == Py_None)) {
       PyErr_Format(PyExc_AttributeError, "\047NoneType\047 object has no attribute \047%.30s\047", "decode");
-      __PYX_ERR(0, 115, __pyx_L1_error)
+      __PYX_ERR(0, 134, __pyx_L1_error)
     }
-    __pyx_t_15 = __Pyx_decode_bytes(__pyx_v_hex_address_bytes, 0, PY_SSIZE_T_MAX, NULL, NULL, NULL); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 115, __pyx_L1_error)
+    __pyx_t_15 = __Pyx_decode_bytes(__pyx_v_hex_address_bytes, 0, PY_SSIZE_T_MAX, NULL, NULL, NULL); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 134, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_15);
     __pyx_t_12[0] = __pyx_mstate_global->__pyx_kp_u_Unknown_format;
     __pyx_t_12[1] = __pyx_t_10;
@@ -18628,7 +18683,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
     __pyx_t_14 |= __Pyx_PyUnicode_KIND_04(__pyx_t_12[1]) | __Pyx_PyUnicode_KIND_04(__pyx_t_12[3]);
     #endif
     __pyx_t_11 = __Pyx_PyUnicode_Join(__pyx_t_12, 5, __pyx_t_7, __pyx_t_14);
-    if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 115, __pyx_L1_error)
+    if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 134, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_11);
     __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
     __Pyx_DECREF(__pyx_t_15); __pyx_t_15 = 0;
@@ -18638,14 +18693,14 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
       __pyx_t_3 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_16, (2-__pyx_t_16) | (__pyx_t_16*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
       __Pyx_DECREF(__pyx_t_11); __pyx_t_11 = 0;
-      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 114, __pyx_L1_error)
+      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 133, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_3);
     }
     __Pyx_Raise(__pyx_t_3, 0, 0, 0);
     __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    __PYX_ERR(0, 114, __pyx_L1_error)
+    __PYX_ERR(0, 133, __pyx_L1_error)
 
-    /* "cchecksum/_checksum.pyx":113
+    /* "cchecksum/_checksum.pyx":132
  *         )
  * 
  *     if PyBytes_GET_SIZE(hex_address_bytes) != 40:             # <<<<<<<<<<<<<<
@@ -18654,7 +18709,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 */
   }
 
-  /* "cchecksum/_checksum.pyx":118
+  /* "cchecksum/_checksum.pyx":137
  *         )
  * 
  *     with nogil:             # <<<<<<<<<<<<<<
@@ -18667,7 +18722,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
       __Pyx_FastGIL_Remember();
       /*try:*/ {
 
-        /* "cchecksum/_checksum.pyx":119
+        /* "cchecksum/_checksum.pyx":138
  * 
  *     with nogil:
  *         keccak_256_40(hex_address_bytestr, hash_out)             # <<<<<<<<<<<<<<
@@ -18676,7 +18731,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 */
         keccak_256_40(__pyx_v_hex_address_bytestr, __pyx_v_hash_out);
 
-        /* "cchecksum/_checksum.pyx":120
+        /* "cchecksum/_checksum.pyx":139
  *     with nogil:
  *         keccak_256_40(hex_address_bytestr, hash_out)
  *         populate_result_buffer(result_buffer, hex_address_bytestr, hash_out)             # <<<<<<<<<<<<<<
@@ -18686,7 +18741,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
         __pyx_f_9cchecksum_9_checksum_populate_result_buffer(__pyx_v_result_buffer, __pyx_v_hex_address_bytestr, __pyx_v_hash_out);
       }
 
-      /* "cchecksum/_checksum.pyx":118
+      /* "cchecksum/_checksum.pyx":137
  *         )
  * 
  *     with nogil:             # <<<<<<<<<<<<<<
@@ -18703,14 +18758,14 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
       }
   }
 
-  /* "cchecksum/_checksum.pyx":123
+  /* "cchecksum/_checksum.pyx":142
  * 
  *     # It is faster to decode a buffer with a known size ie buffer[:42]
  *     return result_buffer[:42].decode('ascii')             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_3 = __Pyx_decode_c_string(__pyx_v_result_buffer, 0, 42, NULL, NULL, PyUnicode_DecodeASCII); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 123, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_decode_c_string(__pyx_v_result_buffer, 0, 42, NULL, NULL, PyUnicode_DecodeASCII); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 142, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   {
     PyObject *__pyx_temp;
@@ -18723,7 +18778,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
   __pyx_t_3 = 0;
   goto __pyx_L0;
 
-  /* "cchecksum/_checksum.pyx":40
+  /* "cchecksum/_checksum.pyx":54
  * 
  * 
  * cpdef unicode to_checksum_address(value: Union[AnyAddress, str, bytes]):             # <<<<<<<<<<<<<<
@@ -18748,6 +18803,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address(PyObject *__p
 
 
   __Pyx_XDECREF(__pyx_v_result);
+
 
 
 
@@ -18796,32 +18852,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_value,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 40, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 54, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 40, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 54, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "to_checksum_address", 0) < (0)) __PYX_ERR(0, 40, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "to_checksum_address", 0) < (0)) __PYX_ERR(0, 54, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("to_checksum_address", 1, 1, 1, i); __PYX_ERR(0, 40, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("to_checksum_address", 1, 1, 1, i); __PYX_ERR(0, 54, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 40, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 54, __pyx_L3_error)
     }
     __pyx_v_value = values[0];
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("to_checksum_address", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 40, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("to_checksum_address", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 54, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -18850,7 +18906,7 @@ static PyObject *__pyx_pf_9cchecksum_9_checksum_to_checksum_address(CYTHON_UNUSE
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("to_checksum_address", 0);
-  __pyx_t_1 = __pyx_f_9cchecksum_9_checksum_to_checksum_address(__pyx_v_value, 1); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 40, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_9cchecksum_9_checksum_to_checksum_address(__pyx_v_value, 1); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 54, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -18874,7 +18930,7 @@ static PyObject *__pyx_pf_9cchecksum_9_checksum_to_checksum_address(CYTHON_UNUSE
   return __pyx_r;
 }
 
-/* "cchecksum/_checksum.pyx":126
+/* "cchecksum/_checksum.pyx":145
  * 
  * 
  * cpdef list to_checksum_address_many(object values):             # <<<<<<<<<<<<<<
@@ -18906,6 +18962,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   PyObject *__pyx_v_hashes = 0;
   PyObject *__pyx_v_results = 0;
   PyObject *__pyx_v_output = 0;
+  PyObject *__pyx_v_result = 0;
   PyObject *__pyx_r = NULL;
   __Pyx_RefNannyDeclarations
   int __pyx_t_1;
@@ -18935,8 +18992,8 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("to_checksum_address_many", 0);
 
-  /* "cchecksum/_checksum.pyx":148
- *     cdef list output
+  /* "cchecksum/_checksum.pyx":171
+ *     cdef unicode result
  * 
  *     if isinstance(values, (bytes, bytearray, memoryview)):             # <<<<<<<<<<<<<<
  *         packed_view = values
@@ -18968,31 +19025,31 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   if (__pyx_t_1) {
 
 
-    /* "cchecksum/_checksum.pyx":149
+    /* "cchecksum/_checksum.pyx":172
  * 
  *     if isinstance(values, (bytes, bytearray, memoryview)):
  *         packed_view = values             # <<<<<<<<<<<<<<
  * 
  *         if packed_view.ndim != 1 or packed_view.itemsize != 1 or packed_view.strides[0] != 1:
 */
-    __pyx_t_3 = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char__const__(__pyx_v_values, 0); if (unlikely(!__pyx_t_3.memview)) __PYX_ERR(0, 149, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char__const__(__pyx_v_values, 0); if (unlikely(!__pyx_t_3.memview)) __PYX_ERR(0, 172, __pyx_L1_error)
     __pyx_v_packed_view = __pyx_t_3;
     __pyx_t_3.memview = NULL;
     __pyx_t_3.data = NULL;
 
-    /* "cchecksum/_checksum.pyx":151
+    /* "cchecksum/_checksum.pyx":174
  *         packed_view = values
  * 
  *         if packed_view.ndim != 1 or packed_view.itemsize != 1 or packed_view.strides[0] != 1:             # <<<<<<<<<<<<<<
  *             raise TypeError("Packed addresses must be a contiguous 1-D view of bytes.")
  * 
 */
-    __pyx_t_4 = __pyx_memoryview_fromslice(__pyx_v_packed_view, 1, (PyObject *(*)(char *)) __pyx_memview_get_unsigned_char__const__, (int (*)(char *, PyObject *)) NULL, 0);; if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 151, __pyx_L1_error)
+    __pyx_t_4 = __pyx_memoryview_fromslice(__pyx_v_packed_view, 1, (PyObject *(*)(char *)) __pyx_memview_get_unsigned_char__const__, (int (*)(char *, PyObject *)) NULL, 0);; if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 174, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
-    __pyx_t_5 = __Pyx_PyObject_GetAttrStr(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_ndim); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 151, __pyx_L1_error)
+    __pyx_t_5 = __Pyx_PyObject_GetAttrStr(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_ndim); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 174, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_5);
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    __pyx_t_2 = (__Pyx_PyLong_BoolNeObjC(__pyx_t_5, __pyx_mstate_global->__pyx_int_1, 1, 0)); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 151, __pyx_L1_error)
+    __pyx_t_2 = (__Pyx_PyLong_BoolNeObjC(__pyx_t_5, __pyx_mstate_global->__pyx_int_1, 1, 0)); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 174, __pyx_L1_error)
     __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
     if (!__pyx_t_2) {
 
@@ -19002,12 +19059,12 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 
       goto __pyx_L8_bool_binop_done;
     }
-    __pyx_t_5 = __pyx_memoryview_fromslice(__pyx_v_packed_view, 1, (PyObject *(*)(char *)) __pyx_memview_get_unsigned_char__const__, (int (*)(char *, PyObject *)) NULL, 0);; if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 151, __pyx_L1_error)
+    __pyx_t_5 = __pyx_memoryview_fromslice(__pyx_v_packed_view, 1, (PyObject *(*)(char *)) __pyx_memview_get_unsigned_char__const__, (int (*)(char *, PyObject *)) NULL, 0);; if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 174, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_5);
-    __pyx_t_4 = __Pyx_PyObject_GetAttrStr(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_itemsize); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 151, __pyx_L1_error)
+    __pyx_t_4 = __Pyx_PyObject_GetAttrStr(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_itemsize); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 174, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
     __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-    __pyx_t_2 = (__Pyx_PyLong_BoolNeObjC(__pyx_t_4, __pyx_mstate_global->__pyx_int_1, 1, 0)); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 151, __pyx_L1_error)
+    __pyx_t_2 = (__Pyx_PyLong_BoolNeObjC(__pyx_t_4, __pyx_mstate_global->__pyx_int_1, 1, 0)); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 174, __pyx_L1_error)
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
     if (!__pyx_t_2) {
 
@@ -19026,7 +19083,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     if (unlikely(__pyx_t_1)) {
 
 
-      /* "cchecksum/_checksum.pyx":152
+      /* "cchecksum/_checksum.pyx":175
  * 
  *         if packed_view.ndim != 1 or packed_view.itemsize != 1 or packed_view.strides[0] != 1:
  *             raise TypeError("Packed addresses must be a contiguous 1-D view of bytes.")             # <<<<<<<<<<<<<<
@@ -19039,14 +19096,14 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
         PyObject *__pyx_callargs[2] = {__pyx_t_5, __pyx_mstate_global->__pyx_kp_u_Packed_addresses_must_be_a_conti};
         __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
         __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
-        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 152, __pyx_L1_error)
+        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 175, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_4);
       }
       __Pyx_Raise(__pyx_t_4, 0, 0, 0);
       __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-      __PYX_ERR(0, 152, __pyx_L1_error)
+      __PYX_ERR(0, 175, __pyx_L1_error)
 
-      /* "cchecksum/_checksum.pyx":151
+      /* "cchecksum/_checksum.pyx":174
  *         packed_view = values
  * 
  *         if packed_view.ndim != 1 or packed_view.itemsize != 1 or packed_view.strides[0] != 1:             # <<<<<<<<<<<<<<
@@ -19055,7 +19112,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
     }
 
-    /* "cchecksum/_checksum.pyx":154
+    /* "cchecksum/_checksum.pyx":177
  *             raise TypeError("Packed addresses must be a contiguous 1-D view of bytes.")
  * 
  *         packed_len = packed_view.shape[0]             # <<<<<<<<<<<<<<
@@ -19064,7 +19121,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
     __pyx_v_packed_len = (__pyx_v_packed_view.shape[0]);
 
-    /* "cchecksum/_checksum.pyx":155
+    /* "cchecksum/_checksum.pyx":178
  * 
  *         packed_len = packed_view.shape[0]
  *         if packed_len % 20 != 0:             # <<<<<<<<<<<<<<
@@ -19076,7 +19133,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     if (unlikely(__pyx_t_1)) {
 
 
-      /* "cchecksum/_checksum.pyx":156
+      /* "cchecksum/_checksum.pyx":179
  *         packed_len = packed_view.shape[0]
  *         if packed_len % 20 != 0:
  *             raise ValueError("Packed address bytes length must be a multiple of 20.")             # <<<<<<<<<<<<<<
@@ -19089,14 +19146,14 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
         PyObject *__pyx_callargs[2] = {__pyx_t_5, __pyx_mstate_global->__pyx_kp_u_Packed_address_bytes_length_must};
         __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
         __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
-        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 156, __pyx_L1_error)
+        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 179, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_4);
       }
       __Pyx_Raise(__pyx_t_4, 0, 0, 0);
       __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-      __PYX_ERR(0, 156, __pyx_L1_error)
+      __PYX_ERR(0, 179, __pyx_L1_error)
 
-      /* "cchecksum/_checksum.pyx":155
+      /* "cchecksum/_checksum.pyx":178
  * 
  *         packed_len = packed_view.shape[0]
  *         if packed_len % 20 != 0:             # <<<<<<<<<<<<<<
@@ -19105,7 +19162,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
     }
 
-    /* "cchecksum/_checksum.pyx":158
+    /* "cchecksum/_checksum.pyx":181
  *             raise ValueError("Packed address bytes length must be a multiple of 20.")
  * 
  *         n = packed_len // 20             # <<<<<<<<<<<<<<
@@ -19114,7 +19171,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
     __pyx_v_n = (__pyx_v_packed_len / 20);
 
-    /* "cchecksum/_checksum.pyx":159
+    /* "cchecksum/_checksum.pyx":182
  * 
  *         n = packed_len // 20
  *         if n == 0:             # <<<<<<<<<<<<<<
@@ -19126,14 +19183,14 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     if (__pyx_t_1) {
 
 
-      /* "cchecksum/_checksum.pyx":160
+      /* "cchecksum/_checksum.pyx":183
  *         n = packed_len // 20
  *         if n == 0:
  *             return []             # <<<<<<<<<<<<<<
  * 
  *         norm_hex = bytearray(n * 40)
 */
-      __pyx_t_4 = PyList_New(0); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 160, __pyx_L1_error)
+      __pyx_t_4 = PyList_New(0); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 183, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
       {
         PyObject *__pyx_temp;
@@ -19146,7 +19203,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
       __pyx_t_4 = 0;
       goto __pyx_L0;
 
-      /* "cchecksum/_checksum.pyx":159
+      /* "cchecksum/_checksum.pyx":182
  * 
  *         n = packed_len // 20
  *         if n == 0:             # <<<<<<<<<<<<<<
@@ -19155,7 +19212,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
     }
 
-    /* "cchecksum/_checksum.pyx":162
+    /* "cchecksum/_checksum.pyx":185
  *             return []
  * 
  *         norm_hex = bytearray(n * 40)             # <<<<<<<<<<<<<<
@@ -19163,7 +19220,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
  *         results = bytearray(n * 42)
 */
     __pyx_t_5 = NULL;
-    __pyx_t_7 = PyLong_FromSsize_t((__pyx_v_n * 40)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 162, __pyx_L1_error)
+    __pyx_t_7 = PyLong_FromSsize_t((__pyx_v_n * 40)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 185, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_7);
     __pyx_t_6 = 1;
     {
@@ -19171,13 +19228,13 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
       __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)(&PyByteArray_Type), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 162, __pyx_L1_error)
+      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 185, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
     }
     __pyx_v_norm_hex = ((PyObject*)__pyx_t_4);
     __pyx_t_4 = 0;
 
-    /* "cchecksum/_checksum.pyx":163
+    /* "cchecksum/_checksum.pyx":186
  * 
  *         norm_hex = bytearray(n * 40)
  *         hashes = bytearray(n * 32)             # <<<<<<<<<<<<<<
@@ -19185,7 +19242,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
  *         norm_ptr = norm_hex
 */
     __pyx_t_7 = NULL;
-    __pyx_t_5 = PyLong_FromSsize_t((__pyx_v_n * 32)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 163, __pyx_L1_error)
+    __pyx_t_5 = PyLong_FromSsize_t((__pyx_v_n * 32)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 186, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_5);
     __pyx_t_6 = 1;
     {
@@ -19193,13 +19250,13 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
       __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)(&PyByteArray_Type), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
       __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 163, __pyx_L1_error)
+      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 186, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
     }
     __pyx_v_hashes = ((PyObject*)__pyx_t_4);
     __pyx_t_4 = 0;
 
-    /* "cchecksum/_checksum.pyx":164
+    /* "cchecksum/_checksum.pyx":187
  *         norm_hex = bytearray(n * 40)
  *         hashes = bytearray(n * 32)
  *         results = bytearray(n * 42)             # <<<<<<<<<<<<<<
@@ -19207,7 +19264,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
  *         hash_ptr = hashes
 */
     __pyx_t_5 = NULL;
-    __pyx_t_7 = PyLong_FromSsize_t((__pyx_v_n * 42)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 164, __pyx_L1_error)
+    __pyx_t_7 = PyLong_FromSsize_t((__pyx_v_n * 42)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 187, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_7);
     __pyx_t_6 = 1;
     {
@@ -19215,43 +19272,43 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
       __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)(&PyByteArray_Type), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 164, __pyx_L1_error)
+      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 187, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
     }
     __pyx_v_results = ((PyObject*)__pyx_t_4);
     __pyx_t_4 = 0;
 
-    /* "cchecksum/_checksum.pyx":165
+    /* "cchecksum/_checksum.pyx":188
  *         hashes = bytearray(n * 32)
  *         results = bytearray(n * 42)
  *         norm_ptr = norm_hex             # <<<<<<<<<<<<<<
  *         hash_ptr = hashes
  *         result_ptr = results
 */
-    __pyx_t_8 = __Pyx_PyObject_AsWritableUString(__pyx_v_norm_hex); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 165, __pyx_L1_error)
+    __pyx_t_8 = __Pyx_PyObject_AsWritableUString(__pyx_v_norm_hex); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 188, __pyx_L1_error)
     __pyx_v_norm_ptr = __pyx_t_8;
 
-    /* "cchecksum/_checksum.pyx":166
+    /* "cchecksum/_checksum.pyx":189
  *         results = bytearray(n * 42)
  *         norm_ptr = norm_hex
  *         hash_ptr = hashes             # <<<<<<<<<<<<<<
  *         result_ptr = results
  *         packed_ptr = &packed_view[0]
 */
-    __pyx_t_8 = __Pyx_PyObject_AsWritableUString(__pyx_v_hashes); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 166, __pyx_L1_error)
+    __pyx_t_8 = __Pyx_PyObject_AsWritableUString(__pyx_v_hashes); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 189, __pyx_L1_error)
     __pyx_v_hash_ptr = __pyx_t_8;
 
-    /* "cchecksum/_checksum.pyx":167
+    /* "cchecksum/_checksum.pyx":190
  *         norm_ptr = norm_hex
  *         hash_ptr = hashes
  *         result_ptr = results             # <<<<<<<<<<<<<<
  *         packed_ptr = &packed_view[0]
  * 
 */
-    __pyx_t_9 = __Pyx_PyObject_AsWritableString(__pyx_v_results); if (unlikely((!__pyx_t_9) && PyErr_Occurred())) __PYX_ERR(0, 167, __pyx_L1_error)
+    __pyx_t_9 = __Pyx_PyObject_AsWritableString(__pyx_v_results); if (unlikely((!__pyx_t_9) && PyErr_Occurred())) __PYX_ERR(0, 190, __pyx_L1_error)
     __pyx_v_result_ptr = __pyx_t_9;
 
-    /* "cchecksum/_checksum.pyx":168
+    /* "cchecksum/_checksum.pyx":191
  *         hash_ptr = hashes
  *         result_ptr = results
  *         packed_ptr = &packed_view[0]             # <<<<<<<<<<<<<<
@@ -19261,7 +19318,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     __pyx_t_10 = 0;
     __pyx_v_packed_ptr = (&(*((unsigned char const  *) ( /* dim=0 */ (__pyx_v_packed_view.data + __pyx_t_10 * __pyx_v_packed_view.strides[0]) ))));
 
-    /* "cchecksum/_checksum.pyx":170
+    /* "cchecksum/_checksum.pyx":193
  *         packed_ptr = &packed_view[0]
  * 
  *         with nogil:             # <<<<<<<<<<<<<<
@@ -19274,7 +19331,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
         __Pyx_FastGIL_Remember();
         /*try:*/ {
 
-          /* "cchecksum/_checksum.pyx":171
+          /* "cchecksum/_checksum.pyx":194
  * 
  *         with nogil:
  *             for i in range(n):             # <<<<<<<<<<<<<<
@@ -19288,7 +19345,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
           for (__pyx_t_13 = 0; __pyx_t_13 < __pyx_t_12; __pyx_t_13+=1) {
             __pyx_v_i = __pyx_t_13;
 
-            /* "cchecksum/_checksum.pyx":172
+            /* "cchecksum/_checksum.pyx":195
  *         with nogil:
  *             for i in range(n):
  *                 hexlify_c_string_to_buffer(packed_ptr + (i * 20), norm_ptr + (i * 40), 20)             # <<<<<<<<<<<<<<
@@ -19299,7 +19356,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
           }
 
 
-          /* "cchecksum/_checksum.pyx":176
+          /* "cchecksum/_checksum.pyx":199
  *             # Small batches stay serial to avoid OpenMP overhead; benchmarks in
  *             # PR https://example.com/pr/placeholder justify the current threshold.
  *             if n < PRANGE_THRESHOLD:             # <<<<<<<<<<<<<<
@@ -19311,7 +19368,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
           if (__pyx_t_1) {
 
 
-            /* "cchecksum/_checksum.pyx":177
+            /* "cchecksum/_checksum.pyx":200
  *             # PR https://example.com/pr/placeholder justify the current threshold.
  *             if n < PRANGE_THRESHOLD:
  *                 for i in range(n):             # <<<<<<<<<<<<<<
@@ -19325,7 +19382,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
             for (__pyx_t_13 = 0; __pyx_t_13 < __pyx_t_12; __pyx_t_13+=1) {
               __pyx_v_i = __pyx_t_13;
 
-              /* "cchecksum/_checksum.pyx":178
+              /* "cchecksum/_checksum.pyx":201
  *             if n < PRANGE_THRESHOLD:
  *                 for i in range(n):
  *                     keccak_256_40(norm_ptr + (i * 40), hash_ptr + (i * 32))             # <<<<<<<<<<<<<<
@@ -19334,7 +19391,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
               keccak_256_40((__pyx_v_norm_ptr + (__pyx_v_i * 40)), (__pyx_v_hash_ptr + (__pyx_v_i * 32)));
 
-              /* "cchecksum/_checksum.pyx":179
+              /* "cchecksum/_checksum.pyx":202
  *                 for i in range(n):
  *                     keccak_256_40(norm_ptr + (i * 40), hash_ptr + (i * 32))
  *                     checksum_address_to_buffer(             # <<<<<<<<<<<<<<
@@ -19345,7 +19402,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
             }
 
 
-            /* "cchecksum/_checksum.pyx":176
+            /* "cchecksum/_checksum.pyx":199
  *             # Small batches stay serial to avoid OpenMP overhead; benchmarks in
  *             # PR https://example.com/pr/placeholder justify the current threshold.
  *             if n < PRANGE_THRESHOLD:             # <<<<<<<<<<<<<<
@@ -19355,7 +19412,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
             goto __pyx_L18;
           }
 
-          /* "cchecksum/_checksum.pyx":185
+          /* "cchecksum/_checksum.pyx":208
  *                     )
  *             else:
  *                 for i in prange(n, schedule="static"):             # <<<<<<<<<<<<<<
@@ -19386,7 +19443,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
                             {
                                 __pyx_v_i = (Py_ssize_t)(0 + 1 * __pyx_t_12);
 
-                                /* "cchecksum/_checksum.pyx":186
+                                /* "cchecksum/_checksum.pyx":209
  *             else:
  *                 for i in prange(n, schedule="static"):
  *                     keccak_256_40(norm_ptr + (i * 40), hash_ptr + (i * 32))             # <<<<<<<<<<<<<<
@@ -19395,7 +19452,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
                                 keccak_256_40((__pyx_v_norm_ptr + (__pyx_v_i * 40)), (__pyx_v_hash_ptr + (__pyx_v_i * 32)));
 
-                                /* "cchecksum/_checksum.pyx":187
+                                /* "cchecksum/_checksum.pyx":210
  *                 for i in prange(n, schedule="static"):
  *                     keccak_256_40(norm_ptr + (i * 40), hash_ptr + (i * 32))
  *                     checksum_address_to_buffer(             # <<<<<<<<<<<<<<
@@ -19419,7 +19476,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
           __pyx_L18:;
         }
 
-        /* "cchecksum/_checksum.pyx":170
+        /* "cchecksum/_checksum.pyx":193
  *         packed_ptr = &packed_view[0]
  * 
  *         with nogil:             # <<<<<<<<<<<<<<
@@ -19436,31 +19493,31 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
         }
     }
 
-    /* "cchecksum/_checksum.pyx":193
+    /* "cchecksum/_checksum.pyx":216
  *                     )
  * 
  *         output = [None] * n             # <<<<<<<<<<<<<<
  *         for i in range(n):
- *             output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)
+ *             # A new str is filled in here before anything else can hold a reference to it.
 */
-    __pyx_t_4 = PyList_New(1 * ((__pyx_v_n<0) ? 0:__pyx_v_n)); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 193, __pyx_L1_error)
+    __pyx_t_4 = PyList_New(1 * ((__pyx_v_n<0) ? 0:__pyx_v_n)); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 216, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
     { Py_ssize_t __pyx_temp;
       for (__pyx_temp=0; __pyx_temp < __pyx_v_n; __pyx_temp++) {
         __Pyx_INCREF(Py_None);
         __Pyx_GIVEREF(Py_None);
-        if (__Pyx_PyList_SET_ITEM(__pyx_t_4, __pyx_temp, Py_None) != (0)) __PYX_ERR(0, 193, __pyx_L1_error);
+        if (__Pyx_PyList_SET_ITEM(__pyx_t_4, __pyx_temp, Py_None) != (0)) __PYX_ERR(0, 216, __pyx_L1_error);
       }
     }
     __pyx_v_output = ((PyObject*)__pyx_t_4);
     __pyx_t_4 = 0;
 
-    /* "cchecksum/_checksum.pyx":194
+    /* "cchecksum/_checksum.pyx":217
  * 
  *         output = [None] * n
  *         for i in range(n):             # <<<<<<<<<<<<<<
- *             output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)
- *         return output
+ *             # A new str is filled in here before anything else can hold a reference to it.
+ *             result = PyUnicode_New(42, 127)
 */
 
     __pyx_t_13 = __pyx_v_n;
@@ -19469,23 +19526,41 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     for (__pyx_t_11 = 0; __pyx_t_11 < __pyx_t_12; __pyx_t_11+=1) {
       __pyx_v_i = __pyx_t_11;
 
-      /* "cchecksum/_checksum.pyx":195
- *         output = [None] * n
+      /* "cchecksum/_checksum.pyx":219
  *         for i in range(n):
- *             output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)             # <<<<<<<<<<<<<<
+ *             # A new str is filled in here before anything else can hold a reference to it.
+ *             result = PyUnicode_New(42, 127)             # <<<<<<<<<<<<<<
+ *             memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)
+ *             output[i] = result
+*/
+      __pyx_t_4 = PyUnicode_New(42, 0x7F); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 219, __pyx_L1_error)
+      __Pyx_GOTREF(__pyx_t_4);
+      __Pyx_XDECREF_SET(__pyx_v_result, ((PyObject*)__pyx_t_4));
+      __pyx_t_4 = 0;
+
+      /* "cchecksum/_checksum.pyx":220
+ *             # A new str is filled in here before anything else can hold a reference to it.
+ *             result = PyUnicode_New(42, 127)
+ *             memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)             # <<<<<<<<<<<<<<
+ *             output[i] = result
+ *         return output
+*/
+      (void)(memcpy(PyUnicode_DATA(__pyx_v_result), (__pyx_v_result_ptr + (__pyx_v_i * 42)), 42));
+
+      /* "cchecksum/_checksum.pyx":221
+ *             result = PyUnicode_New(42, 127)
+ *             memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)
+ *             output[i] = result             # <<<<<<<<<<<<<<
  *         return output
  * 
 */
-      __pyx_t_4 = PyUnicode_DecodeASCII((__pyx_v_result_ptr + (__pyx_v_i * 42)), 42, NULL); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 195, __pyx_L1_error)
-      __Pyx_GOTREF(__pyx_t_4);
-      if (unlikely((__Pyx_SetItemInt(__pyx_v_output, __pyx_v_i, __pyx_t_4, Py_ssize_t, 1, PyLong_FromSsize_t, 0, 0, 1, __Pyx_ReferenceSharing_OwnStrongReference) < 0))) __PYX_ERR(0, 195, __pyx_L1_error)
-      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+      if (unlikely((__Pyx_SetItemInt(__pyx_v_output, __pyx_v_i, __pyx_v_result, Py_ssize_t, 1, PyLong_FromSsize_t, 0, 0, 1, __Pyx_ReferenceSharing_OwnStrongReference) < 0))) __PYX_ERR(0, 221, __pyx_L1_error)
     }
 
 
-    /* "cchecksum/_checksum.pyx":196
- *         for i in range(n):
- *             output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)
+    /* "cchecksum/_checksum.pyx":222
+ *             memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)
+ *             output[i] = result
  *         return output             # <<<<<<<<<<<<<<
  * 
  *     if isinstance(values, str):
@@ -19501,8 +19576,8 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     }
     goto __pyx_L0;
 
-    /* "cchecksum/_checksum.pyx":148
- *     cdef list output
+    /* "cchecksum/_checksum.pyx":171
+ *     cdef unicode result
  * 
  *     if isinstance(values, (bytes, bytearray, memoryview)):             # <<<<<<<<<<<<<<
  *         packed_view = values
@@ -19510,7 +19585,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
   }
 
-  /* "cchecksum/_checksum.pyx":198
+  /* "cchecksum/_checksum.pyx":224
  *         return output
  * 
  *     if isinstance(values, str):             # <<<<<<<<<<<<<<
@@ -19521,7 +19596,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   if (unlikely(__pyx_t_1)) {
 
 
-    /* "cchecksum/_checksum.pyx":199
+    /* "cchecksum/_checksum.pyx":225
  * 
  *     if isinstance(values, str):
  *         raise TypeError("to_checksum_address_many expects a sequence of addresses, not a str.")             # <<<<<<<<<<<<<<
@@ -19534,14 +19609,14 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
       PyObject *__pyx_callargs[2] = {__pyx_t_7, __pyx_mstate_global->__pyx_kp_u_to_checksum_address_many_expects};
       __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
-      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 199, __pyx_L1_error)
+      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 225, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
     }
     __Pyx_Raise(__pyx_t_4, 0, 0, 0);
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    __PYX_ERR(0, 199, __pyx_L1_error)
+    __PYX_ERR(0, 225, __pyx_L1_error)
 
-    /* "cchecksum/_checksum.pyx":198
+    /* "cchecksum/_checksum.pyx":224
  *         return output
  * 
  *     if isinstance(values, str):             # <<<<<<<<<<<<<<
@@ -19550,7 +19625,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
   }
 
-  /* "cchecksum/_checksum.pyx":205
+  /* "cchecksum/_checksum.pyx":231
  *     # references to the items. Anything else is already a tuple, or becomes a new list here
  *     # that nothing else can reach.
  *     if type(values) is list:             # <<<<<<<<<<<<<<
@@ -19561,19 +19636,19 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   if (__pyx_t_1) {
 
 
-    /* "cchecksum/_checksum.pyx":206
+    /* "cchecksum/_checksum.pyx":232
  *     # that nothing else can reach.
  *     if type(values) is list:
  *         seq = PyList_AsTuple(values)             # <<<<<<<<<<<<<<
  *     else:
  *         seq = PySequence_Fast(values, "to_checksum_address_many expects a sequence of addresses.")
 */
-    __pyx_t_4 = PyList_AsTuple(__pyx_v_values); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 206, __pyx_L1_error)
+    __pyx_t_4 = PyList_AsTuple(__pyx_v_values); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 232, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
     __pyx_v_seq = __pyx_t_4;
     __pyx_t_4 = 0;
 
-    /* "cchecksum/_checksum.pyx":205
+    /* "cchecksum/_checksum.pyx":231
  *     # references to the items. Anything else is already a tuple, or becomes a new list here
  *     # that nothing else can reach.
  *     if type(values) is list:             # <<<<<<<<<<<<<<
@@ -19583,7 +19658,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     goto __pyx_L30;
   }
 
-  /* "cchecksum/_checksum.pyx":208
+  /* "cchecksum/_checksum.pyx":234
  *         seq = PyList_AsTuple(values)
  *     else:
  *         seq = PySequence_Fast(values, "to_checksum_address_many expects a sequence of addresses.")             # <<<<<<<<<<<<<<
@@ -19591,14 +19666,14 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
  *     if n == 0:
 */
   /*else*/ {
-    __pyx_t_4 = PySequence_Fast(__pyx_v_values, ((char *)"to_checksum_address_many expects a sequence of addresses.")); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 208, __pyx_L1_error)
+    __pyx_t_4 = PySequence_Fast(__pyx_v_values, ((char *)"to_checksum_address_many expects a sequence of addresses.")); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 234, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
     __pyx_v_seq = __pyx_t_4;
     __pyx_t_4 = 0;
   }
   __pyx_L30:;
 
-  /* "cchecksum/_checksum.pyx":209
+  /* "cchecksum/_checksum.pyx":235
  *     else:
  *         seq = PySequence_Fast(values, "to_checksum_address_many expects a sequence of addresses.")
  *     n = PySequence_Fast_GET_SIZE(seq)             # <<<<<<<<<<<<<<
@@ -19607,7 +19682,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
   __pyx_v_n = PySequence_Fast_GET_SIZE(__pyx_v_seq);
 
-  /* "cchecksum/_checksum.pyx":210
+  /* "cchecksum/_checksum.pyx":236
  *         seq = PySequence_Fast(values, "to_checksum_address_many expects a sequence of addresses.")
  *     n = PySequence_Fast_GET_SIZE(seq)
  *     if n == 0:             # <<<<<<<<<<<<<<
@@ -19619,14 +19694,14 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   if (__pyx_t_1) {
 
 
-    /* "cchecksum/_checksum.pyx":211
+    /* "cchecksum/_checksum.pyx":237
  *     n = PySequence_Fast_GET_SIZE(seq)
  *     if n == 0:
  *         return []             # <<<<<<<<<<<<<<
  * 
  *     norm_hex = bytearray(n * 40)
 */
-    __pyx_t_4 = PyList_New(0); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 211, __pyx_L1_error)
+    __pyx_t_4 = PyList_New(0); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 237, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
     {
       PyObject *__pyx_temp;
@@ -19639,7 +19714,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     __pyx_t_4 = 0;
     goto __pyx_L0;
 
-    /* "cchecksum/_checksum.pyx":210
+    /* "cchecksum/_checksum.pyx":236
  *         seq = PySequence_Fast(values, "to_checksum_address_many expects a sequence of addresses.")
  *     n = PySequence_Fast_GET_SIZE(seq)
  *     if n == 0:             # <<<<<<<<<<<<<<
@@ -19648,7 +19723,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
   }
 
-  /* "cchecksum/_checksum.pyx":213
+  /* "cchecksum/_checksum.pyx":239
  *         return []
  * 
  *     norm_hex = bytearray(n * 40)             # <<<<<<<<<<<<<<
@@ -19656,7 +19731,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
  *     results = bytearray(n * 42)
 */
   __pyx_t_7 = NULL;
-  __pyx_t_5 = PyLong_FromSsize_t((__pyx_v_n * 40)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 213, __pyx_L1_error)
+  __pyx_t_5 = PyLong_FromSsize_t((__pyx_v_n * 40)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 239, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   __pyx_t_6 = 1;
   {
@@ -19664,13 +19739,13 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)(&PyByteArray_Type), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
     __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 213, __pyx_L1_error)
+    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 239, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
   }
   __pyx_v_norm_hex = ((PyObject*)__pyx_t_4);
   __pyx_t_4 = 0;
 
-  /* "cchecksum/_checksum.pyx":214
+  /* "cchecksum/_checksum.pyx":240
  * 
  *     norm_hex = bytearray(n * 40)
  *     hashes = bytearray(n * 32)             # <<<<<<<<<<<<<<
@@ -19678,7 +19753,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
  *     norm_ptr = norm_hex
 */
   __pyx_t_5 = NULL;
-  __pyx_t_7 = PyLong_FromSsize_t((__pyx_v_n * 32)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 214, __pyx_L1_error)
+  __pyx_t_7 = PyLong_FromSsize_t((__pyx_v_n * 32)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 240, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_7);
   __pyx_t_6 = 1;
   {
@@ -19686,13 +19761,13 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)(&PyByteArray_Type), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
     __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 214, __pyx_L1_error)
+    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 240, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
   }
   __pyx_v_hashes = ((PyObject*)__pyx_t_4);
   __pyx_t_4 = 0;
 
-  /* "cchecksum/_checksum.pyx":215
+  /* "cchecksum/_checksum.pyx":241
  *     norm_hex = bytearray(n * 40)
  *     hashes = bytearray(n * 32)
  *     results = bytearray(n * 42)             # <<<<<<<<<<<<<<
@@ -19700,7 +19775,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
  *     hash_ptr = hashes
 */
   __pyx_t_7 = NULL;
-  __pyx_t_5 = PyLong_FromSsize_t((__pyx_v_n * 42)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 215, __pyx_L1_error)
+  __pyx_t_5 = PyLong_FromSsize_t((__pyx_v_n * 42)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 241, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   __pyx_t_6 = 1;
   {
@@ -19708,43 +19783,43 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)(&PyByteArray_Type), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
     __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 215, __pyx_L1_error)
+    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 241, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
   }
   __pyx_v_results = ((PyObject*)__pyx_t_4);
   __pyx_t_4 = 0;
 
-  /* "cchecksum/_checksum.pyx":216
+  /* "cchecksum/_checksum.pyx":242
  *     hashes = bytearray(n * 32)
  *     results = bytearray(n * 42)
  *     norm_ptr = norm_hex             # <<<<<<<<<<<<<<
  *     hash_ptr = hashes
  *     result_ptr = results
 */
-  __pyx_t_8 = __Pyx_PyObject_AsWritableUString(__pyx_v_norm_hex); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 216, __pyx_L1_error)
+  __pyx_t_8 = __Pyx_PyObject_AsWritableUString(__pyx_v_norm_hex); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 242, __pyx_L1_error)
   __pyx_v_norm_ptr = __pyx_t_8;
 
-  /* "cchecksum/_checksum.pyx":217
+  /* "cchecksum/_checksum.pyx":243
  *     results = bytearray(n * 42)
  *     norm_ptr = norm_hex
  *     hash_ptr = hashes             # <<<<<<<<<<<<<<
  *     result_ptr = results
  * 
 */
-  __pyx_t_8 = __Pyx_PyObject_AsWritableUString(__pyx_v_hashes); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 217, __pyx_L1_error)
+  __pyx_t_8 = __Pyx_PyObject_AsWritableUString(__pyx_v_hashes); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 243, __pyx_L1_error)
   __pyx_v_hash_ptr = __pyx_t_8;
 
-  /* "cchecksum/_checksum.pyx":218
+  /* "cchecksum/_checksum.pyx":244
  *     norm_ptr = norm_hex
  *     hash_ptr = hashes
  *     result_ptr = results             # <<<<<<<<<<<<<<
  * 
  *     for i in range(n):
 */
-  __pyx_t_9 = __Pyx_PyObject_AsWritableString(__pyx_v_results); if (unlikely((!__pyx_t_9) && PyErr_Occurred())) __PYX_ERR(0, 218, __pyx_L1_error)
+  __pyx_t_9 = __Pyx_PyObject_AsWritableString(__pyx_v_results); if (unlikely((!__pyx_t_9) && PyErr_Occurred())) __PYX_ERR(0, 244, __pyx_L1_error)
   __pyx_v_result_ptr = __pyx_t_9;
 
-  /* "cchecksum/_checksum.pyx":220
+  /* "cchecksum/_checksum.pyx":246
  *     result_ptr = results
  * 
  *     for i in range(n):             # <<<<<<<<<<<<<<
@@ -19758,12 +19833,12 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   for (__pyx_t_11 = 0; __pyx_t_11 < __pyx_t_12; __pyx_t_11+=1) {
     __pyx_v_i = __pyx_t_11;
 
-    /* "cchecksum/_checksum.pyx":221
+    /* "cchecksum/_checksum.pyx":247
  * 
  *     for i in range(n):
  *         item = <object>PySequence_Fast_GET_ITEM(seq, i)             # <<<<<<<<<<<<<<
  * 
- *         if isinstance(item, str):
+ *         # Well-formed items are read straight from the object, as in to_checksum_address.
 */
     __pyx_t_14 = PySequence_Fast_GET_ITEM(__pyx_v_seq, __pyx_v_i);
 
@@ -19773,8 +19848,37 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     __Pyx_XDECREF_SET(__pyx_v_item, __pyx_t_4);
     __pyx_t_4 = 0;
 
-    /* "cchecksum/_checksum.pyx":223
- *         item = <object>PySequence_Fast_GET_ITEM(seq, i)
+    /* "cchecksum/_checksum.pyx":251
+ *         # Well-formed items are read straight from the object, as in to_checksum_address.
+ *         # This does not release the GIL. Everything else takes the general path below.
+ *         if normalize_directly(item, norm_ptr + (i * 40)):             # <<<<<<<<<<<<<<
+ *             continue
+ * 
+*/
+    __pyx_t_1 = __pyx_f_9cchecksum_9_checksum_normalize_directly(__pyx_v_item, (__pyx_v_norm_ptr + (__pyx_v_i * 40))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 251, __pyx_L1_error)
+    if (__pyx_t_1) {
+
+
+      /* "cchecksum/_checksum.pyx":252
+ *         # This does not release the GIL. Everything else takes the general path below.
+ *         if normalize_directly(item, norm_ptr + (i * 40)):
+ *             continue             # <<<<<<<<<<<<<<
+ * 
+ *         if isinstance(item, str):
+*/
+      goto __pyx_L32_continue;
+
+      /* "cchecksum/_checksum.pyx":251
+ *         # Well-formed items are read straight from the object, as in to_checksum_address.
+ *         # This does not release the GIL. Everything else takes the general path below.
+ *         if normalize_directly(item, norm_ptr + (i * 40)):             # <<<<<<<<<<<<<<
+ *             continue
+ * 
+*/
+    }
+
+    /* "cchecksum/_checksum.pyx":254
+ *             continue
  * 
  *         if isinstance(item, str):             # <<<<<<<<<<<<<<
  *             hex_address_bytes = lowercase_ascii_and_validate(PyUnicode_AsEncodedString(item, b"ascii", NULL))
@@ -19784,23 +19888,23 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     if (__pyx_t_1) {
 
 
-      /* "cchecksum/_checksum.pyx":224
+      /* "cchecksum/_checksum.pyx":255
  * 
  *         if isinstance(item, str):
  *             hex_address_bytes = lowercase_ascii_and_validate(PyUnicode_AsEncodedString(item, b"ascii", NULL))             # <<<<<<<<<<<<<<
  *             hex_address_bytestr = hex_address_bytes
  *         elif isinstance(item, (bytes, bytearray)):
 */
-      __pyx_t_4 = PyUnicode_AsEncodedString(__pyx_v_item, ((char *)"ascii"), NULL); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 224, __pyx_L1_error)
+      __pyx_t_4 = PyUnicode_AsEncodedString(__pyx_v_item, ((char *)"ascii"), NULL); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 255, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
-      if (!(likely(PyBytes_CheckExact(__pyx_t_4))||((__pyx_t_4) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_4))) __PYX_ERR(0, 224, __pyx_L1_error)
-      __pyx_t_5 = __pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(((PyObject*)__pyx_t_4)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 224, __pyx_L1_error)
+      if (!(likely(PyBytes_CheckExact(__pyx_t_4))||((__pyx_t_4) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_4))) __PYX_ERR(0, 255, __pyx_L1_error)
+      __pyx_t_5 = __pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(((PyObject*)__pyx_t_4)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 255, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_5);
       __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
       __Pyx_XDECREF_SET(__pyx_v_hex_address_bytes, ((PyObject*)__pyx_t_5));
       __pyx_t_5 = 0;
 
-      /* "cchecksum/_checksum.pyx":225
+      /* "cchecksum/_checksum.pyx":256
  *         if isinstance(item, str):
  *             hex_address_bytes = lowercase_ascii_and_validate(PyUnicode_AsEncodedString(item, b"ascii", NULL))
  *             hex_address_bytestr = hex_address_bytes             # <<<<<<<<<<<<<<
@@ -19809,22 +19913,22 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
       if (unlikely(__pyx_v_hex_address_bytes == Py_None)) {
         PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-        __PYX_ERR(0, 225, __pyx_L1_error)
+        __PYX_ERR(0, 256, __pyx_L1_error)
       }
-      __pyx_t_15 = __Pyx_PyBytes_AsUString(__pyx_v_hex_address_bytes); if (unlikely((!__pyx_t_15) && PyErr_Occurred())) __PYX_ERR(0, 225, __pyx_L1_error)
+      __pyx_t_15 = __Pyx_PyBytes_AsUString(__pyx_v_hex_address_bytes); if (unlikely((!__pyx_t_15) && PyErr_Occurred())) __PYX_ERR(0, 256, __pyx_L1_error)
       __pyx_v_hex_address_bytestr = __pyx_t_15;
 
-      /* "cchecksum/_checksum.pyx":223
- *         item = <object>PySequence_Fast_GET_ITEM(seq, i)
+      /* "cchecksum/_checksum.pyx":254
+ *             continue
  * 
  *         if isinstance(item, str):             # <<<<<<<<<<<<<<
  *             hex_address_bytes = lowercase_ascii_and_validate(PyUnicode_AsEncodedString(item, b"ascii", NULL))
  *             hex_address_bytestr = hex_address_bytes
 */
-      goto __pyx_L34;
+      goto __pyx_L35;
     }
 
-    /* "cchecksum/_checksum.pyx":226
+    /* "cchecksum/_checksum.pyx":257
  *             hex_address_bytes = lowercase_ascii_and_validate(PyUnicode_AsEncodedString(item, b"ascii", NULL))
  *             hex_address_bytestr = hex_address_bytes
  *         elif isinstance(item, (bytes, bytearray)):             # <<<<<<<<<<<<<<
@@ -19838,31 +19942,31 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 
       __pyx_t_1 = __pyx_t_2;
 
-      goto __pyx_L35_bool_binop_done;
+      goto __pyx_L36_bool_binop_done;
     }
     __pyx_t_2 = PyByteArray_Check(__pyx_v_item); 
 
     __pyx_t_1 = __pyx_t_2;
 
-    __pyx_L35_bool_binop_done:;
+    __pyx_L36_bool_binop_done:;
     if (likely(__pyx_t_1)) {
 
 
-      /* "cchecksum/_checksum.pyx":227
+      /* "cchecksum/_checksum.pyx":258
  *             hex_address_bytestr = hex_address_bytes
  *         elif isinstance(item, (bytes, bytearray)):
  *             hex_address_bytes = hexlify(item)             # <<<<<<<<<<<<<<
  *             hex_address_bytestr = hex_address_bytes
  *         else:
 */
-      __pyx_t_16 = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char__const__(__pyx_v_item, 0); if (unlikely(!__pyx_t_16.memview)) __PYX_ERR(0, 227, __pyx_L1_error)
-      __pyx_t_5 = __pyx_f_9cchecksum_9_checksum_hexlify(__pyx_t_16, 0); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 227, __pyx_L1_error)
+      __pyx_t_16 = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char__const__(__pyx_v_item, 0); if (unlikely(!__pyx_t_16.memview)) __PYX_ERR(0, 258, __pyx_L1_error)
+      __pyx_t_5 = __pyx_f_9cchecksum_9_checksum_hexlify(__pyx_t_16, 0); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 258, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_5);
       __PYX_XCLEAR_MEMVIEW(&__pyx_t_16, 1);; __pyx_t_16.memview = NULL; __pyx_t_16.data = NULL;
       __Pyx_XDECREF_SET(__pyx_v_hex_address_bytes, ((PyObject*)__pyx_t_5));
       __pyx_t_5 = 0;
 
-      /* "cchecksum/_checksum.pyx":228
+      /* "cchecksum/_checksum.pyx":259
  *         elif isinstance(item, (bytes, bytearray)):
  *             hex_address_bytes = hexlify(item)
  *             hex_address_bytestr = hex_address_bytes             # <<<<<<<<<<<<<<
@@ -19871,22 +19975,22 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
       if (unlikely(__pyx_v_hex_address_bytes == Py_None)) {
         PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-        __PYX_ERR(0, 228, __pyx_L1_error)
+        __PYX_ERR(0, 259, __pyx_L1_error)
       }
-      __pyx_t_15 = __Pyx_PyBytes_AsUString(__pyx_v_hex_address_bytes); if (unlikely((!__pyx_t_15) && PyErr_Occurred())) __PYX_ERR(0, 228, __pyx_L1_error)
+      __pyx_t_15 = __Pyx_PyBytes_AsUString(__pyx_v_hex_address_bytes); if (unlikely((!__pyx_t_15) && PyErr_Occurred())) __PYX_ERR(0, 259, __pyx_L1_error)
       __pyx_v_hex_address_bytestr = __pyx_t_15;
 
-      /* "cchecksum/_checksum.pyx":226
+      /* "cchecksum/_checksum.pyx":257
  *             hex_address_bytes = lowercase_ascii_and_validate(PyUnicode_AsEncodedString(item, b"ascii", NULL))
  *             hex_address_bytestr = hex_address_bytes
  *         elif isinstance(item, (bytes, bytearray)):             # <<<<<<<<<<<<<<
  *             hex_address_bytes = hexlify(item)
  *             hex_address_bytestr = hex_address_bytes
 */
-      goto __pyx_L34;
+      goto __pyx_L35;
     }
 
-    /* "cchecksum/_checksum.pyx":230
+    /* "cchecksum/_checksum.pyx":261
  *             hex_address_bytestr = hex_address_bytes
  *         else:
  *             raise TypeError(             # <<<<<<<<<<<<<<
@@ -19896,16 +20000,16 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     /*else*/ {
       __pyx_t_4 = NULL;
 
-      /* "cchecksum/_checksum.pyx":231
+      /* "cchecksum/_checksum.pyx":262
  *         else:
  *             raise TypeError(
  *                 f"Unsupported type: '{repr(type(item))}'. Must be one of: bool, str, bytes, bytearray or int."             # <<<<<<<<<<<<<<
  *             )
  * 
 */
-      __pyx_t_7 = PyObject_Repr(((PyObject *)Py_TYPE(__pyx_v_item))); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 231, __pyx_L1_error)
+      __pyx_t_7 = PyObject_Repr(((PyObject *)Py_TYPE(__pyx_v_item))); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 262, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
-      __pyx_t_17 = __Pyx_PyUnicode_Unicode(__pyx_t_7); if (unlikely(!__pyx_t_17)) __PYX_ERR(0, 231, __pyx_L1_error)
+      __pyx_t_17 = __Pyx_PyUnicode_Unicode(__pyx_t_7); if (unlikely(!__pyx_t_17)) __PYX_ERR(0, 262, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_17);
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
       __pyx_t_18[0] = __pyx_mstate_global->__pyx_kp_u_Unsupported_type;
@@ -19920,7 +20024,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
       __pyx_t_20 |= __Pyx_PyUnicode_KIND_04(__pyx_t_18[1]);
       #endif
       __pyx_t_7 = __Pyx_PyUnicode_Join(__pyx_t_18, 3, __pyx_t_19, __pyx_t_20);
-      if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 231, __pyx_L1_error)
+      if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 262, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
       __Pyx_DECREF(__pyx_t_17); __pyx_t_17 = 0;
       __pyx_t_6 = 1;
@@ -19929,16 +20033,16 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
         __pyx_t_5 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
         __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
         __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-        if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 230, __pyx_L1_error)
+        if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 261, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_5);
       }
       __Pyx_Raise(__pyx_t_5, 0, 0, 0);
       __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-      __PYX_ERR(0, 230, __pyx_L1_error)
+      __PYX_ERR(0, 261, __pyx_L1_error)
     }
-    __pyx_L34:;
+    __pyx_L35:;
 
-    /* "cchecksum/_checksum.pyx":234
+    /* "cchecksum/_checksum.pyx":265
  *             )
  * 
  *         if PyBytes_GET_SIZE(hex_address_bytes) != 40:             # <<<<<<<<<<<<<<
@@ -19950,7 +20054,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
     if (unlikely(__pyx_t_1)) {
 
 
-      /* "cchecksum/_checksum.pyx":235
+      /* "cchecksum/_checksum.pyx":266
  * 
  *         if PyBytes_GET_SIZE(hex_address_bytes) != 40:
  *             raise ValueError(             # <<<<<<<<<<<<<<
@@ -19959,23 +20063,23 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
       __pyx_t_7 = NULL;
 
-      /* "cchecksum/_checksum.pyx":236
+      /* "cchecksum/_checksum.pyx":267
  *         if PyBytes_GET_SIZE(hex_address_bytes) != 40:
  *             raise ValueError(
  *                 f"Unknown format {repr(item)}, attempted to normalize to '0x{hex_address_bytes.decode()}'"             # <<<<<<<<<<<<<<
  *             )
  * 
 */
-      __pyx_t_4 = PyObject_Repr(__pyx_v_item); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 236, __pyx_L1_error)
+      __pyx_t_4 = PyObject_Repr(__pyx_v_item); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 267, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
-      __pyx_t_17 = __Pyx_PyUnicode_Unicode(__pyx_t_4); if (unlikely(!__pyx_t_17)) __PYX_ERR(0, 236, __pyx_L1_error)
+      __pyx_t_17 = __Pyx_PyUnicode_Unicode(__pyx_t_4); if (unlikely(!__pyx_t_17)) __PYX_ERR(0, 267, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_17);
       __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
       if (unlikely(__pyx_v_hex_address_bytes == Py_None)) {
         PyErr_Format(PyExc_AttributeError, "\047NoneType\047 object has no attribute \047%.30s\047", "decode");
-        __PYX_ERR(0, 236, __pyx_L1_error)
+        __PYX_ERR(0, 267, __pyx_L1_error)
       }
-      __pyx_t_4 = __Pyx_decode_bytes(__pyx_v_hex_address_bytes, 0, PY_SSIZE_T_MAX, NULL, NULL, NULL); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 236, __pyx_L1_error)
+      __pyx_t_4 = __Pyx_decode_bytes(__pyx_v_hex_address_bytes, 0, PY_SSIZE_T_MAX, NULL, NULL, NULL); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 267, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
       __pyx_t_21[0] = __pyx_mstate_global->__pyx_kp_u_Unknown_format;
       __pyx_t_21[1] = __pyx_t_17;
@@ -19991,7 +20095,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
       __pyx_t_20 |= __Pyx_PyUnicode_KIND_04(__pyx_t_21[1]) | __Pyx_PyUnicode_KIND_04(__pyx_t_21[3]);
       #endif
       __pyx_t_22 = __Pyx_PyUnicode_Join(__pyx_t_21, 5, __pyx_t_19, __pyx_t_20);
-      if (unlikely(!__pyx_t_22)) __PYX_ERR(0, 236, __pyx_L1_error)
+      if (unlikely(!__pyx_t_22)) __PYX_ERR(0, 267, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_22);
       __Pyx_DECREF(__pyx_t_17); __pyx_t_17 = 0;
       __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
@@ -20001,14 +20105,14 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
         __pyx_t_5 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
         __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
         __Pyx_DECREF(__pyx_t_22); __pyx_t_22 = 0;
-        if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 235, __pyx_L1_error)
+        if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 266, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_5);
       }
       __Pyx_Raise(__pyx_t_5, 0, 0, 0);
       __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-      __PYX_ERR(0, 235, __pyx_L1_error)
+      __PYX_ERR(0, 266, __pyx_L1_error)
 
-      /* "cchecksum/_checksum.pyx":234
+      /* "cchecksum/_checksum.pyx":265
  *             )
  * 
  *         if PyBytes_GET_SIZE(hex_address_bytes) != 40:             # <<<<<<<<<<<<<<
@@ -20017,7 +20121,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
     }
 
-    /* "cchecksum/_checksum.pyx":239
+    /* "cchecksum/_checksum.pyx":270
  *             )
  * 
  *         memcpy(norm_ptr + (i * 40), hex_address_bytestr, 40)             # <<<<<<<<<<<<<<
@@ -20025,10 +20129,11 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
  *     with nogil:
 */
     (void)(memcpy((__pyx_v_norm_ptr + (__pyx_v_i * 40)), __pyx_v_hex_address_bytestr, 40));
+    __pyx_L32_continue:;
   }
 
 
-  /* "cchecksum/_checksum.pyx":241
+  /* "cchecksum/_checksum.pyx":272
  *         memcpy(norm_ptr + (i * 40), hex_address_bytestr, 40)
  * 
  *     with nogil:             # <<<<<<<<<<<<<<
@@ -20041,7 +20146,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
       __Pyx_FastGIL_Remember();
       /*try:*/ {
 
-        /* "cchecksum/_checksum.pyx":244
+        /* "cchecksum/_checksum.pyx":275
  *         # Small batches stay serial to avoid OpenMP overhead; benchmarks in
  *         # PR https://example.com/pr/placeholder justify the current threshold.
  *         if n < PRANGE_THRESHOLD:             # <<<<<<<<<<<<<<
@@ -20053,7 +20158,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
         if (__pyx_t_1) {
 
 
-          /* "cchecksum/_checksum.pyx":245
+          /* "cchecksum/_checksum.pyx":276
  *         # PR https://example.com/pr/placeholder justify the current threshold.
  *         if n < PRANGE_THRESHOLD:
  *             for i in range(n):             # <<<<<<<<<<<<<<
@@ -20067,7 +20172,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
           for (__pyx_t_11 = 0; __pyx_t_11 < __pyx_t_12; __pyx_t_11+=1) {
             __pyx_v_i = __pyx_t_11;
 
-            /* "cchecksum/_checksum.pyx":246
+            /* "cchecksum/_checksum.pyx":277
  *         if n < PRANGE_THRESHOLD:
  *             for i in range(n):
  *                 keccak_256_40(norm_ptr + (i * 40), hash_ptr + (i * 32))             # <<<<<<<<<<<<<<
@@ -20076,7 +20181,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
             keccak_256_40((__pyx_v_norm_ptr + (__pyx_v_i * 40)), (__pyx_v_hash_ptr + (__pyx_v_i * 32)));
 
-            /* "cchecksum/_checksum.pyx":247
+            /* "cchecksum/_checksum.pyx":278
  *             for i in range(n):
  *                 keccak_256_40(norm_ptr + (i * 40), hash_ptr + (i * 32))
  *                 checksum_address_to_buffer(             # <<<<<<<<<<<<<<
@@ -20087,17 +20192,17 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
           }
 
 
-          /* "cchecksum/_checksum.pyx":244
+          /* "cchecksum/_checksum.pyx":275
  *         # Small batches stay serial to avoid OpenMP overhead; benchmarks in
  *         # PR https://example.com/pr/placeholder justify the current threshold.
  *         if n < PRANGE_THRESHOLD:             # <<<<<<<<<<<<<<
  *             for i in range(n):
  *                 keccak_256_40(norm_ptr + (i * 40), hash_ptr + (i * 32))
 */
-          goto __pyx_L41;
+          goto __pyx_L42;
         }
 
-        /* "cchecksum/_checksum.pyx":253
+        /* "cchecksum/_checksum.pyx":284
  *                 )
  *         else:
  *             for i in prange(n, schedule="static"):             # <<<<<<<<<<<<<<
@@ -20128,7 +20233,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
                           {
                               __pyx_v_i = (Py_ssize_t)(0 + 1 * __pyx_t_12);
 
-                              /* "cchecksum/_checksum.pyx":254
+                              /* "cchecksum/_checksum.pyx":285
  *         else:
  *             for i in prange(n, schedule="static"):
  *                 keccak_256_40(norm_ptr + (i * 40), hash_ptr + (i * 32))             # <<<<<<<<<<<<<<
@@ -20137,7 +20242,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
 */
                               keccak_256_40((__pyx_v_norm_ptr + (__pyx_v_i * 40)), (__pyx_v_hash_ptr + (__pyx_v_i * 32)));
 
-                              /* "cchecksum/_checksum.pyx":255
+                              /* "cchecksum/_checksum.pyx":286
  *             for i in prange(n, schedule="static"):
  *                 keccak_256_40(norm_ptr + (i * 40), hash_ptr + (i * 32))
  *                 checksum_address_to_buffer(             # <<<<<<<<<<<<<<
@@ -20158,10 +20263,10 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
           #endif
 
         }
-        __pyx_L41:;
+        __pyx_L42:;
       }
 
-      /* "cchecksum/_checksum.pyx":241
+      /* "cchecksum/_checksum.pyx":272
  *         memcpy(norm_ptr + (i * 40), hex_address_bytestr, 40)
  * 
  *     with nogil:             # <<<<<<<<<<<<<<
@@ -20172,37 +20277,37 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
         /*normal exit:*/{
           __Pyx_FastGIL_Forget();
           PyEval_RestoreThread(_save);
-          goto __pyx_L40;
+          goto __pyx_L41;
         }
-        __pyx_L40:;
+        __pyx_L41:;
       }
   }
 
-  /* "cchecksum/_checksum.pyx":261
+  /* "cchecksum/_checksum.pyx":292
  *                 )
  * 
  *     output = [None] * n             # <<<<<<<<<<<<<<
  *     for i in range(n):
- *         output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)
+ *         # A new str is filled in here before anything else can hold a reference to it.
 */
-  __pyx_t_5 = PyList_New(1 * ((__pyx_v_n<0) ? 0:__pyx_v_n)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 261, __pyx_L1_error)
+  __pyx_t_5 = PyList_New(1 * ((__pyx_v_n<0) ? 0:__pyx_v_n)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 292, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   { Py_ssize_t __pyx_temp;
     for (__pyx_temp=0; __pyx_temp < __pyx_v_n; __pyx_temp++) {
       __Pyx_INCREF(Py_None);
       __Pyx_GIVEREF(Py_None);
-      if (__Pyx_PyList_SET_ITEM(__pyx_t_5, __pyx_temp, Py_None) != (0)) __PYX_ERR(0, 261, __pyx_L1_error);
+      if (__Pyx_PyList_SET_ITEM(__pyx_t_5, __pyx_temp, Py_None) != (0)) __PYX_ERR(0, 292, __pyx_L1_error);
     }
   }
   __pyx_v_output = ((PyObject*)__pyx_t_5);
   __pyx_t_5 = 0;
 
-  /* "cchecksum/_checksum.pyx":262
+  /* "cchecksum/_checksum.pyx":293
  * 
  *     output = [None] * n
  *     for i in range(n):             # <<<<<<<<<<<<<<
- *         output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)
- *     return output
+ *         # A new str is filled in here before anything else can hold a reference to it.
+ *         result = PyUnicode_New(42, 127)
 */
 
   __pyx_t_11 = __pyx_v_n;
@@ -20211,23 +20316,41 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   for (__pyx_t_13 = 0; __pyx_t_13 < __pyx_t_12; __pyx_t_13+=1) {
     __pyx_v_i = __pyx_t_13;
 
-    /* "cchecksum/_checksum.pyx":263
- *     output = [None] * n
+    /* "cchecksum/_checksum.pyx":295
  *     for i in range(n):
- *         output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)             # <<<<<<<<<<<<<<
+ *         # A new str is filled in here before anything else can hold a reference to it.
+ *         result = PyUnicode_New(42, 127)             # <<<<<<<<<<<<<<
+ *         memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)
+ *         output[i] = result
+*/
+    __pyx_t_5 = PyUnicode_New(42, 0x7F); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 295, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_5);
+    __Pyx_XDECREF_SET(__pyx_v_result, ((PyObject*)__pyx_t_5));
+    __pyx_t_5 = 0;
+
+    /* "cchecksum/_checksum.pyx":296
+ *         # A new str is filled in here before anything else can hold a reference to it.
+ *         result = PyUnicode_New(42, 127)
+ *         memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)             # <<<<<<<<<<<<<<
+ *         output[i] = result
+ *     return output
+*/
+    (void)(memcpy(PyUnicode_DATA(__pyx_v_result), (__pyx_v_result_ptr + (__pyx_v_i * 42)), 42));
+
+    /* "cchecksum/_checksum.pyx":297
+ *         result = PyUnicode_New(42, 127)
+ *         memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)
+ *         output[i] = result             # <<<<<<<<<<<<<<
  *     return output
  * 
 */
-    __pyx_t_5 = PyUnicode_DecodeASCII((__pyx_v_result_ptr + (__pyx_v_i * 42)), 42, NULL); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 263, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_5);
-    if (unlikely((__Pyx_SetItemInt(__pyx_v_output, __pyx_v_i, __pyx_t_5, Py_ssize_t, 1, PyLong_FromSsize_t, 0, 0, 1, __Pyx_ReferenceSharing_OwnStrongReference) < 0))) __PYX_ERR(0, 263, __pyx_L1_error)
-    __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+    if (unlikely((__Pyx_SetItemInt(__pyx_v_output, __pyx_v_i, __pyx_v_result, Py_ssize_t, 1, PyLong_FromSsize_t, 0, 0, 1, __Pyx_ReferenceSharing_OwnStrongReference) < 0))) __PYX_ERR(0, 297, __pyx_L1_error)
   }
 
 
-  /* "cchecksum/_checksum.pyx":264
- *     for i in range(n):
- *         output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)
+  /* "cchecksum/_checksum.pyx":298
+ *         memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)
+ *         output[i] = result
  *     return output             # <<<<<<<<<<<<<<
  * 
  * 
@@ -20243,7 +20366,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   }
   goto __pyx_L0;
 
-  /* "cchecksum/_checksum.pyx":126
+  /* "cchecksum/_checksum.pyx":145
  * 
  * 
  * cpdef list to_checksum_address_many(object values):             # <<<<<<<<<<<<<<
@@ -20279,6 +20402,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_to_checksum_address_many(PyObject
   __Pyx_XDECREF(__pyx_v_hashes);
   __Pyx_XDECREF(__pyx_v_results);
   __Pyx_XDECREF(__pyx_v_output);
+  __Pyx_XDECREF(__pyx_v_result);
   __Pyx_XGIVEREF(__pyx_r);
   __Pyx_RefNannyFinishContext();
   return __pyx_r;
@@ -20292,7 +20416,7 @@ PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
 PyObject *__pyx_args, PyObject *__pyx_kwds
 #endif
 ); /*proto*/
-PyDoc_STRVAR(__pyx_doc_9cchecksum_9_checksum_2to_checksum_address_many, "to_checksum_address_many(values) -> list\n\nConvert multiple addresses to EIP-55 checksum format.\n\nAccepts a sequence of address-like inputs (str/bytes/bytearray) or a packed\nbytes-like object containing concatenated 20-byte addresses.");
+PyDoc_STRVAR(__pyx_doc_9cchecksum_9_checksum_2to_checksum_address_many, "to_checksum_address_many(values) -> list\n\nConvert multiple addresses to EIP-55 checksum format.\n\nAccepts a sequence of address-like inputs (str/bytes/bytearray) or a packed\nbytes-like object containing concatenated 20-byte addresses.\n\nEvery address is hashed. The cache that :func:`to_checksum_address` keeps of recently\nseen addresses is not used here, because the hashing runs without the GIL.");
 static PyMethodDef __pyx_mdef_9cchecksum_9_checksum_3to_checksum_address_many = {"to_checksum_address_many", (PyCFunction)(void(*)(void))(__Pyx_PyCFunction_FastCallWithKeywords)__pyx_pw_9cchecksum_9_checksum_3to_checksum_address_many, __Pyx_METH_FASTCALL|METH_KEYWORDS, __pyx_doc_9cchecksum_9_checksum_2to_checksum_address_many};
 static PyObject *__pyx_pw_9cchecksum_9_checksum_3to_checksum_address_many(PyObject *__pyx_self, 
 #if CYTHON_VECTORCALL
@@ -20324,32 +20448,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_values,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 126, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 145, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 126, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 145, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "to_checksum_address_many", 0) < (0)) __PYX_ERR(0, 126, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "to_checksum_address_many", 0) < (0)) __PYX_ERR(0, 145, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("to_checksum_address_many", 1, 1, 1, i); __PYX_ERR(0, 126, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("to_checksum_address_many", 1, 1, 1, i); __PYX_ERR(0, 145, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 126, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 145, __pyx_L3_error)
     }
     __pyx_v_values = values[0];
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("to_checksum_address_many", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 126, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("to_checksum_address_many", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 145, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -20378,7 +20502,7 @@ static PyObject *__pyx_pf_9cchecksum_9_checksum_2to_checksum_address_many(CYTHON
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("to_checksum_address_many", 0);
-  __pyx_t_1 = __pyx_f_9cchecksum_9_checksum_to_checksum_address_many(__pyx_v_values, 1); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 126, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_9cchecksum_9_checksum_to_checksum_address_many(__pyx_v_values, 1); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 145, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -20402,7 +20526,443 @@ static PyObject *__pyx_pf_9cchecksum_9_checksum_2to_checksum_address_many(CYTHON
   return __pyx_r;
 }
 
-/* "cchecksum/_checksum.pyx":267
+/* "cchecksum/_checksum.pyx":301
+ * 
+ * 
+ * def _cache_enabled() -> bool:             # <<<<<<<<<<<<<<
+ *     """Whether to_checksum_address is remembering the hashes of recently seen addresses."""
+ *     return cchecksum_cache_on != 0
+*/
+
+/* Python wrapper */
+static PyObject *__pyx_pw_9cchecksum_9_checksum_5_cache_enabled(PyObject *__pyx_self, CYTHON_UNUSED PyObject *unused); /*proto*/
+PyDoc_STRVAR(__pyx_doc_9cchecksum_9_checksum_4_cache_enabled, "_cache_enabled() -> bool\n\nWhether to_checksum_address is remembering the hashes of recently seen addresses.");
+static PyMethodDef __pyx_mdef_9cchecksum_9_checksum_5_cache_enabled = {"_cache_enabled", (PyCFunction)__pyx_pw_9cchecksum_9_checksum_5_cache_enabled, METH_NOARGS, __pyx_doc_9cchecksum_9_checksum_4_cache_enabled};
+static PyObject *__pyx_pw_9cchecksum_9_checksum_5_cache_enabled(PyObject *__pyx_self, CYTHON_UNUSED PyObject *unused) {
+  CYTHON_UNUSED PyObject *const *__pyx_kwvalues;
+  PyObject *__pyx_r = 0;
+  __Pyx_RefNannyDeclarations
+  __Pyx_RefNannySetupContext("_cache_enabled (wrapper)", 0);
+  __pyx_kwvalues = __Pyx_KwValues_VARARGS(__pyx_args, __pyx_nargs);
+  __pyx_r = __pyx_pf_9cchecksum_9_checksum_4_cache_enabled(__pyx_self);
+
+  /* function exit code */
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+static PyObject *__pyx_pf_9cchecksum_9_checksum_4_cache_enabled(CYTHON_UNUSED PyObject *__pyx_self) {
+  PyObject *__pyx_r = NULL;
+  __Pyx_RefNannyDeclarations
+  PyObject *__pyx_t_1 = NULL;
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  __Pyx_RefNannySetupContext("_cache_enabled", 0);
+
+  /* "cchecksum/_checksum.pyx":303
+ * def _cache_enabled() -> bool:
+ *     """Whether to_checksum_address is remembering the hashes of recently seen addresses."""
+ *     return cchecksum_cache_on != 0             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  __pyx_t_1 = __Pyx_PyBool_FromLong((cchecksum_cache_on != 0)); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 303, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_1);
+  {
+    PyObject *__pyx_temp;
+    {
+      __pyx_temp = __pyx_r;
+      __pyx_r = __pyx_t_1;
+    }
+    __Pyx_XDECREF(__pyx_temp);
+  }
+  __pyx_t_1 = 0;
+  goto __pyx_L0;
+
+  /* "cchecksum/_checksum.pyx":301
+ * 
+ * 
+ * def _cache_enabled() -> bool:             # <<<<<<<<<<<<<<
+ *     """Whether to_checksum_address is remembering the hashes of recently seen addresses."""
+ *     return cchecksum_cache_on != 0
+*/
+
+  /* function exit code */
+  __pyx_L1_error:;
+  __Pyx_XDECREF(__pyx_t_1);
+  __Pyx_AddTraceback("cchecksum._checksum._cache_enabled", __pyx_clineno, __pyx_lineno, __pyx_filename);
+  __pyx_r = NULL;
+  __pyx_L0:;
+  __Pyx_XGIVEREF(__pyx_r);
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+/* "cchecksum/_checksum.pyx":306
+ * 
+ * 
+ * def _set_cache_enabled(bint enabled) -> None:             # <<<<<<<<<<<<<<
+ *     """
+ *     Turn the remembering of hashes on or off after import.
+*/
+
+/* Python wrapper */
+static PyObject *__pyx_pw_9cchecksum_9_checksum_7_set_cache_enabled(PyObject *__pyx_self, 
+#if CYTHON_VECTORCALL
+PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
+#else
+PyObject *__pyx_args, PyObject *__pyx_kwds
+#endif
+); /*proto*/
+PyDoc_STRVAR(__pyx_doc_9cchecksum_9_checksum_6_set_cache_enabled, "_set_cache_enabled(bool enabled) -> None\n\nTurn the remembering of hashes on or off after import.\n\nFor the benchmarks and tests, which have to measure and check both states in one\nprocess. Programs should set the ``CCHECKSUM_CACHE`` environment variable before the\nimport instead. Entries stored earlier are kept, and are used again once it is back on.\nDo not call this while another thread is checksumming.");
+static PyMethodDef __pyx_mdef_9cchecksum_9_checksum_7_set_cache_enabled = {"_set_cache_enabled", (PyCFunction)(void(*)(void))(__Pyx_PyCFunction_FastCallWithKeywords)__pyx_pw_9cchecksum_9_checksum_7_set_cache_enabled, __Pyx_METH_FASTCALL|METH_KEYWORDS, __pyx_doc_9cchecksum_9_checksum_6_set_cache_enabled};
+static PyObject *__pyx_pw_9cchecksum_9_checksum_7_set_cache_enabled(PyObject *__pyx_self, 
+#if CYTHON_VECTORCALL
+PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
+#else
+PyObject *__pyx_args, PyObject *__pyx_kwds
+#endif
+) {
+  int __pyx_v_enabled;
+  #if !CYTHON_VECTORCALL
+  CYTHON_UNUSED Py_ssize_t __pyx_nargs;
+  #endif
+  CYTHON_UNUSED PyObject *const *__pyx_kwvalues;
+  PyObject* values[1] = {0};
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  PyObject *__pyx_r = 0;
+  __Pyx_RefNannyDeclarations
+  __Pyx_RefNannySetupContext("_set_cache_enabled (wrapper)", 0);
+  #if !CYTHON_VECTORCALL
+  #if CYTHON_ASSUME_SAFE_SIZE
+  __pyx_nargs = PyTuple_GET_SIZE(__pyx_args);
+  #else
+  __pyx_nargs = PyTuple_Size(__pyx_args); if (unlikely(__pyx_nargs < 0)) return NULL;
+  #endif
+  #endif
+  __pyx_kwvalues = __Pyx_KwValues_FASTCALL(__pyx_args, __pyx_nargs);
+  {
+    PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_enabled,0};
+    const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 306, __pyx_L3_error)
+    if (__pyx_kwds_len > 0) {
+      switch (__pyx_nargs) {
+        case  1:
+        values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 306, __pyx_L3_error)
+        CYTHON_FALLTHROUGH;
+        case  0: break;
+        default: goto __pyx_L5_argtuple_error;
+      }
+      const Py_ssize_t kwd_pos_args = __pyx_nargs;
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "_set_cache_enabled", 0) < (0)) __PYX_ERR(0, 306, __pyx_L3_error)
+      for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("_set_cache_enabled", 1, 1, 1, i); __PYX_ERR(0, 306, __pyx_L3_error) }
+      }
+    } else if (unlikely(__pyx_nargs != 1)) {
+      goto __pyx_L5_argtuple_error;
+    } else {
+      values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 306, __pyx_L3_error)
+    }
+    __pyx_v_enabled = __Pyx_PyObject_IsTrue(values[0]); if (unlikely((__pyx_v_enabled == (int)-1) && PyErr_Occurred())) __PYX_ERR(0, 306, __pyx_L3_error)
+  }
+  goto __pyx_L6_skip;
+  __pyx_L5_argtuple_error:;
+  __Pyx_RaiseArgtupleInvalid("_set_cache_enabled", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 306, __pyx_L3_error)
+  __pyx_L6_skip:;
+  goto __pyx_L4_argument_unpacking_done;
+  __pyx_L3_error:;
+  for (Py_ssize_t __pyx_temp=0; __pyx_temp < (Py_ssize_t)(sizeof(values)/sizeof(values[0])); ++__pyx_temp) {
+    Py_XDECREF(values[__pyx_temp]);
+  }
+  __Pyx_AddTraceback("cchecksum._checksum._set_cache_enabled", __pyx_clineno, __pyx_lineno, __pyx_filename);
+  __Pyx_RefNannyFinishContext();
+  return NULL;
+  __pyx_L4_argument_unpacking_done:;
+  __pyx_r = __pyx_pf_9cchecksum_9_checksum_6_set_cache_enabled(__pyx_self, __pyx_v_enabled);
+
+  /* function exit code */
+  for (Py_ssize_t __pyx_temp=0; __pyx_temp < (Py_ssize_t)(sizeof(values)/sizeof(values[0])); ++__pyx_temp) {
+    Py_XDECREF(values[__pyx_temp]);
+  }
+
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+static PyObject *__pyx_pf_9cchecksum_9_checksum_6_set_cache_enabled(CYTHON_UNUSED PyObject *__pyx_self, int __pyx_v_enabled) {
+  PyObject *__pyx_r = NULL;
+  __Pyx_RefNannyDeclarations
+  int __pyx_t_1;
+  __Pyx_RefNannySetupContext("_set_cache_enabled", 0);
+
+  /* "cchecksum/_checksum.pyx":316
+ *     """
+ *     global cchecksum_cache_on
+ *     cchecksum_cache_on = 1 if enabled else 0             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  if (__pyx_v_enabled) {
+
+    __pyx_t_1 = 1;
+  } else {
+
+    __pyx_t_1 = 0;
+  }
+  cchecksum_cache_on = __pyx_t_1;
+
+  /* "cchecksum/_checksum.pyx":306
+ * 
+ * 
+ * def _set_cache_enabled(bint enabled) -> None:             # <<<<<<<<<<<<<<
+ *     """
+ *     Turn the remembering of hashes on or off after import.
+*/
+
+  /* function exit code */
+  __pyx_r = Py_None; __Pyx_INCREF(Py_None);
+  __Pyx_XGIVEREF(__pyx_r);
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+/* "cchecksum/_checksum.pyx":319
+ * 
+ * 
+ * def _cache_slot(bytes normalized) -> tuple:             # <<<<<<<<<<<<<<
+ *     """
+ *     Where the cache keeps an address: its slot number and its one-byte tag.
+*/
+
+/* Python wrapper */
+static PyObject *__pyx_pw_9cchecksum_9_checksum_9_cache_slot(PyObject *__pyx_self, 
+#if CYTHON_VECTORCALL
+PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
+#else
+PyObject *__pyx_args, PyObject *__pyx_kwds
+#endif
+); /*proto*/
+PyDoc_STRVAR(__pyx_doc_9cchecksum_9_checksum_8_cache_slot, "_cache_slot(bytes normalized) -> tuple\n\nWhere the cache keeps an address: its slot number and its one-byte tag.\n\n``normalized`` is the address as the cache sees it: 40 lowercase hex characters, as\n``bytes``. Two addresses with the same slot number replace each other in the cache. If\ntheir tags match as well, telling them apart is left to the comparison of the whole\naddress. This exists so the tests can find such addresses; it reads nothing from the\ncache and changes nothing.\n\nIt deliberately does not accept every form of address. That would make it one more\ncaller of normalize_directly, and with one more caller the compiler stops inlining that\nfunction into to_checksum_address, which slows every call down.");
+static PyMethodDef __pyx_mdef_9cchecksum_9_checksum_9_cache_slot = {"_cache_slot", (PyCFunction)(void(*)(void))(__Pyx_PyCFunction_FastCallWithKeywords)__pyx_pw_9cchecksum_9_checksum_9_cache_slot, __Pyx_METH_FASTCALL|METH_KEYWORDS, __pyx_doc_9cchecksum_9_checksum_8_cache_slot};
+static PyObject *__pyx_pw_9cchecksum_9_checksum_9_cache_slot(PyObject *__pyx_self, 
+#if CYTHON_VECTORCALL
+PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
+#else
+PyObject *__pyx_args, PyObject *__pyx_kwds
+#endif
+) {
+  PyObject *__pyx_v_normalized = 0;
+  #if !CYTHON_VECTORCALL
+  CYTHON_UNUSED Py_ssize_t __pyx_nargs;
+  #endif
+  CYTHON_UNUSED PyObject *const *__pyx_kwvalues;
+  PyObject* values[1] = {0};
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  PyObject *__pyx_r = 0;
+  __Pyx_RefNannyDeclarations
+  __Pyx_RefNannySetupContext("_cache_slot (wrapper)", 0);
+  #if !CYTHON_VECTORCALL
+  #if CYTHON_ASSUME_SAFE_SIZE
+  __pyx_nargs = PyTuple_GET_SIZE(__pyx_args);
+  #else
+  __pyx_nargs = PyTuple_Size(__pyx_args); if (unlikely(__pyx_nargs < 0)) return NULL;
+  #endif
+  #endif
+  __pyx_kwvalues = __Pyx_KwValues_FASTCALL(__pyx_args, __pyx_nargs);
+  {
+    PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_normalized,0};
+    const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 319, __pyx_L3_error)
+    if (__pyx_kwds_len > 0) {
+      switch (__pyx_nargs) {
+        case  1:
+        values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 319, __pyx_L3_error)
+        CYTHON_FALLTHROUGH;
+        case  0: break;
+        default: goto __pyx_L5_argtuple_error;
+      }
+      const Py_ssize_t kwd_pos_args = __pyx_nargs;
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "_cache_slot", 0) < (0)) __PYX_ERR(0, 319, __pyx_L3_error)
+      for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("_cache_slot", 1, 1, 1, i); __PYX_ERR(0, 319, __pyx_L3_error) }
+      }
+    } else if (unlikely(__pyx_nargs != 1)) {
+      goto __pyx_L5_argtuple_error;
+    } else {
+      values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 319, __pyx_L3_error)
+    }
+    __pyx_v_normalized = ((PyObject*)values[0]);
+  }
+  goto __pyx_L6_skip;
+  __pyx_L5_argtuple_error:;
+  __Pyx_RaiseArgtupleInvalid("_cache_slot", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 319, __pyx_L3_error)
+  __pyx_L6_skip:;
+  goto __pyx_L4_argument_unpacking_done;
+  __pyx_L3_error:;
+  for (Py_ssize_t __pyx_temp=0; __pyx_temp < (Py_ssize_t)(sizeof(values)/sizeof(values[0])); ++__pyx_temp) {
+    Py_XDECREF(values[__pyx_temp]);
+  }
+  __Pyx_AddTraceback("cchecksum._checksum._cache_slot", __pyx_clineno, __pyx_lineno, __pyx_filename);
+  __Pyx_RefNannyFinishContext();
+  return NULL;
+  __pyx_L4_argument_unpacking_done:;
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_normalized), (&PyBytes_Type), 1, "normalized", 1))) __PYX_ERR(0, 319, __pyx_L1_error)
+  __pyx_r = __pyx_pf_9cchecksum_9_checksum_8_cache_slot(__pyx_self, __pyx_v_normalized);
+
+  /* function exit code */
+  goto __pyx_L0;
+  __pyx_L1_error:;
+  __pyx_r = NULL;
+  for (Py_ssize_t __pyx_temp=0; __pyx_temp < (Py_ssize_t)(sizeof(values)/sizeof(values[0])); ++__pyx_temp) {
+    Py_XDECREF(values[__pyx_temp]);
+  }
+  goto __pyx_L7_cleaned_up;
+  __pyx_L0:;
+  for (Py_ssize_t __pyx_temp=0; __pyx_temp < (Py_ssize_t)(sizeof(values)/sizeof(values[0])); ++__pyx_temp) {
+    Py_XDECREF(values[__pyx_temp]);
+  }
+  __pyx_L7_cleaned_up:;
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+static PyObject *__pyx_pf_9cchecksum_9_checksum_8_cache_slot(CYTHON_UNUSED PyObject *__pyx_self, PyObject *__pyx_v_normalized) {
+  unsigned int __pyx_v_position;
+  PyObject *__pyx_r = NULL;
+  __Pyx_RefNannyDeclarations
+  int __pyx_t_1;
+  PyObject *__pyx_t_2 = NULL;
+  PyObject *__pyx_t_3 = NULL;
+  PyObject *__pyx_t_4 = NULL;
+  PyObject *__pyx_t_5 = NULL;
+  size_t __pyx_t_6;
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  __Pyx_RefNannySetupContext("_cache_slot", 0);
+
+  /* "cchecksum/_checksum.pyx":335
+ *     cdef unsigned int position
+ * 
+ *     if PyBytes_GET_SIZE(normalized) != 40:             # <<<<<<<<<<<<<<
+ *         raise ValueError(f"Expected 40 lowercase hex characters, got {repr(normalized)}")
+ *     position = cchecksum_cache_position(<const unsigned char*>PyBytes_AS_STRING(normalized))
+*/
+  __pyx_t_1 = (PyBytes_GET_SIZE(__pyx_v_normalized) != 40);
+
+  if (unlikely(__pyx_t_1)) {
+
+
+    /* "cchecksum/_checksum.pyx":336
+ * 
+ *     if PyBytes_GET_SIZE(normalized) != 40:
+ *         raise ValueError(f"Expected 40 lowercase hex characters, got {repr(normalized)}")             # <<<<<<<<<<<<<<
+ *     position = cchecksum_cache_position(<const unsigned char*>PyBytes_AS_STRING(normalized))
+ *     return position >> 8, position & 0xFF
+*/
+    __pyx_t_3 = NULL;
+    __pyx_t_4 = PyObject_Repr(__pyx_v_normalized); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 336, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_4);
+    __pyx_t_5 = __Pyx_PyUnicode_Unicode(__pyx_t_4); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 336, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_5);
+    __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+    __pyx_t_4 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_Expected_40_lowercase_hex_charac, __pyx_t_5); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 336, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_4);
+    __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+    __pyx_t_6 = 1;
+    {
+      PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_t_4};
+      __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+      __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
+      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 336, __pyx_L1_error)
+      __Pyx_GOTREF(__pyx_t_2);
+    }
+    __Pyx_Raise(__pyx_t_2, 0, 0, 0);
+    __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+    __PYX_ERR(0, 336, __pyx_L1_error)
+
+    /* "cchecksum/_checksum.pyx":335
+ *     cdef unsigned int position
+ * 
+ *     if PyBytes_GET_SIZE(normalized) != 40:             # <<<<<<<<<<<<<<
+ *         raise ValueError(f"Expected 40 lowercase hex characters, got {repr(normalized)}")
+ *     position = cchecksum_cache_position(<const unsigned char*>PyBytes_AS_STRING(normalized))
+*/
+  }
+
+  /* "cchecksum/_checksum.pyx":337
+ *     if PyBytes_GET_SIZE(normalized) != 40:
+ *         raise ValueError(f"Expected 40 lowercase hex characters, got {repr(normalized)}")
+ *     position = cchecksum_cache_position(<const unsigned char*>PyBytes_AS_STRING(normalized))             # <<<<<<<<<<<<<<
+ *     return position >> 8, position & 0xFF
+ * 
+*/
+  __pyx_v_position = cchecksum_cache_position(((unsigned char const *)PyBytes_AS_STRING(__pyx_v_normalized)));
+
+  /* "cchecksum/_checksum.pyx":338
+ *         raise ValueError(f"Expected 40 lowercase hex characters, got {repr(normalized)}")
+ *     position = cchecksum_cache_position(<const unsigned char*>PyBytes_AS_STRING(normalized))
+ *     return position >> 8, position & 0xFF             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  __pyx_t_2 = __Pyx_PyLong_From_long((__pyx_v_position >> 8)); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 338, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  __pyx_t_4 = __Pyx_PyLong_From_long((__pyx_v_position & 0xFF)); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 338, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_3 = PyTuple_New(2); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 338, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_3);
+  __Pyx_GIVEREF(__pyx_t_2);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_3, 0, __pyx_t_2) != (0)) __PYX_ERR(0, 338, __pyx_L1_error);
+  __Pyx_GIVEREF(__pyx_t_4);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_3, 1, __pyx_t_4) != (0)) __PYX_ERR(0, 338, __pyx_L1_error);
+  __pyx_t_2 = 0;
+  __pyx_t_4 = 0;
+  {
+    PyObject *__pyx_temp;
+    {
+      __pyx_temp = __pyx_r;
+      __pyx_r = ((PyObject*)__pyx_t_3);
+    }
+    __Pyx_XDECREF(__pyx_temp);
+  }
+  __pyx_t_3 = 0;
+  goto __pyx_L0;
+
+  /* "cchecksum/_checksum.pyx":319
+ * 
+ * 
+ * def _cache_slot(bytes normalized) -> tuple:             # <<<<<<<<<<<<<<
+ *     """
+ *     Where the cache keeps an address: its slot number and its one-byte tag.
+*/
+
+  /* function exit code */
+  __pyx_L1_error:;
+  __Pyx_XDECREF(__pyx_t_2);
+  __Pyx_XDECREF(__pyx_t_3);
+  __Pyx_XDECREF(__pyx_t_4);
+  __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_AddTraceback("cchecksum._checksum._cache_slot", __pyx_clineno, __pyx_lineno, __pyx_filename);
+  __pyx_r = NULL;
+  __pyx_L0:;
+
+  __Pyx_XGIVEREF(__pyx_r);
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+/* "cchecksum/_checksum.pyx":341
  * 
  * 
  * cdef inline bint normalize_directly(object value, unsigned char* normalized) except -1:             # <<<<<<<<<<<<<<
@@ -20430,7 +20990,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
 
-  /* "cchecksum/_checksum.pyx":281
+  /* "cchecksum/_checksum.pyx":355
  *     cdef Py_ssize_t length, start, i
  *     cdef unsigned char mapped
  *     cdef unsigned char invalid = 0             # <<<<<<<<<<<<<<
@@ -20439,7 +20999,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
   __pyx_v_invalid = 0;
 
-  /* "cchecksum/_checksum.pyx":285
+  /* "cchecksum/_checksum.pyx":359
  *     cdef bint is_address
  * 
  *     if isinstance(value, str):             # <<<<<<<<<<<<<<
@@ -20450,7 +21010,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
   if (__pyx_t_1) {
 
 
-    /* "cchecksum/_checksum.pyx":287
+    /* "cchecksum/_checksum.pyx":361
  *     if isinstance(value, str):
  *         # Other str layouts (non-ASCII text, instances of str subclasses) are left to the caller.
  *         if not PyUnicode_IS_COMPACT_ASCII(value):             # <<<<<<<<<<<<<<
@@ -20462,7 +21022,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
     if (__pyx_t_1) {
 
 
-      /* "cchecksum/_checksum.pyx":288
+      /* "cchecksum/_checksum.pyx":362
  *         # Other str layouts (non-ASCII text, instances of str subclasses) are left to the caller.
  *         if not PyUnicode_IS_COMPACT_ASCII(value):
  *             return False             # <<<<<<<<<<<<<<
@@ -20475,7 +21035,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
       }
       goto __pyx_L0;
 
-      /* "cchecksum/_checksum.pyx":287
+      /* "cchecksum/_checksum.pyx":361
  *     if isinstance(value, str):
  *         # Other str layouts (non-ASCII text, instances of str subclasses) are left to the caller.
  *         if not PyUnicode_IS_COMPACT_ASCII(value):             # <<<<<<<<<<<<<<
@@ -20484,7 +21044,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     }
 
-    /* "cchecksum/_checksum.pyx":289
+    /* "cchecksum/_checksum.pyx":363
  *         if not PyUnicode_IS_COMPACT_ASCII(value):
  *             return False
  *         length = PyUnicode_GET_LENGTH(value)             # <<<<<<<<<<<<<<
@@ -20493,7 +21053,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     __pyx_v_length = PyUnicode_GET_LENGTH(__pyx_v_value);
 
-    /* "cchecksum/_checksum.pyx":290
+    /* "cchecksum/_checksum.pyx":364
  *             return False
  *         length = PyUnicode_GET_LENGTH(value)
  *         source = <const unsigned char*>PyUnicode_DATA(value)             # <<<<<<<<<<<<<<
@@ -20502,7 +21062,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     __pyx_v_source = ((unsigned char const *)PyUnicode_DATA(__pyx_v_value));
 
-    /* "cchecksum/_checksum.pyx":292
+    /* "cchecksum/_checksum.pyx":366
  *         source = <const unsigned char*>PyUnicode_DATA(value)
  *         # if source starts with "0x" or "0X"
  *         if length >= 2 and source[0] == 48 and source[1] in (88, 120):             # <<<<<<<<<<<<<<
@@ -20557,7 +21117,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
     if (__pyx_t_1) {
 
 
-      /* "cchecksum/_checksum.pyx":293
+      /* "cchecksum/_checksum.pyx":367
  *         # if source starts with "0x" or "0X"
  *         if length >= 2 and source[0] == 48 and source[1] in (88, 120):
  *             start = 2             # <<<<<<<<<<<<<<
@@ -20566,7 +21126,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
       __pyx_v_start = 2;
 
-      /* "cchecksum/_checksum.pyx":292
+      /* "cchecksum/_checksum.pyx":366
  *         source = <const unsigned char*>PyUnicode_DATA(value)
  *         # if source starts with "0x" or "0X"
  *         if length >= 2 and source[0] == 48 and source[1] in (88, 120):             # <<<<<<<<<<<<<<
@@ -20576,7 +21136,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
       goto __pyx_L5;
     }
 
-    /* "cchecksum/_checksum.pyx":295
+    /* "cchecksum/_checksum.pyx":369
  *             start = 2
  *         else:
  *             start = 0             # <<<<<<<<<<<<<<
@@ -20588,7 +21148,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
     }
     __pyx_L5:;
 
-    /* "cchecksum/_checksum.pyx":296
+    /* "cchecksum/_checksum.pyx":370
  *         else:
  *             start = 0
  *         if length - start != 40:             # <<<<<<<<<<<<<<
@@ -20600,7 +21160,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
     if (__pyx_t_1) {
 
 
-      /* "cchecksum/_checksum.pyx":297
+      /* "cchecksum/_checksum.pyx":371
  *             start = 0
  *         if length - start != 40:
  *             return False             # <<<<<<<<<<<<<<
@@ -20613,7 +21173,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
       }
       goto __pyx_L0;
 
-      /* "cchecksum/_checksum.pyx":296
+      /* "cchecksum/_checksum.pyx":370
  *         else:
  *             start = 0
  *         if length - start != 40:             # <<<<<<<<<<<<<<
@@ -20622,7 +21182,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     }
 
-    /* "cchecksum/_checksum.pyx":298
+    /* "cchecksum/_checksum.pyx":372
  *         if length - start != 40:
  *             return False
  *         for i in range(40):             # <<<<<<<<<<<<<<
@@ -20632,7 +21192,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
     for (__pyx_t_5 = 0; __pyx_t_5 < 40; __pyx_t_5+=1) {
       __pyx_v_i = __pyx_t_5;
 
-      /* "cchecksum/_checksum.pyx":299
+      /* "cchecksum/_checksum.pyx":373
  *             return False
  *         for i in range(40):
  *             mapped = CKSUM_HEX_LOWER_MAP[source[start + i]]             # <<<<<<<<<<<<<<
@@ -20641,7 +21201,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
       __pyx_v_mapped = (CKSUM_HEX_LOWER_MAP[(__pyx_v_source[(__pyx_v_start + __pyx_v_i)])]);
 
-      /* "cchecksum/_checksum.pyx":300
+      /* "cchecksum/_checksum.pyx":374
  *         for i in range(40):
  *             mapped = CKSUM_HEX_LOWER_MAP[source[start + i]]
  *             invalid |= mapped == 0xFF             # <<<<<<<<<<<<<<
@@ -20650,7 +21210,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
       __pyx_v_invalid = (__pyx_v_invalid | (__pyx_v_mapped == 0xFF));
 
-      /* "cchecksum/_checksum.pyx":301
+      /* "cchecksum/_checksum.pyx":375
  *             mapped = CKSUM_HEX_LOWER_MAP[source[start + i]]
  *             invalid |= mapped == 0xFF
  *             normalized[i] = mapped             # <<<<<<<<<<<<<<
@@ -20660,7 +21220,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
       (__pyx_v_normalized[__pyx_v_i]) = __pyx_v_mapped;
     }
 
-    /* "cchecksum/_checksum.pyx":302
+    /* "cchecksum/_checksum.pyx":376
  *             invalid |= mapped == 0xFF
  *             normalized[i] = mapped
  *         return not invalid             # <<<<<<<<<<<<<<
@@ -20673,7 +21233,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
     }
     goto __pyx_L0;
 
-    /* "cchecksum/_checksum.pyx":285
+    /* "cchecksum/_checksum.pyx":359
  *     cdef bint is_address
  * 
  *     if isinstance(value, str):             # <<<<<<<<<<<<<<
@@ -20682,7 +21242,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
   }
 
-  /* "cchecksum/_checksum.pyx":304
+  /* "cchecksum/_checksum.pyx":378
  *         return not invalid
  * 
  *     if isinstance(value, bytes):             # <<<<<<<<<<<<<<
@@ -20693,7 +21253,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
   if (__pyx_t_1) {
 
 
-    /* "cchecksum/_checksum.pyx":305
+    /* "cchecksum/_checksum.pyx":379
  * 
  *     if isinstance(value, bytes):
  *         if PyBytes_GET_SIZE(value) != 20:             # <<<<<<<<<<<<<<
@@ -20705,7 +21265,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
     if (__pyx_t_1) {
 
 
-      /* "cchecksum/_checksum.pyx":306
+      /* "cchecksum/_checksum.pyx":380
  *     if isinstance(value, bytes):
  *         if PyBytes_GET_SIZE(value) != 20:
  *             return False             # <<<<<<<<<<<<<<
@@ -20718,7 +21278,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
       }
       goto __pyx_L0;
 
-      /* "cchecksum/_checksum.pyx":305
+      /* "cchecksum/_checksum.pyx":379
  * 
  *     if isinstance(value, bytes):
  *         if PyBytes_GET_SIZE(value) != 20:             # <<<<<<<<<<<<<<
@@ -20727,7 +21287,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     }
 
-    /* "cchecksum/_checksum.pyx":307
+    /* "cchecksum/_checksum.pyx":381
  *         if PyBytes_GET_SIZE(value) != 20:
  *             return False
  *         hexlify_c_string_to_buffer(<const unsigned char*>PyBytes_AS_STRING(value), normalized, 20)             # <<<<<<<<<<<<<<
@@ -20736,7 +21296,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buffer(((unsigned char const *)PyBytes_AS_STRING(__pyx_v_value)), __pyx_v_normalized, 20);
 
-    /* "cchecksum/_checksum.pyx":308
+    /* "cchecksum/_checksum.pyx":382
  *             return False
  *         hexlify_c_string_to_buffer(<const unsigned char*>PyBytes_AS_STRING(value), normalized, 20)
  *         return True             # <<<<<<<<<<<<<<
@@ -20749,7 +21309,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
     }
     goto __pyx_L0;
 
-    /* "cchecksum/_checksum.pyx":304
+    /* "cchecksum/_checksum.pyx":378
  *         return not invalid
  * 
  *     if isinstance(value, bytes):             # <<<<<<<<<<<<<<
@@ -20758,7 +21318,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
   }
 
-  /* "cchecksum/_checksum.pyx":310
+  /* "cchecksum/_checksum.pyx":384
  *         return True
  * 
  *     if isinstance(value, bytearray):             # <<<<<<<<<<<<<<
@@ -20769,17 +21329,17 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
   if (__pyx_t_1) {
 
 
-    /* "cchecksum/_checksum.pyx":311
+    /* "cchecksum/_checksum.pyx":385
  * 
  *     if isinstance(value, bytearray):
  *         PyObject_GetBuffer(value, &view, PyBUF_SIMPLE)             # <<<<<<<<<<<<<<
  *         is_address = view.len == 20
  *         if is_address:
 */
-    __pyx_t_6 = PyObject_GetBuffer(__pyx_v_value, (&__pyx_v_view), PyBUF_SIMPLE); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 311, __pyx_L1_error)
+    __pyx_t_6 = PyObject_GetBuffer(__pyx_v_value, (&__pyx_v_view), PyBUF_SIMPLE); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 385, __pyx_L1_error)
 
 
-    /* "cchecksum/_checksum.pyx":312
+    /* "cchecksum/_checksum.pyx":386
  *     if isinstance(value, bytearray):
  *         PyObject_GetBuffer(value, &view, PyBUF_SIMPLE)
  *         is_address = view.len == 20             # <<<<<<<<<<<<<<
@@ -20788,7 +21348,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     __pyx_v_is_address = (__pyx_v_view.len == 20);
 
-    /* "cchecksum/_checksum.pyx":313
+    /* "cchecksum/_checksum.pyx":387
  *         PyObject_GetBuffer(value, &view, PyBUF_SIMPLE)
  *         is_address = view.len == 20
  *         if is_address:             # <<<<<<<<<<<<<<
@@ -20797,7 +21357,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     if (__pyx_v_is_address) {
 
-      /* "cchecksum/_checksum.pyx":314
+      /* "cchecksum/_checksum.pyx":388
  *         is_address = view.len == 20
  *         if is_address:
  *             hexlify_c_string_to_buffer(<const unsigned char*>view.buf, normalized, 20)             # <<<<<<<<<<<<<<
@@ -20806,7 +21366,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
       __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buffer(((unsigned char const *)__pyx_v_view.buf), __pyx_v_normalized, 20);
 
-      /* "cchecksum/_checksum.pyx":313
+      /* "cchecksum/_checksum.pyx":387
  *         PyObject_GetBuffer(value, &view, PyBUF_SIMPLE)
  *         is_address = view.len == 20
  *         if is_address:             # <<<<<<<<<<<<<<
@@ -20815,7 +21375,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     }
 
-    /* "cchecksum/_checksum.pyx":315
+    /* "cchecksum/_checksum.pyx":389
  *         if is_address:
  *             hexlify_c_string_to_buffer(<const unsigned char*>view.buf, normalized, 20)
  *         PyBuffer_Release(&view)             # <<<<<<<<<<<<<<
@@ -20824,7 +21384,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
     PyBuffer_Release((&__pyx_v_view));
 
-    /* "cchecksum/_checksum.pyx":316
+    /* "cchecksum/_checksum.pyx":390
  *             hexlify_c_string_to_buffer(<const unsigned char*>view.buf, normalized, 20)
  *         PyBuffer_Release(&view)
  *         return is_address             # <<<<<<<<<<<<<<
@@ -20837,7 +21397,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
     }
     goto __pyx_L0;
 
-    /* "cchecksum/_checksum.pyx":310
+    /* "cchecksum/_checksum.pyx":384
  *         return True
  * 
  *     if isinstance(value, bytearray):             # <<<<<<<<<<<<<<
@@ -20846,7 +21406,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
 */
   }
 
-  /* "cchecksum/_checksum.pyx":318
+  /* "cchecksum/_checksum.pyx":392
  *         return is_address
  * 
  *     return False             # <<<<<<<<<<<<<<
@@ -20859,7 +21419,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
   }
   goto __pyx_L0;
 
-  /* "cchecksum/_checksum.pyx":267
+  /* "cchecksum/_checksum.pyx":341
  * 
  * 
  * cdef inline bint normalize_directly(object value, unsigned char* normalized) except -1:             # <<<<<<<<<<<<<<
@@ -20884,7 +21444,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
   return __pyx_r;
 }
 
-/* "cchecksum/_checksum.pyx":321
+/* "cchecksum/_checksum.pyx":395
  * 
  * 
  * cpdef bytes hexlify(const unsigned char[:] src_buffer):             # <<<<<<<<<<<<<<
@@ -20892,7 +21452,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_normalize_directly(PyObje
  * 
 */
 
-static PyObject *__pyx_pw_9cchecksum_9_checksum_5hexlify(PyObject *__pyx_self, 
+static PyObject *__pyx_pw_9cchecksum_9_checksum_11hexlify(PyObject *__pyx_self, 
 #if CYTHON_VECTORCALL
 PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
 #else
@@ -20913,7 +21473,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_hexlify(__Pyx_memviewslice __pyx_
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("hexlify", 0);
 
-  /* "cchecksum/_checksum.pyx":322
+  /* "cchecksum/_checksum.pyx":396
  * 
  * cpdef bytes hexlify(const unsigned char[:] src_buffer):
  *     return bytes(hexlify_unsafe(src_buffer, len(src_buffer)))             # <<<<<<<<<<<<<<
@@ -20922,9 +21482,9 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_hexlify(__Pyx_memviewslice __pyx_
 */
   __pyx_t_2 = NULL;
   __pyx_t_3 = __Pyx_MemoryView_Len(__pyx_v_src_buffer); 
-  __pyx_t_4 = __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__pyx_v_src_buffer, __pyx_t_3); if (unlikely(!__pyx_t_4.memview)) __PYX_ERR(0, 322, __pyx_L1_error)
+  __pyx_t_4 = __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__pyx_v_src_buffer, __pyx_t_3); if (unlikely(!__pyx_t_4.memview)) __PYX_ERR(0, 396, __pyx_L1_error)
 
-  __pyx_t_5 = __pyx_memoryview_fromslice(__pyx_t_4, 1, (PyObject *(*)(char *)) __pyx_memview_get_unsigned_char__const__, (int (*)(char *, PyObject *)) NULL, 0);; if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 322, __pyx_L1_error)
+  __pyx_t_5 = __pyx_memoryview_fromslice(__pyx_t_4, 1, (PyObject *(*)(char *)) __pyx_memview_get_unsigned_char__const__, (int (*)(char *, PyObject *)) NULL, 0);; if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 396, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   __PYX_XCLEAR_MEMVIEW(&__pyx_t_4, 1);; __pyx_t_4.memview = NULL; __pyx_t_4.data = NULL;
   __pyx_t_6 = 1;
@@ -20933,7 +21493,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_hexlify(__Pyx_memviewslice __pyx_
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)(&PyBytes_Type), __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
     __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 322, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 396, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   {
@@ -20947,7 +21507,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_hexlify(__Pyx_memviewslice __pyx_
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cchecksum/_checksum.pyx":321
+  /* "cchecksum/_checksum.pyx":395
  * 
  * 
  * cpdef bytes hexlify(const unsigned char[:] src_buffer):             # <<<<<<<<<<<<<<
@@ -20970,16 +21530,16 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_hexlify(__Pyx_memviewslice __pyx_
 }
 
 /* Python wrapper */
-static PyObject *__pyx_pw_9cchecksum_9_checksum_5hexlify(PyObject *__pyx_self, 
+static PyObject *__pyx_pw_9cchecksum_9_checksum_11hexlify(PyObject *__pyx_self, 
 #if CYTHON_VECTORCALL
 PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
 #else
 PyObject *__pyx_args, PyObject *__pyx_kwds
 #endif
 ); /*proto*/
-PyDoc_STRVAR(__pyx_doc_9cchecksum_9_checksum_4hexlify, "hexlify(const unsigned char[:] src_buffer) -> bytes");
-static PyMethodDef __pyx_mdef_9cchecksum_9_checksum_5hexlify = {"hexlify", (PyCFunction)(void(*)(void))(__Pyx_PyCFunction_FastCallWithKeywords)__pyx_pw_9cchecksum_9_checksum_5hexlify, __Pyx_METH_FASTCALL|METH_KEYWORDS, __pyx_doc_9cchecksum_9_checksum_4hexlify};
-static PyObject *__pyx_pw_9cchecksum_9_checksum_5hexlify(PyObject *__pyx_self, 
+PyDoc_STRVAR(__pyx_doc_9cchecksum_9_checksum_10hexlify, "hexlify(const unsigned char[:] src_buffer) -> bytes");
+static PyMethodDef __pyx_mdef_9cchecksum_9_checksum_11hexlify = {"hexlify", (PyCFunction)(void(*)(void))(__Pyx_PyCFunction_FastCallWithKeywords)__pyx_pw_9cchecksum_9_checksum_11hexlify, __Pyx_METH_FASTCALL|METH_KEYWORDS, __pyx_doc_9cchecksum_9_checksum_10hexlify};
+static PyObject *__pyx_pw_9cchecksum_9_checksum_11hexlify(PyObject *__pyx_self, 
 #if CYTHON_VECTORCALL
 PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
 #else
@@ -21009,32 +21569,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_src_buffer,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 321, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 395, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 321, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 395, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "hexlify", 0) < (0)) __PYX_ERR(0, 321, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "hexlify", 0) < (0)) __PYX_ERR(0, 395, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("hexlify", 1, 1, 1, i); __PYX_ERR(0, 321, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("hexlify", 1, 1, 1, i); __PYX_ERR(0, 395, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 321, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 395, __pyx_L3_error)
     }
-    __pyx_v_src_buffer = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char__const__(values[0], 0); if (unlikely(!__pyx_v_src_buffer.memview)) __PYX_ERR(0, 321, __pyx_L3_error)
+    __pyx_v_src_buffer = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char__const__(values[0], 0); if (unlikely(!__pyx_v_src_buffer.memview)) __PYX_ERR(0, 395, __pyx_L3_error)
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("hexlify", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 321, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("hexlify", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 395, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -21046,7 +21606,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  __pyx_r = __pyx_pf_9cchecksum_9_checksum_4hexlify(__pyx_self, __pyx_v_src_buffer);
+  __pyx_r = __pyx_pf_9cchecksum_9_checksum_10hexlify(__pyx_self, __pyx_v_src_buffer);
 
   /* function exit code */
   for (Py_ssize_t __pyx_temp=0; __pyx_temp < (Py_ssize_t)(sizeof(values)/sizeof(values[0])); ++__pyx_temp) {
@@ -21057,7 +21617,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   return __pyx_r;
 }
 
-static PyObject *__pyx_pf_9cchecksum_9_checksum_4hexlify(CYTHON_UNUSED PyObject *__pyx_self, __Pyx_memviewslice __pyx_v_src_buffer) {
+static PyObject *__pyx_pf_9cchecksum_9_checksum_10hexlify(CYTHON_UNUSED PyObject *__pyx_self, __Pyx_memviewslice __pyx_v_src_buffer) {
   PyObject *__pyx_r = NULL;
   __Pyx_RefNannyDeclarations
   PyObject *__pyx_t_1 = NULL;
@@ -21065,7 +21625,7 @@ static PyObject *__pyx_pf_9cchecksum_9_checksum_4hexlify(CYTHON_UNUSED PyObject 
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("hexlify", 0);
-  __pyx_t_1 = __pyx_f_9cchecksum_9_checksum_hexlify(__pyx_v_src_buffer, 1); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 321, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_9cchecksum_9_checksum_hexlify(__pyx_v_src_buffer, 1); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 395, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -21089,7 +21649,7 @@ static PyObject *__pyx_pf_9cchecksum_9_checksum_4hexlify(CYTHON_UNUSED PyObject 
   return __pyx_r;
 }
 
-/* "cchecksum/_checksum.pyx":325
+/* "cchecksum/_checksum.pyx":399
  * 
  * 
  * cdef const unsigned char[:] hexlify_unsafe(const unsigned char[:] src_buffer, Py_ssize_t num_bytes) noexcept:             # <<<<<<<<<<<<<<
@@ -21111,7 +21671,7 @@ static __Pyx_memviewslice __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__Pyx_mem
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("hexlify_unsafe", 0);
 
-  /* "cchecksum/_checksum.pyx":327
+  /* "cchecksum/_checksum.pyx":401
  * cdef const unsigned char[:] hexlify_unsafe(const unsigned char[:] src_buffer, Py_ssize_t num_bytes) noexcept:
  *     """Make sure your `num_bytes` is correct or ting go boom"""
  *     cdef unsigned char[:] result_buffer = bytearray(num_bytes * 2)  # contiguous and writeable             # <<<<<<<<<<<<<<
@@ -21119,7 +21679,7 @@ static __Pyx_memviewslice __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__Pyx_mem
  *         hexlify_memview_to_buffer(src_buffer, result_buffer, num_bytes)
 */
   __pyx_t_2 = NULL;
-  __pyx_t_3 = PyLong_FromSsize_t((__pyx_v_num_bytes * 2)); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 327, __pyx_L1_error)
+  __pyx_t_3 = PyLong_FromSsize_t((__pyx_v_num_bytes * 2)); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 401, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __pyx_t_4 = 1;
   {
@@ -21127,16 +21687,16 @@ static __Pyx_memviewslice __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__Pyx_mem
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)(&PyByteArray_Type), __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (__pyx_t_4*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
     __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 327, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 401, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
-  __pyx_t_5 = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char(__pyx_t_1, PyBUF_WRITABLE); if (unlikely(!__pyx_t_5.memview)) __PYX_ERR(0, 327, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyObject_to_MemoryviewSlice_ds_unsigned_char(__pyx_t_1, PyBUF_WRITABLE); if (unlikely(!__pyx_t_5.memview)) __PYX_ERR(0, 401, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
   __pyx_v_result_buffer = __pyx_t_5;
   __pyx_t_5.memview = NULL;
   __pyx_t_5.data = NULL;
 
-  /* "cchecksum/_checksum.pyx":328
+  /* "cchecksum/_checksum.pyx":402
  *     """Make sure your `num_bytes` is correct or ting go boom"""
  *     cdef unsigned char[:] result_buffer = bytearray(num_bytes * 2)  # contiguous and writeable
  *     with nogil:             # <<<<<<<<<<<<<<
@@ -21149,7 +21709,7 @@ static __Pyx_memviewslice __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__Pyx_mem
       __Pyx_FastGIL_Remember();
       /*try:*/ {
 
-        /* "cchecksum/_checksum.pyx":329
+        /* "cchecksum/_checksum.pyx":403
  *     cdef unsigned char[:] result_buffer = bytearray(num_bytes * 2)  # contiguous and writeable
  *     with nogil:
  *         hexlify_memview_to_buffer(src_buffer, result_buffer, num_bytes)             # <<<<<<<<<<<<<<
@@ -21159,7 +21719,7 @@ static __Pyx_memviewslice __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__Pyx_mem
         __pyx_f_9cchecksum_9_checksum_hexlify_memview_to_buffer(__pyx_v_src_buffer, __pyx_v_result_buffer, __pyx_v_num_bytes);
       }
 
-      /* "cchecksum/_checksum.pyx":328
+      /* "cchecksum/_checksum.pyx":402
  *     """Make sure your `num_bytes` is correct or ting go boom"""
  *     cdef unsigned char[:] result_buffer = bytearray(num_bytes * 2)  # contiguous and writeable
  *     with nogil:             # <<<<<<<<<<<<<<
@@ -21176,7 +21736,7 @@ static __Pyx_memviewslice __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__Pyx_mem
       }
   }
 
-  /* "cchecksum/_checksum.pyx":330
+  /* "cchecksum/_checksum.pyx":404
  *     with nogil:
  *         hexlify_memview_to_buffer(src_buffer, result_buffer, num_bytes)
  *     return result_buffer             # <<<<<<<<<<<<<<
@@ -21194,7 +21754,7 @@ static __Pyx_memviewslice __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__Pyx_mem
   }
   goto __pyx_L0;
 
-  /* "cchecksum/_checksum.pyx":325
+  /* "cchecksum/_checksum.pyx":399
  * 
  * 
  * cdef const unsigned char[:] hexlify_unsafe(const unsigned char[:] src_buffer, Py_ssize_t num_bytes) noexcept:             # <<<<<<<<<<<<<<
@@ -21223,7 +21783,7 @@ static __Pyx_memviewslice __pyx_f_9cchecksum_9_checksum_hexlify_unsafe(__Pyx_mem
   return __pyx_r;
 }
 
-/* "cchecksum/_checksum.pyx":333
+/* "cchecksum/_checksum.pyx":407
  * 
  * 
  * cdef inline void hexlify_memview_to_buffer(             # <<<<<<<<<<<<<<
@@ -21239,7 +21799,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_memview_to_buffe
   Py_ssize_t __pyx_t_3;
   Py_ssize_t __pyx_t_4;
 
-  /* "cchecksum/_checksum.pyx":340
+  /* "cchecksum/_checksum.pyx":414
  *     cdef Py_ssize_t i
  *     cdef unsigned char c
  *     for i in range(num_bytes):             # <<<<<<<<<<<<<<
@@ -21253,7 +21813,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_memview_to_buffe
   for (__pyx_t_3 = 0; __pyx_t_3 < __pyx_t_2; __pyx_t_3+=1) {
     __pyx_v_i = __pyx_t_3;
 
-    /* "cchecksum/_checksum.pyx":341
+    /* "cchecksum/_checksum.pyx":415
  *     cdef unsigned char c
  *     for i in range(num_bytes):
  *         c = src_buffer[i]             # <<<<<<<<<<<<<<
@@ -21263,7 +21823,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_memview_to_buffe
     __pyx_t_4 = __pyx_v_i;
     __pyx_v_c = (*((unsigned char const  *) ( /* dim=0 */ (__pyx_v_src_buffer.data + __pyx_t_4 * __pyx_v_src_buffer.strides[0]) )));
 
-    /* "cchecksum/_checksum.pyx":342
+    /* "cchecksum/_checksum.pyx":416
  *     for i in range(num_bytes):
  *         c = src_buffer[i]
  *         result_buffer[2*i] = hexdigits[c >> 4]             # <<<<<<<<<<<<<<
@@ -21273,7 +21833,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_memview_to_buffe
     __pyx_t_4 = (2 * __pyx_v_i);
     *((unsigned char *) ( /* dim=0 */ (__pyx_v_result_buffer.data + __pyx_t_4 * __pyx_v_result_buffer.strides[0]) )) = (__pyx_v_9cchecksum_9_checksum_hexdigits[(__pyx_v_c >> 4)]);
 
-    /* "cchecksum/_checksum.pyx":343
+    /* "cchecksum/_checksum.pyx":417
  *         c = src_buffer[i]
  *         result_buffer[2*i] = hexdigits[c >> 4]
  *         result_buffer[2*i+1] = hexdigits[c & 0x0F]             # <<<<<<<<<<<<<<
@@ -21285,7 +21845,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_memview_to_buffe
   }
 
 
-  /* "cchecksum/_checksum.pyx":333
+  /* "cchecksum/_checksum.pyx":407
  * 
  * 
  * cdef inline void hexlify_memview_to_buffer(             # <<<<<<<<<<<<<<
@@ -21298,7 +21858,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_memview_to_buffe
 
 }
 
-/* "cchecksum/_checksum.pyx":346
+/* "cchecksum/_checksum.pyx":420
  * 
  * 
  * cdef inline void hexlify_c_string_to_buffer(             # <<<<<<<<<<<<<<
@@ -21313,7 +21873,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buff
   Py_ssize_t __pyx_t_2;
   Py_ssize_t __pyx_t_3;
 
-  /* "cchecksum/_checksum.pyx":353
+  /* "cchecksum/_checksum.pyx":427
  *     cdef Py_ssize_t i
  *     cdef unsigned char c
  *     for i in range(num_bytes):             # <<<<<<<<<<<<<<
@@ -21327,7 +21887,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buff
   for (__pyx_t_3 = 0; __pyx_t_3 < __pyx_t_2; __pyx_t_3+=1) {
     __pyx_v_i = __pyx_t_3;
 
-    /* "cchecksum/_checksum.pyx":354
+    /* "cchecksum/_checksum.pyx":428
  *     cdef unsigned char c
  *     for i in range(num_bytes):
  *         c = src_buffer[i]             # <<<<<<<<<<<<<<
@@ -21336,7 +21896,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buff
 */
     __pyx_v_c = (__pyx_v_src_buffer[__pyx_v_i]);
 
-    /* "cchecksum/_checksum.pyx":355
+    /* "cchecksum/_checksum.pyx":429
  *     for i in range(num_bytes):
  *         c = src_buffer[i]
  *         result_buffer[2*i] = hexdigits[c >> 4]             # <<<<<<<<<<<<<<
@@ -21345,7 +21905,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buff
 */
     (__pyx_v_result_buffer[(2 * __pyx_v_i)]) = (__pyx_v_9cchecksum_9_checksum_hexdigits[(__pyx_v_c >> 4)]);
 
-    /* "cchecksum/_checksum.pyx":356
+    /* "cchecksum/_checksum.pyx":430
  *         c = src_buffer[i]
  *         result_buffer[2*i] = hexdigits[c >> 4]
  *         result_buffer[2*i+1] = hexdigits[c & 0x0F]             # <<<<<<<<<<<<<<
@@ -21356,7 +21916,7 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buff
   }
 
 
-  /* "cchecksum/_checksum.pyx":346
+  /* "cchecksum/_checksum.pyx":420
  * 
  * 
  * cdef inline void hexlify_c_string_to_buffer(             # <<<<<<<<<<<<<<
@@ -21369,7 +21929,93 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buff
 
 }
 
-/* "cchecksum/_checksum.pyx":359
+/* "cchecksum/_checksum.pyx":433
+ * 
+ * 
+ * cdef inline void apply_checksum_case(             # <<<<<<<<<<<<<<
+ *     char* out,
+ *     const unsigned char* norm_address_no_0x,
+*/
+
+static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_apply_checksum_case(char *__pyx_v_out, unsigned char const *__pyx_v_norm_address_no_0x, unsigned char const *__pyx_v_address_hash) {
+  Py_ssize_t __pyx_v_i;
+  unsigned char __pyx_v_hash_byte;
+  unsigned char __pyx_v_high_char;
+  unsigned char __pyx_v_low_char;
+  Py_ssize_t __pyx_t_1;
+
+  /* "cchecksum/_checksum.pyx":456
+ *     cdef unsigned char low_char
+ * 
+ *     for i in range(20):             # <<<<<<<<<<<<<<
+ *         hash_byte = address_hash[i]
+ *         high_char = norm_address_no_0x[2 * i]
+*/
+  for (__pyx_t_1 = 0; __pyx_t_1 < 20; __pyx_t_1+=1) {
+    __pyx_v_i = __pyx_t_1;
+
+    /* "cchecksum/_checksum.pyx":457
+ * 
+ *     for i in range(20):
+ *         hash_byte = address_hash[i]             # <<<<<<<<<<<<<<
+ *         high_char = norm_address_no_0x[2 * i]
+ *         low_char = norm_address_no_0x[2 * i + 1]
+*/
+    __pyx_v_hash_byte = (__pyx_v_address_hash[__pyx_v_i]);
+
+    /* "cchecksum/_checksum.pyx":458
+ *     for i in range(20):
+ *         hash_byte = address_hash[i]
+ *         high_char = norm_address_no_0x[2 * i]             # <<<<<<<<<<<<<<
+ *         low_char = norm_address_no_0x[2 * i + 1]
+ *         # (hash_byte >> 7) is 1 when the high hex digit of the hash byte is 8 or more.
+*/
+    __pyx_v_high_char = (__pyx_v_norm_address_no_0x[(2 * __pyx_v_i)]);
+
+    /* "cchecksum/_checksum.pyx":459
+ *         hash_byte = address_hash[i]
+ *         high_char = norm_address_no_0x[2 * i]
+ *         low_char = norm_address_no_0x[2 * i + 1]             # <<<<<<<<<<<<<<
+ *         # (hash_byte >> 7) is 1 when the high hex digit of the hash byte is 8 or more.
+ *         out[2 * i] = high_char - (((hash_byte >> 7) & (high_char >> 6)) << 5)
+*/
+    __pyx_v_low_char = (__pyx_v_norm_address_no_0x[((2 * __pyx_v_i) + 1)]);
+
+    /* "cchecksum/_checksum.pyx":461
+ *         low_char = norm_address_no_0x[2 * i + 1]
+ *         # (hash_byte >> 7) is 1 when the high hex digit of the hash byte is 8 or more.
+ *         out[2 * i] = high_char - (((hash_byte >> 7) & (high_char >> 6)) << 5)             # <<<<<<<<<<<<<<
+ *         # ((hash_byte >> 3) & 1) is 1 when its low hex digit is 8 or more.
+ *         out[2 * i + 1] = low_char - ((((hash_byte >> 3) & 1) & (low_char >> 6)) << 5)
+*/
+    (__pyx_v_out[(2 * __pyx_v_i)]) = (__pyx_v_high_char - (((__pyx_v_hash_byte >> 7) & (__pyx_v_high_char >> 6)) << 5));
+
+    /* "cchecksum/_checksum.pyx":463
+ *         out[2 * i] = high_char - (((hash_byte >> 7) & (high_char >> 6)) << 5)
+ *         # ((hash_byte >> 3) & 1) is 1 when its low hex digit is 8 or more.
+ *         out[2 * i + 1] = low_char - ((((hash_byte >> 3) & 1) & (low_char >> 6)) << 5)             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+    (__pyx_v_out[((2 * __pyx_v_i) + 1)]) = (__pyx_v_low_char - ((((__pyx_v_hash_byte >> 3) & 1) & (__pyx_v_low_char >> 6)) << 5));
+  }
+
+  /* "cchecksum/_checksum.pyx":433
+ * 
+ * 
+ * cdef inline void apply_checksum_case(             # <<<<<<<<<<<<<<
+ *     char* out,
+ *     const unsigned char* norm_address_no_0x,
+*/
+
+  /* function exit code */
+
+
+
+
+}
+
+/* "cchecksum/_checksum.pyx":466
  * 
  * 
  * cdef inline void checksum_address_to_buffer(             # <<<<<<<<<<<<<<
@@ -21378,147 +22024,35 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_hexlify_c_string_to_buff
 */
 
 static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_checksum_address_to_buffer(char *__pyx_v_buffer, unsigned char const *__pyx_v_norm_address_no_0x, unsigned char const *__pyx_v_address_hash_bytes) {
-  Py_ssize_t __pyx_v_i;
-  unsigned char __pyx_v_hash_byte;
-  unsigned char __pyx_v_hash_nibble;
-  unsigned char __pyx_v_c;
-  Py_ssize_t __pyx_t_1;
-  int __pyx_t_2;
 
-  /* "cchecksum/_checksum.pyx":369
- *     cdef unsigned char c
- * 
+  /* "cchecksum/_checksum.pyx":472
+ * ) noexcept nogil:
+ *     """Write the 42 characters of the checksum address, ``0x`` included, to ``buffer``."""
  *     buffer[0] = 48  # '0'             # <<<<<<<<<<<<<<
  *     buffer[1] = 120  # 'x'
- * 
+ *     apply_checksum_case(buffer + 2, norm_address_no_0x, address_hash_bytes)
 */
   (__pyx_v_buffer[0]) = 48;
 
-  /* "cchecksum/_checksum.pyx":370
- * 
+  /* "cchecksum/_checksum.pyx":473
+ *     """Write the 42 characters of the checksum address, ``0x`` included, to ``buffer``."""
  *     buffer[0] = 48  # '0'
  *     buffer[1] = 120  # 'x'             # <<<<<<<<<<<<<<
+ *     apply_checksum_case(buffer + 2, norm_address_no_0x, address_hash_bytes)
  * 
- *     for i in range(40):
 */
   (__pyx_v_buffer[1]) = 0x78;
 
-  /* "cchecksum/_checksum.pyx":372
+  /* "cchecksum/_checksum.pyx":474
+ *     buffer[0] = 48  # '0'
  *     buffer[1] = 120  # 'x'
- * 
- *     for i in range(40):             # <<<<<<<<<<<<<<
- *         c = norm_address_no_0x[i]
- *         hash_byte = address_hash_bytes[i >> 1]
-*/
-  for (__pyx_t_1 = 0; __pyx_t_1 < 40; __pyx_t_1+=1) {
-    __pyx_v_i = __pyx_t_1;
-
-    /* "cchecksum/_checksum.pyx":373
- * 
- *     for i in range(40):
- *         c = norm_address_no_0x[i]             # <<<<<<<<<<<<<<
- *         hash_byte = address_hash_bytes[i >> 1]
- *         if i & 1:
-*/
-    __pyx_v_c = (__pyx_v_norm_address_no_0x[__pyx_v_i]);
-
-    /* "cchecksum/_checksum.pyx":374
- *     for i in range(40):
- *         c = norm_address_no_0x[i]
- *         hash_byte = address_hash_bytes[i >> 1]             # <<<<<<<<<<<<<<
- *         if i & 1:
- *             hash_nibble = hash_byte & 0x0F
-*/
-    __pyx_v_hash_byte = (__pyx_v_address_hash_bytes[(__pyx_v_i >> 1)]);
-
-    /* "cchecksum/_checksum.pyx":375
- *         c = norm_address_no_0x[i]
- *         hash_byte = address_hash_bytes[i >> 1]
- *         if i & 1:             # <<<<<<<<<<<<<<
- *             hash_nibble = hash_byte & 0x0F
- *         else:
-*/
-    __pyx_t_2 = ((__pyx_v_i & 1) != 0);
-
-    if (__pyx_t_2) {
-
-
-      /* "cchecksum/_checksum.pyx":376
- *         hash_byte = address_hash_bytes[i >> 1]
- *         if i & 1:
- *             hash_nibble = hash_byte & 0x0F             # <<<<<<<<<<<<<<
- *         else:
- *             hash_nibble = hash_byte >> 4
-*/
-      __pyx_v_hash_nibble = (__pyx_v_hash_byte & 0x0F);
-
-      /* "cchecksum/_checksum.pyx":375
- *         c = norm_address_no_0x[i]
- *         hash_byte = address_hash_bytes[i >> 1]
- *         if i & 1:             # <<<<<<<<<<<<<<
- *             hash_nibble = hash_byte & 0x0F
- *         else:
-*/
-      goto __pyx_L5;
-    }
-
-    /* "cchecksum/_checksum.pyx":378
- *             hash_nibble = hash_byte & 0x0F
- *         else:
- *             hash_nibble = hash_byte >> 4             # <<<<<<<<<<<<<<
- *         if hash_nibble < 8:
- *             buffer[i + 2] = c
-*/
-    /*else*/ {
-      __pyx_v_hash_nibble = (__pyx_v_hash_byte >> 4);
-    }
-    __pyx_L5:;
-
-    /* "cchecksum/_checksum.pyx":379
- *         else:
- *             hash_nibble = hash_byte >> 4
- *         if hash_nibble < 8:             # <<<<<<<<<<<<<<
- *             buffer[i + 2] = c
- *         else:
-*/
-    __pyx_t_2 = (__pyx_v_hash_nibble < 8);
-
-    if (__pyx_t_2) {
-
-
-      /* "cchecksum/_checksum.pyx":380
- *             hash_nibble = hash_byte >> 4
- *         if hash_nibble < 8:
- *             buffer[i + 2] = c             # <<<<<<<<<<<<<<
- *         else:
- *             buffer[i + 2] = get_char(c)
-*/
-      (__pyx_v_buffer[(__pyx_v_i + 2)]) = __pyx_v_c;
-
-      /* "cchecksum/_checksum.pyx":379
- *         else:
- *             hash_nibble = hash_byte >> 4
- *         if hash_nibble < 8:             # <<<<<<<<<<<<<<
- *             buffer[i + 2] = c
- *         else:
-*/
-      goto __pyx_L6;
-    }
-
-    /* "cchecksum/_checksum.pyx":382
- *             buffer[i + 2] = c
- *         else:
- *             buffer[i + 2] = get_char(c)             # <<<<<<<<<<<<<<
+ *     apply_checksum_case(buffer + 2, norm_address_no_0x, address_hash_bytes)             # <<<<<<<<<<<<<<
  * 
  * 
 */
-    /*else*/ {
-      (__pyx_v_buffer[(__pyx_v_i + 2)]) = __pyx_f_9cchecksum_9_checksum_get_char(__pyx_v_c);
-    }
-    __pyx_L6:;
-  }
+  __pyx_f_9cchecksum_9_checksum_apply_checksum_case((__pyx_v_buffer + 2), __pyx_v_norm_address_no_0x, __pyx_v_address_hash_bytes);
 
-  /* "cchecksum/_checksum.pyx":359
+  /* "cchecksum/_checksum.pyx":466
  * 
  * 
  * cdef inline void checksum_address_to_buffer(             # <<<<<<<<<<<<<<
@@ -21527,13 +22061,9 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_checksum_address_to_buff
 */
 
   /* function exit code */
-
-
-
-
 }
 
-/* "cchecksum/_checksum.pyx":385
+/* "cchecksum/_checksum.pyx":477
  * 
  * 
  * cdef void populate_result_buffer(             # <<<<<<<<<<<<<<
@@ -21542,158 +22072,17 @@ static CYTHON_INLINE void __pyx_f_9cchecksum_9_checksum_checksum_address_to_buff
 */
 
 static void __pyx_f_9cchecksum_9_checksum_populate_result_buffer(char *__pyx_v_buffer, unsigned char const *__pyx_v_norm_address_no_0x, unsigned char const *__pyx_v_address_hash) {
-  Py_ssize_t __pyx_v_i;
-  Py_ssize_t __pyx_v_address_index;
-  Py_ssize_t __pyx_v_buffer_index;
-  unsigned char __pyx_v_hash_byte;
-  unsigned char __pyx_v_high_nibble;
-  unsigned char __pyx_v_low_nibble;
-  Py_ssize_t __pyx_t_1;
-  int __pyx_t_2;
 
-  /* "cchecksum/_checksum.pyx":414
- *     cdef unsigned char low_nibble
- * 
- *     for i in range(20):             # <<<<<<<<<<<<<<
- *         hash_byte = address_hash[i]
- *         high_nibble = hash_byte >> 4
-*/
-  for (__pyx_t_1 = 0; __pyx_t_1 < 20; __pyx_t_1+=1) {
-    __pyx_v_i = __pyx_t_1;
-
-    /* "cchecksum/_checksum.pyx":415
- * 
- *     for i in range(20):
- *         hash_byte = address_hash[i]             # <<<<<<<<<<<<<<
- *         high_nibble = hash_byte >> 4
- *         low_nibble = hash_byte & 0x0F
-*/
-    __pyx_v_hash_byte = (__pyx_v_address_hash[__pyx_v_i]);
-
-    /* "cchecksum/_checksum.pyx":416
- *     for i in range(20):
- *         hash_byte = address_hash[i]
- *         high_nibble = hash_byte >> 4             # <<<<<<<<<<<<<<
- *         low_nibble = hash_byte & 0x0F
- *         address_index = i * 2
-*/
-    __pyx_v_high_nibble = (__pyx_v_hash_byte >> 4);
-
-    /* "cchecksum/_checksum.pyx":417
- *         hash_byte = address_hash[i]
- *         high_nibble = hash_byte >> 4
- *         low_nibble = hash_byte & 0x0F             # <<<<<<<<<<<<<<
- *         address_index = i * 2
- *         buffer_index = address_index + 2
-*/
-    __pyx_v_low_nibble = (__pyx_v_hash_byte & 0x0F);
-
-    /* "cchecksum/_checksum.pyx":418
- *         high_nibble = hash_byte >> 4
- *         low_nibble = hash_byte & 0x0F
- *         address_index = i * 2             # <<<<<<<<<<<<<<
- *         buffer_index = address_index + 2
- * 
-*/
-    __pyx_v_address_index = (__pyx_v_i * 2);
-
-    /* "cchecksum/_checksum.pyx":419
- *         low_nibble = hash_byte & 0x0F
- *         address_index = i * 2
- *         buffer_index = address_index + 2             # <<<<<<<<<<<<<<
- * 
- *         if high_nibble < 8:
-*/
-    __pyx_v_buffer_index = (__pyx_v_address_index + 2);
-
-    /* "cchecksum/_checksum.pyx":421
- *         buffer_index = address_index + 2
- * 
- *         if high_nibble < 8:             # <<<<<<<<<<<<<<
- *             buffer[buffer_index] = norm_address_no_0x[address_index]
- *         else:
-*/
-    __pyx_t_2 = (__pyx_v_high_nibble < 8);
-
-    if (__pyx_t_2) {
-
-
-      /* "cchecksum/_checksum.pyx":422
- * 
- *         if high_nibble < 8:
- *             buffer[buffer_index] = norm_address_no_0x[address_index]             # <<<<<<<<<<<<<<
- *         else:
- *             buffer[buffer_index] = get_char(norm_address_no_0x[address_index])
-*/
-      (__pyx_v_buffer[__pyx_v_buffer_index]) = (__pyx_v_norm_address_no_0x[__pyx_v_address_index]);
-
-      /* "cchecksum/_checksum.pyx":421
- *         buffer_index = address_index + 2
- * 
- *         if high_nibble < 8:             # <<<<<<<<<<<<<<
- *             buffer[buffer_index] = norm_address_no_0x[address_index]
- *         else:
-*/
-      goto __pyx_L5;
-    }
-
-    /* "cchecksum/_checksum.pyx":424
- *             buffer[buffer_index] = norm_address_no_0x[address_index]
- *         else:
- *             buffer[buffer_index] = get_char(norm_address_no_0x[address_index])             # <<<<<<<<<<<<<<
- * 
- *         if low_nibble < 8:
-*/
-    /*else*/ {
-      (__pyx_v_buffer[__pyx_v_buffer_index]) = __pyx_f_9cchecksum_9_checksum_get_char((__pyx_v_norm_address_no_0x[__pyx_v_address_index]));
-    }
-    __pyx_L5:;
-
-    /* "cchecksum/_checksum.pyx":426
- *             buffer[buffer_index] = get_char(norm_address_no_0x[address_index])
- * 
- *         if low_nibble < 8:             # <<<<<<<<<<<<<<
- *             buffer[buffer_index + 1] = norm_address_no_0x[address_index + 1]
- *         else:
-*/
-    __pyx_t_2 = (__pyx_v_low_nibble < 8);
-
-    if (__pyx_t_2) {
-
-
-      /* "cchecksum/_checksum.pyx":427
- * 
- *         if low_nibble < 8:
- *             buffer[buffer_index + 1] = norm_address_no_0x[address_index + 1]             # <<<<<<<<<<<<<<
- *         else:
- *             buffer[buffer_index + 1] = get_char(norm_address_no_0x[address_index + 1])
-*/
-      (__pyx_v_buffer[(__pyx_v_buffer_index + 1)]) = (__pyx_v_norm_address_no_0x[(__pyx_v_address_index + 1)]);
-
-      /* "cchecksum/_checksum.pyx":426
- *             buffer[buffer_index] = get_char(norm_address_no_0x[address_index])
- * 
- *         if low_nibble < 8:             # <<<<<<<<<<<<<<
- *             buffer[buffer_index + 1] = norm_address_no_0x[address_index + 1]
- *         else:
-*/
-      goto __pyx_L6;
-    }
-
-    /* "cchecksum/_checksum.pyx":429
- *             buffer[buffer_index + 1] = norm_address_no_0x[address_index + 1]
- *         else:
- *             buffer[buffer_index + 1] = get_char(norm_address_no_0x[address_index + 1])             # <<<<<<<<<<<<<<
+  /* "cchecksum/_checksum.pyx":499
+ *         - :func:`eth_utils.to_checksum_address`: A utility function for converting addresses to their checksummed form.
+ *     """
+ *     apply_checksum_case(buffer + 2, norm_address_no_0x, address_hash)             # <<<<<<<<<<<<<<
  * 
  * 
 */
-    /*else*/ {
-      (__pyx_v_buffer[(__pyx_v_buffer_index + 1)]) = __pyx_f_9cchecksum_9_checksum_get_char((__pyx_v_norm_address_no_0x[(__pyx_v_address_index + 1)]));
-    }
-    __pyx_L6:;
-  }
+  __pyx_f_9cchecksum_9_checksum_apply_checksum_case((__pyx_v_buffer + 2), __pyx_v_norm_address_no_0x, __pyx_v_address_hash);
 
-  /* "cchecksum/_checksum.pyx":385
+  /* "cchecksum/_checksum.pyx":477
  * 
  * 
  * cdef void populate_result_buffer(             # <<<<<<<<<<<<<<
@@ -21702,52 +22091,9 @@ static void __pyx_f_9cchecksum_9_checksum_populate_result_buffer(char *__pyx_v_b
 */
 
   /* function exit code */
-
-
-
-
-
-
 }
 
-/* "cchecksum/_checksum.pyx":432
- * 
- * 
- * cdef inline unsigned char get_char(unsigned char c) noexcept nogil:             # <<<<<<<<<<<<<<
- *     """Uppercase lowercase hex characters via lookup table; digits pass through."""
- *     return CKSUM_HEX_UPPER_MAP[c]
-*/
-
-static CYTHON_INLINE unsigned char __pyx_f_9cchecksum_9_checksum_get_char(unsigned char __pyx_v_c) {
-  unsigned char __pyx_r;
-
-  /* "cchecksum/_checksum.pyx":434
- * cdef inline unsigned char get_char(unsigned char c) noexcept nogil:
- *     """Uppercase lowercase hex characters via lookup table; digits pass through."""
- *     return CKSUM_HEX_UPPER_MAP[c]             # <<<<<<<<<<<<<<
- * 
- * 
-*/
-  {
-
-    __pyx_r = (CKSUM_HEX_UPPER_MAP[__pyx_v_c]);
-  }
-  goto __pyx_L0;
-
-  /* "cchecksum/_checksum.pyx":432
- * 
- * 
- * cdef inline unsigned char get_char(unsigned char c) noexcept nogil:             # <<<<<<<<<<<<<<
- *     """Uppercase lowercase hex characters via lookup table; digits pass through."""
- *     return CKSUM_HEX_UPPER_MAP[c]
-*/
-
-  /* function exit code */
-  __pyx_L0:;
-  return __pyx_r;
-}
-
-/* "cchecksum/_checksum.pyx":437
+/* "cchecksum/_checksum.pyx":502
  * 
  * 
  * cdef inline bint is_hex_lower(unsigned char c) noexcept nogil:             # <<<<<<<<<<<<<<
@@ -21760,7 +22106,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_is_hex_lower(unsigned cha
   int __pyx_t_1;
   int __pyx_t_2;
 
-  /* "cchecksum/_checksum.pyx":438
+  /* "cchecksum/_checksum.pyx":503
  * 
  * cdef inline bint is_hex_lower(unsigned char c) noexcept nogil:
  *     return (48 <= c <= 57) or (97 <= c <= 102)             # <<<<<<<<<<<<<<
@@ -21792,7 +22138,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_is_hex_lower(unsigned cha
   }
   goto __pyx_L0;
 
-  /* "cchecksum/_checksum.pyx":437
+  /* "cchecksum/_checksum.pyx":502
  * 
  * 
  * cdef inline bint is_hex_lower(unsigned char c) noexcept nogil:             # <<<<<<<<<<<<<<
@@ -21805,7 +22151,7 @@ static CYTHON_INLINE int __pyx_f_9cchecksum_9_checksum_is_hex_lower(unsigned cha
   return __pyx_r;
 }
 
-/* "cchecksum/_checksum.pyx":441
+/* "cchecksum/_checksum.pyx":506
  * 
  * 
  * cdef bytes lowercase_ascii_and_validate(bytes src):             # <<<<<<<<<<<<<<
@@ -21841,7 +22187,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("lowercase_ascii_and_validate", 0);
 
-  /* "cchecksum/_checksum.pyx":456
+  /* "cchecksum/_checksum.pyx":521
  *     cdef bytes result
  * 
  *     src_len = PyBytes_GET_SIZE(src)             # <<<<<<<<<<<<<<
@@ -21850,7 +22196,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
 */
   __pyx_v_src_len = PyBytes_GET_SIZE(__pyx_v_src);
 
-  /* "cchecksum/_checksum.pyx":457
+  /* "cchecksum/_checksum.pyx":522
  * 
  *     src_len = PyBytes_GET_SIZE(src)
  *     c_string = src             # <<<<<<<<<<<<<<
@@ -21859,12 +22205,12 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
 */
   if (unlikely(__pyx_v_src == Py_None)) {
     PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-    __PYX_ERR(0, 457, __pyx_L1_error)
+    __PYX_ERR(0, 522, __pyx_L1_error)
   }
-  __pyx_t_1 = __Pyx_PyBytes_AsUString(__pyx_v_src); if (unlikely((!__pyx_t_1) && PyErr_Occurred())) __PYX_ERR(0, 457, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyBytes_AsUString(__pyx_v_src); if (unlikely((!__pyx_t_1) && PyErr_Occurred())) __PYX_ERR(0, 522, __pyx_L1_error)
   __pyx_v_c_string = __pyx_t_1;
 
-  /* "cchecksum/_checksum.pyx":460
+  /* "cchecksum/_checksum.pyx":525
  * 
  *     # if c_string[0] == b"0" and c_string[1] in (b"X", b"x")
  *     if c_string[0] == 48 and c_string[1] in (88, 120):             # <<<<<<<<<<<<<<
@@ -21909,7 +22255,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
   if (__pyx_t_2) {
 
 
-    /* "cchecksum/_checksum.pyx":461
+    /* "cchecksum/_checksum.pyx":526
  *     # if c_string[0] == b"0" and c_string[1] in (b"X", b"x")
  *     if c_string[0] == 48 and c_string[1] in (88, 120):
  *         range_start = 2             # <<<<<<<<<<<<<<
@@ -21918,7 +22264,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
 */
     __pyx_v_range_start = 2;
 
-    /* "cchecksum/_checksum.pyx":460
+    /* "cchecksum/_checksum.pyx":525
  * 
  *     # if c_string[0] == b"0" and c_string[1] in (b"X", b"x")
  *     if c_string[0] == 48 and c_string[1] in (88, 120):             # <<<<<<<<<<<<<<
@@ -21928,7 +22274,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
     goto __pyx_L3;
   }
 
-  /* "cchecksum/_checksum.pyx":463
+  /* "cchecksum/_checksum.pyx":528
  *         range_start = 2
  *     else:
  *         range_start = 0             # <<<<<<<<<<<<<<
@@ -21940,19 +22286,19 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
   }
   __pyx_L3:;
 
-  /* "cchecksum/_checksum.pyx":468
+  /* "cchecksum/_checksum.pyx":533
  *     # here because nothing else can hold a reference to it yet. The one exception is
  *     # length 0, which returns the shared empty bytes, and the loop never writes to it.
  *     result = PyBytes_FromStringAndSize(NULL, src_len - range_start)             # <<<<<<<<<<<<<<
  *     normalized = <unsigned char*>PyBytes_AS_STRING(result)
  * 
 */
-  __pyx_t_6 = PyBytes_FromStringAndSize(NULL, (__pyx_v_src_len - __pyx_v_range_start)); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 468, __pyx_L1_error)
+  __pyx_t_6 = PyBytes_FromStringAndSize(NULL, (__pyx_v_src_len - __pyx_v_range_start)); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 533, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   __pyx_v_result = ((PyObject*)__pyx_t_6);
   __pyx_t_6 = 0;
 
-  /* "cchecksum/_checksum.pyx":469
+  /* "cchecksum/_checksum.pyx":534
  *     # length 0, which returns the shared empty bytes, and the loop never writes to it.
  *     result = PyBytes_FromStringAndSize(NULL, src_len - range_start)
  *     normalized = <unsigned char*>PyBytes_AS_STRING(result)             # <<<<<<<<<<<<<<
@@ -21961,7 +22307,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
 */
   __pyx_v_normalized = ((unsigned char *)PyBytes_AS_STRING(__pyx_v_result));
 
-  /* "cchecksum/_checksum.pyx":471
+  /* "cchecksum/_checksum.pyx":536
  *     normalized = <unsigned char*>PyBytes_AS_STRING(result)
  * 
  *     with nogil:             # <<<<<<<<<<<<<<
@@ -21974,7 +22320,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
       __Pyx_FastGIL_Remember();
       /*try:*/ {
 
-        /* "cchecksum/_checksum.pyx":472
+        /* "cchecksum/_checksum.pyx":537
  * 
  *     with nogil:
  *         for i in range(range_start, src_len):             # <<<<<<<<<<<<<<
@@ -21988,7 +22334,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
         for (__pyx_t_9 = __pyx_v_range_start; __pyx_t_9 < __pyx_t_8; __pyx_t_9+=1) {
           __pyx_v_i = __pyx_t_9;
 
-          /* "cchecksum/_checksum.pyx":473
+          /* "cchecksum/_checksum.pyx":538
  *     with nogil:
  *         for i in range(range_start, src_len):
  *             mapped = CKSUM_HEX_LOWER_MAP[c_string[i]]             # <<<<<<<<<<<<<<
@@ -21997,7 +22343,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
 */
           __pyx_v_mapped = (CKSUM_HEX_LOWER_MAP[(__pyx_v_c_string[__pyx_v_i])]);
 
-          /* "cchecksum/_checksum.pyx":474
+          /* "cchecksum/_checksum.pyx":539
  *         for i in range(range_start, src_len):
  *             mapped = CKSUM_HEX_LOWER_MAP[c_string[i]]
  *             if mapped == 0xFF:             # <<<<<<<<<<<<<<
@@ -22009,7 +22355,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
           if (unlikely(__pyx_t_2)) {
 
 
-            /* "cchecksum/_checksum.pyx":475
+            /* "cchecksum/_checksum.pyx":540
  *             mapped = CKSUM_HEX_LOWER_MAP[c_string[i]]
  *             if mapped == 0xFF:
  *                 with gil:             # <<<<<<<<<<<<<<
@@ -22020,7 +22366,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
                 PyGILState_STATE __pyx_gilstate_save = __Pyx_PyGILState_Ensure();
                 /*try:*/ {
 
-                  /* "cchecksum/_checksum.pyx":476
+                  /* "cchecksum/_checksum.pyx":541
  *             if mapped == 0xFF:
  *                 with gil:
  *                     raise ValueError("when sending a str, it must be a hex string. " f"Got: {repr(src.decode('ascii'))}")             # <<<<<<<<<<<<<<
@@ -22030,17 +22376,17 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
                   __pyx_t_10 = NULL;
                   if (unlikely(__pyx_v_src == Py_None)) {
                     PyErr_Format(PyExc_AttributeError, "\047NoneType\047 object has no attribute \047%.30s\047", "decode");
-                    __PYX_ERR(0, 476, __pyx_L17_error)
+                    __PYX_ERR(0, 541, __pyx_L17_error)
                   }
-                  __pyx_t_11 = __Pyx_decode_bytes(__pyx_v_src, 0, PY_SSIZE_T_MAX, NULL, NULL, PyUnicode_DecodeASCII); if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 476, __pyx_L17_error)
+                  __pyx_t_11 = __Pyx_decode_bytes(__pyx_v_src, 0, PY_SSIZE_T_MAX, NULL, NULL, PyUnicode_DecodeASCII); if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 541, __pyx_L17_error)
                   __Pyx_GOTREF(__pyx_t_11);
-                  __pyx_t_12 = PyObject_Repr(__pyx_t_11); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 476, __pyx_L17_error)
+                  __pyx_t_12 = PyObject_Repr(__pyx_t_11); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 541, __pyx_L17_error)
                   __Pyx_GOTREF(__pyx_t_12);
                   __Pyx_DECREF(__pyx_t_11); __pyx_t_11 = 0;
-                  __pyx_t_11 = __Pyx_PyUnicode_Unicode(__pyx_t_12); if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 476, __pyx_L17_error)
+                  __pyx_t_11 = __Pyx_PyUnicode_Unicode(__pyx_t_12); if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 541, __pyx_L17_error)
                   __Pyx_GOTREF(__pyx_t_11);
                   __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
-                  __pyx_t_12 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_when_sending_a_str_it_must_be_a, __pyx_t_11); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 476, __pyx_L17_error)
+                  __pyx_t_12 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_when_sending_a_str_it_must_be_a, __pyx_t_11); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 541, __pyx_L17_error)
                   __Pyx_GOTREF(__pyx_t_12);
                   __Pyx_DECREF(__pyx_t_11); __pyx_t_11 = 0;
                   __pyx_t_13 = 1;
@@ -22049,15 +22395,15 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
                     __pyx_t_6 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_13, (2-__pyx_t_13) | (__pyx_t_13*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
                     __Pyx_XDECREF(__pyx_t_10); __pyx_t_10 = 0;
                     __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
-                    if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 476, __pyx_L17_error)
+                    if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 541, __pyx_L17_error)
                     __Pyx_GOTREF(__pyx_t_6);
                   }
                   __Pyx_Raise(__pyx_t_6, 0, 0, 0);
                   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
-                  __PYX_ERR(0, 476, __pyx_L17_error)
+                  __PYX_ERR(0, 541, __pyx_L17_error)
                 }
 
-                /* "cchecksum/_checksum.pyx":475
+                /* "cchecksum/_checksum.pyx":540
  *             mapped = CKSUM_HEX_LOWER_MAP[c_string[i]]
  *             if mapped == 0xFF:
  *                 with gil:             # <<<<<<<<<<<<<<
@@ -22072,7 +22418,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
                 }
             }
 
-            /* "cchecksum/_checksum.pyx":474
+            /* "cchecksum/_checksum.pyx":539
  *         for i in range(range_start, src_len):
  *             mapped = CKSUM_HEX_LOWER_MAP[c_string[i]]
  *             if mapped == 0xFF:             # <<<<<<<<<<<<<<
@@ -22081,7 +22427,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
 */
           }
 
-          /* "cchecksum/_checksum.pyx":477
+          /* "cchecksum/_checksum.pyx":542
  *                 with gil:
  *                     raise ValueError("when sending a str, it must be a hex string. " f"Got: {repr(src.decode('ascii'))}")
  *             normalized[i - range_start] = mapped             # <<<<<<<<<<<<<<
@@ -22093,7 +22439,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
 
       }
 
-      /* "cchecksum/_checksum.pyx":471
+      /* "cchecksum/_checksum.pyx":536
  *     normalized = <unsigned char*>PyBytes_AS_STRING(result)
  * 
  *     with nogil:             # <<<<<<<<<<<<<<
@@ -22115,7 +22461,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
       }
   }
 
-  /* "cchecksum/_checksum.pyx":479
+  /* "cchecksum/_checksum.pyx":544
  *             normalized[i - range_start] = mapped
  * 
  *     return result             # <<<<<<<<<<<<<<
@@ -22133,7 +22479,7 @@ static PyObject *__pyx_f_9cchecksum_9_checksum_lowercase_ascii_and_validate(PyOb
   }
   goto __pyx_L0;
 
-  /* "cchecksum/_checksum.pyx":441
+  /* "cchecksum/_checksum.pyx":506
  * 
  * 
  * cdef bytes lowercase_ascii_and_validate(bytes src):             # <<<<<<<<<<<<<<
@@ -23745,6 +24091,11 @@ static CYTHON_SMALL_CODE int __pyx_pymod_exec__checksum(PyObject *__pyx_pyinit_m
   static PyThread_type_lock __pyx_t_7[8];
   int __pyx_t_8;
   Py_ssize_t __pyx_t_9;
+  PyObject *__pyx_t_10 = NULL;
+  PyObject *__pyx_t_11 = NULL;
+  PyObject *__pyx_t_12 = NULL;
+  PyObject *__pyx_t_13 = NULL;
+  int __pyx_t_14;
   int __pyx_lineno = 0;
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
@@ -24333,19 +24684,19 @@ __Pyx_RefNannySetupContext("PyInit__checksum", 0);
   /* "cchecksum/_checksum.pyx":10
  * from libc.string cimport memcpy
  * 
- * from eth_typing import AnyAddress, ChecksumAddress             # <<<<<<<<<<<<<<
+ * from os import environ             # <<<<<<<<<<<<<<
  * 
- * 
+ * from eth_typing import AnyAddress, ChecksumAddress
 */
   {
-    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_AnyAddress,__pyx_mstate_global->__pyx_n_u_ChecksumAddress};
-    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_eth_typing, __pyx_imported_names, 2, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 10, __pyx_L1_error)
+    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_environ};
+    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_os, __pyx_imported_names, 1, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 10, __pyx_L1_error)
   }
   __pyx_t_4 = __pyx_t_1;
   __Pyx_GOTREF(__pyx_t_4);
   {
-    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_AnyAddress,__pyx_mstate_global->__pyx_n_u_ChecksumAddress};
-    for (__pyx_t_9=0; __pyx_t_9 < 2; __pyx_t_9++) {
+    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_environ};
+    __pyx_t_9 = 0; {
       __pyx_t_5 = __Pyx_ImportFrom(__pyx_t_4, __pyx_imported_names[__pyx_t_9]); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 10, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_5);
       if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_imported_names[__pyx_t_9], __pyx_t_5) < (0)) __PYX_ERR(0, 10, __pyx_L1_error)
@@ -24354,7 +24705,31 @@ __Pyx_RefNannySetupContext("PyInit__checksum", 0);
   }
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
 
-  /* "cchecksum/_checksum.pyx":13
+  /* "cchecksum/_checksum.pyx":12
+ * from os import environ
+ * 
+ * from eth_typing import AnyAddress, ChecksumAddress             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  {
+    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_AnyAddress,__pyx_mstate_global->__pyx_n_u_ChecksumAddress};
+    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_eth_typing, __pyx_imported_names, 2, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 12, __pyx_L1_error)
+  }
+  __pyx_t_4 = __pyx_t_1;
+  __Pyx_GOTREF(__pyx_t_4);
+  {
+    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_AnyAddress,__pyx_mstate_global->__pyx_n_u_ChecksumAddress};
+    for (__pyx_t_9=0; __pyx_t_9 < 2; __pyx_t_9++) {
+      __pyx_t_5 = __Pyx_ImportFrom(__pyx_t_4, __pyx_imported_names[__pyx_t_9]); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 12, __pyx_L1_error)
+      __Pyx_GOTREF(__pyx_t_5);
+      if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_imported_names[__pyx_t_9], __pyx_t_5) < (0)) __PYX_ERR(0, 12, __pyx_L1_error)
+      __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+    }
+  }
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+
+  /* "cchecksum/_checksum.pyx":15
  * 
  * 
  * cdef const unsigned char* hexdigits = b"0123456789abcdef"             # <<<<<<<<<<<<<<
@@ -24363,74 +24738,208 @@ __Pyx_RefNannySetupContext("PyInit__checksum", 0);
 */
   __pyx_v_9cchecksum_9_checksum_hexdigits = ((unsigned char const *)__pyx_k_0123456789abcdef);
 
-  /* "cchecksum/_checksum.pyx":40
+  /* "cchecksum/_checksum.pyx":51
+ * # to_checksum_address remembers the hash of recently seen addresses (see _cache.h).
+ * # Setting CCHECKSUM_CACHE to 0, false, off or no before the import turns that off.
+ * cchecksum_cache_on = environ.get("CCHECKSUM_CACHE", "1").strip().lower() not in ("0", "false", "off", "no")             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  __Pyx_GetModuleGlobalName(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_environ); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 51, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_12);
+  __pyx_t_13 = __Pyx_PyObject_GetAttrStr(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_get); if (unlikely(!__pyx_t_13)) __PYX_ERR(0, 51, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_13);
+  __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
+  __pyx_t_12 = __Pyx_PyObject_Call(__pyx_t_13, __pyx_mstate_global->__pyx_tuple[2], NULL); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 51, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_12);
+  __Pyx_DECREF(__pyx_t_13); __pyx_t_13 = 0;
+  __pyx_t_11 = __pyx_t_12;
+  __Pyx_INCREF(__pyx_t_11);
+  __pyx_t_6 = 0;
+  {
+    PyObject *__pyx_callargs[2] = {__pyx_t_11, NULL};
+    __pyx_t_10 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_strip, __pyx_callargs+__pyx_t_6, (1-__pyx_t_6) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+    __Pyx_XDECREF(__pyx_t_11); __pyx_t_11 = 0;
+    __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
+    if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 51, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_10);
+  }
+  __pyx_t_5 = __pyx_t_10;
+  __Pyx_INCREF(__pyx_t_5);
+  __pyx_t_6 = 0;
+  {
+    PyObject *__pyx_callargs[2] = {__pyx_t_5, NULL};
+    __pyx_t_4 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_lower, __pyx_callargs+__pyx_t_6, (1-__pyx_t_6) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+    __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+    __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
+    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 51, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_4);
+  }
+  __pyx_t_14 = (__Pyx_PyObject_Equals_obj_ch48(__pyx_t_4, __pyx_mstate_global->__pyx_kp_u_0, Py_NE)); if (unlikely((__pyx_t_14 < 0))) __PYX_ERR(0, 51, __pyx_L1_error)
+  if (__pyx_t_14) {
+
+  } else {
+
+    __pyx_t_8 = __pyx_t_14;
+
+    goto __pyx_L35_bool_binop_done;
+  }
+  __pyx_t_14 = __Pyx_PyObject_CompareBoolNe_object_str(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_false, Py_NE); if (unlikely((__pyx_t_14 < 0))) __PYX_ERR(0, 51, __pyx_L1_error)
+  if (__pyx_t_14) {
+
+  } else {
+
+    __pyx_t_8 = __pyx_t_14;
+
+    goto __pyx_L35_bool_binop_done;
+  }
+  __pyx_t_14 = __Pyx_PyObject_CompareBoolNe_object_str(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_off, Py_NE); if (unlikely((__pyx_t_14 < 0))) __PYX_ERR(0, 51, __pyx_L1_error)
+  if (__pyx_t_14) {
+
+  } else {
+
+    __pyx_t_8 = __pyx_t_14;
+
+    goto __pyx_L35_bool_binop_done;
+  }
+  __pyx_t_14 = __Pyx_PyObject_CompareBoolNe_object_str(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_no, Py_NE); if (unlikely((__pyx_t_14 < 0))) __PYX_ERR(0, 51, __pyx_L1_error)
+
+  __pyx_t_8 = __pyx_t_14;
+
+  __pyx_L35_bool_binop_done:;
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  cchecksum_cache_on = __pyx_t_8;
+
+
+  /* "cchecksum/_checksum.pyx":54
  * 
  * 
  * cpdef unicode to_checksum_address(value: Union[AnyAddress, str, bytes]):             # <<<<<<<<<<<<<<
  *     """
  *     Convert an address to its EIP-55 checksum format.
 */
-  __pyx_t_4 = __Pyx_PyDict_NewPresized(1); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 40, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyDict_NewPresized(1); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 54, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
-  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_value, __pyx_mstate_global->__pyx_kp_u_Union_AnyAddress_str_bytes) < (0)) __PYX_ERR(0, 40, __pyx_L1_error)
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_9cchecksum_9_checksum_1to_checksum_address, 0, __pyx_mstate_global->__pyx_n_u_to_checksum_address, NULL, __pyx_mstate_global->__pyx_n_u_cchecksum__checksum, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[0])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 40, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_value, __pyx_mstate_global->__pyx_kp_u_Union_AnyAddress_str_bytes) < (0)) __PYX_ERR(0, 54, __pyx_L1_error)
+  __pyx_t_10 = __Pyx_CyFunction_New(&__pyx_mdef_9cchecksum_9_checksum_1to_checksum_address, 0, __pyx_mstate_global->__pyx_n_u_to_checksum_address, NULL, __pyx_mstate_global->__pyx_n_u_cchecksum__checksum, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[0])); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 54, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_10);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_10);
   #endif
-  __Pyx_CyFunction_SetAnnotationsDict(__pyx_t_5, __pyx_t_4);
+  __Pyx_CyFunction_SetAnnotationsDict(__pyx_t_10, __pyx_t_4);
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_to_checksum_address, __pyx_t_5) < (0)) __PYX_ERR(0, 40, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_to_checksum_address, __pyx_t_10) < (0)) __PYX_ERR(0, 54, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
 
-  /* "cchecksum/_checksum.pyx":126
+  /* "cchecksum/_checksum.pyx":145
  * 
  * 
  * cpdef list to_checksum_address_many(object values):             # <<<<<<<<<<<<<<
  *     """
  *     Convert multiple addresses to EIP-55 checksum format.
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_9cchecksum_9_checksum_3to_checksum_address_many, 0, __pyx_mstate_global->__pyx_n_u_to_checksum_address_many, NULL, __pyx_mstate_global->__pyx_n_u_cchecksum__checksum, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[1])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 126, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_10 = __Pyx_CyFunction_New(&__pyx_mdef_9cchecksum_9_checksum_3to_checksum_address_many, 0, __pyx_mstate_global->__pyx_n_u_to_checksum_address_many, NULL, __pyx_mstate_global->__pyx_n_u_cchecksum__checksum, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[1])); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 145, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_10);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_10);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_to_checksum_address_many, __pyx_t_5) < (0)) __PYX_ERR(0, 126, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_to_checksum_address_many, __pyx_t_10) < (0)) __PYX_ERR(0, 145, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
 
-  /* "cchecksum/_checksum.pyx":321
+  /* "cchecksum/_checksum.pyx":301
+ * 
+ * 
+ * def _cache_enabled() -> bool:             # <<<<<<<<<<<<<<
+ *     """Whether to_checksum_address is remembering the hashes of recently seen addresses."""
+ *     return cchecksum_cache_on != 0
+*/
+  __pyx_t_10 = __Pyx_PyDict_NewPresized(1); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 301, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_10);
+  if (PyDict_SetItem(__pyx_t_10, __pyx_mstate_global->__pyx_n_u_return, __pyx_mstate_global->__pyx_n_u_bool) < (0)) __PYX_ERR(0, 301, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_9cchecksum_9_checksum_5_cache_enabled, 0, __pyx_mstate_global->__pyx_n_u_cache_enabled, NULL, __pyx_mstate_global->__pyx_n_u_cchecksum__checksum, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[2])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 301, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
+  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  #endif
+  __Pyx_CyFunction_SetAnnotationsDict(__pyx_t_4, __pyx_t_10);
+  __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_cache_enabled, __pyx_t_4) < (0)) __PYX_ERR(0, 301, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+
+  /* "cchecksum/_checksum.pyx":306
+ * 
+ * 
+ * def _set_cache_enabled(bint enabled) -> None:             # <<<<<<<<<<<<<<
+ *     """
+ *     Turn the remembering of hashes on or off after import.
+*/
+  __pyx_t_4 = __Pyx_PyDict_NewPresized(1); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 306, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
+  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_return, __pyx_mstate_global->__pyx_n_u_None) < (0)) __PYX_ERR(0, 306, __pyx_L1_error)
+  __pyx_t_10 = __Pyx_CyFunction_New(&__pyx_mdef_9cchecksum_9_checksum_7_set_cache_enabled, 0, __pyx_mstate_global->__pyx_n_u_set_cache_enabled, NULL, __pyx_mstate_global->__pyx_n_u_cchecksum__checksum, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[3])); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 306, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_10);
+  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_10);
+  #endif
+  __Pyx_CyFunction_SetAnnotationsDict(__pyx_t_10, __pyx_t_4);
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_set_cache_enabled, __pyx_t_10) < (0)) __PYX_ERR(0, 306, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
+
+  /* "cchecksum/_checksum.pyx":319
+ * 
+ * 
+ * def _cache_slot(bytes normalized) -> tuple:             # <<<<<<<<<<<<<<
+ *     """
+ *     Where the cache keeps an address: its slot number and its one-byte tag.
+*/
+  __pyx_t_10 = __Pyx_PyDict_NewPresized(1); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 319, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_10);
+  if (PyDict_SetItem(__pyx_t_10, __pyx_mstate_global->__pyx_n_u_return, __pyx_mstate_global->__pyx_n_u_tuple) < (0)) __PYX_ERR(0, 319, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_9cchecksum_9_checksum_9_cache_slot, 0, __pyx_mstate_global->__pyx_n_u_cache_slot, NULL, __pyx_mstate_global->__pyx_n_u_cchecksum__checksum, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[4])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 319, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
+  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  #endif
+  __Pyx_CyFunction_SetAnnotationsDict(__pyx_t_4, __pyx_t_10);
+  __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_cache_slot, __pyx_t_4) < (0)) __PYX_ERR(0, 319, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+
+  /* "cchecksum/_checksum.pyx":395
  * 
  * 
  * cpdef bytes hexlify(const unsigned char[:] src_buffer):             # <<<<<<<<<<<<<<
  *     return bytes(hexlify_unsafe(src_buffer, len(src_buffer)))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_9cchecksum_9_checksum_5hexlify, 0, __pyx_mstate_global->__pyx_n_u_hexlify, NULL, __pyx_mstate_global->__pyx_n_u_cchecksum__checksum, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[2])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 321, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_9cchecksum_9_checksum_11hexlify, 0, __pyx_mstate_global->__pyx_n_u_hexlify, NULL, __pyx_mstate_global->__pyx_n_u_cchecksum__checksum, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[5])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 395, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_hexlify, __pyx_t_5) < (0)) __PYX_ERR(0, 321, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_hexlify, __pyx_t_4) < (0)) __PYX_ERR(0, 395, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
 
-  /* "cchecksum/_checksum.pyx":482
+  /* "cchecksum/_checksum.pyx":547
  * 
  * 
- * del AnyAddress, ChecksumAddress             # <<<<<<<<<<<<<<
+ * del AnyAddress, ChecksumAddress, environ             # <<<<<<<<<<<<<<
 */
-  if (__Pyx_PyObject_DelAttrStr(__pyx_m, __pyx_mstate_global->__pyx_n_u_AnyAddress) < (0)) __PYX_ERR(0, 482, __pyx_L1_error)
-  if (__Pyx_PyObject_DelAttrStr(__pyx_m, __pyx_mstate_global->__pyx_n_u_ChecksumAddress) < (0)) __PYX_ERR(0, 482, __pyx_L1_error)
+  if (__Pyx_PyObject_DelAttrStr(__pyx_m, __pyx_mstate_global->__pyx_n_u_AnyAddress) < (0)) __PYX_ERR(0, 547, __pyx_L1_error)
+  if (__Pyx_PyObject_DelAttrStr(__pyx_m, __pyx_mstate_global->__pyx_n_u_ChecksumAddress) < (0)) __PYX_ERR(0, 547, __pyx_L1_error)
+  if (__Pyx_PyObject_DelAttrStr(__pyx_m, __pyx_mstate_global->__pyx_n_u_environ) < (0)) __PYX_ERR(0, 547, __pyx_L1_error)
 
   /* "cchecksum/_checksum.pyx":1
  * from cpython.buffer cimport PyBUF_SIMPLE, PyBuffer_Release, PyObject_GetBuffer             # <<<<<<<<<<<<<<
  * from cpython.bytes cimport PyBytes_AS_STRING, PyBytes_FromStringAndSize, PyBytes_GET_SIZE
  * from cpython.list cimport PyList_AsTuple
 */
-  __pyx_t_5 = __Pyx_PyDict_NewPresized(1); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
-  if (PyDict_SetItem(__pyx_t_5, __pyx_mstate_global->__pyx_kp_u_to_checksum_address_line_40, __pyx_mstate_global->__pyx_kp_u_Convert_an_address_to_its_EIP_5) < (0)) __PYX_ERR(0, 1, __pyx_L1_error)
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_test, __pyx_t_5) < (0)) __PYX_ERR(0, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __pyx_t_4 = __Pyx_PyDict_NewPresized(1); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
+  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_kp_u_to_checksum_address_line_54, __pyx_mstate_global->__pyx_kp_u_Convert_an_address_to_its_EIP_5) < (0)) __PYX_ERR(0, 1, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_test, __pyx_t_4) < (0)) __PYX_ERR(0, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
 
   /*--- Wrapped vars code ---*/
 
@@ -24438,6 +24947,10 @@ __Pyx_RefNannySetupContext("PyInit__checksum", 0);
   __pyx_L1_error:;
   __Pyx_XDECREF(__pyx_t_4);
   __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_XDECREF(__pyx_t_10);
+  __Pyx_XDECREF(__pyx_t_11);
+  __Pyx_XDECREF(__pyx_t_12);
+  __Pyx_XDECREF(__pyx_t_13);
   if (__pyx_m) {
     if (__pyx_mstate->__pyx_d && stringtab_initialized) {
       __Pyx_AddTraceback("init cchecksum._checksum", __pyx_clineno, __pyx_lineno, __pyx_filename);
@@ -24536,10 +25049,24 @@ static int __Pyx_InitCachedConstants(__pyx_mstatetype *__pyx_mstate) {
   __Pyx_GIVEREF(__pyx_mstate_global->__pyx_slice[0]);
   if (__Pyx_PyTuple_SET_ITEM(__pyx_mstate_global->__pyx_tuple[1], 0, __pyx_mstate_global->__pyx_slice[0]) != (0)) __PYX_ERR(1, 763, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_mstate_global->__pyx_tuple[1]);
+
+  /* "cchecksum/_checksum.pyx":51
+ * # to_checksum_address remembers the hash of recently seen addresses (see _cache.h).
+ * # Setting CCHECKSUM_CACHE to 0, false, off or no before the import turns that off.
+ * cchecksum_cache_on = environ.get("CCHECKSUM_CACHE", "1").strip().lower() not in ("0", "false", "off", "no")             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  {
+    PyObject* __pyx_temp[2] = {__pyx_mstate_global->__pyx_n_u_CCHECKSUM_CACHE, __pyx_mstate_global->__pyx_kp_u_1};
+    __pyx_mstate_global->__pyx_tuple[2] = __Pyx_PyTuple_FromArray(__pyx_temp, 2); if (unlikely(!__pyx_mstate_global->__pyx_tuple[2])) __PYX_ERR(0, 51, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_mstate_global->__pyx_tuple[2]);
+  }
+  __Pyx_GIVEREF(__pyx_mstate_global->__pyx_tuple[2]);
   #if CYTHON_IMMORTAL_CONSTANTS
   {
     PyObject **table = __pyx_mstate->__pyx_tuple;
-    for (Py_ssize_t i=0; i<2; ++i) {
+    for (Py_ssize_t i=0; i<3; ++i) {
       #if PY_VERSION_HEX >= 0x030F0000
       PyUnstable_SetImmortal(table[i]);
       #elif CYTHON_COMPILING_IN_CPYTHON_FREETHREADING
@@ -24596,41 +25123,41 @@ static int __Pyx_InitConstants(__pyx_mstatetype *__pyx_mstate) {
   int __pyx_clineno = 0;
   CYTHON_UNUSED_VAR(__pyx_mstate);
   {
-    const struct { const unsigned int length: 11; } str_length_index[] = {{1052},{6},{8},{1},{54},{31},{1},{2},{15},{23},{25},{32},{20},{22},{1},{1},{37},{45},{22},{4},{179},{53},{56},{29},{15},{19},{8},{23},{15},{7},{6},{2},{9},{50},{29},{68},{30},{37},{50},{5},{10},{15},{8},{8},{15},{20},{12},{9},{17},{8},{8},{12},{10},{8},{10},{8},{7},{14},{11},{10},{19},{14},{12},{10},{17},{13},{12},{12},{19},{8},{13},{3},{15},{18},{4},{1},{19},{18},{5},{15},{6},{9},{5},{10},{5},{6},{7},{7},{2},{5},{5},{8},{7},{4},{4},{4},{3},{4},{3},{8},{10},{5},{4},{10},{5},{4},{4},{6},{19},{24},{6},{6},{5},{6},{1}};
-    const struct { const unsigned int length: 10; } bytes_length_index[] = {{1},{21},{975},{341}};
+    const struct { const unsigned int length: 11; } str_length_index[] = {{1052},{6},{8},{1},{54},{31},{1},{1},{1},{2},{15},{23},{25},{32},{20},{22},{1},{1},{37},{42},{45},{22},{4},{179},{53},{56},{29},{15},{19},{8},{23},{15},{7},{6},{2},{9},{50},{29},{68},{30},{37},{50},{5},{10},{15},{15},{8},{4},{8},{15},{20},{12},{9},{17},{8},{8},{12},{10},{8},{10},{8},{7},{14},{11},{10},{19},{14},{12},{10},{17},{13},{12},{12},{19},{8},{14},{11},{13},{18},{3},{15},{18},{4},{4},{1},{19},{18},{5},{15},{7},{6},{9},{7},{5},{10},{5},{5},{6},{7},{3},{7},{2},{5},{5},{8},{5},{7},{4},{4},{4},{2},{10},{3},{3},{2},{4},{3},{8},{8},{6},{10},{5},{4},{10},{5},{4},{4},{5},{6},{19},{24},{5},{6},{6},{5},{6},{1}};
+    const struct { const unsigned int length: 11; } bytes_length_index[] = {{1},{21},{1034},{15},{73},{19},{361}};
     #ifndef CYTHON_COMPRESS_STRINGS
       #define CYTHON_COMPRESS_STRINGS 90
     #endif
-    #if (CYTHON_COMPRESS_STRINGS) == 1 /* compression: zlib (2245 bytes) */
-static const char cstring[] = "x\332\245V\317s\323H\026\306!\031L0\220_\314\300\016\314\266\003\254\t$&&\311\004\002\303\226\023\302\020\246`\343\204\000;,cZR\333\321Dn9j)\330\324\3260\227\255\362Q\267\325e\267t\330\203\2169\354\301U{q\221\013G\035u\364\237\300\237\260\357I\362\017\330L\355\001UYju\367\373\372\275\357}\357\311\303\004\256\025\235\3571\303$\224\023\252(\006\023\202\230:QMAV\327\326g\026\026\210\274\315\344\035aUHI7*\324\314\016\017\243\331\223mU\220\222\305eS\32591\351\016\023\375\020*\014y\235\010\253Z\325\r\223)\2611L*\304`\246ep\330c\3426s\233\205\200\235c*}\233\005QXI\3450#\325cw\262d\315$\226\300\323\210l\tS\257\220\225\272\271\r>\250\225\252\306*\214\233\024]\n1\001\007\361{!\310a\260\"tY\047z\325T+\352\033F\252\314\010\217\3442\213\303\313\033e\261\024\216\360\332\243\232\305\226 f\326\317\221\304b<\210/tK\006\002`2\216=\016\242G\201T\357\002\342\265\204\354-\275b\346v\3212UMdM\275\310\321F\003\227\224b|\320\253\330\241\r\252B\320=\227\236\242K\253\206\241\033Kd\255\024F\251\362\252e\3662 \010\327C\206)0.\353e\216\260\335$vp\236\324\253\207\302\304\346\224\010\323Pyy\032\2747\231\230&\300(\006\327\245\001\314c\017Wk\0243\320\347\343\335\273w\201\247b\207\375NHW&gk\322\374\"\233\223\225\233s\213\212R\272\311\346\345\205\305\322\354\202\2628K\245\233\337.(\354[\226\2735\047I\322\344T\027-\363\221\325\275\373\221\325\375\320*\337g\265\274\274\234\031\376\277>H\231w\377\376\345\316\201\263x\360\217\203\346\301\277\016\376\366v\350\340\357\303\357\232\354\340\237\374\334\355w\377\311|\316\301\233\214\221\274&\364\036\0253\207\246\373S\257^u\025+L\250\024j(\237\250:\373\277\200\207\253&\004\212\325\t\351C\271R\322\333\327\315\237\304`c\257@*\2607>\003\244;[#\272\3643\223\315\273\231L\226<\202jCy\353\034~\245%\"\351\2726\215\362\350j\003\037\3240h\035U\242r3;\r(&\253TQ\375\340A\367||\001V\263K\344\316#V\321\215\372S\225\275\006Pr\007\\6\325\262\245[\"l\025\212j\340\361\237N\253\274\263\200\352T0\236\356\346\350\354\337^\377x\256\273\363\356\037W(\017\025/\204Z\016\333\203\301\2502""\243s\255N*\241\223{\340\344\032\207^\240*\244\242+l\232\260Z\025l\001*#g\360\334\014\220i\032\224g\246I\031\240:\233\3056\255Fm\241\006e\365\030\010|\254\233@\3026p\334i^\330\3524Ub\0065\031\234\210>\0022\212\001\232\312\372\352\372\314\374\315\371\270{bF\004\364\025I\326\300Y\350\204@\234d\251\232\211\335\024\352Qd\261\224\353\272E8\213\210\257\302\276~\003P\030\047\202\231\241\3242a\334\241\274\212`\016\n\310\304T\251{a\246\356SM\260\354:\225w\372\205\203)\047\032\343es\233TbiP\030\201\033\240X\364\351\306\354\047F`\320\333\331\227\322\334\314=\262\027+ \304\315nq\360\346E\236\327\363\221e\277\316^n\361\035\256\277\346\235\006\273\305{-\026\303_\202\210\024\005\212\302drG\327\327\273\245\226\255\326k\262\256i,\374p\211,\225dE\025T\322\030\343x/\313\320g\303\221\302u\374\374P\210\210\024\213\006S,\231\025\213D\261X\244e>\0039\332S\251\006\253\262\312U\263X<\244\244\311\025\r>`d~v\352\220\305b\005{i\244\"\374\240\t\266k1\370\010!\021]\316\246{\2158k\205\236\205\325\254i\272\014Z!Q\301)\324\244\207\255F\322C\335D\252\027\331\327Q\356A\367\320\026h\304+|\211{\211\331f\265\270\351g\311\367\272\271D\362\233+kk\275\\\254\304A\304\257\253\232\246V\205*6c\337\261\224\263\275\252.\026\327\3535\370\335\0039\027\037\263\232\271\301J\305b,9\340\023\270CQ\366\006ef\252\3203pBA\033\270\260\321\341\023\226D\307\n\372\"\244\034G\025\252\362\360\251+\226\026\256qZ\211\236x|\261\010\031\3571\037\276\305(8D\305D#\213WUy\007\020Vyg\337\236\211\204\"\306\256E\265\016lG\n\335\221\034\326p\337\004\253\341\013\024X\327\025\321\347zw\334\263\003Yc,\252(\312\272\241\303\367\2013\020f\047\213E\311*\225\2403\210:\227U=\333\335\"$*@\343]iw\243\224QsE\240\005\232\221\314$(BY\267\270\251\204\301\302!QW\207lA\027c\020m\330u\030\376\013\300\317S\324\004J\032-\213\250\304\342\256\006\302\320\324R]\005\345(\254\206I\022\321\355\r|\240*X\300\330\0251b\020W\005\316\250\302\301U\275j\260\262*\240\227A\334q=\205\252D;a\310qp\300\210\001\264\260*\374\245\203\237a\311\346!\005\363[5\004\271\203\263\254*""\224\001\013\377\254\2057Q\373\323\257\211`\360Dc\301N\330\3378\273n\312[\361v\367\023\277&>L\037\031J\376\372\306\036\265\247\234E\367\232W\010\222_\332\264\235<\321\270m\227\234\025\307p\307\335\037\2747\315\361\346rSn}\375\376\201\377d\313\337z\356?\177\341\277\370K\220\032\003\263\234\223o\047\317\330/\334/\\\352\356\006\241\251\344\034u\346\034\212\033\256:y\247\320N\246\032?\330\302I\343\362\215\306\246\235\010R\343v\256\235\034\267o\301\372\006\2343\032$G\355sN\332\271\001\257\000\023A/;\222\233\010`[.\276\235\261\013\341\315\336qG\335t\373\344\251 5b\017\331[`\230\013F\256zi\357\366\276\334\034k\336hn\265\246\336\317\275\227\374\365\r\177\343\231\377\354\371\207\344\221\223#\r\303\036\003\230\221\t{\3259\343P8h\"\r@S\336\234\047\355\017\354_\336\257\267\216\266n\2646Z\260\220\365hp\366\242;\347J\336\200\227\016\316\246\201\213exI\364\r?|q\344\014\001B\023\237\217s|\014\262\360\007g\000IJ5V\35536\265w\221\301\264\275\340\237\235\361\n\336N\230\006\2515\324z\362\036\350:\335\330m\017\036\013\223w\005\215N5T{\327I|HaJ\315F\256\361\300^\001\004\230\347Q\016N5t\247\340l\2734\030L\372I\342&\200t\0000\032\343\215|\014w\272Qw\022\316\030$\241\020\014\236l\374\031|0\3405\027\014F\350\003\316\244\223\017`\333n|\033\265G\333\203\311\306Pc\013\374\314!J\315\377\352:\210kh\277\2002Z\202T\225\300$E|r\247\231\367\277{\352?\205l\274\364_\226\375\362v\220\232t\323\301\311\257\000\371\230\363\032\034K\021\367\230\273\013\324\340B;\322W0r\331-\270\n\244v\036E\213T\245\374\023_;9\377\374uO\354\247c\225\005#\230\201K.\3653\217\374G?\371?1\237\225p\363\351\006\205\250\216\206\302\262\374K\267\232\243\355\343\303!\nHq\003\202\350W\320\005`Hu\2057\351-{l\377Vs\245i\264\306Z\221\264\202\211\337;\302\235\204\214\321`\342\202\263\351\016\300K\276o\010\240\243\347\261 >\037g\350T\243\320(\331\3136&\253G\357)\210\305\362\047\246\274Q\357\332\376fs\2409\331\\mM\264\nX\3349\377\010\314\177x\23082\204R\272lG\351\301\001h\177(\351\037;\347\214:\031\2544, \r\230O~\0035\360\326\323\232\3516T""\337\005x1\335\370\224_\302\000\336\356\323\217\204\226q\300\372\274\177\376f3\341\337\202\302\332\3647\177\364\177T|\205\205X\355\343P\244\366\003\347{D9\217\017\210\013\027\202\344\204?q\311\315\273\205OK\026\3463\230\361\366\310\270=o\3775\264\230\370\235s\025\036g1\314K\036\365\257\203h@.\334\347:D\002\tU\2612\342t\273\246\227\363B\312 BP\222\177\366\032T!\305(~v@H\230\t\305M\373\027\037\372\017\241kI\276$\303\346\341\023!\013\376\227\327\274\\L\203\237]i\345\020\047\325\370\016\204~\321y\206\376\376\027\025*\374P";
-    PyObject *data = __Pyx_DecompressString(cstring, 2245, 1);
+    #if (CYTHON_COMPRESS_STRINGS) == 1 /* compression: zlib (2461 bytes) */
+static const char cstring[] = "x\332\245V\315s\323H\026\217!\001\023\014\211C\302\300\0160\355\000k\302\207\211I2@`\262\345\2300d\030\230|\020`\207\001\321\222\332\216\006Y\262\325R\260\331\251\031.S\345\243n\253\313n\351\260\007\035s\330\203\253\366\222\"\027\216:\352\350?\201?a\337\223\344\017\330L\355\001WYnu\367{\375\336\357\375\336\257=L\340S\324\265-f\230\204j\204\312\262\3018\047\246N\024\223\223\245\345\225+ssD\332d\322+nUHI7*\324\314\r\017\243\331\243M\205\223\222\245I\246\242k\304\244\257\030\357w\241\300Pk\020nU\253\272a296\206I\231\030\314\264\014\r\366\230\270\315\334d\241\303\3161\225\276\315\234\310\254\244h0#6\342prd\331$\026\307\323\210dqS\257\220b\303\334\204\030\224JUe\025\246\231\024C\n}\202\037\364\337KA\n\223\345a\310:\321\253\246RQ\3360ReFx\244&\2618\275\202Q\346\363\341\010?[T\265\330<\344\314\3721\022Y\354\017\362\013\303\222\000\000\230\214s\217\223\350A 6\272\016\3613\217\350\315\277d\346\246`\231\212\312s\246.hh\243BH\262\020\037\3642\016h\215*\220t/\244\307\030\322\222a\350\306<Y.\205Y*Z\3252{\025\340D\323C\204) .\351e\r\335v\213\330\361\363\250Q\335\323MlN\t7\rE+_\206\350M\306/\023@\024\223\353\302\000\346q\204Ku\212\025\350\213qaa\001p\022:\350wR\27209]\027g\257\263\031I\2761s]\226K7\330\2544w\2754=\047_\237\246\342\215\257\347d\3665\313\337\234\021Eqr\252\353-\373\221\325\235\273\221\325\335\320\252\320g\265\270\270\230\035\376\2771\210\331w\377\376\365\366\256s}\367\037\273\255\335\177\355\376\376\333\320\356\337\207\337\265\330\356?\265\223\267\336\375\047\3739\007\2573F\n*\327{P\\\331\263\334\237F\365\262\313XnB\247PC\376\204\325\271\377u\2707kBG1;\241|HWJz\373\272\365\023\031l\3545H\005\366\306g\000u\247\353D\027\177f\222\271\220\315\346\310\003\3506\244\267\256\301\2674OD]W/#=\272\334\300\037j\030\264\201,Q43w\031\274\230\254RE\366C\004\335\363\361\005P\315M\347\347\311\355\007\254\242\033\215\307\n{\rn\311m\010\332T\312\226n\361P,d\305\300\000>\235V\264\316\002\362S\306\214\272\233\243\323\377x\375\343\271\356\316\205\277\024\251\026r\236s\245\034\n\204\301""\250|E\327\324\006\251\204AnA\220K\365*\354\006\343\331i\242\352\257\231!Q\316\310&\253\003\210\324\240\260d\000\024e\360\263\254\201n(2\251\3502\273LX\307.+e1\302,\000o\032T\313~\274\231o\322j$!uh\301\207\000\366C\335\004\3006\241\036\035\241CYT\025\221\031\324d\020\033f\203\307\342&\215\254,\255\\\231\2751\033+-V\217\203\006\211\222\ni\201j\002\304\242\245\250&*/\364.\317a\3337t\213h,*R\025\366\365\033\000\0335\302\231\031\3222\033\"\024RQ\000s`K6\006U\331\n\253z\227\252\234\345V\250\364\252\237dH\017\2422\255ln\222JL#\n#\010\003\330\2151]\233\376\304\010\014z;\373\212\237\277r\207l\305\\\t\375\34664\210\346YAk\024\"\313~N>\337\320^i\372k\255#\306\033ZO\2161\375y\310H\226\241\201L&uz\340j\267-s\325F]\322U\225\205\227\034\317QQ\222\025NE\2251\r\237e\t49\034\311\232\216W\025\205\214\210 \030L\266$&\010D\266X\304{\355\n\324hK\241*\254J\212\246\230\202\260G\373\223\013*\\vdnvj\217E\241\202\272\033\261\010/?\316j\026\203\013\013\201\350bv\271\047\3329+\214,\354|U\325%\340\n\211\232S\246&\335k5\242\036\362&\352\017\236{\035\325\036:\004$\204F\270\302\255\335+\014\322>\272 r\344[\335\234\047\205\365\342\362r\257\026\305\342\275\245\342\375\365\215\007B\261\200\3038\247xuIU\225*W8\262|=N\007u \327\223\004AXi\324\341{\007\030.<dus\215\225\004!f!@\014p\"O{\20323\025\220\034\234\220\321\006>\250\223\370\013K\274c\005\262\n,\300Q\205*Z\370\253\313\226\032\256i\264\022\375\342\361\202\000$\350\025#|\213\275\340\020I\024\215,\255\252H\257\300\303\222\326\331\267e\"\306\350\243fQ\265\343\266\303\216\356H\n\333\272o\202\325\361\005z\256\033\n\357\013\275;\356\331\001\3231\027\211B\234B\314\310\370\215\253\272)(\\\220tC\207{Gc\241\337\217v\002\255;\034\020D\253T\002]\341\rMR\364\\\327\210\213 r(\370R\267Mr]P$d\255\000(\202\234IL\2046\226tK3\345\020\0338:\272C\342\303\240\306 \207\0140\n\345\213i[\212\001\345\307\177 x5F\242RB\025)\251\264\314\243\276\215\245\022\n\010\204S\225RC\001F\312\254\216\225\346\321\343\r\013\305\030t\032\325\001%\027\261\003\346V\240\373\272\367\036\204""\242\227J:\257B\220U\035\224\000\254\241\265\rVV8(h\374\317\224\231q/\207\035\201\276\271!\305\320\000\364\006\340\317\252\360\327\263\212\324\307\207%\231{t\354\0375\261i\201\350\001] \006\253\n\315\310\302\277\227\341\203\327\177x\233\010\006\0177\347\354\204}\306\251\271)\257\350\325\266\023o\023\037f\007\206\222o\337\330i{\312\271\356^\362V\203\344q\233\266\223\207\233\267\354\222St\014\367\230{\337{\323:\326ZlI;_\276\277\347?\332\3607\236\372O\237\371\317~\nRc`\226w\n\355\344\204\375\314=\340R\267\026\204\246\242\263\337\231q(n\270\350\024\234\325v2\325\274os\047\203\313\327\232\353v\"H\035\263\363\355\3441\373&\254\257\3019\351 \231\266O:\031\347\032\274\202\233\310\365\242#\272\211\000\266\345\343\307\204\275\032>\354Wn\332\315\264\217\034\rR\243\366\220\275\001\206\371`\364\242\227\361nmK\255\261\326\265\326\306\316\324\373\231\367\242\277\262\346\257=\361\237<\375\220\03482\3324\3541p3:n/9\023\016\205\203\3063\340h\312\233\361\304\355}\333\347\267\033;\373w\256\355\254\355\300B\316\243\301\211\263\356\214+z\373\274Lp\"\003X,\302K\242o\370\341\300\300\004\001@\023\237\357\347\320\030T\341\317\316>\004)\325\\\262\047lj\327\332\251\t\373\271\233qg\001Y\0003c/\204\247\364r\314D\323s\016\2404\322\254\265\007\017\206\325\274\200^\2166\025\273\346$>\244\260\306f3\337\274g\027\355\032\316kQQ\2166ug\325\331ti0\230\364\223\304M@\025\300\201\321<\326,\304\356F\232\r\047\341\214AUV\203\301#\315\277BP\006\274\346\203\301\310\373>g\322)\004\260\255\026?\322v\272=\230l\01657 \254<z\251\373_\\\005\266\rm\257B\t\016\245\374\303\247\341\320\222\273\354\255\003R\223\333\205 u\004\t7\017E-\201\257\024\361\311\355V\301\377\346\261\377\030\352\366\334\177^\366\313\233Aj\322\315\004G\276\200#\017:\257!\342\024q\017\2725\000\021\027\332\021\023\203\321\363\356\252+\003\tf\221\336\010*\034\367\245\223\367O]\365\370v&\346c0\212\265:\347R?\373\300\177\360\302\177\301|V\302\315#M\n\351\356\017)h\371\347n\266\322\355C\303\241\027 \355\032d\327\3175\314Bq\2717\351-zl\373f\253\3302v\306v""\"\022\006\343_9\334\235\204\332\322`\374\264\263\356\356\203\227B\337\020\234\246Oa\353|\276\237\241\243\315\325f\311^\264\261\212\035\334\333\320L\247\201\337\246\233\307z\323\346\257\341)\177\333>\273\275\266m\264&Z4\232\266\354\002\352B\336\0378\341$\332\203\207\375\303g\034\311M\373\003\000\344\007\002\274\361\017\"\344)\267\350\206\304\371\331I\370\047\227vVw\344\367\231\367@\202\021\177$\353\326\374\013\013\376\302\017\357k\376\312*z\273\t4\343\316\224{\315]\365\007.\000\271\307\006\206\016\004\203\047\241\343*\036\0345\345\245?|\237\030\030B\302\237\267#\316\340\000\350\201\007\236t\322N\326M#\356_A\n\277x\037gs\334.;/\274\274W\010\025\001\3728\3357\200Z;\337C\233\235\365~j\245?\352\210,.\237\362O\335h%\374\233 \t\353\376\372\217\376\217\262/\263 y\306\241\355C\350\343\236\363-\036q\n\177\000g\\\010\222\343\376\3709\267\340\256~*60\237E\006\266G\217\331\263\366/\241\305\370\237\234\213\360s\002R\364\316y\324\277\n$\006\372j\276\246#\371G\260g\202TL?\327\3044\260\204\021\314\376\211K\240\0374\3069H!3d7\343\237\375\316\377\016\364V\364E\t6\017\037\016\005\320?~\311\313\207\021:\277\371\271\342N\036\375\244\232\337@G\236u\236`\274\377\0057\202\206\263";
+    PyObject *data = __Pyx_DecompressString(cstring, 2461, 1);
     #define __Pyx_DecompressString_LZSS_UNUSED
     if (unlikely(!data)) __PYX_ERR(0, 1, __pyx_L1_error)
     const char* const bytes = __Pyx_PyBytes_AsString(data);
     #if !CYTHON_ASSUME_SAFE_MACROS
     if (likely(bytes)); else { Py_DECREF(data); __PYX_ERR(0, 1, __pyx_L1_error) }
     #endif
-    #elif (CYTHON_COMPRESS_STRINGS) > 0 && (CYTHON_COMPRESS_STRINGS) <= 90 /* compression: lzss (2913 bytes) */
-static const char cstring[] = "\377\n    Con\377vert an \377address \377to its E\377IP-55 ch\377ecksum f\177ormat.\n2\002\377This fun\377ction ta\327kes7\tiK\000ny\377 support\363ed6\004c\000d re_turnsa\000 $\000\247the\203\002_\005m\"\010s\277 defin<\000b\375y\210\004. It u\375sj\001 custo\277m Cyth\201\000i\377mplement\221a\217\001\327\002\257\000 ]\000\271\007c\372\350\002s\256\002o opt\377imize pe\335r\330\002nce\330\004Ar\347gs:\233\"\240!val\177ue: The\230)Gbe J\003\335\000\222\002c\301 0\022\000\365\004\251#\370\010byH\006\365!\375:\272!:`eth_\377utils.tok_n\337!l\220\000d_\206D\235`\351$Rai\362\000\211\007V\376\217\001Error: \373If\341\002input\\\274F\234@not\336!a\357 \017cognS\001\274F\367A\373A\317Type3\0218\004a \377string, \377bytes, o\305r\247`y\241g<\000\213dEx\271a\376!\254(>>>\311`_\374\271e\313\005(\"0xb4\3777e3cd837\377ddf8e4c5\3777f05d70a\377b865de6e\377193bbb\")Z\374&\047)\nDF0\003F1\002}A+\010BBB\047\n\262F\376l\025b\047\302\264~<\303\377\2307\303\235\303\270\303\244\377\303\205\177\005\303\227\n\302\377\270e\303\236n\031;\302\373\273\047=9See A7lso\270g- \333Q\212-\373` \252\204\005stand/ard \310\204\013.\212\204\006H\006`\240sD\002\227\204\004\274@\317\206\001a \324g~\342\206\006before\333\206\006\371m\350@]\004at 0x\377 object>\377\047\047. Must\277 be on\001\000f\177: bool,\233a|\223f\237aarray\242a\377int., atotemp\375\206\001tov\007\374\336\207\001\314@.: <Me\377moryView\377 of <con\277tiguou\312\207\001d\317 dir{\001\007\rin\034\021\005\232\204\001ded\323\207\002\047\003v\003\346\006\027><(\tA\006>?C\373an\255\205\001assig\375n\200\211\001read-o_nly m\240\002v\242\000\377Invalid \377mode, ex\375p\233 ed \047c\047\376\226\205\001\047fortra\377n\047, got \276%\005shape\205\206\002x\357is N\276 Not\217e th\341 \265\210\005\347\210\001l\177iberateo\000\336\362\205\001cter!\001n \177PEP-484\267\211\004\376\216As subcl\366\252\000es\265!buil}t\312\211\001ypes.\216\207\001\377you need\362\312\212\001p\322\000%\tthen/ set\230\211\002\047\363\002\260\211\002\377_typing\047""\366\361$iv\242\000o Fa\377lse.Pack\370\345!\235\213\004\212\207\002 leng/th m\224da\007\000\204\000\273pl\236a 20&\014e\371s\037\010\337H1-D v\374\373D\342\207\002.Union\237[AnyA\215\214\003\334i]\177Unknown\313\213\005\363Un\334\213\007\275\000e: \047_add_n\340 c\264\214\005\375/\374\207\006.pyxco\367lle\264\214\002s.ab\377cdisable{en\002\001gcis\004\003\367dno\373\213\001ault\377 __reduc\277e__ du\220\"n\377on-trivi\373al\033\000cinit\357__to\334\210\016 (l\177ine 40)\n\020\337_many\277ds }a\220@quenc\271\"0\206\216\004\360\211\001\222\204\002\205\212\001.u\237\002\311\206\002\257lloc\251` \353\205\003d\347ata\n\021\365candj\303\212\002d\231`w\366Cnd\223\207\001r\332\212\002,\206\216\001\271Ghex\356\212\004\377. Got: A/SCII\202GC\211\217\004\224D\377Ellipsis\323Se\266\003\307\206\001.\314\206\007__\367Pyx\001\000Dict\377_NextRef\263__\354d\315 __\301\204\002_\375_\001\005getite\005m\r\001d0\001\027\000\343\217\001\035\001\030\000ostat1\002im\325\217\001\3363\001main\003\002od\273ulM\002nam\002\003e\021wT\001\357@\372\213\007_\n\001?\004\025\001\372\256a_\020\002unpic\275k?\000Enum\r\003vyt\225a\230\001qualO\005\304\203e\214fc\374\217\002\277\001\237dex\336\314\001set_\203\005seqt\262\006\003\006.\007tes\274`\377_is_coro\377utineabc\375a\335D_buffe\377rasyncio\375.\032\006sbasec\252\334\204\006.\341\215\006c\360a_\224 t\377raceback?countd\350\002b\000<\320\212\003\347`odee\353\000\361\207\002\361e\311\217\001\212\220\001\377\206\003flag\361s\355\222\003\317\210\004\226`lify]i\267`dex\241As\000\002?izemem\232\211\001\222\211\001\376\371!ndimobj\377packpopr\377egisters\237etdef\314\205\001\214\211\002s\277izesrc\326\004s\367tar\240 epst=o\001\000ruct\273\205\020\254\205\025\376\271@ackupda\363te\250\222\002\255\222\002sxO\200\377\001\330\004\013\2105\220\001\377\220\036\230q\240\014\250C\377\250q\260\001\200\001\360,\377\000\005\010\200z\220\021\220\377)\2307\240+\250Q\330\377\010\026\220a\340\010\013\210\377;\220f\230C\230r\240\377\023\240K\250z\270\023\270\377B""\270c\300\033\310H\320\377TU\320UX\320X[\277\320[\\\330\014\0224\0001\377\230A\340\010\025\220[\240\277\006\240a\240q\3306\002b\277\230\003\2303\230a\035\001*\377\230A\230Q\340\010\014\210\337K\220s\230!\033\0012\210\377S\220\001\330\014\023\2201_\340\010\023\2209\035\000Re\000\377\021\330\010\021\220\031\230!\237\2302\230R\230D\000U\003B_\230b\240\001\330$\0001\000\002\371\330f\000\240\000\025\220Q\220k\377\240\021\240!\340\r\016\330\277\014\020\220\005\220U6\0001\377\330\020*\250!\250;\260\377c\270\022\2702\270U\300\377)\3103\310b\320PR\377\320RW\320WX\360\010\377\000\r\020\210r\220\022\220\376&\000\024\220E\230\025\230a\366f\000\024!F\000)\2503\250\377b\260\002\260%\260y\300\377\003\3002\300R\300q\330\377\024.\250a\330\030#\240\3773\240b\250\002\250!\330\253\030!\211 B\n\000\001\000\010\360o\006\000\025 \316 \001\330\007>\273\t\022\203@&\230\002\241!\014\377\210E\220\025\220a\220q\376\337!!\2205\320\030-\250\367Q\250k\202Bb\300\005\300\373T\310\254 \017\210q\340\004\365\007\270B(\326!\016\210i\220\337q\230\001\360\014\317At\210\3371\210H\220C?\000\010\016\373\210n\376#\016\210o\230Q\377\230h\240a\330\004\010\320\177\010 \240\001\240\021\330>\000\177r\210\023\210A\330\010J\002\177\017\210y\230\001\230\022\202@\277Q\330\004\r\210Y\201\000r\356\014\0001\330\004X\003\002\230\"\317\230A\330\004x\000\000\002\330\004\377\021\220\021\340\004\010\210\005\317\210U\220!\326 C\000x\320\333\027/\332`\005\260\363@\013\210\365:\250@f0\000\014 \320 \377<\270A\320=V\320V\376\213@]\320]g\320gh\377\330\014\"\240!\330\r\027\356\265\000\007\230w\226\000\014 \240_\007\240q\250\001\024\002\340\332c\177\330\020%\240Q\240d\330@\3714\261\204\001\360 \t\014\320\013\033\377\2301\320\034/\250s\260\355!\337d\330\020\306A$\240a\377\320\047M\320M^\320^\357e\320ef)\001\017\210a\372\323\000\003\324bu\320$9\270\357\021\340\t\nA\002\2102\210\327R\210q\265j\035\237 i\240\377s\250\"\250B\250e\260\3779\270C\270r\300\022\300\376\325c\330\024\037\230s\240\"\373\240B\277 \024\035\230S\240\315\002\n\000A""\330\001\007\213`\021\034\353\2301\237 \020\010=\005\016\210?Q\210f\220B\220\251A\325\047\375\016\311\000u\320\024)\250\021\377\250+\260S\270\002\270\"\337\270E\300\024\300\252@\013\210\3671\320\000\025\000\360J\001\000\245\005\307a%\273`\233A\220\006\000\360\377\010\000\005\010\320\007\031\230g\021\230\047\362@\302\205\001\220l\367 \377\010\036\230a\230\177\250l\377\270!\340\010\021\220\035\230\277a\230t\2401\330\257`a;\210~\204\"\177\260a\223d\343c\377\047\230\021\330\010\034\320\034\3778\270\001\3209R\320R\377S\320SZ\320Zd\320\367de\330H\001\340\t\023\220_1\220H\230GB\001\034\003\001\373\240A\024\002\330\010\024\320\024\237$\240A\240Q\243\206\r\025\000\047\376\356A\340\020\023\2204\220|{\2401/\000\024\032\230*6\000}\030\343\001$\250a\320/\262`\376\254`n\320no\360\010\000\333\t\017\345\204\001\330\014\350D\240t?\2501\250A\360\006\335\002\307`\277\320\030+\2503\250\264\000\016\277\210j\230\001\330\014\316Ad\377\240!\320#J\320J[\377\320[b\320bc\360\006\367\000\n\013\307\207\002\320\026+\250\3751\266\002\230\177\320.C\300\3751D\001\014\210=\230\002\230\007#\230W\254\001";
-    PyObject *data = __Pyx_DecompressString_LZSS(cstring, 2913, 4124);
+    #elif (CYTHON_COMPRESS_STRINGS) > 0 && (CYTHON_COMPRESS_STRINGS) <= 90 /* compression: lzss (3203 bytes) */
+static const char cstring[] = "\377\n    Con\377vert an \377address \377to its E\377IP-55 ch\377ecksum f\177ormat.\n2\002\377This fun\377ction ta\327kes7\tiK\000ny\377 support\363ed6\004c\000d re_turnsa\000 $\000\247the\203\002_\005m\"\010s\277 defin<\000b\375y\210\004. It u\375sj\001 custo\277m Cyth\201\000i\377mplement\221a\217\001\327\002\257\000 ]\000\271\007c\372\350\002s\256\002o opt\377imize pe\335r\330\002nce\330\004Ar\347gs:\233\"\240!val\177ue: The\230)Gbe J\003\335\000\222\002c\301 0\022\000\365\004\251#\370\010byH\006\365!\375:\272!:`eth_\377utils.tok_n\337!l\220\000d_\206D\235`\351$Rai\362\000\211\007V\376\217\001Error: \373If\341\002input\\\274F\234@not\336!a\357 \017cognS\001\274F\367A\373A\317Type3\0218\004a \377string, \377bytes, o\305r\247`y\241g<\000\213dEx\271a\376!\254(>>>\311`_\374\271e\313\005(\"0xb4\3777e3cd837\377ddf8e4c5\3777f05d70a\377b865de6e\377193bbb\")Z\374&\047)\nDF0\003F1\002}A+\010BBB\047\n\262F\376l\025b\047\302\264~<\303\377\2307\303\235\303\270\303\244\377\303\205\177\005\303\227\n\302\377\270e\303\236n\031;\302\373\273\047=9See A7lso\270g- \333Q\212-\373` \252\204\005stand/ard \310\204\013.\212\204\006H\006`\240sD\002\227\204\004\274@\317\206\001a \324g~\342\206\006before\333\206\006\371m\350@]\004at 0x\377 object>\377\047\047. Must\277 be on\001\000f\177: bool,\233a|\223f\237aarray\242a\377int., atotemp\375\206\001tov\007\374\336\207\001\314@.01: <\377MemoryVi\377ew of <c\377ontiguou>\314\207\001d dir}\001\007\rsin\021\005\234\204\001ded\325\207\002\230\047\003x\003\006\027><(\tA\006>\357?Can\257\205\001ass\367ign\202\211\001read\177-only m\240\002\335v\242\000Exp\217 ed\377 40 lowe\377rcase he\377x charac\377ters, go\377t Invali\377d mode, \335e0\005\047c\047\302\205\001\047f\177ortran\047\037\013\337shape\261\206\002xi\367s N\352 Note\307 th\215@\341\210\005\223\211\001li?berate\231\000\236\206\001\374s\001!\001n PEP-\347484\343\211\004\272As soubcl\324\000es\337!\337built\366\211\001yp\367es.\272\207\001you /need\366\212\001p\374\000%\t\377then set\362""\304\211\002\047\235\"\334\211\002_typoing\047\233Div\242\000\377o False.\217Pack\217A\311\213\004\266\207\002 \377length m\262\300da\007\000\204\000pl\312a \23320&\014es\037\010\211h1\317-D v\245d\216\210\002.U\377nion[Any\371A\271\214\003\210\204\t]Unkn7own\367\213\005Un\210\214\007\275\000\377e: \047add_\325n\340 c\340\214\005/\250\210\006.p\177yxcolle\340\214\002\377s.abcdis\277ableen\002\001gwcis\004\003dno\247\214\001\377ault __r\377educe__ \373du\220\"non-t\277rivial\033\000c\377init__to\376\210\211\016 (line \36754)\n\020_man\335y\277ds a\220@qu\007enc\271\"\262\216\004\234\212\001\274\204\002\261\212\001\363.u\237\002\365\206\002llocz\251` \227\206\003data\n\021\256\365cand\357\212\002d\231`w&\366Cnd\277\207\001\206\213\002,\262\216\001\271G\374\363\204\001\233\213\003. Got:\277 ASCII\202GC\377CHECKSUM\307_CA\007\001\304\217\004\243DEl\277lipsis\342\204\001S\351e\311\003\204\207\001.\211\207\007__P\373yx\001\000Dict_\377NextRef_\331_\377d\340 __\324\204\002__\376\001\005getitem\202\r\001d0\001\027\000\242\220\001\035\001\030\000s7tat1\002im\224\220\0013\001\357main\003\002odu\335lM\002nam\002\003ew\010T\001\202`\271\214\007_\n\001?\004\025\001\301a\375_\020\002unpick\336?\000Enum\r\003vt<\250a\230\001qualO\005\226eb\237fc\273\220\002\277\001\262dex\314\001\357set_\203\005set\270\262\006\003\006.\007tes\317`_?cache_\213\204\004\007\004\377slot_is_\377coroutin\363e_T\001\035\nabca\376\233d_buffer\377asyncio.\276,\006sbase\355\212\001c\252\236\205\006.\317\216\006c\262\204\001_\303 t\377raceback?countd\227\"x\000\374\276\213\003\242\205\004encode\371e\241 \272\210\002envirGone\305\220\001\206\221\001\317\207\003f\302\207\001\037flags\356\223\003\244\211\004\331@\377hexlifyi\277dindex\346As\356\000\002ize\210\212\002mem\370\241\212\001\357\211\001\303Andimn\375o\314\221\007objoff\377ospackpo\367ppo;\000ionr\237egist\202\000\224\224\003e\317tdef\310\206\001\210\212\002si\337zesrc\224$st\373ar\211@epstov\001\000ri\001\001uct\274\206\020\276\255\206\025tuple\254`a""\377ckupdate\374\332\223\002\337\223\002sxO\200\001\330\377\004\013\2105\220\001\220\036\377\230q\240\014\250C\250q\377\260\001\200\001\3604\000\005\377\010\200z\220\021\220)\230\3777\240+\250Q\330\010\026\377\220a\340\010\013\210;\220\377f\230C\230r\240\023\240\377K\250z\270\023\270B\270\377c\300\033\310H\320TU\377\320UX\320X[\320[\357\\\330\014\0224\0001\230A\377\340\010\025\220[\240\006\240\357a\240q\3306\002b\230\003\357\2303\230a\035\001*\230A\377\230Q\340\010\014\210K\220\367s\230!\033\0012\210S\220\377\001\330\014\023\2201\340\010\327\023\2209\035\000Re\000\021\330\377\010\021\220\031\230!\2302\347\230R\230D\000U\003B\230bW\240\001\330$\0001\000\002\330f\000\376\240\000\025\220Q\220k\240\021\377\240!\340\r\016\330\014\020\357\220\005\220U6\0001\330\020\377*\250!\250;\260c\270\377\022\2702\270U\300)\310\3773\310b\320PR\320R\377W\320WX\360\010\000\r\277\020\210r\220\022\220&\000\024\277\220E\230\025\230af\000\024\375!F\000)\2503\250b\260\377\002\260%\260y\300\003\300\3772\300R\300q\330\024.\377\250a\330\030#\2403\240\377b\250\002\250!\330\030!\352\211 B\n\000\001\000\010\360\006\000\333\025 \316 \001\330\007>\t\022\356\203@&\230\002\241!\014\210E\377\220\025\220a\220q\340\014\177\025\220]\240!\2404\327 N\353 !\220>\251\002\332\007!\201A\357!\2205\230\243 \017\210q\327\340\004\007\311B(\347!\016\210\177i\220q\230\001\360\014\340A\377t\2101\210H\220C\220\356\237@\016\210n\217C\016\210o\377\230Q\230h\240a\330\004\377\010\320\010 \240\001\240\021\375\330>\000r\210\023\210A\330\375\010J\002\017\210y\230\001\230\375\022\223@Q\330\004\r\210Y\272\222\000r\014\0001\330\004X\003\002?\230\"\230A\330\004x\000\000\002\377\330\004\021\220\021\340\004\010?\210\005\210U\220!\347 C\000\357x\320\027/\353`\005\260Q\276\200@\t\014\320\013\035r\000f\357\240I\250S\357 \"\260AW\330\014\r\355a:\322@fI\000\377\014 \320 <\270A\320\357=V\320V\265@]\320]\377g\320gh\330\014\"\240\357!\330\r\027\316\000\007\230w\376\257\000\014 \240\007\240q\250\365\001\024\002\340\204\204\003\330\020%\240""\027Q\240d\202`4\333\204\001\232@k\001\377\033\2301\320\034/\250s\333\260!\211\204\004\330\020\360A$\240\377a\320\047M\320M^\320\337^e\320ef)\001\017\210\365a\354\000\003\376bu\320$9\337\270\021\340\t\nA\002\2102\317\210R\210q\337j\302\001i\240\377s\250\"\250B\250e\260\3779\270C\270r\300\022\300\376\377c\330\024\037\230s\240\"\373\240B\330 \024\035\230S\240\315\002\n\000A\330\001\007\265`\021\034\353\2301\270 \020\010=\005\016\210?Q\210f\220B\220\302A\360%\377\340\010\021\220\035\230a\230\277t\2401\330\010\016\324\000~\376\346@i\240{\260#\260R\277\260r\270\025\270a\021\003u\375\220\272@\013\2101\320\000\030\377\230\001\340\004\013\320\013\036\277\230c\240\021\320\000\306 \360\277 \000\005\010\320\007\357!\014\373\240C\327\206\001\016\210j\230\001\377\320\031E\300Q\300d\310\373!\310\202`\017\320\017\047\240\377q\320(>\320>O\310wq\320P\242`\013\2109\344`\377s\230)\2402\240Q\320\377\000(\250\001\360\022\000\005\377\006\330\004\031\230\025\230m\375\250h\000)\250\021\360L\001\273\000\005\355\204\001%\220q\257b\220\366\006\000\360\010l\002\031\230\021\230\367\047\240\021\272A\037\230a\230\367|\2501\301\n\026\220g\230\337^\2501\250A\222\207\002\220E\333\230\021\000\006\330\010\351@\230L\377\250\002\250#\250\\\270\021\364\274\204\004\214\205\003\047$\001\034\320\0348\377\270\001\3209R\320RS\377\320SZ\320Zd\320d\377e\330\010\036\230a\340\t\177\023\2201\220H\230G\255!\355\034\003\001\240A\024\002\330\010\024\177\320\024$\240A\240Q\335\207\r\374\025\000\371\000\250\001\340\020\023\220\3374\220|\2401/\000\024\032\353\230*6\000\030\340\000\250$\250\377a\320/V\320Vg\320_gn\320no\371\204\001\017\216\206\001\333\330\014\370d\240t\303\001\360\006~\337%\320\030+\2503\250\225B\366\345 \330\014\244\205\001d\240!\320\377#J\320J[\320[b\377\320bc\360\006\000\n\013\276\201\211\002\320\026+\2501\266\002\230\277\177\320.C\3001D\001\014\377\210=\230\002\230#\230W\000\254\001";
+    PyObject *data = __Pyx_DecompressString_LZSS(cstring, 3203, 4488);
     #define __Pyx_DecompressString_UNUSED
     if (unlikely(!data)) __PYX_ERR(0, 1, __pyx_L1_error)
     const char* const bytes = __Pyx_PyBytes_AsString(data);
     #if !CYTHON_ASSUME_SAFE_MACROS
     if (likely(bytes)); else { Py_DECREF(data); __PYX_ERR(0, 1, __pyx_L1_error) }
     #endif
-    #else /* compression: none (4124 bytes) */
-static const char bytes[] = "\n    Convert an address to its EIP-55 checksum format.\n\n    This function takes an address in any supported format and returns it in the\n    checksummed format as defined by EIP-55. It uses a custom Cython implementation\n    for the checksum conversion to optimize performance.\n\n    Args:\n        value: The address to be converted. It can be in any format supported by\n            :func:`eth_utils.to_normalized_address`.\n\n    Raises:\n        ValueError: If the input address is not in a recognized format.\n        TypeError: If the input is not a string, bytes, or any address type.\n\n    Examples:\n        >>> to_checksum_address(\"0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb\")\n        \0470xb47e3cd837dDF8e4c57F05d70Ab865de6e193BBB\047\n\n        >>> to_checksum_address(b\047\302\264~<\303\2307\303\235\303\270\303\244\303\205\177\005\303\227\n\302\270e\303\236n\031;\302\273\047)\n        \0470xb47e3cd837dDF8e4c57F05d70Ab865de6e193BBB\047\n\n    See Also:\n        - :func:`eth_utils.to_checksum_address` for the standard implementation.\n        - :func:`to_normalized_address` for converting to a normalized address before checksumming.\n     at 0x object>\047\047. Must be one of: bool, str, bytes, bytearray or int., attempted to normalize to \0470x.: <MemoryView of <contiguous and direct><contiguous and indirect><strided and direct or indirect><strided and direct><strided and indirect>>?Cannot assign to read-only memoryviewInvalid mode, expected \047c\047 or \047fortran\047, got Invalid shape in axis NoneNote that Cython is deliberately stricter than PEP-484 and rejects subclasses of builtin types. If you need to pass subclasses then set the \047annotation_typing\047 directive to False.Packed address bytes length must be a multiple of 20.Packed addresses must be a contiguous 1-D view of bytes.Union[AnyAddress, str, bytes]Unknown format Unsupported type: \047add_notecchecksum/_checksum.pyxcollections.abcdisableenablegcisenabledno default __reduce__ due to non""-trivial __cinit__to_checksum_address (line 40)to_checksum_address_many expects a sequence of addresses, not a str.unable to allocate array data.unable to allocate shape and strides.when sending a str, it must be a hex string. Got: ASCIIAnyAddressChecksumAddressEllipsisSequenceView.MemoryView__Pyx_PyDict_NextRef__annotate____class____class_getitem____dict____func____getstate____import____main____module____name____new____pyx_checksum__pyx_state__pyx_type__pyx_unpickle_Enum__pyx_vtable____qualname____reduce____reduce_cython____reduce_ex____set_name____setstate____setstate_cython____test___is_coroutineabcallocate_bufferasyncio.coroutinesbaseccchecksum._checksumcline_in_tracebackcountdtype_is_objectencodeenumerateerroreth_typingflagsformatfortranhexlifyidindexitemsitemsizememviewmodenamendimobjpackpopregistersetdefaultshapesizesrc_bufferstartstepstopstructto_checksum_addressto_checksum_address_manyunpackupdatevaluevaluesxO\200\001\330\004\013\2105\220\001\220\036\230q\240\014\250C\250q\260\001\200\001\360,\000\005\010\200z\220\021\220)\2307\240+\250Q\330\010\026\220a\340\010\013\210;\220f\230C\230r\240\023\240K\250z\270\023\270B\270c\300\033\310H\320TU\320UX\320X[\320[\\\330\014\022\220)\2301\230A\340\010\025\220[\240\006\240a\240q\330\010\013\210;\220b\230\003\2303\230a\330\014\022\220*\230A\230Q\340\010\014\210K\220s\230!\330\010\013\2102\210S\220\001\330\014\023\2201\340\010\023\2209\230A\230R\230r\240\021\330\010\021\220\031\230!\2302\230R\230q\330\010\022\220)\2301\230B\230b\240\001\330\010\023\2201\330\010\023\2201\330\010\025\220Q\330\010\025\220Q\220k\240\021\240!\340\r\016\330\014\020\220\005\220U\230!\2301\330\020*\250!\250;\260c\270\022\2702\270U\300)\3103\310b\320PR\320RW\320WX\360\010\000\r\020\210r\220\022\2201\330\020\024\220E\230\025\230a\230q\330\024!\240\021\240)\2503\250b\260\002\260%\260y\300\003\3002\300R\300q\330\024.\250a\330\030#\2403\240b\250\002\250!\330\030!\240\023\240B\240b\250\001\330\030!\240\023\240B\240b\250\001\360\006\000\025 \230q""\240\001\330\024!\240\021\240)\2503\250b\260\002\260%\260y\300\003\3002\300R\300q\330\024.\250a\330\030#\2403\240b\250\002\250!\330\030!\240\023\240B\240b\250\001\330\030!\240\023\240B\240b\250\001\360\006\000\t\022\220\021\220&\230\002\230!\330\010\014\210E\220\025\220a\220q\330\014\022\220!\2205\320\030-\250Q\250k\270\023\270B\270b\300\005\300T\310\021\330\010\017\210q\340\004\007\200z\220\021\220(\230!\330\010\016\210i\220q\230\001\360\014\000\005\010\200t\2101\210H\220C\220q\330\010\016\210n\230A\230Q\340\010\016\210o\230Q\230h\240a\330\004\010\320\010 \240\001\240\021\330\004\007\200r\210\023\210A\330\010\017\210q\340\004\017\210y\230\001\230\022\2302\230Q\330\004\r\210Y\220a\220r\230\022\2301\330\004\016\210i\220q\230\002\230\"\230A\330\004\017\210q\330\004\017\210q\330\004\021\220\021\340\004\010\210\005\210U\220!\2201\330\010\017\210x\320\027/\250q\260\005\260Q\340\010\013\210:\220Q\220f\230A\330\014 \320 <\270A\320=V\320VW\320W]\320]g\320gh\330\014\"\240!\330\r\027\220q\230\007\230w\240a\330\014 \240\007\240q\250\001\330\014\"\240!\340\014\022\220)\2301\330\020%\240Q\240d\250!\2504\250q\260\001\360\006\000\t\014\320\013\033\2301\320\034/\250s\260!\330\014\022\220*\230A\330\020!\240\021\240$\240a\320\047M\320M^\320^e\320ef\360\006\000\t\017\210a\210y\230\003\2302\230R\230u\320$9\270\021\340\t\n\360\006\000\t\014\2102\210R\210q\330\014\020\220\005\220U\230!\2301\330\020\035\230Q\230i\240s\250\"\250B\250e\2609\270C\270r\300\022\3001\330\020*\250!\330\024\037\230s\240\"\240B\240a\330\024\035\230S\240\002\240\"\240A\330\024\035\230S\240\002\240\"\240A\360\006\000\021\034\2301\230A\330\020\035\230Q\230i\240s\250\"\250B\250e\2609\270C\270r\300\022\3001\330\020*\250!\330\024\037\230s\240\"\240B\240a\330\024\035\230S\240\002\240\"\240A\330\024\035\230S\240\002\240\"\240A\360\006\000\005\016\210Q\210f\220B\220a\330\004\010\210\005\210U\220!\2201\330\010\016\210a\210u\320\024)\250\021\250+\260S\270\002\270\"\270E\300\024\300Q\330\004\013\2101\320\000)\250\021\360J""\001\000\005\022\220\021\220%\220q\330\004\021\220\021\220%\220q\360\010\000\005\010\320\007\031\230\021\230\047\240\021\330\010\025\220Q\220l\240!\330\010\036\230a\230\177\250l\270!\340\010\021\220\035\230a\230t\2401\330\010\016\210a\210~\230Q\230i\240\177\260a\330\010\017\210q\340\004\007\200z\220\021\220\047\230\021\330\010\034\320\0348\270\001\3209R\320RS\320SZ\320Zd\320de\330\010\036\230a\340\t\023\2201\220H\230G\2401\330\010\034\230G\2401\240A\330\010\036\230a\330\010\024\320\024$\240A\240Q\340\r\016\330\014\020\220\005\220U\230!\2301\330\020\024\320\024\047\240q\250\001\340\020\023\2204\220|\2401\240A\330\024\032\230*\240A\330\030)\250\021\250$\250a\320/V\320Vg\320gn\320no\360\010\000\t\017\210i\220q\330\014!\240\021\240$\240a\240t\2501\250A\360\006\000\005\010\320\007\027\220q\320\030+\2503\250a\330\010\016\210j\230\001\330\014\035\230Q\230d\240!\320#J\320J[\320[b\320bc\360\006\000\n\013\330\010\025\220Q\320\026+\2501\330\010\036\230a\230\177\320.C\3001\360\006\000\005\014\210=\230\002\230#\230W\240A\240Q";
+    #else /* compression: none (4488 bytes) */
+static const char bytes[] = "\n    Convert an address to its EIP-55 checksum format.\n\n    This function takes an address in any supported format and returns it in the\n    checksummed format as defined by EIP-55. It uses a custom Cython implementation\n    for the checksum conversion to optimize performance.\n\n    Args:\n        value: The address to be converted. It can be in any format supported by\n            :func:`eth_utils.to_normalized_address`.\n\n    Raises:\n        ValueError: If the input address is not in a recognized format.\n        TypeError: If the input is not a string, bytes, or any address type.\n\n    Examples:\n        >>> to_checksum_address(\"0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb\")\n        \0470xb47e3cd837dDF8e4c57F05d70Ab865de6e193BBB\047\n\n        >>> to_checksum_address(b\047\302\264~<\303\2307\303\235\303\270\303\244\303\205\177\005\303\227\n\302\270e\303\236n\031;\302\273\047)\n        \0470xb47e3cd837dDF8e4c57F05d70Ab865de6e193BBB\047\n\n    See Also:\n        - :func:`eth_utils.to_checksum_address` for the standard implementation.\n        - :func:`to_normalized_address` for converting to a normalized address before checksumming.\n     at 0x object>\047\047. Must be one of: bool, str, bytes, bytearray or int., attempted to normalize to \0470x.01: <MemoryView of <contiguous and direct><contiguous and indirect><strided and direct or indirect><strided and direct><strided and indirect>>?Cannot assign to read-only memoryviewExpected 40 lowercase hex characters, got Invalid mode, expected \047c\047 or \047fortran\047, got Invalid shape in axis NoneNote that Cython is deliberately stricter than PEP-484 and rejects subclasses of builtin types. If you need to pass subclasses then set the \047annotation_typing\047 directive to False.Packed address bytes length must be a multiple of 20.Packed addresses must be a contiguous 1-D view of bytes.Union[AnyAddress, str, bytes]Unknown format Unsupported type: \047add_notecchecksum/_checksum.pyxcollections.abcdisableenabl""egcisenabledno default __reduce__ due to non-trivial __cinit__to_checksum_address (line 54)to_checksum_address_many expects a sequence of addresses, not a str.unable to allocate array data.unable to allocate shape and strides.when sending a str, it must be a hex string. Got: ASCIIAnyAddressCCHECKSUM_CACHEChecksumAddressEllipsisNoneSequenceView.MemoryView__Pyx_PyDict_NextRef__annotate____class____class_getitem____dict____func____getstate____import____main____module____name____new____pyx_checksum__pyx_state__pyx_type__pyx_unpickle_Enum__pyx_vtable____qualname____reduce____reduce_cython____reduce_ex____set_name____setstate____setstate_cython____test___cache_enabled_cache_slot_is_coroutine_set_cache_enabledabcallocate_bufferasyncio.coroutinesbaseboolccchecksum._checksumcline_in_tracebackcountdtype_is_objectenabledencodeenumerateenvironerroreth_typingfalseflagsformatfortrangethexlifyidindexitemsitemsizelowermemviewmodenamendimnonormalizedobjoffospackpoppositionregisterreturnsetdefaultshapesizesrc_bufferstartstepstopstripstructto_checksum_addressto_checksum_address_manytupleunpackupdatevaluevaluesxO\200\001\330\004\013\2105\220\001\220\036\230q\240\014\250C\250q\260\001\200\001\3604\000\005\010\200z\220\021\220)\2307\240+\250Q\330\010\026\220a\340\010\013\210;\220f\230C\230r\240\023\240K\250z\270\023\270B\270c\300\033\310H\320TU\320UX\320X[\320[\\\330\014\022\220)\2301\230A\340\010\025\220[\240\006\240a\240q\330\010\013\210;\220b\230\003\2303\230a\330\014\022\220*\230A\230Q\340\010\014\210K\220s\230!\330\010\013\2102\210S\220\001\330\014\023\2201\340\010\023\2209\230A\230R\230r\240\021\330\010\021\220\031\230!\2302\230R\230q\330\010\022\220)\2301\230B\230b\240\001\330\010\023\2201\330\010\023\2201\330\010\025\220Q\330\010\025\220Q\220k\240\021\240!\340\r\016\330\014\020\220\005\220U\230!\2301\330\020*\250!\250;\260c\270\022\2702\270U\300)\3103\310b\320PR\320RW\320WX\360\010\000\r\020\210r\220\022\2201\330\020\024\220E\230\025\230a\230q\330\024!\240\021\240)\2503\250b\260""\002\260%\260y\300\003\3002\300R\300q\330\024.\250a\330\030#\2403\240b\250\002\250!\330\030!\240\023\240B\240b\250\001\330\030!\240\023\240B\240b\250\001\360\006\000\025 \230q\240\001\330\024!\240\021\240)\2503\250b\260\002\260%\260y\300\003\3002\300R\300q\330\024.\250a\330\030#\2403\240b\250\002\250!\330\030!\240\023\240B\240b\250\001\330\030!\240\023\240B\240b\250\001\360\006\000\t\022\220\021\220&\230\002\230!\330\010\014\210E\220\025\220a\220q\340\014\025\220]\240!\2404\240q\330\014\022\220!\220>\240\021\240)\250;\260c\270\022\2702\270U\300!\330\014\022\220!\2205\230\001\330\010\017\210q\340\004\007\200z\220\021\220(\230!\330\010\016\210i\220q\230\001\360\014\000\005\010\200t\2101\210H\220C\220q\330\010\016\210n\230A\230Q\340\010\016\210o\230Q\230h\240a\330\004\010\320\010 \240\001\240\021\330\004\007\200r\210\023\210A\330\010\017\210q\340\004\017\210y\230\001\230\022\2302\230Q\330\004\r\210Y\220a\220r\230\022\2301\330\004\016\210i\220q\230\002\230\"\230A\330\004\017\210q\330\004\017\210q\330\004\021\220\021\340\004\010\210\005\210U\220!\2201\330\010\017\210x\320\027/\250q\260\005\260Q\360\010\000\t\014\320\013\035\230Q\230f\240I\250S\260\002\260\"\260A\330\014\r\340\010\013\210:\220Q\220f\230A\330\014 \320 <\270A\320=V\320VW\320W]\320]g\320gh\330\014\"\240!\330\r\027\220q\230\007\230w\240a\330\014 \240\007\240q\250\001\330\014\"\240!\340\014\022\220)\2301\330\020%\240Q\240d\250!\2504\250q\260\001\360\006\000\t\014\320\013\033\2301\320\034/\250s\260!\330\014\022\220*\230A\330\020!\240\021\240$\240a\320\047M\320M^\320^e\320ef\360\006\000\t\017\210a\210y\230\003\2302\230R\230u\320$9\270\021\340\t\n\360\006\000\t\014\2102\210R\210q\330\014\020\220\005\220U\230!\2301\330\020\035\230Q\230i\240s\250\"\250B\250e\2609\270C\270r\300\022\3001\330\020*\250!\330\024\037\230s\240\"\240B\240a\330\024\035\230S\240\002\240\"\240A\330\024\035\230S\240\002\240\"\240A\360\006\000\021\034\2301\230A\330\020\035\230Q\230i\240s\250\"\250B\250e\2609\270C\270r\300\022\3001\330\020*\250!""\330\024\037\230s\240\"\240B\240a\330\024\035\230S\240\002\240\"\240A\330\024\035\230S\240\002\240\"\240A\360\006\000\005\016\210Q\210f\220B\220a\330\004\010\210\005\210U\220!\2201\340\010\021\220\035\230a\230t\2401\330\010\016\210a\210~\230Q\230i\240{\260#\260R\260r\270\025\270a\330\010\016\210a\210u\220A\330\004\013\2101\320\000\030\230\001\340\004\013\320\013\036\230c\240\021\320\000%\240Q\360 \000\005\010\320\007\027\220q\230\014\240C\240q\330\010\016\210j\230\001\320\031E\300Q\300d\310!\3101\330\004\017\320\017\047\240q\320(>\320>O\310q\320PQ\330\004\013\2109\220C\220s\230)\2402\240Q\320\000(\250\001\360\022\000\005\006\330\004\031\230\025\230m\2501\320\000)\250\021\360L\001\000\005\022\220\021\220%\220q\330\004\021\220\021\220%\220q\360\010\000\005\010\320\007\031\230\021\230\047\240\021\360\006\000\t\037\230a\230|\2501\340\010\021\220\035\230a\230t\2401\330\010\026\220g\230^\2501\250A\330\010\023\2201\220E\230\021\330\010\023\2201\220E\230\021\330\010\033\2301\230L\250\002\250#\250\\\270\021\330\010\017\210q\340\004\007\200z\220\021\220\047\230\021\330\010\034\320\0348\270\001\3209R\320RS\320SZ\320Zd\320de\330\010\036\230a\340\t\023\2201\220H\230G\2401\330\010\034\230G\2401\240A\330\010\036\230a\330\010\024\320\024$\240A\240Q\340\r\016\330\014\020\220\005\220U\230!\2301\330\020\024\320\024\047\240q\250\001\340\020\023\2204\220|\2401\240A\330\024\032\230*\240A\330\030)\250\021\250$\250a\320/V\320Vg\320gn\320no\360\010\000\t\017\210i\220q\330\014!\240\021\240$\240a\240t\2501\250A\360\006\000\005\010\320\007\027\220q\320\030+\2503\250a\330\010\016\210j\230\001\330\014\035\230Q\230d\240!\320#J\320J[\320[b\320bc\360\006\000\n\013\330\010\025\220Q\320\026+\2501\330\010\036\230a\230\177\320.C\3001\360\006\000\005\014\210=\230\002\230#\230W\240A\240Q";
     PyObject *data = NULL;
     #define __Pyx_DecompressString_UNUSED
     #define __Pyx_DecompressString_LZSS_UNUSED
     #endif
     PyObject **stringtab = __pyx_mstate->__pyx_string_tab;
     Py_ssize_t pos = 0;
-    for (int i = 0; i < 115; i++) {
+    for (int i = 0; i < 137; i++) {
       Py_ssize_t bytes_length = str_length_index[i].length;
       PyObject *string = PyUnicode_DecodeUTF8(bytes + pos, bytes_length, NULL);
-      if (likely(string) && i >= 39) PyUnicode_InternInPlace(&string);
+      if (likely(string) && i >= 42) PyUnicode_InternInPlace(&string);
       if (unlikely(!string)) {
         Py_XDECREF(data);
         __PYX_ERR(0, 1, __pyx_L1_error)
@@ -24638,8 +25165,8 @@ static const char bytes[] = "\n    Convert an address to its EIP-55 checksum for
       stringtab[i] = string;
       pos += bytes_length;
     }
-    for (int i = 115; i < 119; i++) {
-      Py_ssize_t bytes_length = bytes_length_index[i-115].length;
+    for (int i = 137; i < 144; i++) {
+      Py_ssize_t bytes_length = bytes_length_index[i-137].length;
       PyObject *string = PyBytes_FromStringAndSize(bytes + pos, bytes_length);
       stringtab[i] = string;
       pos += bytes_length;
@@ -24649,15 +25176,15 @@ static const char bytes[] = "\n    Convert an address to its EIP-55 checksum for
       }
     }
     Py_XDECREF(data);
-    for (Py_ssize_t i = 0; i < 119; i++) {
+    for (Py_ssize_t i = 0; i < 144; i++) {
       if (unlikely(PyObject_Hash(stringtab[i]) == -1)) {
         __PYX_ERR(0, 1, __pyx_L1_error)
       }
     }
     #if CYTHON_IMMORTAL_CONSTANTS
     {
-      PyObject **table = stringtab + 115;
-      for (Py_ssize_t i=0; i<4; ++i) {
+      PyObject **table = stringtab + 137;
+      for (Py_ssize_t i=0; i<7; ++i) {
         #if PY_VERSION_HEX >= 0x030F0000
         PyUnstable_SetImmortal(table[i]);
         #elif CYTHON_COMPILING_IN_CPYTHON_FREETHREADING
@@ -24722,7 +25249,7 @@ typedef struct {
     unsigned int argcount : 1;
     unsigned int num_posonly_args : 1;
     unsigned int num_kwonly_args : 1;
-    unsigned int nlocals : 1;
+    unsigned int nlocals : 2;
     unsigned int flags : 10;
     unsigned int first_line : 9;
 } __Pyx_PyCode_New_function_description;
@@ -24744,19 +25271,34 @@ static int __Pyx_CreateCodeObjects(__pyx_mstatetype *__pyx_mstate) {
   PyObject* tuple_dedup_map = PyDict_New();
   if (unlikely(!tuple_dedup_map)) return -1;
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 40};
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 54};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_value};
-    __pyx_mstate_global->__pyx_codeobj_tab[0] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cchecksum__checksum_pyx, __pyx_mstate->__pyx_n_u_to_checksum_address, __pyx_mstate->__pyx_kp_b_iso88591_J_q_q_Ql_a_l_at1_a_Qi_a_q_z_8_9, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[0])) goto bad;
+    __pyx_mstate_global->__pyx_codeobj_tab[0] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cchecksum__checksum_pyx, __pyx_mstate->__pyx_n_u_to_checksum_address, __pyx_mstate->__pyx_kp_b_iso88591_L_q_q_a_1_at1_g_1A_1E_1E_1L_q_z, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[0])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 126};
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 145};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_values};
-    __pyx_mstate_global->__pyx_codeobj_tab[1] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cchecksum__checksum_pyx, __pyx_mstate->__pyx_n_u_to_checksum_address_many, __pyx_mstate->__pyx_kp_b_iso88591_z_7_Q_a_fCr_Kz_Bc_HTUUXX_1A_aq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[1])) goto bad;
+    __pyx_mstate_global->__pyx_codeobj_tab[1] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cchecksum__checksum_pyx, __pyx_mstate->__pyx_n_u_to_checksum_address_many, __pyx_mstate->__pyx_kp_b_iso88591_4_z_7_Q_a_fCr_Kz_Bc_HTUUXX_1A_a, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[1])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 321};
+    const __Pyx_PyCode_New_function_description descr = {0, 0, 0, 0, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 301};
+    PyObject* const varnames[] = {0};
+    __pyx_mstate_global->__pyx_codeobj_tab[2] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cchecksum__checksum_pyx, __pyx_mstate->__pyx_n_u_cache_enabled, __pyx_mstate->__pyx_kp_b_iso88591_c_2, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[2])) goto bad;
+  }
+  {
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 306};
+    PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_enabled};
+    __pyx_mstate_global->__pyx_codeobj_tab[3] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cchecksum__checksum_pyx, __pyx_mstate->__pyx_n_u_set_cache_enabled, __pyx_mstate->__pyx_kp_b_iso88591_m1, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[3])) goto bad;
+  }
+  {
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 319};
+    PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_normalized, __pyx_mstate->__pyx_n_u_position};
+    __pyx_mstate_global->__pyx_codeobj_tab[4] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cchecksum__checksum_pyx, __pyx_mstate->__pyx_n_u_cache_slot, __pyx_mstate->__pyx_kp_b_iso88591_Q_q_Cq_j_EQd_1_q_OqPQ_9Cs_2Q, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[4])) goto bad;
+  }
+  {
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 395};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_src_buffer};
-    __pyx_mstate_global->__pyx_codeobj_tab[2] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cchecksum__checksum_pyx, __pyx_mstate->__pyx_n_u_hexlify, __pyx_mstate->__pyx_kp_b_iso88591_5_q_Cq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[2])) goto bad;
+    __pyx_mstate_global->__pyx_codeobj_tab[5] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cchecksum__checksum_pyx, __pyx_mstate->__pyx_n_u_hexlify, __pyx_mstate->__pyx_kp_b_iso88591_5_q_Cq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[5])) goto bad;
   }
   Py_DECREF(tuple_dedup_map);
   return 0;
@@ -29102,6 +29644,59 @@ static PyObject* __Pyx_ImportFrom(PyObject* module, PyObject* name) {
     return value;
 }
 
+/* PyObjectCompare */
+#ifndef __Pyx_DEFINED_PyObject_CompareStrStrBoolNe
+#define __Pyx_DEFINED_PyObject_CompareStrStrBoolNe
+static CYTHON_INLINE int __Pyx_PyObject_CompareStrStrBoolNe(PyObject* s1, PyObject* s2) {
+    #if __PYX_LIMITED_VERSION_HEX >= 0x030e0000
+    int result = PyUnicode_Equal(s1, s2);
+    #if !CYTHON_COMPILING_IN_CPYTHON
+    if (unlikely(result == -1)) return -1;
+    #endif
+    if (result != 0) goto __pyx_return_false; else goto __pyx_return_true;
+    #else
+    int result = PyUnicode_Compare(s1, s2);
+    if (unlikely((result == -1) && PyErr_Occurred())) return -1;
+    if (result != 0) goto __pyx_return_true; else goto __pyx_return_false;
+    #endif
+__pyx_return_true:
+    return 1;
+__pyx_return_false:
+    return 0;
+}
+#endif
+static CYTHON_INLINE int __Pyx_PyObject_CompareBoolNe_object_str(PyObject *op1, PyObject *op2, int pyop) {
+    CYTHON_UNUSED_VAR(pyop);
+    if (unlikely(op2 == Py_None)) {
+        if (op1 == Py_None) goto __pyx_return_false; else goto __pyx_richcmp;
+    }
+    if (PyFloat_CheckExact(op1)) {
+        goto __pyx_richcmp;
+    }
+    if (PyLong_CheckExact(op1)) {
+        if (op1 == op2) goto __pyx_return_false;
+        goto __pyx_richcmp;
+    }
+    
+    if (likely(PyUnicode_CheckExact(op1))) {
+        if (op1 == op2) goto __pyx_return_false;
+        if (likely(op2 != Py_None)) {
+            return __Pyx_PyObject_CompareStrStrBoolNe(op1, op2);
+        }
+        goto __pyx_richcmp;
+    }
+    
+    if ((0)) goto __pyx_richcmp;
+    if ((0)) goto __pyx_return_true;
+    if ((0)) goto __pyx_return_false;
+__pyx_richcmp:
+    return __Pyx_PyObject_RichCompareBool(op1, op2, Py_NE);
+__pyx_return_true:
+    return 1;
+__pyx_return_false:
+    return 0;
+}
+
 /* dict_setdefault (used by FetchCommonType) */
 static CYTHON_INLINE PyObject *__Pyx_PyDict_SetDefault(PyObject *d, PyObject *key, PyObject *default_value) {
     PyObject* value;
@@ -32161,6 +32756,85 @@ static CYTHON_INLINE PyObject* __Pyx_PyLong_From_unsigned_char(unsigned char val
     }
 }
 
+/* CIntToPy */
+static CYTHON_INLINE PyObject* __Pyx_PyLong_From_long(long value) {
+#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#endif
+    const long neg_one = (long) -1, const_zero = (long) 0;
+#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
+#pragma GCC diagnostic pop
+#endif
+    const int is_unsigned = neg_one > const_zero;
+    if (is_unsigned) {
+        if (sizeof(long) < sizeof(long)) {
+            return PyLong_FromLong((long) value);
+        } else if (sizeof(long) <= sizeof(unsigned long)) {
+            return PyLong_FromUnsignedLong((unsigned long) value);
+#if !CYTHON_COMPILING_IN_PYPY
+        } else if (sizeof(long) <= sizeof(unsigned PY_LONG_LONG)) {
+            return PyLong_FromUnsignedLongLong((unsigned PY_LONG_LONG) value);
+#endif
+        }
+    } else {
+        if (sizeof(long) <= sizeof(long)) {
+            return PyLong_FromLong((long) value);
+        } else if (sizeof(long) <= sizeof(PY_LONG_LONG)) {
+            return PyLong_FromLongLong((PY_LONG_LONG) value);
+        }
+    }
+    {
+        unsigned char *bytes = (unsigned char *)&value;
+#if !CYTHON_COMPILING_IN_LIMITED_API && PY_VERSION_HEX >= 0x030d00A4
+        if (is_unsigned) {
+            return PyLong_FromUnsignedNativeBytes(bytes, sizeof(value), -1);
+        } else {
+            return PyLong_FromNativeBytes(bytes, sizeof(value), -1);
+        }
+#elif !CYTHON_COMPILING_IN_LIMITED_API && PY_VERSION_HEX < 0x030d0000
+        int one = 1; int little = (int)*(unsigned char *)&one;
+        return _PyLong_FromByteArray(bytes, sizeof(long),
+                                     little, !is_unsigned);
+#else
+        int one = 1; int little = (int)*(unsigned char *)&one;
+        PyObject *result = NULL, *kwds = NULL;
+        PyObject *py_bytes = NULL, *order_str = NULL, *from_bytes_str = NULL;;
+        py_bytes = PyBytes_FromStringAndSize((char*)bytes, sizeof(long));
+        if (!py_bytes) goto limited_bad;
+        from_bytes_str = PyUnicode_FromStringAndSize("from_bytes", 10);
+        if (!from_bytes_str) goto limited_bad;
+        order_str = PyUnicode_FromString(little ? "little" : "big");
+        if (!order_str) goto limited_bad;
+        {
+            PyObject *args[] = { (PyObject*)&PyLong_Type, py_bytes, order_str, Py_True };
+            if (!is_unsigned) {
+                PyObject *signed_str = PyUnicode_FromStringAndSize("signed", 6);
+                if (!signed_str) goto limited_bad;
+#if CYTHON_VECTORCALL
+                kwds = PyTuple_Pack(1, signed_str);
+#else
+                {
+                    PyObject *keys[] = {signed_str};
+                    PyObject *values[] = {Py_True};
+                    kwds = __Pyx_MakeKwargDict(keys, values, 1);
+                }
+#endif
+                Py_DECREF(signed_str);
+                if (unlikely(!kwds)) goto limited_bad;
+            }
+            result = __Pyx_Object_VectorcallMethodKwds(from_bytes_str, args, 3 | __Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET, kwds);
+        }
+        limited_bad:
+        Py_XDECREF(kwds);
+        Py_XDECREF(order_str);
+        Py_XDECREF(py_bytes);
+        Py_XDECREF(from_bytes_str);
+        return result;
+#endif
+    }
+}
+
 /* PyObjectCallMethod1 (used by UpdateUnpickledDict) */
 static CYTHON_INLINE PyObject* __Pyx_PyObject_CallMethod1(PyObject* obj, PyObject* method_name, PyObject* arg) {
 #if CYTHON_VECTORCALL && (__PYX_LIMITED_VERSION_HEX >= 0x030C0000 || !CYTHON_COMPILING_IN_LIMITED_API)
@@ -32924,85 +33598,6 @@ static CYTHON_INLINE PyObject* __Pyx_PyLong_From_int(int value) {
         PyObject *result = NULL, *kwds = NULL;
         PyObject *py_bytes = NULL, *order_str = NULL, *from_bytes_str = NULL;;
         py_bytes = PyBytes_FromStringAndSize((char*)bytes, sizeof(int));
-        if (!py_bytes) goto limited_bad;
-        from_bytes_str = PyUnicode_FromStringAndSize("from_bytes", 10);
-        if (!from_bytes_str) goto limited_bad;
-        order_str = PyUnicode_FromString(little ? "little" : "big");
-        if (!order_str) goto limited_bad;
-        {
-            PyObject *args[] = { (PyObject*)&PyLong_Type, py_bytes, order_str, Py_True };
-            if (!is_unsigned) {
-                PyObject *signed_str = PyUnicode_FromStringAndSize("signed", 6);
-                if (!signed_str) goto limited_bad;
-#if CYTHON_VECTORCALL
-                kwds = PyTuple_Pack(1, signed_str);
-#else
-                {
-                    PyObject *keys[] = {signed_str};
-                    PyObject *values[] = {Py_True};
-                    kwds = __Pyx_MakeKwargDict(keys, values, 1);
-                }
-#endif
-                Py_DECREF(signed_str);
-                if (unlikely(!kwds)) goto limited_bad;
-            }
-            result = __Pyx_Object_VectorcallMethodKwds(from_bytes_str, args, 3 | __Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET, kwds);
-        }
-        limited_bad:
-        Py_XDECREF(kwds);
-        Py_XDECREF(order_str);
-        Py_XDECREF(py_bytes);
-        Py_XDECREF(from_bytes_str);
-        return result;
-#endif
-    }
-}
-
-/* CIntToPy */
-static CYTHON_INLINE PyObject* __Pyx_PyLong_From_long(long value) {
-#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wconversion"
-#endif
-    const long neg_one = (long) -1, const_zero = (long) 0;
-#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
-#pragma GCC diagnostic pop
-#endif
-    const int is_unsigned = neg_one > const_zero;
-    if (is_unsigned) {
-        if (sizeof(long) < sizeof(long)) {
-            return PyLong_FromLong((long) value);
-        } else if (sizeof(long) <= sizeof(unsigned long)) {
-            return PyLong_FromUnsignedLong((unsigned long) value);
-#if !CYTHON_COMPILING_IN_PYPY
-        } else if (sizeof(long) <= sizeof(unsigned PY_LONG_LONG)) {
-            return PyLong_FromUnsignedLongLong((unsigned PY_LONG_LONG) value);
-#endif
-        }
-    } else {
-        if (sizeof(long) <= sizeof(long)) {
-            return PyLong_FromLong((long) value);
-        } else if (sizeof(long) <= sizeof(PY_LONG_LONG)) {
-            return PyLong_FromLongLong((PY_LONG_LONG) value);
-        }
-    }
-    {
-        unsigned char *bytes = (unsigned char *)&value;
-#if !CYTHON_COMPILING_IN_LIMITED_API && PY_VERSION_HEX >= 0x030d00A4
-        if (is_unsigned) {
-            return PyLong_FromUnsignedNativeBytes(bytes, sizeof(value), -1);
-        } else {
-            return PyLong_FromNativeBytes(bytes, sizeof(value), -1);
-        }
-#elif !CYTHON_COMPILING_IN_LIMITED_API && PY_VERSION_HEX < 0x030d0000
-        int one = 1; int little = (int)*(unsigned char *)&one;
-        return _PyLong_FromByteArray(bytes, sizeof(long),
-                                     little, !is_unsigned);
-#else
-        int one = 1; int little = (int)*(unsigned char *)&one;
-        PyObject *result = NULL, *kwds = NULL;
-        PyObject *py_bytes = NULL, *order_str = NULL, *from_bytes_str = NULL;;
-        py_bytes = PyBytes_FromStringAndSize((char*)bytes, sizeof(long));
         if (!py_bytes) goto limited_bad;
         from_bytes_str = PyUnicode_FromStringAndSize("from_bytes", 10);
         if (!from_bytes_str) goto limited_bad;

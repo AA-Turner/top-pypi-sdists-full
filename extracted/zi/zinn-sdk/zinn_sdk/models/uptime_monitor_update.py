@@ -23,6 +23,10 @@ class UptimeMonitorUpdate:
     """⛔ The URL is deliberately absent — see `updateUptimeMonitor`.
 
     Attributes:
+        tags (list[str] | Unset): The customer's own labels for the list filter. Trimmed and de-duplicated case-
+            insensitively; more than ten, or one longer than 32 characters, is a 422.
+        expect_text (str | Unset): The text a check must find (a website page, or a DNS answer). Read by the next check.
+            Blank clears it. A port or heartbeat check, or a HEAD request, reads no text (422).
         enabled (bool | Unset): Pause or resume. Pausing closes any open incident.
         fast_checks (bool | Unset): Turn 30-second checks on or off for this monitor (A227). Stored either way; it takes
             effect only while the organisation holds a live 50 or 200 pack.
@@ -59,6 +63,8 @@ class UptimeMonitorUpdate:
             healthy; if none is when the alert is sent, the e-mail goes out after all.
     """
 
+    tags: list[str] | Unset = UNSET
+    expect_text: str | Unset = UNSET
     enabled: bool | Unset = UNSET
     fast_checks: bool | Unset = UNSET
     name: str | Unset = UNSET
@@ -75,6 +81,12 @@ class UptimeMonitorUpdate:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.uptime_escalation import UptimeEscalation  # noqa: PLC0415
+
+        tags: list[str] | Unset = UNSET
+        if not isinstance(self.tags, Unset):
+            tags = self.tags
+
+        expect_text = self.expect_text
 
         enabled = self.enabled
 
@@ -134,6 +146,10 @@ class UptimeMonitorUpdate:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if tags is not UNSET:
+            field_dict["tags"] = tags
+        if expect_text is not UNSET:
+            field_dict["expect_text"] = expect_text
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
         if fast_checks is not UNSET:
@@ -168,6 +184,10 @@ class UptimeMonitorUpdate:
         from ..models.uptime_monitor_update_request_headers_item import UptimeMonitorUpdateRequestHeadersItem  # noqa: PLC0415
 
         d = dict(src_dict)
+        tags = cast(list[str], d.pop("tags", UNSET))
+
+        expect_text = d.pop("expect_text", UNSET)
+
         enabled = d.pop("enabled", UNSET)
 
         fast_checks = d.pop("fast_checks", UNSET)
@@ -253,6 +273,8 @@ class UptimeMonitorUpdate:
             alerts = UptimeAlertRouting.from_dict(_alerts)
 
         uptime_monitor_update = cls(
+            tags=tags,
+            expect_text=expect_text,
             enabled=enabled,
             fast_checks=fast_checks,
             name=name,

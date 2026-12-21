@@ -1,7 +1,7 @@
 r'''
 # `data_aws_route53profiles_profiles`
 
-Refer to the Terraform Registry for docs: [`data_aws_route53profiles_profiles`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/route53profiles_profiles).
+Refer to the Terraform Registry for docs: [`data_aws_route53profiles_profiles`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/route53profiles_profiles).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsRoute53ProfilesProfiles(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsRoute53ProfilesProfiles.DataAwsRoute53ProfilesProfiles",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/route53profiles_profiles aws_route53profiles_profiles}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/route53profiles_profiles aws_route53profiles_profiles}.'''
 
     def __init__(
         self,
@@ -64,11 +64,11 @@ class DataAwsRoute53ProfilesProfiles(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/route53profiles_profiles aws_route53profiles_profiles} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/route53profiles_profiles aws_route53profiles_profiles} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/route53profiles_profiles#region DataAwsRoute53ProfilesProfiles#region}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/route53profiles_profiles#region DataAwsRoute53ProfilesProfiles#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -107,7 +107,7 @@ class DataAwsRoute53ProfilesProfiles(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsRoute53ProfilesProfiles to import.
-        :param import_from_id: The id of the existing DataAwsRoute53ProfilesProfiles that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/route53profiles_profiles#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsRoute53ProfilesProfiles that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/route53profiles_profiles#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsRoute53ProfilesProfiles to import is found.
         '''
         if __debug__:
@@ -194,7 +194,7 @@ class DataAwsRoute53ProfilesProfilesConfig(_cdktn_78ede62e.TerraformMetaArgument
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/route53profiles_profiles#region DataAwsRoute53ProfilesProfiles#region}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/route53profiles_profiles#region DataAwsRoute53ProfilesProfiles#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -296,7 +296,7 @@ class DataAwsRoute53ProfilesProfilesConfig(_cdktn_78ede62e.TerraformMetaArgument
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/route53profiles_profiles#region DataAwsRoute53ProfilesProfiles#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/route53profiles_profiles#region DataAwsRoute53ProfilesProfiles#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)

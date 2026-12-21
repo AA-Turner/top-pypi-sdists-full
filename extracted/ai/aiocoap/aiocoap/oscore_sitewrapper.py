@@ -8,23 +8,23 @@ to the resources whether a client is authenticated by setting the request's
 remote property adaequately.
 """
 
-import logging
-from typing import Optional
-import uuid
 import io
+import logging
+import uuid
+from typing import Optional
 
 import cbor2
 import lakers
 
 import aiocoap
-from aiocoap import interfaces
-from aiocoap import oscore, error
 import aiocoap.pipe
-from .numbers.codes import FETCH, POST
-from .numbers.optionnumbers import OptionNumber
-from . import edhoc
-
+from aiocoap import error, interfaces, oscore
 from aiocoap.transports.oscore import OSCOREAddress
+
+from . import edhoc
+from .numbers.codes import FETCH, POST
+from .numbers.eaditem import EADLabel
+from .numbers.optionnumbers import OptionNumber
 
 
 class OscoreSiteWrapper(interfaces.Resource):
@@ -139,7 +139,7 @@ class OscoreSiteWrapper(interfaces.Resource):
                 # run_driving_pipe). Just raising them
                 # would definitely be bad, as they might be renderable and
                 # then would hit the outer message.
-                self.log.warn(
+                self.log.warning(
                     "Turning error raised from renderer into nondescript protected error %r",
                     event.exception,
                 )
@@ -218,6 +218,8 @@ class OscoreSiteWrapper(interfaces.Resource):
             )
             raise error.NotFound
 
+        grease_settings = edhoc.GreaseSettings()
+
         # FIXME lakers: Shouldn't have to commit this early, might still look at EAD1
         assert isinstance(own_credential_object.own_cred, dict) and list(
             own_credential_object.own_cred.keys()
@@ -230,9 +232,24 @@ class OscoreSiteWrapper(interfaces.Resource):
             cred_r=cbor2.dumps(own_credential_object.own_cred[14], canonical=True),
         )
         c_i, ead_1 = responder.process_message_1(request.payload[1:])
+
+        new_ead = []
+        peer_requested_by_value = False
+        for e in ead_1:
+            if e.label() == EADLabel.CRED_BY_VALUE:
+                peer_requested_by_value = True
+            else:
+                # Removing it from the new list not so much for is_critical,
+                # for this item usually is not, but mostly for the
+                # grease_settings
+                new_ead.append(e)
+        ead_1 = new_ead
+
         if any(e.is_critical() for e in ead_1):
             self.log.error("Aborting EDHOC: Critical EAD1 present")
             raise error.BadRequest
+
+        grease_settings.update_from_ead(ead_1)
 
         used_own_identifiers = (
             self.server_credentials.find_all_used_contextless_oscore_kid()
@@ -247,7 +264,11 @@ class OscoreSiteWrapper(interfaces.Resource):
             raise error.InternalServerError("Too many contexts")
         c_r = candidates[0]
         message_2 = responder.prepare_message_2(
-            own_credential_object.own_cred_style.as_lakers(), c_r, None
+            lakers.CredentialTransfer.ByValue
+            if peer_requested_by_value
+            else own_credential_object.own_cred_style.as_lakers(),
+            c_r,
+            grease_settings.grease_ead([]),
         )
 
         credentials_entry = edhoc.EdhocResponderContext(
@@ -256,6 +277,7 @@ class OscoreSiteWrapper(interfaces.Resource):
             c_r,
             self.server_credentials,
             self.log,
+            grease_settings,
         )
         # FIXME we shouldn't need arbitrary keys
         self.server_credentials[":" + uuid.uuid4().hex] = credentials_entry

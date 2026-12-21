@@ -116,9 +116,11 @@ def sync_detailed(
     `zh_launch`) holds the row the same way, from that pool's first mail. A row with no country is never
     refused for it: a blank `zh_launch` country is judged per lead by its ccTLD, and an unknown country
     is sent. A `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered
-    `steps` and `unsubscribe_url` and is sent verbatim. Nothing is sent before the exact copy is
-    approved. At most 1000 rows a call; the whole call is ONE transaction, so a `503 BUSY` holds none of
-    it and the SAME rows are retried after `Retry-After`.
+    `steps` and `unsubscribe_url` and is sent verbatim. A replay of a queued or sent verbatim row with
+    the SAME words (day, subject, text per step) but a new `html` part takes that html for the steps
+    still to send (all outreach in its branded wrapper); any other replay stays a plain `duplicate`.
+    Nothing is sent before the exact copy is approved. At most 1000 rows a call; the whole call is ONE
+    transaction, so a `503 BUSY` holds none of it and the SAME rows are retried after `Retry-After`.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -171,9 +173,11 @@ def sync(
     `zh_launch`) holds the row the same way, from that pool's first mail. A row with no country is never
     refused for it: a blank `zh_launch` country is judged per lead by its ccTLD, and an unknown country
     is sent. A `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered
-    `steps` and `unsubscribe_url` and is sent verbatim. Nothing is sent before the exact copy is
-    approved. At most 1000 rows a call; the whole call is ONE transaction, so a `503 BUSY` holds none of
-    it and the SAME rows are retried after `Retry-After`.
+    `steps` and `unsubscribe_url` and is sent verbatim. A replay of a queued or sent verbatim row with
+    the SAME words (day, subject, text per step) but a new `html` part takes that html for the steps
+    still to send (all outreach in its branded wrapper); any other replay stays a plain `duplicate`.
+    Nothing is sent before the exact copy is approved. At most 1000 rows a call; the whole call is ONE
+    transaction, so a `503 BUSY` holds none of it and the SAME rows are retried after `Retry-After`.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -221,9 +225,11 @@ async def asyncio_detailed(
     `zh_launch`) holds the row the same way, from that pool's first mail. A row with no country is never
     refused for it: a blank `zh_launch` country is judged per lead by its ccTLD, and an unknown country
     is sent. A `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered
-    `steps` and `unsubscribe_url` and is sent verbatim. Nothing is sent before the exact copy is
-    approved. At most 1000 rows a call; the whole call is ONE transaction, so a `503 BUSY` holds none of
-    it and the SAME rows are retried after `Retry-After`.
+    `steps` and `unsubscribe_url` and is sent verbatim. A replay of a queued or sent verbatim row with
+    the SAME words (day, subject, text per step) but a new `html` part takes that html for the steps
+    still to send (all outreach in its branded wrapper); any other replay stays a plain `duplicate`.
+    Nothing is sent before the exact copy is approved. At most 1000 rows a call; the whole call is ONE
+    transaction, so a `503 BUSY` holds none of it and the SAME rows are retried after `Retry-After`.
 
     Args:
         project (PostLeadStoreShareOutboundProject):
@@ -274,9 +280,11 @@ async def asyncio(
     `zh_launch`) holds the row the same way, from that pool's first mail. A row with no country is never
     refused for it: a blank `zh_launch` country is judged per lead by its ccTLD, and an unknown country
     is sent. A `zh_market_*` row (ZH marketplace outreach, its own 10 boxes) carries its own rendered
-    `steps` and `unsubscribe_url` and is sent verbatim. Nothing is sent before the exact copy is
-    approved. At most 1000 rows a call; the whole call is ONE transaction, so a `503 BUSY` holds none of
-    it and the SAME rows are retried after `Retry-After`.
+    `steps` and `unsubscribe_url` and is sent verbatim. A replay of a queued or sent verbatim row with
+    the SAME words (day, subject, text per step) but a new `html` part takes that html for the steps
+    still to send (all outreach in its branded wrapper); any other replay stays a plain `duplicate`.
+    Nothing is sent before the exact copy is approved. At most 1000 rows a call; the whole call is ONE
+    transaction, so a `503 BUSY` holds none of it and the SAME rows are retried after `Retry-After`.
 
     Args:
         project (PostLeadStoreShareOutboundProject):

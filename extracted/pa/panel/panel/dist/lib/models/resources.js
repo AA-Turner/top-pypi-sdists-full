@@ -12,7 +12,7 @@
  * share it as well. Its shape is therefore a cross-version contract: it
  * carries a `v` field and must stay minimal and backwards compatible.
  */
-import { ImportedStyleSheet } from "@bokehjs/models/dom/stylesheets";
+import { GlobalImportedStyleSheet, ImportedStyleSheet } from "@bokehjs/models/dom/stylesheets";
 import * as dom from "@bokehjs/core/dom";
 export const REGISTRY_VERSION = 1;
 export const DEFAULT_TIMEOUT = 15000;
@@ -60,6 +60,21 @@ function extension_tail(url) {
  * theme css, font-awesome), so this is only safe because the urls a spec
  * asks for carry their package version.
  */
+/**
+ * Resolves an import map key or target the way es-module-shims stores it: bare
+ * specifiers stay as they are, url-like keys are made absolute.
+ */
+function map_key(key, base) {
+    if (/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(key)) {
+        try {
+            return new URL(key, base).href;
+        }
+        catch {
+            return key;
+        }
+    }
+    return key;
+}
 function on_page(urls, url) {
     if (urls.has(url_key(url))) {
         return true;
@@ -146,9 +161,33 @@ export function cdn_url(url) {
 export function resource_url(url) {
     const global = globalThis;
     if (global.__panel_live_notebook__ === false || global.__panel_endpoint_failed__ === true) {
-        return cdn_url(url) ?? url;
+        url = cdn_url(url) ?? url;
     }
-    return url;
+    return page_url(url);
+}
+// The URL of the page as it was loaded, before an app changed it, e.g.
+// with pn.state.location.
+const LOADED_URL = typeof document === "undefined" ? null : document.baseURI;
+/**
+ * Resolves a relative url against the URL the page was loaded on.
+ *
+ * The server writes resource urls relative to the page that was loaded,
+ * but the browser resolves a relative url against the current URL when
+ * it requests it. Once an app changes the URL, e.g. to the path of the
+ * page it navigated to, a stylesheet or module requested from then on,
+ * including by a component rendered before, would otherwise miss.
+ */
+export function page_url(url) {
+    // Urls with a scheme or an absolute path do not depend on the page
+    if (LOADED_URL == null || /^([a-z][a-z0-9+.-]*:|\/)/i.test(url)) {
+        return url;
+    }
+    try {
+        return new URL(url, LOADED_URL).href;
+    }
+    catch (e) {
+        return url;
+    }
 }
 /**
  * Rewrites a failed Jupyter-extension-endpoint url to its CDN equivalent,
@@ -361,6 +400,8 @@ export class ResourceRegistry {
     /** export name -> resolved module handle */
     exports = new Map();
     _shim = null;
+    // The shim fixes its base at load time, and resolve("./") can itself be remapped.
+    _shim_base = LOADED_URL;
     /**
      * Records resources that are already on the page, without fetching.
      *
@@ -568,6 +609,7 @@ export class ResourceRegistry {
         }
         const key = url_key(url);
         const scripts = existing_urls("script[src]", "src");
+        this._shim_base = document.baseURI;
         const promise = on_page(scripts, url) ? Promise.resolve() : inject_script(url);
         this.urls.set(key, promise);
         this._shim = promise.catch((e) => {
@@ -597,9 +639,42 @@ export class ResourceRegistry {
         }
         return module;
     }
+    /**
+     * Adds a component's import map to the page.
+     *
+     * es-module-shims rejects a whole map if any one specifier is already
+     * mapped to a different url, so specifiers an earlier component already
+     * claimed keep their existing mapping and only the remaining entries are
+     * added.
+     */
     add_import_map(map) {
+        const shim = globalThis.importShim;
+        const current = shim.getImportMap?.() ?? { imports: {}, scopes: {} };
+        const base = this._shim_base ?? document.baseURI;
+        const conflicts = [];
+        const keep = (entries, existing = {}) => {
+            const kept = {};
+            for (const [key, value] of Object.entries(entries ?? {})) {
+                const resolved = map_key(key, base);
+                if (!(resolved in existing)) {
+                    kept[key] = value;
+                }
+                else if (existing[resolved] !== value && existing[resolved] !== map_key(value, base)) {
+                    conflicts.push(`"${key}" (${value}, already mapped to ${existing[resolved]})`);
+                }
+            }
+            return kept;
+        };
+        const scopes = {};
+        for (const [scope, entries] of Object.entries(map.scopes ?? {})) {
+            scopes[scope] = keep(entries, current.scopes?.[map_key(scope, base)]);
+        }
+        const filtered = { ...map, imports: keep(map.imports, current.imports), scopes };
+        if (conflicts.length > 0) {
+            console.warn(`Panel: keeping the existing import map entries for ${conflicts.join(", ")}.`);
+        }
         try {
-            globalThis.importShim.addImportMap({ ...map });
+            shim.addImportMap(filtered);
         }
         catch (e) {
             console.warn(`Failed to add import map: ${e}`);
@@ -771,5 +846,17 @@ const underlying = ImportedStyleSheet.prototype.underlying;
 ImportedStyleSheet.prototype.underlying = function () {
     const url = resource_url(this.url);
     return url === this.url ? underlying.call(this) : new dom.ImportedStyleSheet(url);
+};
+const global_underlying = GlobalImportedStyleSheet.prototype.underlying;
+GlobalImportedStyleSheet.prototype.underlying = function () {
+    const url = resource_url(this.url);
+    if (url === this.url) {
+        return global_underlying.call(this);
+    }
+    const self = this;
+    if (self._underlying == null) {
+        self._underlying = new dom.GlobalImportedStyleSheet(url);
+    }
+    return self._underlying;
 };
 //# sourceMappingURL=resources.js.map

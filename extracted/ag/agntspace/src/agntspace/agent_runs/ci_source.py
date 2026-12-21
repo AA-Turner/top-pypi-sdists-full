@@ -51,6 +51,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from agntspace.agent_runs.ci_store import RETENTION_DAYS
+from agntspace.agent_runs.continuous import ContinuousLearning
+from agntspace.agent_runs.github_app import FEATURES, AppError, GitHubApp
 from agntspace.agent_runs.kpis import DAY_LEARNING, TREND_DAYS, learning_snapshot, stored_day
 from agntspace.agent_runs.kpis import compute as compute_kpis
 from agntspace.agent_runs.kpis import observed as kpi_day_observed
@@ -58,6 +60,7 @@ from agntspace.agent_runs.repeats import (
     LESSON_ENTRIES_MAX,
     LESSON_TEXT_MAX,
     LESSON_TOTAL_MAX,
+    LESSONS_LEARNED,
     LOG_TAIL_CHARS,
     WINDOW_DAYS,
     error_from_log,
@@ -479,12 +482,14 @@ def location_of(job: dict, runner_names: set[str]) -> str:
 def lessons_kept(read_from: list[str]) -> bool:
     """Whether the repository keeps lessons where a new one is added: the lessons file or the lessons folder.
     A repository with neither has nothing to open; its first lesson starts the lessons file."""
-    return LESSON_FILE in read_from or f"{LESSON_DIR}/" in read_from
+    return LESSONS_LEARNED in read_from or LESSON_FILE in read_from or f"{LESSON_DIR}/" in read_from
 
 
 def lessons_home(read_from: list[str]) -> str:
     """Where a new lesson of this repository goes: the lessons file when it keeps one, else its lessons
     folder when it keeps lessons one per file (``docs/lessons/``), else the lessons file to start."""
+    if LESSONS_LEARNED in read_from and LESSON_FILE not in read_from:
+        return LESSONS_LEARNED
     if LESSON_FILE in read_from or f"{LESSON_DIR}/" not in read_from:
         return LESSON_FILE
     return LESSON_DIR
@@ -509,6 +514,8 @@ def slim_job(j: dict, runner_names: set[str]) -> dict:
         "runner": j.get("runner_name"), "labels": j.get("labels") or [], "started": j.get("started_at"),
         "completed": j.get("completed_at"), "url": j.get("html_url"), "location": location_of(j, runner_names),
         "created": j.get("created_at"),
+        "successful_steps": [step["name"] for step in (j.get("steps") or [])
+                             if step.get("name") and step.get("conclusion") == "success"],
         # The step that failed, for repeat mistakes; read from the same jobs call.
         "failed_step": failed_step_of(j) if j.get("conclusion") == "failure" else None,
     }
@@ -1168,6 +1175,7 @@ class CiSource:
         # Told (repository, every repeat failure matched against the lessons, lesson classes) after each
         # read, so what is missing can be proposed; None where nothing proposes.
         self._on_learning = on_learning
+        self.learning: ContinuousLearning | None = None
         self._now = now or (lambda: datetime.now(UTC))
         # Failed local checks of a repository since a time, as finished runs with failed jobs
         # (``AgentRunService.failed_checks``); None where nothing records them.
@@ -1176,6 +1184,7 @@ class CiSource:
         self._repeats_full: dict[str, dict] = {}
         self._settings = settings_service
         self._creds = credential_store
+        self.github_app = GitHubApp(credential_store)
         self._fetch_override = fetch_json
         self._graphql_override = graphql_json
         self._local_override = run_local
@@ -1266,7 +1275,29 @@ class CiSource:
         raw = str(raw)
         return raw if raw in ("", AUTO_DISTRO) or valid_distro(raw) else AUTO_DISTRO
 
-    def save_settings(self, *, repos: list[str], wsl_distro: str) -> dict:
+    def disabled_features(self) -> dict:
+        return {name: self._setting("ci_disable_" + name) or [] for name in FEATURES}
+
+    def enabled(self, repo: str, feature: str) -> bool:
+        return repo.lower() not in (self._setting("ci_disable_" + feature) or [])
+
+    def reset_auth(self) -> None:
+        self._errors_unreadable.clear()
+        self._etags.clear()
+        self._etag_bytes = 0
+        self.auth = "none"
+        self.wake()
+
+    async def app_token(self, endpoint: str) -> str:
+        parts = endpoint.split("/")
+        if len(parts) < 3 or parts[0] != "repos":
+            return ""
+        try:
+            return await self.github_app.token("/".join(parts[1:3]))
+        except AppError as exc:
+            raise GitHubError("github_auth", str(exc)) from exc
+
+    def save_settings(self, *, repos: list[str], wsl_distro: str, disabled: dict | None = None) -> dict:
         repos = [r.strip() for r in repos if r.strip()]
         bad = [r for r in repos if not valid_repo(r)]
         if bad:
@@ -1277,8 +1308,14 @@ class CiSource:
             raise ValueError("WSL distribution names are letters, digits, '.', '_' and '-'")
         if self._settings is None:
             raise ValueError("settings are not available in this process")
-        self._settings.set_value("agent_runs", "ci_repos", repos)
-        self._settings.set_value("agent_runs", "wsl_distro", wsl_distro)
+        if disabled is None:
+            self._settings.set_value("agent_runs", "ci_repos", repos)
+            self._settings.set_value("agent_runs", "wsl_distro", wsl_distro)
+        else:
+            if set(disabled) != set(FEATURES) or any(not valid_repo(r) for rows in disabled.values() for r in rows):
+                raise ValueError("Choose valid repository controls.")
+            values = {"ci_disable_" + k: sorted({r.lower() for r in rows}) for k, rows in disabled.items()}
+            self._settings.update_section("agent_runs", {**values, "ci_repos": repos, "wsl_distro": wsl_distro})
         for repo in list(self.repos):
             if repo not in repos:
                 self.repos.pop(repo, None)
@@ -1337,8 +1374,10 @@ class CiSource:
         if self._fetch_override is not None:
             self.auth = "test"
             return await self._fetch_override(endpoint)
-        token = self._token()
-        source = "token"
+        # Runner inventory needs administration access, outside the monitoring App's grants.
+        app_token = "" if endpoint.endswith("/actions/runners") else await self.app_token(endpoint)
+        token = app_token or self._token()
+        source = "app" if app_token else "token"
         if not token:
             token = await self._gh_cli_token()
             source = "gh"
@@ -1361,9 +1400,12 @@ class CiSource:
                 # Unchanged since the kept answer, and not counted against the limit.
                 self.api_calls -= 1
                 self.not_modified += 1
-                self._etags.move_to_end(endpoint)
+                if endpoint in self._etags:
+                    self._etags.move_to_end(endpoint)
                 return json.loads(kept[1])
             if resp.status_code in (401, 403) and "rate limit" not in resp.text.lower():
+                if source == "app":
+                    raise GitHubError("github_auth", "Check repository permissions in Settings > Integrations > GitHub.")
                 if source == "gh":
                     self._cli_token = None
                     self._cli_token_failed_at = time.monotonic()
@@ -1401,7 +1443,7 @@ class CiSource:
         if self._fetch_override is not None:
             out = await self._fetch_override(endpoint)
             return out[-LOG_TAIL_CHARS:] if isinstance(out, str) else ""
-        token = self._token()
+        token = await self.app_token(endpoint) or self._token()
         if token:
             import httpx  # noqa: PLC0415
 
@@ -1412,7 +1454,7 @@ class CiSource:
                          "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "agntspace-agent-runs"},
             ) as resp:
                 if resp.status_code in (401, 403):
-                    raise GitHubError("github_auth", "GitHub refused the saved token for a job log")
+                    raise GitHubError("github_auth", "GitHub refused access to a job log. Check Actions read access.")
                 if resp.status_code == 429:
                     raise GitHubError("github_rate_limited", "GitHub's API limit is reached; polling slows until it resets")
                 if resp.status_code >= 400:
@@ -1434,12 +1476,12 @@ class CiSource:
             raise GitHubError("github_error", text[:300] or f"gh api {endpoint} failed")
         return out[-LOG_TAIL_CHARS:]
 
-    async def _graphql(self, query: str) -> dict:
+    async def _graphql(self, query: str, repo: str = "") -> dict:
         """One GraphQL request; returns its ``data``. Same auth order as ``_fetch``."""
         self.api_calls += 1
         if self._graphql_override is not None:
             body = await self._graphql_override(query)
-        elif token := self._token():
+        elif token := await self.app_token(f"repos/{repo}") or self._token():
             import httpx  # noqa: PLC0415
 
             async with httpx.AsyncClient(timeout=40) as client:
@@ -1448,7 +1490,7 @@ class CiSource:
                     headers={"Authorization": f"Bearer {token}", "User-Agent": "agntspace-agent-runs"},
                 )
             if resp.status_code in (401, 403):
-                raise GitHubError("github_auth", "GitHub refused the saved token for GraphQL (expired, or missing the repo scope)")
+                raise GitHubError("github_auth", "GitHub refused GraphQL access. Check repository Contents access.")
             if resp.status_code >= 400:
                 raise GitHubError("github_error", f"GitHub GraphQL answered {resp.status_code}")
             body = resp.json()
@@ -1716,11 +1758,55 @@ class CiSource:
             self._repeats_full[repo] = full
             result = await asyncio.to_thread(repeats_for_page, full, self._lesson_entries.get(repo) or [])
             result["errors_readable"] = repo not in self._errors_unreadable
+            if self.learning and self.enabled(repo, "lessons"):
+                try:
+                    await self.learning.observe(repo, full, [*history.values(), *local], self._fetch,
+                                                self.enabled(repo, "investigate"), self._lesson_entries.get(repo))
+                    await self.apply_reviewed(repo, full, result)
+                except Exception:
+                    self.learning.health[repo] = "Investigation failed. Check the CI source and lesson store."
+                    log.exception("Continuous learning failed for %s", repo)
             st["repeats"] = result
             await self._tell_learning(repo, st)
         await self._guard(repo, "repeats", go)
 
     # Lessons served to agents -------------------------------------------------
+
+    async def apply_reviewed(self, repo: str, full: dict, result: dict) -> None:
+        if self.learning and self.enabled(repo, "lessons"):
+            lessons = await asyncio.to_thread(self.learning.read, repo)
+            self.learning.match(full["items"], lessons)
+            self.learning.match(full.get("once_items", []), lessons)
+            result["once_without_lesson"] = sum(not it.get("recorded") for it in full.get("once_items", []))
+            result["without_lesson"] = sum(not it.get("recorded") for it in full["items"])
+
+    async def brief(self, repo: str, task: str, paths: list[str] | None = None, *, preview: bool = False) -> list[dict]:
+        chosen = next((r for r in self.configured_repos() if r.lower() == repo.lower()), None)
+        if not chosen or not self.learning or not self.enabled(chosen, "lessons"):
+            return []
+        reviewed = await self.learning.guidance(chosen, task, paths, preview=preview)
+        if paths is None:
+            native = await asyncio.to_thread(self.lessons_live, chosen)
+            from agntspace.agent_runs.learning_insights import relevance
+
+            entries = [e for e in native.get("items", []) if relevance(task, e)]
+            if task.strip():
+                match = (await asyncio.to_thread(self.lesson_match, chosen, task)).get("lesson")
+                if match and match.get("cls"):
+                    entries.insert(0, {**match, "class": match["cls"]})
+            served = []
+            for entry in entries:
+                rule = entry.get("rule") or ""
+                category = entry.get("class") or ""
+                if (not rule or not rule.isprintable() or not category.isprintable()
+                        or re.search(r"<[^>]*>|\{\{|\b(?:todo|tbd|placeholder|fixme)\b", rule, re.I)):
+                    continue
+                if not any(item["category"] == category for item in reviewed):
+                    reviewed.append({"category": category, "rule": rule, "result": "repository"})
+                    served.append(entry)
+            if served and not preview:
+                await self._count_serves(chosen, "live", served)
+        return reviewed
 
     def _lessons_of(self, repo: str) -> tuple[str, list[dict] | None]:
         """(the repository as it is watched, its lesson entries or None when they are not read yet)."""
@@ -1768,6 +1854,15 @@ class CiSource:
     async def serve_lesson_match(self, repo: str, error: str) -> dict:
         """``lesson_match``, counted: an ask, and the lesson that answered it if one did."""
         out = self.lesson_match(repo, error)
+        if self.learning and self.enabled(repo, "lessons") and any(
+            r.lower() == repo.lower() for r in self.configured_repos()
+        ):
+            try:
+                reviewed = await self.learning.for_failure(repo, error)
+                if reviewed:
+                    out = {"ok": True, "repo": out["repo"], "lesson": reviewed, "lessons_read": out.get("lessons_read", 0) + 1}
+            except (OSError, ValueError):
+                log.warning("Reviewed lesson lookup unavailable for %s", repo, exc_info=True)
         if out.get("ok"):
             await self._count_serves(out["repo"], "match", [out.get("lesson")])
         return out
@@ -1795,7 +1890,7 @@ class CiSource:
 
     async def _tell_learning(self, repo: str, st: dict) -> None:
         """Hand the repository's failures and lesson classes to whoever proposes what is missing."""
-        if self._on_learning is None:
+        if self._on_learning is None or not self.enabled(repo, "lessons"):
             return
         full = self._repeats_full.get(repo)
         if full is None or repo not in self._lesson_entries or not st.get("lessons"):
@@ -1822,6 +1917,8 @@ class CiSource:
         ``error`` key gets its check-run annotations (one call per job). Both
         are written back to the store, so each is read once.
         """
+        if not self.enabled(repo, "investigate"):
+            return
         remaining = self.rate.get("remaining")
         budget = ERROR_READS_WHEN_BUDGET_OK if isinstance(remaining, int) and remaining > BUDGET_OK else ERROR_READS_PER_POLL
         changed: dict[Any, dict] = {}
@@ -2229,11 +2326,16 @@ class CiSource:
             listing = (await self._graphql(
                 f"query {{ {head} {{"
                 f' file: object(expression: "HEAD:{LESSON_FILE}") {{ ... on Blob {{ oid byteSize }} }}'
+                f' learned: object(expression: "HEAD:{LESSONS_LEARNED}") {{ ... on Blob {{ oid byteSize }} }}'
+                ' mirror: object(expression: "HEAD:.agntspace-lessons.json") { ... on Blob { oid byteSize } }'
                 f' archive: object(expression: "HEAD:{LESSON_ARCHIVE_DIR}") {{ ... on Tree {{ entries {{ name oid type size }} }} }}'
                 f' dir: object(expression: "HEAD:{LESSON_DIR}") {{ ... on Tree {{ entries {{ name oid type size }} }} }}'
-                " } }",
+                " } }", repo,
             )).get("repository") or {}
             wanted: list[tuple[str, str, bool, int]] = []
+            learned = listing.get("learned") or {}
+            if learned.get("oid"):
+                wanted.append((LESSONS_LEARNED, learned["oid"], True, int(learned.get("byteSize") or 0)))
             lesson_file = listing.get("file") or {}
             if lesson_file.get("oid"):
                 wanted.append((LESSON_FILE, lesson_file["oid"], True, int(lesson_file.get("byteSize") or 0)))
@@ -2298,7 +2400,7 @@ class CiSource:
                         texts[path] = await self._lesson_text_rest(repo, oid)
                 else:
                     fields = " ".join(f'b{i}: object(oid: "{w[1]}") {{ ... on Blob {{ text isTruncated }} }}' for i, w in enumerate(chunk))
-                    blobs = (await self._graphql(f"query {{ {head} {{ {fields} }} }}")).get("repository") or {}
+                    blobs = (await self._graphql(f"query {{ {head} {{ {fields} }} }}", repo)).get("repository") or {}
                     for i, (path, oid, _many, _size) in enumerate(chunk):
                         blob = blobs.get(f"b{i}") or {}
                         text = blob.get("text")
@@ -2327,22 +2429,42 @@ class CiSource:
                 oids = {w[0]: w[1] for w in chunk}
                 for path, file_entries in by_path.items():
                     reason = "budget" if stopped and not file_entries else None
+                    if path == LESSONS_LEARNED and not file_entries and not stopped:
+                        reason = "unsupported"
                     cache[path] = (oids[path], file_entries, reason)
                 del readable  # the raw text is not kept; entries hold a bounded start of each lesson
             kept = [w for w in wanted if (cache.get(w[0]) or ("", [], "x"))[2] is None]
             entries = [e for w in kept for e in cache[w[0]][1]][:LESSON_ENTRIES_MAX]
             self._lesson_entries[repo] = entries
+            if self.learning and self.enabled(repo, "lessons"):
+                try:
+                    registry = self.learning.registry
+                    await asyncio.to_thread(registry.ingest, repo, entries)
+                    mirror = listing.get("mirror") or {}
+                    oid = mirror.get("oid", "")
+                    if _OID.fullmatch(oid) and not await asyncio.to_thread(registry.received, repo, oid):
+                        if int(mirror.get("byteSize") or 0) > LESSON_TEXT_MAX:
+                            raise ValueError("Registry mirror exceeds the lesson blob limit")
+                        text, problem = await self._lesson_text_rest(repo, oid)
+                        if problem or not text:
+                            raise ValueError("Unreadable registry mirror")
+                        await asyncio.to_thread(registry.receive, repo, oid, text)
+                    st["registry_error"] = False
+                except Exception:
+                    st["registry_error"] = True
+                    log.warning("ci_source: registry sync incomplete for %s", repo)
             stats = await asyncio.to_thread(lesson_stats, entries, to_local(self._now()).date())
             stats["files"] = len(kept)
             stats["skipped_files"] = sum(1 for _oid, _entries, reason in cache.values() if reason is not None)
             stats["entries_capped"] = len(entries) >= LESSON_ENTRIES_MAX
-            stats["read_from"] = sorted({w[0].rsplit("/", 1)[0] + "/" if w[0] != LESSON_FILE else w[0] for w in kept})
-            stats["looked_in"] = [LESSON_FILE, f"{LESSON_ARCHIVE_DIR}/", f"{LESSON_DIR}/"]
+            stats["read_from"] = sorted({w[0].rsplit("/", 1)[0] + "/" if w[0] not in (LESSON_FILE, LESSONS_LEARNED) else w[0] for w in kept})
+            stats["looked_in"] = [LESSON_FILE, f"{LESSON_ARCHIVE_DIR}/", f"{LESSON_DIR}/", LESSONS_LEARNED]
             st["lessons"] = stats
             repeats = st.get("repeats")
             full = self._repeats_full.get(repo)
             if repeats and full:
                 rematched = await asyncio.to_thread(repeats_for_page, full, entries)
+                await self.apply_reviewed(repo, full, rematched)
                 st["repeats"] = {**rematched, "errors_readable": repeats.get("errors_readable")}
             await self._tell_learning(repo, st)
         await self._guard(repo, "lessons", go)
@@ -2630,6 +2752,9 @@ class CiSource:
             account = [str(r.get("full_name")) for r in rows or [] if valid_repo(str(r.get("full_name") or ""))]
         except GitHubError as exc:
             error = {"code": exc.code, "message": str(exc)}
+        installed = self.github_app.record.get("repositories", {})
+        if installed:
+            account = list(dict.fromkeys([*installed, *account]))
         return {
             "chosen": self.configured_repos(), "saved": self.repos_chosen(), "detected": detected,
             "account": account, "max": MAX_REPOS, "error": error,
@@ -2728,7 +2853,7 @@ class CiSource:
             local = {**local, "slots": slots_with_github_jobs(local["slots"], states)}
         return {
             "now": datetime.now(UTC).isoformat(),
-            "auth": self.auth if self.auth != "none" or not self._token() else "token",
+            "auth": "app" if self.github_app.record else (self.auth if self.auth != "none" or not self._token() else "token"),
             "token_saved": bool(self._token()),
             "repos": states,
             "wsl_distro": self.configured_distro(),
@@ -2750,6 +2875,8 @@ class CiSource:
         """Compact counts for the ``agent_runs_summary`` agent tool."""
         out = []
         snap = self.snapshot()
+        installed = {name.lower() for name in self.github_app.record.get("repositories", {})}
+        disabled = self.disabled_features()
         for st in snap["repos"]:
             jobs = [j for r in st["live"] for j in r.get("jobs") or []]
             today = st.get("today") or {}
@@ -2759,6 +2886,8 @@ class CiSource:
             broken = [c["name"] for c in lessons.get("classes") or [] if c["status"] == "broken"][:5]
             out.append({
                 "repo": st["repo"], "runs_active": len(st["live"]),
+                "github_app": st["repo"].lower() in installed,
+                "controls": {key: st["repo"].lower() not in rows for key, rows in disabled.items()},
                 "jobs_running": sum(1 for j in jobs if j.get("status") == "in_progress"),
                 "jobs_waiting": sum(1 for j in jobs if j.get("status") in ("queued", "waiting", "pending", "requested")),
                 "finished_today": today.get("finished"), "passed_today": today.get("passed"),

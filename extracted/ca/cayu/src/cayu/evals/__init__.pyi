@@ -852,6 +852,100 @@ from cayu.evals.memory_reporting import (
 from cayu.evals.memory_reporting import (
     render_memory_experiment_report_html as render_memory_experiment_report_html,
 )
+from cayu.evals.metric_binding import MetricAdapterV1 as MetricAdapterV1
+from cayu.evals.metric_binding import MetricDesignContextV1 as MetricDesignContextV1
+from cayu.evals.metric_binding import MetricParityV1 as MetricParityV1
+from cayu.evals.metric_binding import MetricProfileV1 as MetricProfileV1
+from cayu.evals.metric_binding import MetricProtocolV1 as MetricProtocolV1
+from cayu.evals.metric_binding import (
+    MetricQualificationCommitmentV1 as MetricQualificationCommitmentV1,
+)
+from cayu.evals.metric_binding import MetricRosterV1 as MetricRosterV1
+from cayu.evals.metric_binding import MetricThresholdsV1 as MetricThresholdsV1
+from cayu.evals.metric_binding import MetricTrialPositionV1 as MetricTrialPositionV1
+from cayu.evals.metric_catalog import BuiltinMetricRowV1 as BuiltinMetricRowV1
+from cayu.evals.metric_catalog import CustomMetricRowV1 as CustomMetricRowV1
+from cayu.evals.metric_catalog import MetricCatalogV1 as MetricCatalogV1
+from cayu.evals.metric_catalog import metric_objective_fingerprint as metric_objective_fingerprint
+from cayu.evals.metric_catalog import project_metric_catalog as project_metric_catalog
+from cayu.evals.metric_comparison import MetricArmDesignV1 as MetricArmDesignV1
+from cayu.evals.metric_comparison import MetricArmV1 as MetricArmV1
+from cayu.evals.metric_comparison import MetricComparisonAdmissionV1 as MetricComparisonAdmissionV1
+from cayu.evals.metric_comparison import MetricComparisonEvidenceV1 as MetricComparisonEvidenceV1
+from cayu.evals.metric_comparison import MetricComparisonPlanV1 as MetricComparisonPlanV1
+from cayu.evals.metric_comparison import MetricComparisonV1 as MetricComparisonV1
+from cayu.evals.metric_comparison import compare_metrics as compare_metrics
+from cayu.evals.metric_comparison import verify_metric_comparison_v1 as verify_metric_comparison_v1
+from cayu.evals.metric_evidence import MetricAmountV1 as MetricAmountV1
+from cayu.evals.metric_evidence import MetricAttemptV1 as MetricAttemptV1
+from cayu.evals.metric_evidence import MetricBuiltinV1 as MetricBuiltinV1
+from cayu.evals.metric_evidence import MetricChargesV1 as MetricChargesV1
+from cayu.evals.metric_evidence import MetricClosureV1 as MetricClosureV1
+from cayu.evals.metric_evidence import MetricContextV1 as MetricContextV1
+from cayu.evals.metric_evidence import MetricContributionV1 as MetricContributionV1
+from cayu.evals.metric_evidence import MetricEvidenceError as MetricEvidenceError
+from cayu.evals.metric_evidence import MetricEvidenceV1 as MetricEvidenceV1
+from cayu.evals.metric_evidence import MetricIntakeV1 as MetricIntakeV1
+from cayu.evals.metric_evidence import MetricManifestV1 as MetricManifestV1
+from cayu.evals.metric_evidence import MetricOutcomeV1 as MetricOutcomeV1
+from cayu.evals.metric_evidence import MetricRatioScoreV1 as MetricRatioScoreV1
+from cayu.evals.metric_evidence import MetricRequestV1 as MetricRequestV1
+from cayu.evals.metric_evidence import MetricSampleV1 as MetricSampleV1
+from cayu.evals.metric_evidence import MetricScalarV1 as MetricScalarV1
+from cayu.evals.metric_evidence import MetricScopeV1 as MetricScopeV1
+from cayu.evals.metric_evidence import MetricSubjectV1 as MetricSubjectV1
+from cayu.evals.metric_evidence import MetricTrialV1 as MetricTrialV1
+from cayu.evals.metric_evidence import MetricUnavailableV1 as MetricUnavailableV1
+from cayu.evals.metric_evidence import MetricVerifiedV1 as MetricVerifiedV1
+from cayu.evals.metric_evidence import load_metric_sample as load_metric_sample
+from cayu.evals.metric_evidence import metric_intake_fingerprint as metric_intake_fingerprint
+from cayu.evals.metric_evidence import metric_sample_fingerprint as metric_sample_fingerprint
+from cayu.evals.metric_evidence import metric_sample_from_json as metric_sample_from_json
+from cayu.evals.metric_evidence import metric_sample_to_json as metric_sample_to_json
+from cayu.evals.metric_evidence import score_metric_unit as score_metric_unit
+from cayu.evals.metric_evidence import validate_metric_sample as validate_metric_sample
+from cayu.evals.metric_exact import MetricGateV1 as MetricGateV1
+from cayu.evals.metric_exact import MetricIntervalV1 as MetricIntervalV1
+from cayu.evals.metric_qualification import MetricBlindAssignmentV1 as MetricBlindAssignmentV1
+from cayu.evals.metric_qualification import MetricLabelV1 as MetricLabelV1
+from cayu.evals.metric_qualification import MetricPanelV1 as MetricPanelV1
+from cayu.evals.metric_qualification import (
+    MetricQualificationAdmissionV1 as MetricQualificationAdmissionV1,
+)
+from cayu.evals.metric_qualification import (
+    MetricQualificationEvidenceV1 as MetricQualificationEvidenceV1,
+)
+from cayu.evals.metric_qualification import MetricQualificationPlanV1 as MetricQualificationPlanV1
+from cayu.evals.metric_qualification import MetricQualificationV1 as MetricQualificationV1
+from cayu.evals.metric_qualification import MetricRepeatGradeV1 as MetricRepeatGradeV1
+from cayu.evals.metric_qualification import qualify_metric as qualify_metric
+from cayu.evals.metric_reduction import MetricAggregateV1 as MetricAggregateV1
+from cayu.evals.metric_reduction import MetricValueV1 as MetricValueV1
+from cayu.evals.metric_reduction import reduce_metric as reduce_metric
+from cayu.evals.metric_validation import MetricDeclarationError as MetricDeclarationError
+from cayu.evals.metric_validation import MetricDiagnosticV1 as MetricDiagnosticV1
+from cayu.evals.metric_validation import load_project_metrics as load_project_metrics
+from cayu.evals.metric_validation import project_metrics_from_toml as project_metrics_from_toml
+from cayu.evals.metrics import CustomMetricV1 as CustomMetricV1
+from cayu.evals.metrics import MetricBaselineV1 as MetricBaselineV1
+from cayu.evals.metrics import MetricConnectionV1 as MetricConnectionV1
+from cayu.evals.metrics import MetricCountV1 as MetricCountV1
+from cayu.evals.metrics import MetricDecisionV1 as MetricDecisionV1
+from cayu.evals.metrics import MetricDomainV1 as MetricDomainV1
+from cayu.evals.metrics import MetricHostScorerV1 as MetricHostScorerV1
+from cayu.evals.metrics import MetricMeanV1 as MetricMeanV1
+from cayu.evals.metrics import MetricNamedCheckV1 as MetricNamedCheckV1
+from cayu.evals.metrics import MetricPopulationV1 as MetricPopulationV1
+from cayu.evals.metrics import MetricRatioV1 as MetricRatioV1
+from cayu.evals.metrics import MetricReducerV1 as MetricReducerV1
+from cayu.evals.metrics import MetricSampleBaselineV1 as MetricSampleBaselineV1
+from cayu.evals.metrics import MetricSourceV1 as MetricSourceV1
+from cayu.evals.metrics import MetricSpendV1 as MetricSpendV1
+from cayu.evals.metrics import MetricStratumV1 as MetricStratumV1
+from cayu.evals.metrics import MetricWindowBaselineV1 as MetricWindowBaselineV1
+from cayu.evals.metrics import ProjectMetricsV1 as ProjectMetricsV1
+from cayu.evals.metrics import metric_measurement_fingerprint as metric_measurement_fingerprint
+from cayu.evals.metrics import project_metrics_fingerprint as project_metrics_fingerprint
 from cayu.evals.models import EVAL_SCHEMA_VERSION as EVAL_SCHEMA_VERSION
 from cayu.evals.models import TRAJECTORY_SCHEMA_VERSION as TRAJECTORY_SCHEMA_VERSION
 from cayu.evals.models import WORKSPACE_PROBE_MAX_BYTES as WORKSPACE_PROBE_MAX_BYTES

@@ -42,7 +42,9 @@ try:
     _log.info(_status)
     del base
 except ModuleNotFoundError as err:
-    raise ImportError("arviz's dependency arviz_base is not installed", name="arviz") from err
+    if err.name == "arviz_base":
+        raise ImportError("arviz's dependency arviz_base is not installed", name="arviz") from err
+    raise
 
 info += _status + "\n"
 
@@ -58,7 +60,9 @@ try:
     _log.info(_status)
     del stats
 except ModuleNotFoundError as err:
-    raise ImportError("arviz's dependency arviz_stats is not installed", name="arviz") from err
+    if err.name == "arviz_stats":
+        raise ImportError("arviz's dependency arviz_stats is not installed", name="arviz") from err
+    raise
 
 info += _status + "\n"
 
@@ -73,12 +77,14 @@ try:
     _log.info(_status)
     del plots
 except ModuleNotFoundError as err:
-    raise ImportError("arviz's dependency arviz_plots is not installed", name="arviz") from err
+    if err.name == "arviz_plots":
+        raise ImportError("arviz's dependency arviz_plots is not installed", name="arviz") from err
+    raise
 
 info += _status
 
 # define version last so it isn't overwritten by the respective attribute in the imported libraries
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 info = f"Status information for ArviZ {__version__}\n\n{info}"
 

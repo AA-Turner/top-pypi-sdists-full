@@ -137,8 +137,8 @@ std::shared_ptr<Encoder> Encoder::EncoderFactory( unsigned bytestreamNumber,
          // stored.
          if ( bitsPerRecord == 0 )
          {
-            std::shared_ptr<Encoder> encoder(
-               new ConstantIntegerEncoder( bytestreamNumber, sbuf, sini->minimum() ) );
+            std::shared_ptr<Encoder> encoder( new ConstantIntegerEncoder(
+               bytestreamNumber, sbuf, sini->minimum(), sini->scale(), sini->offset() ) );
 
             return encoder;
          }
@@ -214,20 +214,20 @@ void Encoder::dump( int indent, std::ostream &os ) const
 
 BitpackEncoder::BitpackEncoder( unsigned bytestreamNumber, SourceDestBuffer &sbuf,
                                 unsigned outputMaxSize, unsigned alignmentSize ) :
-   Encoder( bytestreamNumber ),
-   sourceBuffer_( sbuf.impl() ), outBuffer_( outputMaxSize ), outBufferFirst_( 0 ),
-   outBufferEnd_( 0 ), outBufferAlignmentSize_( alignmentSize ), currentRecordIndex_( 0 )
+   Encoder( bytestreamNumber ), sourceBuffer_( sbuf.impl() ), outBuffer_( outputMaxSize ),
+   outBufferFirst_( 0 ), outBufferEnd_( 0 ), outBufferAlignmentSize_( alignmentSize ),
+   currentRecordIndex_( 0 )
 {
 }
 
 unsigned BitpackEncoder::sourceBufferNextIndex()
 {
-   return ( sourceBuffer_->nextIndex() );
+   return sourceBuffer_->nextIndex();
 }
 
 uint64_t BitpackEncoder::currentRecordIndex()
 {
-   return ( currentRecordIndex_ );
+   return currentRecordIndex_;
 }
 
 size_t BitpackEncoder::outputAvailable() const
@@ -297,7 +297,7 @@ void BitpackEncoder::sourceBufferSetNew( std::vector<SourceDestBuffer> &sbufs )
 size_t BitpackEncoder::outputGetMaxSize()
 {
    // Its size that matters here, not capacity
-   return ( outBuffer_.size() );
+   return outBuffer_.size();
 }
 
 void BitpackEncoder::outputSetMaxSize( unsigned byteCount )
@@ -463,13 +463,13 @@ uint64_t BitpackFloatEncoder::processRecords( size_t recordCount )
    // Update counts of records processed
    currentRecordIndex_ += recordCount;
 
-   return ( currentRecordIndex_ );
+   return currentRecordIndex_;
 }
 
 bool BitpackFloatEncoder::registerFlushToOutput()
 {
    // Since have no registers in encoder, return success
-   return ( true );
+   return true;
 }
 
 float BitpackFloatEncoder::bitsPerRecord()
@@ -496,9 +496,8 @@ void BitpackFloatEncoder::dump( int indent, std::ostream &os ) const
 
 BitpackStringEncoder::BitpackStringEncoder( unsigned bytestreamNumber, SourceDestBuffer &sbuf,
                                             unsigned outputMaxSize ) :
-   BitpackEncoder( bytestreamNumber, sbuf, outputMaxSize, 1 ),
-   totalBytesProcessed_( 0 ), isStringActive_( false ), prefixComplete_( false ),
-   currentCharPosition_( 0 )
+   BitpackEncoder( bytestreamNumber, sbuf, outputMaxSize, 1 ), totalBytesProcessed_( 0 ),
+   isStringActive_( false ), prefixComplete_( false ), currentCharPosition_( 0 )
 {
 }
 
@@ -618,13 +617,13 @@ uint64_t BitpackStringEncoder::processRecords( size_t recordCount )
    // Update counts of records processed
    currentRecordIndex_ += recordsProcessed;
 
-   return ( currentRecordIndex_ );
+   return currentRecordIndex_;
 }
 
 bool BitpackStringEncoder::registerFlushToOutput()
 {
    // Since have no registers in encoder, return success
-   return ( true );
+   return true;
 }
 
 float BitpackStringEncoder::bitsPerRecord()
@@ -742,9 +741,10 @@ uint64_t BitpackIntegerEncoder<RegisterT>::processRecords( size_t recordCount )
       // Enforce min/max specification on value
       if ( rawValue < minimum_ || maximum_ < rawValue )
       {
-         throw E57_EXCEPTION2( ErrorValueOutOfBounds, "rawValue=" + toString( rawValue ) +
-                                                         " minimum=" + toString( minimum_ ) +
-                                                         " maximum=" + toString( maximum_ ) );
+         throw E57_EXCEPTION2( ErrorValueOutOfBounds,
+                               "(BitpackIntegerEncoder) rawValue=" + toString( rawValue ) +
+                                  " minimum=" + toString( minimum_ ) +
+                                  " maximum=" + toString( maximum_ ) );
       }
 
       auto uValue = static_cast<uint64_t>( rawValue - minimum_ );
@@ -757,13 +757,13 @@ uint64_t BitpackIntegerEncoder<RegisterT>::processRecords( size_t recordCount )
 #endif
 #ifdef VALIDATE_BASIC
       // Double check that no bits outside of the mask are set
-      if ( uValue & ~static_cast<uint64_t>( sourceBitMask_ ) )
+      if ( uValue & ~sourceBitMask_ )
       {
          throw E57_EXCEPTION2( ErrorInternal, "uValue=" + toString( uValue ) );
       }
 #endif
       // Mask off upper bits (just in case)
-      uValue &= static_cast<uint64_t>( sourceBitMask_ );
+      uValue &= sourceBitMask_;
 
       // See if uValue bits will fit in register
       unsigned newRegisterBitsUsed = registerBitsUsed_ + bitsPerRecord_;
@@ -837,7 +837,7 @@ uint64_t BitpackIntegerEncoder<RegisterT>::processRecords( size_t recordCount )
    // Update counts of records processed
    currentRecordIndex_ += recordCount;
 
-   return ( currentRecordIndex_ );
+   return currentRecordIndex_;
 }
 
 template <typename RegisterT> bool BitpackIntegerEncoder<RegisterT>::registerFlushToOutput()
@@ -896,8 +896,14 @@ void BitpackIntegerEncoder<RegisterT>::dump( int indent, std::ostream &os ) cons
 
 ConstantIntegerEncoder::ConstantIntegerEncoder( unsigned bytestreamNumber, SourceDestBuffer &sbuf,
                                                 int64_t minimum ) :
-   Encoder( bytestreamNumber ),
-   sourceBuffer_( sbuf.impl() ), currentRecordIndex_( 0 ), minimum_( minimum )
+   ConstantIntegerEncoder( bytestreamNumber, sbuf, minimum, 1.0, 0.0 )
+{
+}
+
+ConstantIntegerEncoder::ConstantIntegerEncoder( unsigned bytestreamNumber, SourceDestBuffer &sbuf,
+                                                int64_t minimum, double scale, double offset ) :
+   Encoder( bytestreamNumber ), sourceBuffer_( sbuf.impl() ), currentRecordIndex_( 0 ),
+   minimum_( minimum ), scale_( scale ), offset_( offset )
 {
 }
 
@@ -912,39 +918,50 @@ uint64_t ConstantIntegerEncoder::processRecords( size_t recordCount )
    // Check that all source values are == minimum_
    for ( unsigned i = 0; i < recordCount; i++ )
    {
-      int64_t nextInt64 = sourceBuffer_->getNextInt64();
+      int64_t nextInt64;
+
+      if ( scale_ != 1.0 || offset_ != 0.0 )
+      {
+         nextInt64 = sourceBuffer_->getNextInt64( scale_, offset_ );
+      }
+      else
+      {
+         nextInt64 = sourceBuffer_->getNextInt64();
+      }
+
       if ( nextInt64 != minimum_ )
       {
-         throw E57_EXCEPTION2( ErrorValueOutOfBounds, "nextInt64=" + toString( nextInt64 ) +
-                                                         " minimum=" + toString( minimum_ ) );
+         throw E57_EXCEPTION2( ErrorValueOutOfBounds,
+                               "(ConstantIntegerEncoder) nextInt64=" + toString( nextInt64 ) +
+                                  " minimum=" + toString( minimum_ ) );
       }
    }
 
    // Update counts of records processed
    currentRecordIndex_ += recordCount;
 
-   return ( currentRecordIndex_ );
+   return currentRecordIndex_;
 }
 
 unsigned ConstantIntegerEncoder::sourceBufferNextIndex()
 {
-   return ( sourceBuffer_->nextIndex() );
+   return sourceBuffer_->nextIndex();
 }
 
 uint64_t ConstantIntegerEncoder::currentRecordIndex()
 {
-   return ( currentRecordIndex_ );
+   return currentRecordIndex_;
 }
 
 float ConstantIntegerEncoder::bitsPerRecord()
 {
    // We don't produce any output
-   return ( 0.0 );
+   return 0.0;
 }
 
 bool ConstantIntegerEncoder::registerFlushToOutput()
 {
-   return ( true );
+   return true;
 }
 
 size_t ConstantIntegerEncoder::outputAvailable() const
@@ -980,7 +997,7 @@ void ConstantIntegerEncoder::sourceBufferSetNew( std::vector<SourceDestBuffer> &
 size_t ConstantIntegerEncoder::outputGetMaxSize()
 {
    // We don't produce any output
-   return ( 0 );
+   return 0;
 }
 
 void ConstantIntegerEncoder::outputSetMaxSize( unsigned /*byteCount*/ )

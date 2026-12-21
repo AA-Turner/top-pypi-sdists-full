@@ -37,6 +37,8 @@ class UptimeMonitor:
             yet" and is excluded from every uptime percentage.
         enabled (bool):
         created_at (datetime.datetime):
+        tags (list[str] | Unset): The customer's own labels for the list filter. Trimmed and de-duplicated case-
+            insensitively; more than ten, or one longer than 32 characters, is a 422.
         name (str | Unset):
         expect_text (str | Unset):
         expect_status (int | None | Unset): Advanced: the HTTP status the check must get back to pass. Null = any
@@ -96,6 +98,7 @@ class UptimeMonitor:
     state: UptimeMonitorState
     enabled: bool
     created_at: datetime.datetime
+    tags: list[str] | Unset = UNSET
     name: str | Unset = UNSET
     expect_text: str | Unset = UNSET
     expect_status: int | None | Unset = UNSET
@@ -136,6 +139,10 @@ class UptimeMonitor:
         enabled = self.enabled
 
         created_at = self.created_at.isoformat()
+
+        tags: list[str] | Unset = UNSET
+        if not isinstance(self.tags, Unset):
+            tags = self.tags
 
         name = self.name
 
@@ -279,6 +286,8 @@ class UptimeMonitor:
                 "created_at": created_at,
             }
         )
+        if tags is not UNSET:
+            field_dict["tags"] = tags
         if name is not UNSET:
             field_dict["name"] = name
         if expect_text is not UNSET:
@@ -348,6 +357,8 @@ class UptimeMonitor:
         enabled = d.pop("enabled")
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        tags = cast(list[str], d.pop("tags", UNSET))
 
         name = d.pop("name", UNSET)
 
@@ -596,6 +607,7 @@ class UptimeMonitor:
             state=state,
             enabled=enabled,
             created_at=created_at,
+            tags=tags,
             name=name,
             expect_text=expect_text,
             expect_status=expect_status,

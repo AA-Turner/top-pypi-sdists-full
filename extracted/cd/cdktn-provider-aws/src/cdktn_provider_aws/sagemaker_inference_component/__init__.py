@@ -1,7 +1,7 @@
 r'''
 # `aws_sagemaker_inference_component`
 
-Refer to the Terraform Registry for docs: [`aws_sagemaker_inference_component`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component).
+Refer to the Terraform Registry for docs: [`aws_sagemaker_inference_component`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SagemakerInferenceComponent(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponent",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component aws_sagemaker_inference_component}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component aws_sagemaker_inference_component}.'''
 
     def __init__(
         self,
@@ -73,20 +73,20 @@ class SagemakerInferenceComponent(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component aws_sagemaker_inference_component} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component aws_sagemaker_inference_component} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param endpoint_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#endpoint_name SagemakerInferenceComponent#endpoint_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#name SagemakerInferenceComponent#name}.
-        :param deployment_config: deployment_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#deployment_config SagemakerInferenceComponent#deployment_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#region SagemakerInferenceComponent#region}
-        :param runtime_config: runtime_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#runtime_config SagemakerInferenceComponent#runtime_config}
-        :param specification: specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#specification SagemakerInferenceComponent#specification}
-        :param specifications: specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#specifications SagemakerInferenceComponent#specifications}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#tags SagemakerInferenceComponent#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#timeouts SagemakerInferenceComponent#timeouts}
-        :param variant_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#variant_name SagemakerInferenceComponent#variant_name}.
+        :param endpoint_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#endpoint_name SagemakerInferenceComponent#endpoint_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#name SagemakerInferenceComponent#name}.
+        :param deployment_config: deployment_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#deployment_config SagemakerInferenceComponent#deployment_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#region SagemakerInferenceComponent#region}
+        :param runtime_config: runtime_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#runtime_config SagemakerInferenceComponent#runtime_config}
+        :param specification: specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#specification SagemakerInferenceComponent#specification}
+        :param specifications: specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#specifications SagemakerInferenceComponent#specifications}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#tags SagemakerInferenceComponent#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#timeouts SagemakerInferenceComponent#timeouts}
+        :param variant_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#variant_name SagemakerInferenceComponent#variant_name}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -134,7 +134,7 @@ class SagemakerInferenceComponent(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the SagemakerInferenceComponent to import.
-        :param import_from_id: The id of the existing SagemakerInferenceComponent that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing SagemakerInferenceComponent that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the SagemakerInferenceComponent to import is found.
         '''
         if __debug__:
@@ -206,9 +206,9 @@ class SagemakerInferenceComponent(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#create SagemakerInferenceComponent#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#delete SagemakerInferenceComponent#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#update SagemakerInferenceComponent#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#create SagemakerInferenceComponent#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#delete SagemakerInferenceComponent#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#update SagemakerInferenceComponent#update}
         '''
         value = SagemakerInferenceComponentTimeouts(
             create=create, delete=delete, update=update
@@ -304,8 +304,8 @@ class SagemakerInferenceComponent(
 
     @builtins.property
     @jsii.member(jsii_name="specifications")
-    def specifications(self) -> "SagemakerInferenceComponentSpecificationsList":
-        return typing.cast("SagemakerInferenceComponentSpecificationsList", jsii.get(self, "specifications"))
+    def specifications(self) -> "SagemakerInferenceComponentSpecificationList":
+        return typing.cast("SagemakerInferenceComponentSpecificationList", jsii.get(self, "specifications"))
 
     @builtins.property
     @jsii.member(jsii_name="status")
@@ -496,16 +496,16 @@ class SagemakerInferenceComponentConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param endpoint_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#endpoint_name SagemakerInferenceComponent#endpoint_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#name SagemakerInferenceComponent#name}.
-        :param deployment_config: deployment_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#deployment_config SagemakerInferenceComponent#deployment_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#region SagemakerInferenceComponent#region}
-        :param runtime_config: runtime_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#runtime_config SagemakerInferenceComponent#runtime_config}
-        :param specification: specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#specification SagemakerInferenceComponent#specification}
-        :param specifications: specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#specifications SagemakerInferenceComponent#specifications}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#tags SagemakerInferenceComponent#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#timeouts SagemakerInferenceComponent#timeouts}
-        :param variant_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#variant_name SagemakerInferenceComponent#variant_name}.
+        :param endpoint_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#endpoint_name SagemakerInferenceComponent#endpoint_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#name SagemakerInferenceComponent#name}.
+        :param deployment_config: deployment_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#deployment_config SagemakerInferenceComponent#deployment_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#region SagemakerInferenceComponent#region}
+        :param runtime_config: runtime_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#runtime_config SagemakerInferenceComponent#runtime_config}
+        :param specification: specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#specification SagemakerInferenceComponent#specification}
+        :param specifications: specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#specifications SagemakerInferenceComponent#specifications}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#tags SagemakerInferenceComponent#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#timeouts SagemakerInferenceComponent#timeouts}
+        :param variant_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#variant_name SagemakerInferenceComponent#variant_name}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -633,14 +633,14 @@ class SagemakerInferenceComponentConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def endpoint_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#endpoint_name SagemakerInferenceComponent#endpoint_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#endpoint_name SagemakerInferenceComponent#endpoint_name}.'''
         result = self._values.get("endpoint_name")
         assert result is not None, "Required property 'endpoint_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#name SagemakerInferenceComponent#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#name SagemakerInferenceComponent#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -651,7 +651,7 @@ class SagemakerInferenceComponentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfig"]]]:
         '''deployment_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#deployment_config SagemakerInferenceComponent#deployment_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#deployment_config SagemakerInferenceComponent#deployment_config}
         '''
         result = self._values.get("deployment_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfig"]]], result)
@@ -660,7 +660,7 @@ class SagemakerInferenceComponentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#region SagemakerInferenceComponent#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#region SagemakerInferenceComponent#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -671,7 +671,7 @@ class SagemakerInferenceComponentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentRuntimeConfig"]]]:
         '''runtime_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#runtime_config SagemakerInferenceComponent#runtime_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#runtime_config SagemakerInferenceComponent#runtime_config}
         '''
         result = self._values.get("runtime_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentRuntimeConfig"]]], result)
@@ -682,7 +682,7 @@ class SagemakerInferenceComponentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecification"]]]:
         '''specification block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#specification SagemakerInferenceComponent#specification}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#specification SagemakerInferenceComponent#specification}
         '''
         result = self._values.get("specification")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecification"]]], result)
@@ -693,14 +693,14 @@ class SagemakerInferenceComponentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecifications"]]]:
         '''specifications block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#specifications SagemakerInferenceComponent#specifications}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#specifications SagemakerInferenceComponent#specifications}
         '''
         result = self._values.get("specifications")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecifications"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#tags SagemakerInferenceComponent#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#tags SagemakerInferenceComponent#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -708,14 +708,14 @@ class SagemakerInferenceComponentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["SagemakerInferenceComponentTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#timeouts SagemakerInferenceComponent#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#timeouts SagemakerInferenceComponent#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["SagemakerInferenceComponentTimeouts"], result)
 
     @builtins.property
     def variant_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#variant_name SagemakerInferenceComponent#variant_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#variant_name SagemakerInferenceComponent#variant_name}.'''
         result = self._values.get("variant_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -747,8 +747,8 @@ class SagemakerInferenceComponentDeploymentConfig:
         rolling_update_policy: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicy", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param auto_rollback_configuration: auto_rollback_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#auto_rollback_configuration SagemakerInferenceComponent#auto_rollback_configuration}
-        :param rolling_update_policy: rolling_update_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#rolling_update_policy SagemakerInferenceComponent#rolling_update_policy}
+        :param auto_rollback_configuration: auto_rollback_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#auto_rollback_configuration SagemakerInferenceComponent#auto_rollback_configuration}
+        :param rolling_update_policy: rolling_update_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#rolling_update_policy SagemakerInferenceComponent#rolling_update_policy}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8e2d89ee8d0c085ca2ce4caf63a2037c542cdf9516d2ff46b25940c6864511dd)
@@ -766,7 +766,7 @@ class SagemakerInferenceComponentDeploymentConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigAutoRollbackConfiguration"]]]:
         '''auto_rollback_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#auto_rollback_configuration SagemakerInferenceComponent#auto_rollback_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#auto_rollback_configuration SagemakerInferenceComponent#auto_rollback_configuration}
         '''
         result = self._values.get("auto_rollback_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigAutoRollbackConfiguration"]]], result)
@@ -777,7 +777,7 @@ class SagemakerInferenceComponentDeploymentConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicy"]]]:
         '''rolling_update_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#rolling_update_policy SagemakerInferenceComponent#rolling_update_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#rolling_update_policy SagemakerInferenceComponent#rolling_update_policy}
         '''
         result = self._values.get("rolling_update_policy")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicy"]]], result)
@@ -806,7 +806,7 @@ class SagemakerInferenceComponentDeploymentConfigAutoRollbackConfiguration:
         alarms: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentDeploymentConfigAutoRollbackConfigurationAlarms", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param alarms: alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#alarms SagemakerInferenceComponent#alarms}
+        :param alarms: alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#alarms SagemakerInferenceComponent#alarms}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e25c2e9cd6447339964173d3aa2e37108135bc2550cbd29c14975970a3268a50)
@@ -821,7 +821,7 @@ class SagemakerInferenceComponentDeploymentConfigAutoRollbackConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigAutoRollbackConfigurationAlarms"]]]:
         '''alarms block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#alarms SagemakerInferenceComponent#alarms}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#alarms SagemakerInferenceComponent#alarms}
         '''
         result = self._values.get("alarms")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigAutoRollbackConfigurationAlarms"]]], result)
@@ -846,7 +846,7 @@ class SagemakerInferenceComponentDeploymentConfigAutoRollbackConfiguration:
 class SagemakerInferenceComponentDeploymentConfigAutoRollbackConfigurationAlarms:
     def __init__(self, *, alarm_name: builtins.str) -> None:
         '''
-        :param alarm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#alarm_name SagemakerInferenceComponent#alarm_name}.
+        :param alarm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#alarm_name SagemakerInferenceComponent#alarm_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f667328f8a066882a735be489430311de4907756e28d8ff37dfe37d819236c37)
@@ -857,7 +857,7 @@ class SagemakerInferenceComponentDeploymentConfigAutoRollbackConfigurationAlarms
 
     @builtins.property
     def alarm_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#alarm_name SagemakerInferenceComponent#alarm_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#alarm_name SagemakerInferenceComponent#alarm_name}.'''
         result = self._values.get("alarm_name")
         assert result is not None, "Required property 'alarm_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1298,10 +1298,10 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicy:
         rollback_maximum_batch_size: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param wait_interval_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#wait_interval_in_seconds SagemakerInferenceComponent#wait_interval_in_seconds}.
-        :param maximum_batch_size: maximum_batch_size block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#maximum_batch_size SagemakerInferenceComponent#maximum_batch_size}
-        :param maximum_execution_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#maximum_execution_timeout_in_seconds SagemakerInferenceComponent#maximum_execution_timeout_in_seconds}.
-        :param rollback_maximum_batch_size: rollback_maximum_batch_size block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#rollback_maximum_batch_size SagemakerInferenceComponent#rollback_maximum_batch_size}
+        :param wait_interval_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#wait_interval_in_seconds SagemakerInferenceComponent#wait_interval_in_seconds}.
+        :param maximum_batch_size: maximum_batch_size block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#maximum_batch_size SagemakerInferenceComponent#maximum_batch_size}
+        :param maximum_execution_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#maximum_execution_timeout_in_seconds SagemakerInferenceComponent#maximum_execution_timeout_in_seconds}.
+        :param rollback_maximum_batch_size: rollback_maximum_batch_size block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#rollback_maximum_batch_size SagemakerInferenceComponent#rollback_maximum_batch_size}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cad4001226d1d344b265ab4307d779f86224456ad248552a4948eaf10e4b4703)
@@ -1321,7 +1321,7 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicy:
 
     @builtins.property
     def wait_interval_in_seconds(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#wait_interval_in_seconds SagemakerInferenceComponent#wait_interval_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#wait_interval_in_seconds SagemakerInferenceComponent#wait_interval_in_seconds}.'''
         result = self._values.get("wait_interval_in_seconds")
         assert result is not None, "Required property 'wait_interval_in_seconds' is missing"
         return typing.cast(jsii.Number, result)
@@ -1332,14 +1332,14 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicy:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyMaximumBatchSize"]]]:
         '''maximum_batch_size block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#maximum_batch_size SagemakerInferenceComponent#maximum_batch_size}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#maximum_batch_size SagemakerInferenceComponent#maximum_batch_size}
         '''
         result = self._values.get("maximum_batch_size")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyMaximumBatchSize"]]], result)
 
     @builtins.property
     def maximum_execution_timeout_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#maximum_execution_timeout_in_seconds SagemakerInferenceComponent#maximum_execution_timeout_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#maximum_execution_timeout_in_seconds SagemakerInferenceComponent#maximum_execution_timeout_in_seconds}.'''
         result = self._values.get("maximum_execution_timeout_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1349,7 +1349,7 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicy:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize"]]]:
         '''rollback_maximum_batch_size block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#rollback_maximum_batch_size SagemakerInferenceComponent#rollback_maximum_batch_size}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#rollback_maximum_batch_size SagemakerInferenceComponent#rollback_maximum_batch_size}
         '''
         result = self._values.get("rollback_maximum_batch_size")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize"]]], result)
@@ -1428,8 +1428,8 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyList(
 class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyMaximumBatchSize:
     def __init__(self, *, type: builtins.str, value: jsii.Number) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#type SagemakerInferenceComponent#type}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#value SagemakerInferenceComponent#value}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#type SagemakerInferenceComponent#type}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#value SagemakerInferenceComponent#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a17f782133f30a4fda88bd9a96e5fdbcf764486f14e6fc453a9c3bf5d3302bf0)
@@ -1442,14 +1442,14 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyMaximumBatch
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#type SagemakerInferenceComponent#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#type SagemakerInferenceComponent#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#value SagemakerInferenceComponent#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#value SagemakerInferenceComponent#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -1673,8 +1673,8 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyOutputRefere
     @jsii.member(jsii_name="rollbackMaximumBatchSize")
     def rollback_maximum_batch_size(
         self,
-    ) -> "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeList":
-        return typing.cast("SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeList", jsii.get(self, "rollbackMaximumBatchSize"))
+    ) -> "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyMaximumBatchSizeList":
+        return typing.cast("SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyMaximumBatchSizeList", jsii.get(self, "rollbackMaximumBatchSize"))
 
     @builtins.property
     @jsii.member(jsii_name="maximumBatchSizeInput")
@@ -1752,8 +1752,8 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyOutputRefere
 class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize:
     def __init__(self, *, type: builtins.str, value: jsii.Number) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#type SagemakerInferenceComponent#type}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#value SagemakerInferenceComponent#value}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#type SagemakerInferenceComponent#type}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#value SagemakerInferenceComponent#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__27470edd7dfd76605c3cb5f6fb12cf548d90ee7b35a6762b7b785be49a965598)
@@ -1766,14 +1766,14 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaxi
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#type SagemakerInferenceComponent#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#type SagemakerInferenceComponent#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#value SagemakerInferenceComponent#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#value SagemakerInferenceComponent#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -1790,138 +1790,6 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaxi
         )
 
 
-class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fee809fc428e40bc511417d8f4a9aed52e08d29652140674f10c1aa714dffc2e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a9337ef95b3fd21086c6c1ad911a1c6072c8567fac73c2a08b7423f3c5042502)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__47cad48cf5b0011b272486ed5d3cd7b09efb517cf3251e172a2eee2cdbe63a54)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bc81b670d2f8b60e22eb550016c45faa5496ab2f28267db6081ca4ca38350b2e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a0c41c79a2b2f1c122a708add7a32fe085759a99010d9b7e8744099d42f70c13)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__80ea0bcb4d00c5c7f8d7da339bc8efaaba6a7050ca4bcc35df5a5faa7052277a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d32c066bd0a73f7c1c4073a66374871e648f98e53ec6b295e076829429a322b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentRuntimeConfig",
     jsii_struct_bases=[],
@@ -1930,7 +1798,7 @@ class SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaxi
 class SagemakerInferenceComponentRuntimeConfig:
     def __init__(self, *, copy_count: jsii.Number) -> None:
         '''
-        :param copy_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#copy_count SagemakerInferenceComponent#copy_count}.
+        :param copy_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#copy_count SagemakerInferenceComponent#copy_count}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__988e2decb7b80045cacc23c8951850c7bc0f3df43d1d7f38a1c76ddeaa9d1266)
@@ -1941,7 +1809,7 @@ class SagemakerInferenceComponentRuntimeConfig:
 
     @builtins.property
     def copy_count(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#copy_count SagemakerInferenceComponent#copy_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#copy_count SagemakerInferenceComponent#copy_count}.'''
         result = self._values.get("copy_count")
         assert result is not None, "Required property 'copy_count' is missing"
         return typing.cast(jsii.Number, result)
@@ -2230,14 +2098,14 @@ class SagemakerInferenceComponentSpecification:
         startup_parameters: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationStartupParameters", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param base_inference_component_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#base_inference_component_name SagemakerInferenceComponent#base_inference_component_name}.
-        :param compute_resource_requirements: compute_resource_requirements block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#compute_resource_requirements SagemakerInferenceComponent#compute_resource_requirements}
-        :param container: container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container SagemakerInferenceComponent#container}
-        :param data_cache_config: data_cache_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#data_cache_config SagemakerInferenceComponent#data_cache_config}
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#instance_type SagemakerInferenceComponent#instance_type}.
-        :param model_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#model_name SagemakerInferenceComponent#model_name}.
-        :param scheduling_config: scheduling_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#scheduling_config SagemakerInferenceComponent#scheduling_config}
-        :param startup_parameters: startup_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#startup_parameters SagemakerInferenceComponent#startup_parameters}
+        :param base_inference_component_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#base_inference_component_name SagemakerInferenceComponent#base_inference_component_name}.
+        :param compute_resource_requirements: compute_resource_requirements block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#compute_resource_requirements SagemakerInferenceComponent#compute_resource_requirements}
+        :param container: container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container SagemakerInferenceComponent#container}
+        :param data_cache_config: data_cache_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#data_cache_config SagemakerInferenceComponent#data_cache_config}
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#instance_type SagemakerInferenceComponent#instance_type}.
+        :param model_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#model_name SagemakerInferenceComponent#model_name}.
+        :param scheduling_config: scheduling_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#scheduling_config SagemakerInferenceComponent#scheduling_config}
+        :param startup_parameters: startup_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#startup_parameters SagemakerInferenceComponent#startup_parameters}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__79a77112892bac74d263716c0d44ea27f60df94e1520b82c9bcd7aab005435bb)
@@ -2269,7 +2137,7 @@ class SagemakerInferenceComponentSpecification:
 
     @builtins.property
     def base_inference_component_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#base_inference_component_name SagemakerInferenceComponent#base_inference_component_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#base_inference_component_name SagemakerInferenceComponent#base_inference_component_name}.'''
         result = self._values.get("base_inference_component_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2279,7 +2147,7 @@ class SagemakerInferenceComponentSpecification:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationComputeResourceRequirements"]]]:
         '''compute_resource_requirements block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#compute_resource_requirements SagemakerInferenceComponent#compute_resource_requirements}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#compute_resource_requirements SagemakerInferenceComponent#compute_resource_requirements}
         '''
         result = self._values.get("compute_resource_requirements")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationComputeResourceRequirements"]]], result)
@@ -2290,7 +2158,7 @@ class SagemakerInferenceComponentSpecification:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationContainer"]]]:
         '''container block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container SagemakerInferenceComponent#container}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container SagemakerInferenceComponent#container}
         '''
         result = self._values.get("container")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationContainer"]]], result)
@@ -2301,20 +2169,20 @@ class SagemakerInferenceComponentSpecification:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationDataCacheConfig"]]]:
         '''data_cache_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#data_cache_config SagemakerInferenceComponent#data_cache_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#data_cache_config SagemakerInferenceComponent#data_cache_config}
         '''
         result = self._values.get("data_cache_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationDataCacheConfig"]]], result)
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#instance_type SagemakerInferenceComponent#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#instance_type SagemakerInferenceComponent#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def model_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#model_name SagemakerInferenceComponent#model_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#model_name SagemakerInferenceComponent#model_name}.'''
         result = self._values.get("model_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2324,7 +2192,7 @@ class SagemakerInferenceComponentSpecification:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationSchedulingConfig"]]]:
         '''scheduling_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#scheduling_config SagemakerInferenceComponent#scheduling_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#scheduling_config SagemakerInferenceComponent#scheduling_config}
         '''
         result = self._values.get("scheduling_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationSchedulingConfig"]]], result)
@@ -2335,7 +2203,7 @@ class SagemakerInferenceComponentSpecification:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationStartupParameters"]]]:
         '''startup_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#startup_parameters SagemakerInferenceComponent#startup_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#startup_parameters SagemakerInferenceComponent#startup_parameters}
         '''
         result = self._values.get("startup_parameters")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationStartupParameters"]]], result)
@@ -2372,10 +2240,10 @@ class SagemakerInferenceComponentSpecificationComputeResourceRequirements:
         number_of_cpu_cores_required: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param min_memory_required_in_mb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#min_memory_required_in_mb SagemakerInferenceComponent#min_memory_required_in_mb}.
-        :param max_memory_required_in_mb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#max_memory_required_in_mb SagemakerInferenceComponent#max_memory_required_in_mb}.
-        :param number_of_accelerator_devices_required: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#number_of_accelerator_devices_required SagemakerInferenceComponent#number_of_accelerator_devices_required}.
-        :param number_of_cpu_cores_required: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#number_of_cpu_cores_required SagemakerInferenceComponent#number_of_cpu_cores_required}.
+        :param min_memory_required_in_mb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#min_memory_required_in_mb SagemakerInferenceComponent#min_memory_required_in_mb}.
+        :param max_memory_required_in_mb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#max_memory_required_in_mb SagemakerInferenceComponent#max_memory_required_in_mb}.
+        :param number_of_accelerator_devices_required: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#number_of_accelerator_devices_required SagemakerInferenceComponent#number_of_accelerator_devices_required}.
+        :param number_of_cpu_cores_required: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#number_of_cpu_cores_required SagemakerInferenceComponent#number_of_cpu_cores_required}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__875b4de6f8a0db832ce5427fa917e4b45702a8938929d0fce951a5f7601c375f)
@@ -2395,26 +2263,26 @@ class SagemakerInferenceComponentSpecificationComputeResourceRequirements:
 
     @builtins.property
     def min_memory_required_in_mb(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#min_memory_required_in_mb SagemakerInferenceComponent#min_memory_required_in_mb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#min_memory_required_in_mb SagemakerInferenceComponent#min_memory_required_in_mb}.'''
         result = self._values.get("min_memory_required_in_mb")
         assert result is not None, "Required property 'min_memory_required_in_mb' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def max_memory_required_in_mb(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#max_memory_required_in_mb SagemakerInferenceComponent#max_memory_required_in_mb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#max_memory_required_in_mb SagemakerInferenceComponent#max_memory_required_in_mb}.'''
         result = self._values.get("max_memory_required_in_mb")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def number_of_accelerator_devices_required(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#number_of_accelerator_devices_required SagemakerInferenceComponent#number_of_accelerator_devices_required}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#number_of_accelerator_devices_required SagemakerInferenceComponent#number_of_accelerator_devices_required}.'''
         result = self._values.get("number_of_accelerator_devices_required")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def number_of_cpu_cores_required(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#number_of_cpu_cores_required SagemakerInferenceComponent#number_of_cpu_cores_required}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#number_of_cpu_cores_required SagemakerInferenceComponent#number_of_cpu_cores_required}.'''
         result = self._values.get("number_of_cpu_cores_required")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2630,10 +2498,10 @@ class SagemakerInferenceComponentSpecificationContainer:
         image: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param artifact_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#artifact_url SagemakerInferenceComponent#artifact_url}.
-        :param container_metrics_config: container_metrics_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container_metrics_config SagemakerInferenceComponent#container_metrics_config}
-        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#environment SagemakerInferenceComponent#environment}.
-        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#image SagemakerInferenceComponent#image}.
+        :param artifact_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#artifact_url SagemakerInferenceComponent#artifact_url}.
+        :param container_metrics_config: container_metrics_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container_metrics_config SagemakerInferenceComponent#container_metrics_config}
+        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#environment SagemakerInferenceComponent#environment}.
+        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#image SagemakerInferenceComponent#image}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8ebc3a953fe3dc9ed2825aca3e34886c95e7ec99e8164ad916774b6c9c34d3c7)
@@ -2653,7 +2521,7 @@ class SagemakerInferenceComponentSpecificationContainer:
 
     @builtins.property
     def artifact_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#artifact_url SagemakerInferenceComponent#artifact_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#artifact_url SagemakerInferenceComponent#artifact_url}.'''
         result = self._values.get("artifact_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2663,7 +2531,7 @@ class SagemakerInferenceComponentSpecificationContainer:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationContainerContainerMetricsConfig"]]]:
         '''container_metrics_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container_metrics_config SagemakerInferenceComponent#container_metrics_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container_metrics_config SagemakerInferenceComponent#container_metrics_config}
         '''
         result = self._values.get("container_metrics_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationContainerContainerMetricsConfig"]]], result)
@@ -2672,13 +2540,13 @@ class SagemakerInferenceComponentSpecificationContainer:
     def environment(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#environment SagemakerInferenceComponent#environment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#environment SagemakerInferenceComponent#environment}.'''
         result = self._values.get("environment")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def image(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#image SagemakerInferenceComponent#image}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#image SagemakerInferenceComponent#image}.'''
         result = self._values.get("image")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2706,7 +2574,7 @@ class SagemakerInferenceComponentSpecificationContainerContainerMetricsConfig:
         metrics_endpoint: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationContainerContainerMetricsConfigMetricsEndpoint", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param metrics_endpoint: metrics_endpoint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metrics_endpoint SagemakerInferenceComponent#metrics_endpoint}
+        :param metrics_endpoint: metrics_endpoint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metrics_endpoint SagemakerInferenceComponent#metrics_endpoint}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__acf5dfc97b25243af73272ed555b731ebe11e06b8e0c8fae01883937c5e660b5)
@@ -2721,7 +2589,7 @@ class SagemakerInferenceComponentSpecificationContainerContainerMetricsConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationContainerContainerMetricsConfigMetricsEndpoint"]]]:
         '''metrics_endpoint block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metrics_endpoint SagemakerInferenceComponent#metrics_endpoint}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metrics_endpoint SagemakerInferenceComponent#metrics_endpoint}
         '''
         result = self._values.get("metrics_endpoint")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationContainerContainerMetricsConfigMetricsEndpoint"]]], result)
@@ -2808,8 +2676,8 @@ class SagemakerInferenceComponentSpecificationContainerContainerMetricsConfigMet
         metric_publish_frequency_in_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param metrics_endpoint_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metrics_endpoint_path SagemakerInferenceComponent#metrics_endpoint_path}.
-        :param metric_publish_frequency_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metric_publish_frequency_in_seconds SagemakerInferenceComponent#metric_publish_frequency_in_seconds}.
+        :param metrics_endpoint_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metrics_endpoint_path SagemakerInferenceComponent#metrics_endpoint_path}.
+        :param metric_publish_frequency_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metric_publish_frequency_in_seconds SagemakerInferenceComponent#metric_publish_frequency_in_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__47a379017ef11bb73e8d937e916a35addb9742fe79c1381851f820a683ad6e09)
@@ -2823,14 +2691,14 @@ class SagemakerInferenceComponentSpecificationContainerContainerMetricsConfigMet
 
     @builtins.property
     def metrics_endpoint_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metrics_endpoint_path SagemakerInferenceComponent#metrics_endpoint_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metrics_endpoint_path SagemakerInferenceComponent#metrics_endpoint_path}.'''
         result = self._values.get("metrics_endpoint_path")
         assert result is not None, "Required property 'metrics_endpoint_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_publish_frequency_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metric_publish_frequency_in_seconds SagemakerInferenceComponent#metric_publish_frequency_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metric_publish_frequency_in_seconds SagemakerInferenceComponent#metric_publish_frequency_in_seconds}.'''
         result = self._values.get("metric_publish_frequency_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3268,7 +3136,7 @@ class SagemakerInferenceComponentSpecificationDataCacheConfig:
         enable_caching: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param enable_caching: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#enable_caching SagemakerInferenceComponent#enable_caching}.
+        :param enable_caching: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#enable_caching SagemakerInferenceComponent#enable_caching}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fcdbeb47c3cee5a2218b67f35d0c13cd33ec00f7ab4f0cc017aaf6df1c5b2dda)
@@ -3281,7 +3149,7 @@ class SagemakerInferenceComponentSpecificationDataCacheConfig:
     def enable_caching(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#enable_caching SagemakerInferenceComponent#enable_caching}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#enable_caching SagemakerInferenceComponent#enable_caching}.'''
         result = self._values.get("enable_caching")
         assert result is not None, "Required property 'enable_caching' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -3750,8 +3618,8 @@ class SagemakerInferenceComponentSpecificationSchedulingConfig:
         availability_zone_balance: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationSchedulingConfigAvailabilityZoneBalance", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param placement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#placement_strategy SagemakerInferenceComponent#placement_strategy}.
-        :param availability_zone_balance: availability_zone_balance block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#availability_zone_balance SagemakerInferenceComponent#availability_zone_balance}
+        :param placement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#placement_strategy SagemakerInferenceComponent#placement_strategy}.
+        :param availability_zone_balance: availability_zone_balance block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#availability_zone_balance SagemakerInferenceComponent#availability_zone_balance}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__67bca2209c95157b986bb83d667e2456ebcd836296087e688c8b49d809bc4e4d)
@@ -3765,7 +3633,7 @@ class SagemakerInferenceComponentSpecificationSchedulingConfig:
 
     @builtins.property
     def placement_strategy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#placement_strategy SagemakerInferenceComponent#placement_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#placement_strategy SagemakerInferenceComponent#placement_strategy}.'''
         result = self._values.get("placement_strategy")
         assert result is not None, "Required property 'placement_strategy' is missing"
         return typing.cast(builtins.str, result)
@@ -3776,7 +3644,7 @@ class SagemakerInferenceComponentSpecificationSchedulingConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationSchedulingConfigAvailabilityZoneBalance"]]]:
         '''availability_zone_balance block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#availability_zone_balance SagemakerInferenceComponent#availability_zone_balance}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#availability_zone_balance SagemakerInferenceComponent#availability_zone_balance}
         '''
         result = self._values.get("availability_zone_balance")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationSchedulingConfigAvailabilityZoneBalance"]]], result)
@@ -3809,8 +3677,8 @@ class SagemakerInferenceComponentSpecificationSchedulingConfigAvailabilityZoneBa
         max_imbalance: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param enforcement_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#enforcement_mode SagemakerInferenceComponent#enforcement_mode}.
-        :param max_imbalance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#max_imbalance SagemakerInferenceComponent#max_imbalance}.
+        :param enforcement_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#enforcement_mode SagemakerInferenceComponent#enforcement_mode}.
+        :param max_imbalance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#max_imbalance SagemakerInferenceComponent#max_imbalance}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__eef6275acf5f2eac0b078e7d73cc5adba0ab244a3c0eac93dedff5bc66e8177c)
@@ -3824,14 +3692,14 @@ class SagemakerInferenceComponentSpecificationSchedulingConfigAvailabilityZoneBa
 
     @builtins.property
     def enforcement_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#enforcement_mode SagemakerInferenceComponent#enforcement_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#enforcement_mode SagemakerInferenceComponent#enforcement_mode}.'''
         result = self._values.get("enforcement_mode")
         assert result is not None, "Required property 'enforcement_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def max_imbalance(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#max_imbalance SagemakerInferenceComponent#max_imbalance}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#max_imbalance SagemakerInferenceComponent#max_imbalance}.'''
         result = self._values.get("max_imbalance")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4145,8 +4013,8 @@ class SagemakerInferenceComponentSpecificationStartupParameters:
         model_data_download_timeout_in_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param container_startup_health_check_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container_startup_health_check_timeout_in_seconds SagemakerInferenceComponent#container_startup_health_check_timeout_in_seconds}.
-        :param model_data_download_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#model_data_download_timeout_in_seconds SagemakerInferenceComponent#model_data_download_timeout_in_seconds}.
+        :param container_startup_health_check_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container_startup_health_check_timeout_in_seconds SagemakerInferenceComponent#container_startup_health_check_timeout_in_seconds}.
+        :param model_data_download_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#model_data_download_timeout_in_seconds SagemakerInferenceComponent#model_data_download_timeout_in_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f24aa523215306af7f206fc0bdf61624f7a6a1ff769a2406b4765b9b6ca4339a)
@@ -4162,13 +4030,13 @@ class SagemakerInferenceComponentSpecificationStartupParameters:
     def container_startup_health_check_timeout_in_seconds(
         self,
     ) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container_startup_health_check_timeout_in_seconds SagemakerInferenceComponent#container_startup_health_check_timeout_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container_startup_health_check_timeout_in_seconds SagemakerInferenceComponent#container_startup_health_check_timeout_in_seconds}.'''
         result = self._values.get("container_startup_health_check_timeout_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def model_data_download_timeout_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#model_data_download_timeout_in_seconds SagemakerInferenceComponent#model_data_download_timeout_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#model_data_download_timeout_in_seconds SagemakerInferenceComponent#model_data_download_timeout_in_seconds}.'''
         result = self._values.get("model_data_download_timeout_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4359,14 +4227,14 @@ class SagemakerInferenceComponentSpecifications:
         startup_parameters: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsStartupParameters", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param base_inference_component_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#base_inference_component_name SagemakerInferenceComponent#base_inference_component_name}.
-        :param compute_resource_requirements: compute_resource_requirements block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#compute_resource_requirements SagemakerInferenceComponent#compute_resource_requirements}
-        :param container: container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container SagemakerInferenceComponent#container}
-        :param data_cache_config: data_cache_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#data_cache_config SagemakerInferenceComponent#data_cache_config}
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#instance_type SagemakerInferenceComponent#instance_type}.
-        :param model_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#model_name SagemakerInferenceComponent#model_name}.
-        :param scheduling_config: scheduling_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#scheduling_config SagemakerInferenceComponent#scheduling_config}
-        :param startup_parameters: startup_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#startup_parameters SagemakerInferenceComponent#startup_parameters}
+        :param base_inference_component_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#base_inference_component_name SagemakerInferenceComponent#base_inference_component_name}.
+        :param compute_resource_requirements: compute_resource_requirements block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#compute_resource_requirements SagemakerInferenceComponent#compute_resource_requirements}
+        :param container: container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container SagemakerInferenceComponent#container}
+        :param data_cache_config: data_cache_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#data_cache_config SagemakerInferenceComponent#data_cache_config}
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#instance_type SagemakerInferenceComponent#instance_type}.
+        :param model_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#model_name SagemakerInferenceComponent#model_name}.
+        :param scheduling_config: scheduling_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#scheduling_config SagemakerInferenceComponent#scheduling_config}
+        :param startup_parameters: startup_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#startup_parameters SagemakerInferenceComponent#startup_parameters}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3cd1abb23f83d82b8528eebcaf919731ab04bc06fae19dbff4d55374d543a680)
@@ -4398,7 +4266,7 @@ class SagemakerInferenceComponentSpecifications:
 
     @builtins.property
     def base_inference_component_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#base_inference_component_name SagemakerInferenceComponent#base_inference_component_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#base_inference_component_name SagemakerInferenceComponent#base_inference_component_name}.'''
         result = self._values.get("base_inference_component_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4408,7 +4276,7 @@ class SagemakerInferenceComponentSpecifications:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]]]:
         '''compute_resource_requirements block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#compute_resource_requirements SagemakerInferenceComponent#compute_resource_requirements}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#compute_resource_requirements SagemakerInferenceComponent#compute_resource_requirements}
         '''
         result = self._values.get("compute_resource_requirements")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]]], result)
@@ -4419,7 +4287,7 @@ class SagemakerInferenceComponentSpecifications:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainer"]]]:
         '''container block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container SagemakerInferenceComponent#container}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container SagemakerInferenceComponent#container}
         '''
         result = self._values.get("container")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainer"]]], result)
@@ -4430,20 +4298,20 @@ class SagemakerInferenceComponentSpecifications:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsDataCacheConfig"]]]:
         '''data_cache_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#data_cache_config SagemakerInferenceComponent#data_cache_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#data_cache_config SagemakerInferenceComponent#data_cache_config}
         '''
         result = self._values.get("data_cache_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsDataCacheConfig"]]], result)
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#instance_type SagemakerInferenceComponent#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#instance_type SagemakerInferenceComponent#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def model_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#model_name SagemakerInferenceComponent#model_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#model_name SagemakerInferenceComponent#model_name}.'''
         result = self._values.get("model_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4453,7 +4321,7 @@ class SagemakerInferenceComponentSpecifications:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfig"]]]:
         '''scheduling_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#scheduling_config SagemakerInferenceComponent#scheduling_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#scheduling_config SagemakerInferenceComponent#scheduling_config}
         '''
         result = self._values.get("scheduling_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfig"]]], result)
@@ -4464,7 +4332,7 @@ class SagemakerInferenceComponentSpecifications:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsStartupParameters"]]]:
         '''startup_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#startup_parameters SagemakerInferenceComponent#startup_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#startup_parameters SagemakerInferenceComponent#startup_parameters}
         '''
         result = self._values.get("startup_parameters")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsStartupParameters"]]], result)
@@ -4501,10 +4369,10 @@ class SagemakerInferenceComponentSpecificationsComputeResourceRequirements:
         number_of_cpu_cores_required: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param min_memory_required_in_mb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#min_memory_required_in_mb SagemakerInferenceComponent#min_memory_required_in_mb}.
-        :param max_memory_required_in_mb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#max_memory_required_in_mb SagemakerInferenceComponent#max_memory_required_in_mb}.
-        :param number_of_accelerator_devices_required: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#number_of_accelerator_devices_required SagemakerInferenceComponent#number_of_accelerator_devices_required}.
-        :param number_of_cpu_cores_required: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#number_of_cpu_cores_required SagemakerInferenceComponent#number_of_cpu_cores_required}.
+        :param min_memory_required_in_mb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#min_memory_required_in_mb SagemakerInferenceComponent#min_memory_required_in_mb}.
+        :param max_memory_required_in_mb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#max_memory_required_in_mb SagemakerInferenceComponent#max_memory_required_in_mb}.
+        :param number_of_accelerator_devices_required: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#number_of_accelerator_devices_required SagemakerInferenceComponent#number_of_accelerator_devices_required}.
+        :param number_of_cpu_cores_required: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#number_of_cpu_cores_required SagemakerInferenceComponent#number_of_cpu_cores_required}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3ca66e660bd8ce329ad84f38f401be1e7076abbafe532fabfb4df1bc10d7f214)
@@ -4524,26 +4392,26 @@ class SagemakerInferenceComponentSpecificationsComputeResourceRequirements:
 
     @builtins.property
     def min_memory_required_in_mb(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#min_memory_required_in_mb SagemakerInferenceComponent#min_memory_required_in_mb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#min_memory_required_in_mb SagemakerInferenceComponent#min_memory_required_in_mb}.'''
         result = self._values.get("min_memory_required_in_mb")
         assert result is not None, "Required property 'min_memory_required_in_mb' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def max_memory_required_in_mb(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#max_memory_required_in_mb SagemakerInferenceComponent#max_memory_required_in_mb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#max_memory_required_in_mb SagemakerInferenceComponent#max_memory_required_in_mb}.'''
         result = self._values.get("max_memory_required_in_mb")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def number_of_accelerator_devices_required(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#number_of_accelerator_devices_required SagemakerInferenceComponent#number_of_accelerator_devices_required}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#number_of_accelerator_devices_required SagemakerInferenceComponent#number_of_accelerator_devices_required}.'''
         result = self._values.get("number_of_accelerator_devices_required")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def number_of_cpu_cores_required(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#number_of_cpu_cores_required SagemakerInferenceComponent#number_of_cpu_cores_required}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#number_of_cpu_cores_required SagemakerInferenceComponent#number_of_cpu_cores_required}.'''
         result = self._values.get("number_of_cpu_cores_required")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4557,186 +4425,6 @@ class SagemakerInferenceComponentSpecificationsComputeResourceRequirements:
         return "SagemakerInferenceComponentSpecificationsComputeResourceRequirements(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerInferenceComponentSpecificationsComputeResourceRequirementsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsComputeResourceRequirementsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e0ebe2297ee1a238e5456cdde427d22a4188c47df633a48690072eb6508b613b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentSpecificationsComputeResourceRequirementsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e8afe6482903f490697074be58205c489429c965881802825f9df5759d6d7a14)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentSpecificationsComputeResourceRequirementsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d7c28751f709f77ec64677ae76a60f2f62c5173b9d75d62c79c205cc09f6b846)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsComputeResourceRequirementsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsComputeResourceRequirementsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__030822de2209ecf6716e03dce7f790ecf8b15ca50192af79c369015b7a2e5ec0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetMaxMemoryRequiredInMb")
-    def reset_max_memory_required_in_mb(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMaxMemoryRequiredInMb", []))
-
-    @jsii.member(jsii_name="resetNumberOfAcceleratorDevicesRequired")
-    def reset_number_of_accelerator_devices_required(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetNumberOfAcceleratorDevicesRequired", []))
-
-    @jsii.member(jsii_name="resetNumberOfCpuCoresRequired")
-    def reset_number_of_cpu_cores_required(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetNumberOfCpuCoresRequired", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxMemoryRequiredInMbInput")
-    def max_memory_required_in_mb_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxMemoryRequiredInMbInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minMemoryRequiredInMbInput")
-    def min_memory_required_in_mb_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "minMemoryRequiredInMbInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="numberOfAcceleratorDevicesRequiredInput")
-    def number_of_accelerator_devices_required_input(
-        self,
-    ) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "numberOfAcceleratorDevicesRequiredInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="numberOfCpuCoresRequiredInput")
-    def number_of_cpu_cores_required_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "numberOfCpuCoresRequiredInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxMemoryRequiredInMb")
-    def max_memory_required_in_mb(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxMemoryRequiredInMb"))
-
-    @max_memory_required_in_mb.setter
-    def max_memory_required_in_mb(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__206ed6097927a17c5f1ca3d5eb46a5e04c74a1ebc8a3f52e061ff12939edc6b1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxMemoryRequiredInMb", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minMemoryRequiredInMb")
-    def min_memory_required_in_mb(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "minMemoryRequiredInMb"))
-
-    @min_memory_required_in_mb.setter
-    def min_memory_required_in_mb(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30bb2bee0c6de9d4f58d46c4477dec98b3e61790a0a01ff8626ac6e6990ecbed)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minMemoryRequiredInMb", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="numberOfAcceleratorDevicesRequired")
-    def number_of_accelerator_devices_required(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "numberOfAcceleratorDevicesRequired"))
-
-    @number_of_accelerator_devices_required.setter
-    def number_of_accelerator_devices_required(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e29cc430af8c819e0bc331db707c78299f7f5036ab02ccb300bcfb98a27c4d4a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "numberOfAcceleratorDevicesRequired", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="numberOfCpuCoresRequired")
-    def number_of_cpu_cores_required(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "numberOfCpuCoresRequired"))
-
-    @number_of_cpu_cores_required.setter
-    def number_of_cpu_cores_required(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2105715825bb295ca4d09723fb4e80afc9c5d683ac1aadf9f36f8a7e9fb40d52)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "numberOfCpuCoresRequired", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0bb22da2fa6ed47c0eccf81f23a0d094b9cded3603a2402ad315dc45606eb09b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4759,10 +4447,10 @@ class SagemakerInferenceComponentSpecificationsContainer:
         image: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param artifact_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#artifact_url SagemakerInferenceComponent#artifact_url}.
-        :param container_metrics_config: container_metrics_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container_metrics_config SagemakerInferenceComponent#container_metrics_config}
-        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#environment SagemakerInferenceComponent#environment}.
-        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#image SagemakerInferenceComponent#image}.
+        :param artifact_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#artifact_url SagemakerInferenceComponent#artifact_url}.
+        :param container_metrics_config: container_metrics_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container_metrics_config SagemakerInferenceComponent#container_metrics_config}
+        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#environment SagemakerInferenceComponent#environment}.
+        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#image SagemakerInferenceComponent#image}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1ff56303b2fe39f5ba1cbb9ee437c688a9b468fbf4ec226a27fce7e431f311c0)
@@ -4782,7 +4470,7 @@ class SagemakerInferenceComponentSpecificationsContainer:
 
     @builtins.property
     def artifact_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#artifact_url SagemakerInferenceComponent#artifact_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#artifact_url SagemakerInferenceComponent#artifact_url}.'''
         result = self._values.get("artifact_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4792,7 +4480,7 @@ class SagemakerInferenceComponentSpecificationsContainer:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]]]:
         '''container_metrics_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container_metrics_config SagemakerInferenceComponent#container_metrics_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container_metrics_config SagemakerInferenceComponent#container_metrics_config}
         '''
         result = self._values.get("container_metrics_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]]], result)
@@ -4801,13 +4489,13 @@ class SagemakerInferenceComponentSpecificationsContainer:
     def environment(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#environment SagemakerInferenceComponent#environment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#environment SagemakerInferenceComponent#environment}.'''
         result = self._values.get("environment")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def image(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#image SagemakerInferenceComponent#image}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#image SagemakerInferenceComponent#image}.'''
         result = self._values.get("image")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4835,7 +4523,7 @@ class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig:
         metrics_endpoint: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param metrics_endpoint: metrics_endpoint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metrics_endpoint SagemakerInferenceComponent#metrics_endpoint}
+        :param metrics_endpoint: metrics_endpoint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metrics_endpoint SagemakerInferenceComponent#metrics_endpoint}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e4bd04e50449b051425e7ac0199bfc4a9ea2f4a6f343598e8237e1369eb2a839)
@@ -4850,7 +4538,7 @@ class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]]]:
         '''metrics_endpoint block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metrics_endpoint SagemakerInferenceComponent#metrics_endpoint}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metrics_endpoint SagemakerInferenceComponent#metrics_endpoint}
         '''
         result = self._values.get("metrics_endpoint")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]]], result)
@@ -4865,60 +4553,6 @@ class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig:
         return "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a9444a95236d65cc85345121f84fe4d59aa731581d76e91e1548fd4eb6edd678)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__60a90d689c4f88c91056458ebab3fb8d1227de0e9127a4698ea1b8c7ff68ad7f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b27cd49cdd1419f00d8dc9450b7c123e42e78b132532b9f282e42bdcc074de80)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4937,8 +4571,8 @@ class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMe
         metric_publish_frequency_in_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param metrics_endpoint_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metrics_endpoint_path SagemakerInferenceComponent#metrics_endpoint_path}.
-        :param metric_publish_frequency_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metric_publish_frequency_in_seconds SagemakerInferenceComponent#metric_publish_frequency_in_seconds}.
+        :param metrics_endpoint_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metrics_endpoint_path SagemakerInferenceComponent#metrics_endpoint_path}.
+        :param metric_publish_frequency_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metric_publish_frequency_in_seconds SagemakerInferenceComponent#metric_publish_frequency_in_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3895e5d55e5725707b9d3563a103822a740cd885b69795befd369cd1f2530601)
@@ -4952,14 +4586,14 @@ class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMe
 
     @builtins.property
     def metrics_endpoint_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metrics_endpoint_path SagemakerInferenceComponent#metrics_endpoint_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metrics_endpoint_path SagemakerInferenceComponent#metrics_endpoint_path}.'''
         result = self._values.get("metrics_endpoint_path")
         assert result is not None, "Required property 'metrics_endpoint_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_publish_frequency_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#metric_publish_frequency_in_seconds SagemakerInferenceComponent#metric_publish_frequency_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#metric_publish_frequency_in_seconds SagemakerInferenceComponent#metric_publish_frequency_in_seconds}.'''
         result = self._values.get("metric_publish_frequency_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4975,416 +4609,6 @@ class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMe
         )
 
 
-class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a4a6b3a41d63eb7adb55bc7d0eebee516372652867e77a0c616380ea9c3e0021)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fe45af034b605d59fd5bee63c5f1f66e7f605c1cb5e82ca3ae9f7807dcb8a478)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ed855832cbb58a7b2b08e7c77a274cc03d69870cebd8b0113d752695bc7f7623)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__76ae254c2681c9b82b37774259f064f9660dbbf134feabb0e69350c4c860543b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetMetricPublishFrequencyInSeconds")
-    def reset_metric_publish_frequency_in_seconds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMetricPublishFrequencyInSeconds", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricPublishFrequencyInSecondsInput")
-    def metric_publish_frequency_in_seconds_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "metricPublishFrequencyInSecondsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricsEndpointPathInput")
-    def metrics_endpoint_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "metricsEndpointPathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricPublishFrequencyInSeconds")
-    def metric_publish_frequency_in_seconds(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "metricPublishFrequencyInSeconds"))
-
-    @metric_publish_frequency_in_seconds.setter
-    def metric_publish_frequency_in_seconds(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0086d2062bc7e069e7e48049ea25b9996767ccbe4bcc83613fc45f2ad28c182a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "metricPublishFrequencyInSeconds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="metricsEndpointPath")
-    def metrics_endpoint_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "metricsEndpointPath"))
-
-    @metrics_endpoint_path.setter
-    def metrics_endpoint_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94e9654e723bc0e40a65add778ad14ff45308f2204f6baef7c4c723d6110d085)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "metricsEndpointPath", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__21e8bb401d70291c2f3e4b80ff482fdc0d0cf5342c8bde0aaa6cfd49f3d1a1b2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9c87a125e98e6bf0b5a186dab29132df2dd39650d67b059f4022f183b918dea9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putMetricsEndpoint")
-    def put_metrics_endpoint(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f870cc9952ada517118884f463faafb2ccca0432d18cac03194bf82855eb48a4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putMetricsEndpoint", [value]))
-
-    @jsii.member(jsii_name="resetMetricsEndpoint")
-    def reset_metrics_endpoint(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMetricsEndpoint", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricsEndpoint")
-    def metrics_endpoint(
-        self,
-    ) -> "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointList":
-        return typing.cast("SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointList", jsii.get(self, "metricsEndpoint"))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricsEndpointInput")
-    def metrics_endpoint_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint"]]], jsii.get(self, "metricsEndpointInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be722dfdcf65bd49cae8452d9294efff839ddb4ed24c91ad34862f8c45b99fac)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsContainerList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsContainerList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f91f4017204c25f559fb3e3a7952a3b14b4bcb28630ad1303a042df2f230bdc5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentSpecificationsContainerOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f9dab0cb830683c2d3d466e44ec152847f8fe41f0d8f8900dd7891115cf46c85)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentSpecificationsContainerOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainer"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainer"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainer"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8d9e882d9bad355d82a3e45ab6e6a7e3059b850ba4d758b61eb001368c0a0813)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsContainerOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsContainerOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cf454f83519f722fcb486bd301b929f0a56b9e5516e06812e565e4223828c5ed)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putContainerMetricsConfig")
-    def put_container_metrics_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be16c6eb5b57fbf2e668a76e14230691fd43597a6fe84aedf56500c80c115967)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putContainerMetricsConfig", [value]))
-
-    @jsii.member(jsii_name="resetArtifactUrl")
-    def reset_artifact_url(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetArtifactUrl", []))
-
-    @jsii.member(jsii_name="resetContainerMetricsConfig")
-    def reset_container_metrics_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContainerMetricsConfig", []))
-
-    @jsii.member(jsii_name="resetEnvironment")
-    def reset_environment(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnvironment", []))
-
-    @jsii.member(jsii_name="resetImage")
-    def reset_image(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetImage", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerMetricsConfig")
-    def container_metrics_config(
-        self,
-    ) -> "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigList":
-        return typing.cast("SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigList", jsii.get(self, "containerMetricsConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resolvedImage")
-    def resolved_image(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "resolvedImage"))
-
-    @builtins.property
-    @jsii.member(jsii_name="artifactUrlInput")
-    def artifact_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "artifactUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerMetricsConfigInput")
-    def container_metrics_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig"]]], jsii.get(self, "containerMetricsConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="environmentInput")
-    def environment_input(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "environmentInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="imageInput")
-    def image_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "imageInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="artifactUrl")
-    def artifact_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "artifactUrl"))
-
-    @artifact_url.setter
-    def artifact_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__384d1506c82dee83f93538ad3d9e0504c5602535ff3902e782600bb1df3e8de5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "artifactUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="environment")
-    def environment(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "environment"))
-
-    @environment.setter
-    def environment(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__550431a5598d735d6d0ed5873a60223093976f6f891955a4f66656cef84bae19)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "environment", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="image")
-    def image(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "image"))
-
-    @image.setter
-    def image(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4efde066078cb52adff6e94cd719e317140e4aeec79ce5ab795fe623fd9e107e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "image", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsContainer"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsContainer"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsContainer"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9f415bc4e845bab5a69ff492be887d300f2237633a7471d73d78500aa1cbc4bb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsDataCacheConfig",
     jsii_struct_bases=[],
@@ -5397,7 +4621,7 @@ class SagemakerInferenceComponentSpecificationsDataCacheConfig:
         enable_caching: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param enable_caching: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#enable_caching SagemakerInferenceComponent#enable_caching}.
+        :param enable_caching: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#enable_caching SagemakerInferenceComponent#enable_caching}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4f2032d77c7b8a2ac959562e6d1d34599b6b1ddb3e463dd69cb495708e041c5b)
@@ -5410,7 +4634,7 @@ class SagemakerInferenceComponentSpecificationsDataCacheConfig:
     def enable_caching(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#enable_caching SagemakerInferenceComponent#enable_caching}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#enable_caching SagemakerInferenceComponent#enable_caching}.'''
         result = self._values.get("enable_caching")
         assert result is not None, "Required property 'enable_caching' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -5425,442 +4649,6 @@ class SagemakerInferenceComponentSpecificationsDataCacheConfig:
         return "SagemakerInferenceComponentSpecificationsDataCacheConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerInferenceComponentSpecificationsDataCacheConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsDataCacheConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fe13f19af1bc6730842b127b34eb7b74aeebb1a52b468b26c979a83bf795333e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentSpecificationsDataCacheConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b27bb8f15d6033f0b07c4652682078c9302feecbf24144349265df6163e664eb)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentSpecificationsDataCacheConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsDataCacheConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsDataCacheConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsDataCacheConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a293783f00601d3c444f94e5de4880b3858dc8eeb948277e510ab7b607f8ab43)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsDataCacheConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsDataCacheConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a5a115a5ca57d26f147abf971464d06aa189b74dc2b397c7d318e50b56bd4b26)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="enableCachingInput")
-    def enable_caching_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enableCachingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enableCaching")
-    def enable_caching(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enableCaching"))
-
-    @enable_caching.setter
-    def enable_caching(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9afbe10441b09faa0452b4d89c3b93e8f49e12ea52adaf2af787d39978c720fd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enableCaching", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsDataCacheConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsDataCacheConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsDataCacheConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5dbcdf406b78574bd46a426675e39bed4e9323853aff90088a24c5ef624fd634)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__732fa9be3c6e4d767a838daae3814eaa53bddad080109fcad28acff560ebcedf)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentSpecificationsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__de2e2d65b7a3975e0c05b7cef25f7c6bd7a1584dd9ea65d49cfd7597747f1f55)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentSpecificationsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecifications"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecifications"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecifications"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff2cfa7368c1277229b6a19b77d8c6ad412994fa94b380f6ba76b462ede21867)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__67877f69a09fcc98df3e4a53e4463ccc9f7aee019503f2a5d242ecd9aaa59dba)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putComputeResourceRequirements")
-    def put_compute_resource_requirements(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsComputeResourceRequirements", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f8de3e8abc3c61513d409482770b6de46ec6d5487ac8b3e416faccd677ac607b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putComputeResourceRequirements", [value]))
-
-    @jsii.member(jsii_name="putContainer")
-    def put_container(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsContainer", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d28e4764cfe1a8c007dbb4526afd091091cb1f75f166a20a702a79dcf2f85bf2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putContainer", [value]))
-
-    @jsii.member(jsii_name="putDataCacheConfig")
-    def put_data_cache_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsDataCacheConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a26649d8929ed1aba3b80b3199985cee5847c05bd1c51477ea8c6ec0a1d955ec)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putDataCacheConfig", [value]))
-
-    @jsii.member(jsii_name="putSchedulingConfig")
-    def put_scheduling_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsSchedulingConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4608f4713749e37717ec0d14a9e077bbfd52fcc270a1d8790c93088647da405d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putSchedulingConfig", [value]))
-
-    @jsii.member(jsii_name="putStartupParameters")
-    def put_startup_parameters(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsStartupParameters", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__76f55cc624d33cd5fec6dacfca117a9647c7236f05ad979eb4c7a4079c45a14e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putStartupParameters", [value]))
-
-    @jsii.member(jsii_name="resetBaseInferenceComponentName")
-    def reset_base_inference_component_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBaseInferenceComponentName", []))
-
-    @jsii.member(jsii_name="resetComputeResourceRequirements")
-    def reset_compute_resource_requirements(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetComputeResourceRequirements", []))
-
-    @jsii.member(jsii_name="resetContainer")
-    def reset_container(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContainer", []))
-
-    @jsii.member(jsii_name="resetDataCacheConfig")
-    def reset_data_cache_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDataCacheConfig", []))
-
-    @jsii.member(jsii_name="resetInstanceType")
-    def reset_instance_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceType", []))
-
-    @jsii.member(jsii_name="resetModelName")
-    def reset_model_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetModelName", []))
-
-    @jsii.member(jsii_name="resetSchedulingConfig")
-    def reset_scheduling_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSchedulingConfig", []))
-
-    @jsii.member(jsii_name="resetStartupParameters")
-    def reset_startup_parameters(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStartupParameters", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="computeResourceRequirements")
-    def compute_resource_requirements(
-        self,
-    ) -> "SagemakerInferenceComponentSpecificationsComputeResourceRequirementsList":
-        return typing.cast("SagemakerInferenceComponentSpecificationsComputeResourceRequirementsList", jsii.get(self, "computeResourceRequirements"))
-
-    @builtins.property
-    @jsii.member(jsii_name="container")
-    def container(self) -> "SagemakerInferenceComponentSpecificationsContainerList":
-        return typing.cast("SagemakerInferenceComponentSpecificationsContainerList", jsii.get(self, "container"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataCacheConfig")
-    def data_cache_config(
-        self,
-    ) -> "SagemakerInferenceComponentSpecificationsDataCacheConfigList":
-        return typing.cast("SagemakerInferenceComponentSpecificationsDataCacheConfigList", jsii.get(self, "dataCacheConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="schedulingConfig")
-    def scheduling_config(
-        self,
-    ) -> "SagemakerInferenceComponentSpecificationsSchedulingConfigList":
-        return typing.cast("SagemakerInferenceComponentSpecificationsSchedulingConfigList", jsii.get(self, "schedulingConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="startupParameters")
-    def startup_parameters(
-        self,
-    ) -> "SagemakerInferenceComponentSpecificationsStartupParametersList":
-        return typing.cast("SagemakerInferenceComponentSpecificationsStartupParametersList", jsii.get(self, "startupParameters"))
-
-    @builtins.property
-    @jsii.member(jsii_name="baseInferenceComponentNameInput")
-    def base_inference_component_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "baseInferenceComponentNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="computeResourceRequirementsInput")
-    def compute_resource_requirements_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsComputeResourceRequirements"]]], jsii.get(self, "computeResourceRequirementsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerInput")
-    def container_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainer"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsContainer"]]], jsii.get(self, "containerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataCacheConfigInput")
-    def data_cache_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsDataCacheConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsDataCacheConfig"]]], jsii.get(self, "dataCacheConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeInput")
-    def instance_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelNameInput")
-    def model_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "modelNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="schedulingConfigInput")
-    def scheduling_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfig"]]], jsii.get(self, "schedulingConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="startupParametersInput")
-    def startup_parameters_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsStartupParameters"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsStartupParameters"]]], jsii.get(self, "startupParametersInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="baseInferenceComponentName")
-    def base_inference_component_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "baseInferenceComponentName"))
-
-    @base_inference_component_name.setter
-    def base_inference_component_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__234a17b6ad4a6b63c73e37df7b1a3914371bdaa7cbfd37718acc32764dc8ae39)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "baseInferenceComponentName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceType")
-    def instance_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceType"))
-
-    @instance_type.setter
-    def instance_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d42ccfa27431266a4a6573c03a412897679fbdce5dd942014fa31e1113aac927)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="modelName")
-    def model_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "modelName"))
-
-    @model_name.setter
-    def model_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__77285465d7165341378ef654e7cfa5911808ce8deb3ecf10f701f7b840625873)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "modelName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecifications"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecifications"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecifications"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8b98586455705c19e2a9b8665b0d5303df06fa2d01fc8368523f258267192acf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -5879,8 +4667,8 @@ class SagemakerInferenceComponentSpecificationsSchedulingConfig:
         availability_zone_balance: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param placement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#placement_strategy SagemakerInferenceComponent#placement_strategy}.
-        :param availability_zone_balance: availability_zone_balance block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#availability_zone_balance SagemakerInferenceComponent#availability_zone_balance}
+        :param placement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#placement_strategy SagemakerInferenceComponent#placement_strategy}.
+        :param availability_zone_balance: availability_zone_balance block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#availability_zone_balance SagemakerInferenceComponent#availability_zone_balance}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9f1faa6d0704e1c0802fe598cefc52b18adf41ca8ea8bf7469de079f574a47f5)
@@ -5894,7 +4682,7 @@ class SagemakerInferenceComponentSpecificationsSchedulingConfig:
 
     @builtins.property
     def placement_strategy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#placement_strategy SagemakerInferenceComponent#placement_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#placement_strategy SagemakerInferenceComponent#placement_strategy}.'''
         result = self._values.get("placement_strategy")
         assert result is not None, "Required property 'placement_strategy' is missing"
         return typing.cast(builtins.str, result)
@@ -5905,7 +4693,7 @@ class SagemakerInferenceComponentSpecificationsSchedulingConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]]]:
         '''availability_zone_balance block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#availability_zone_balance SagemakerInferenceComponent#availability_zone_balance}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#availability_zone_balance SagemakerInferenceComponent#availability_zone_balance}
         '''
         result = self._values.get("availability_zone_balance")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]]], result)
@@ -5938,8 +4726,8 @@ class SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneB
         max_imbalance: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param enforcement_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#enforcement_mode SagemakerInferenceComponent#enforcement_mode}.
-        :param max_imbalance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#max_imbalance SagemakerInferenceComponent#max_imbalance}.
+        :param enforcement_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#enforcement_mode SagemakerInferenceComponent#enforcement_mode}.
+        :param max_imbalance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#max_imbalance SagemakerInferenceComponent#max_imbalance}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8c5d0cf2a8771cac68ae68ba74fed7c4926f97ef78dc9e58a2c05c962580a05c)
@@ -5953,14 +4741,14 @@ class SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneB
 
     @builtins.property
     def enforcement_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#enforcement_mode SagemakerInferenceComponent#enforcement_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#enforcement_mode SagemakerInferenceComponent#enforcement_mode}.'''
         result = self._values.get("enforcement_mode")
         assert result is not None, "Required property 'enforcement_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def max_imbalance(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#max_imbalance SagemakerInferenceComponent#max_imbalance}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#max_imbalance SagemakerInferenceComponent#max_imbalance}.'''
         result = self._values.get("max_imbalance")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5974,288 +4762,6 @@ class SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneB
         return "SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__68422fbfb5e7349b869c871121c51f7535a50eab3a1e0a46961d440908a6698a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__559b43dedffd8dd43862ebbef756fe6e9d3a732b80ef66e6ef09f70a2dcfbe49)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__12d99bcd250a87d915c3f3ad20a978c6e2e3f5b15c470edf506cdd38a56da390)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1ee63bcf423ec8e3c552010e8078c51af75a71eaa8a3529d2b4bc39f81f03098)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetMaxImbalance")
-    def reset_max_imbalance(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMaxImbalance", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="enforcementModeInput")
-    def enforcement_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "enforcementModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxImbalanceInput")
-    def max_imbalance_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxImbalanceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enforcementMode")
-    def enforcement_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "enforcementMode"))
-
-    @enforcement_mode.setter
-    def enforcement_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cb4fbccfd43462653534c7319cace418e224cad6e296cefa0ee869da8e8ccfc9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enforcementMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="maxImbalance")
-    def max_imbalance(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxImbalance"))
-
-    @max_imbalance.setter
-    def max_imbalance(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f06a0010af955f14979cbb6c12defab2b1db3b987e6ee69cc33af13b2419d23e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxImbalance", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b958cf961be35d94de3635703fc75af43aa7237f7a81fdac1f1ade81c6a98bdf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsSchedulingConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsSchedulingConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a9989ec663d2afeff6d6b610ee9cf6dbab6695f813cca2a705361fff9ced265e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentSpecificationsSchedulingConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0a3d638ae9a90da4e58ec884fb7928b0d896c8691493f8e5905b3aea33430678)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentSpecificationsSchedulingConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c3d2d0ea2d0e3558fc49bbbcf3c89f7dfe0e8a55b6b37d599441a73b248c8329)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsSchedulingConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsSchedulingConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__107714d0b82ef41c4ce21d79aadc2f6769c35f0ce9bee5fa05fb0ba89b62bdfd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAvailabilityZoneBalance")
-    def put_availability_zone_balance(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ce197982b75f4a540e90d4f39bdb50e611c5fa84782bf34a3a4d50570489fccd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAvailabilityZoneBalance", [value]))
-
-    @jsii.member(jsii_name="resetAvailabilityZoneBalance")
-    def reset_availability_zone_balance(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAvailabilityZoneBalance", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityZoneBalance")
-    def availability_zone_balance(
-        self,
-    ) -> "SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceList":
-        return typing.cast("SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceList", jsii.get(self, "availabilityZoneBalance"))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityZoneBalanceInput")
-    def availability_zone_balance_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance"]]], jsii.get(self, "availabilityZoneBalanceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="placementStrategyInput")
-    def placement_strategy_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "placementStrategyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="placementStrategy")
-    def placement_strategy(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "placementStrategy"))
-
-    @placement_strategy.setter
-    def placement_strategy(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7671a2bdb480a29b7e0b435db78d18346062d9289afd92c201c3ccdb266a7349)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "placementStrategy", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsSchedulingConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsSchedulingConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsSchedulingConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30bc0794aab1fd5601344315071feaece661dffa6a0b2b4bc27c191621efcd76)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6274,8 +4780,8 @@ class SagemakerInferenceComponentSpecificationsStartupParameters:
         model_data_download_timeout_in_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param container_startup_health_check_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container_startup_health_check_timeout_in_seconds SagemakerInferenceComponent#container_startup_health_check_timeout_in_seconds}.
-        :param model_data_download_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#model_data_download_timeout_in_seconds SagemakerInferenceComponent#model_data_download_timeout_in_seconds}.
+        :param container_startup_health_check_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container_startup_health_check_timeout_in_seconds SagemakerInferenceComponent#container_startup_health_check_timeout_in_seconds}.
+        :param model_data_download_timeout_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#model_data_download_timeout_in_seconds SagemakerInferenceComponent#model_data_download_timeout_in_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__43ad68672cb1669eada159556ffb7d6eb3793e64789049f9b7e56bef88eb997b)
@@ -6291,13 +4797,13 @@ class SagemakerInferenceComponentSpecificationsStartupParameters:
     def container_startup_health_check_timeout_in_seconds(
         self,
     ) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#container_startup_health_check_timeout_in_seconds SagemakerInferenceComponent#container_startup_health_check_timeout_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#container_startup_health_check_timeout_in_seconds SagemakerInferenceComponent#container_startup_health_check_timeout_in_seconds}.'''
         result = self._values.get("container_startup_health_check_timeout_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def model_data_download_timeout_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#model_data_download_timeout_in_seconds SagemakerInferenceComponent#model_data_download_timeout_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#model_data_download_timeout_in_seconds SagemakerInferenceComponent#model_data_download_timeout_in_seconds}.'''
         result = self._values.get("model_data_download_timeout_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -6311,153 +4817,6 @@ class SagemakerInferenceComponentSpecificationsStartupParameters:
         return "SagemakerInferenceComponentSpecificationsStartupParameters(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerInferenceComponentSpecificationsStartupParametersList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsStartupParametersList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__19c2174481696deda3c8280c8f15658c5c6973f646c975f2070f680cb84c2d87)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerInferenceComponentSpecificationsStartupParametersOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__75fd6cb6cd5f0e038c5c00ed42bb5ec20f90bdcb7df16fe2d3b45cb5431059d7)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerInferenceComponentSpecificationsStartupParametersOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsStartupParameters"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsStartupParameters"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerInferenceComponentSpecificationsStartupParameters"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4cb6e8b6f340f1dbc0f1c983ff42663e9c62d6f6fdd04726f605eca0da8e0019)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerInferenceComponentSpecificationsStartupParametersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerInferenceComponent.SagemakerInferenceComponentSpecificationsStartupParametersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e5457e93fed00e7c6b69f240861762867ba7543a0d48ebd8050e31054939e63f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetContainerStartupHealthCheckTimeoutInSeconds")
-    def reset_container_startup_health_check_timeout_in_seconds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContainerStartupHealthCheckTimeoutInSeconds", []))
-
-    @jsii.member(jsii_name="resetModelDataDownloadTimeoutInSeconds")
-    def reset_model_data_download_timeout_in_seconds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetModelDataDownloadTimeoutInSeconds", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerStartupHealthCheckTimeoutInSecondsInput")
-    def container_startup_health_check_timeout_in_seconds_input(
-        self,
-    ) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "containerStartupHealthCheckTimeoutInSecondsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelDataDownloadTimeoutInSecondsInput")
-    def model_data_download_timeout_in_seconds_input(
-        self,
-    ) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "modelDataDownloadTimeoutInSecondsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerStartupHealthCheckTimeoutInSeconds")
-    def container_startup_health_check_timeout_in_seconds(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "containerStartupHealthCheckTimeoutInSeconds"))
-
-    @container_startup_health_check_timeout_in_seconds.setter
-    def container_startup_health_check_timeout_in_seconds(
-        self,
-        value: jsii.Number,
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__055bf0c87cec0a700bad37130aac2a3d20fd35224770d57154730289bdc5a10b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "containerStartupHealthCheckTimeoutInSeconds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="modelDataDownloadTimeoutInSeconds")
-    def model_data_download_timeout_in_seconds(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "modelDataDownloadTimeoutInSeconds"))
-
-    @model_data_download_timeout_in_seconds.setter
-    def model_data_download_timeout_in_seconds(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ca9ad48fbe289d093092558a8e0c4cccaf21d5cb531a33b1b3e14d317d2e4f5b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "modelDataDownloadTimeoutInSeconds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsStartupParameters"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsStartupParameters"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerInferenceComponentSpecificationsStartupParameters"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__51231851bcd18fa750607fb0e2b8270b0ded96d505961943a0b99e970682b87f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6474,9 +4833,9 @@ class SagemakerInferenceComponentTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#create SagemakerInferenceComponent#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#delete SagemakerInferenceComponent#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#update SagemakerInferenceComponent#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#create SagemakerInferenceComponent#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#delete SagemakerInferenceComponent#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#update SagemakerInferenceComponent#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a1a8fd2cd6a1ce77689f11a823c0c067e02a4d2c2d8aec8bb830cbec8cdbfe6d)
@@ -6495,7 +4854,7 @@ class SagemakerInferenceComponentTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#create SagemakerInferenceComponent#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#create SagemakerInferenceComponent#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -6504,7 +4863,7 @@ class SagemakerInferenceComponentTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#delete SagemakerInferenceComponent#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#delete SagemakerInferenceComponent#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -6513,7 +4872,7 @@ class SagemakerInferenceComponentTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_inference_component#update SagemakerInferenceComponent#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_inference_component#update SagemakerInferenceComponent#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -6650,8 +5009,6 @@ __all__ = [
     "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyMaximumBatchSizeOutputReference",
     "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyOutputReference",
     "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize",
-    "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeList",
-    "SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSizeOutputReference",
     "SagemakerInferenceComponentRuntimeConfig",
     "SagemakerInferenceComponentRuntimeConfigList",
     "SagemakerInferenceComponentRuntimeConfigOutputReference",
@@ -6687,31 +5044,13 @@ __all__ = [
     "SagemakerInferenceComponentSpecificationStartupParametersOutputReference",
     "SagemakerInferenceComponentSpecifications",
     "SagemakerInferenceComponentSpecificationsComputeResourceRequirements",
-    "SagemakerInferenceComponentSpecificationsComputeResourceRequirementsList",
-    "SagemakerInferenceComponentSpecificationsComputeResourceRequirementsOutputReference",
     "SagemakerInferenceComponentSpecificationsContainer",
     "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig",
-    "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigList",
     "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint",
-    "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointList",
-    "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpointOutputReference",
-    "SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigOutputReference",
-    "SagemakerInferenceComponentSpecificationsContainerList",
-    "SagemakerInferenceComponentSpecificationsContainerOutputReference",
     "SagemakerInferenceComponentSpecificationsDataCacheConfig",
-    "SagemakerInferenceComponentSpecificationsDataCacheConfigList",
-    "SagemakerInferenceComponentSpecificationsDataCacheConfigOutputReference",
-    "SagemakerInferenceComponentSpecificationsList",
-    "SagemakerInferenceComponentSpecificationsOutputReference",
     "SagemakerInferenceComponentSpecificationsSchedulingConfig",
     "SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance",
-    "SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceList",
-    "SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalanceOutputReference",
-    "SagemakerInferenceComponentSpecificationsSchedulingConfigList",
-    "SagemakerInferenceComponentSpecificationsSchedulingConfigOutputReference",
     "SagemakerInferenceComponentSpecificationsStartupParameters",
-    "SagemakerInferenceComponentSpecificationsStartupParametersList",
-    "SagemakerInferenceComponentSpecificationsStartupParametersOutputReference",
     "SagemakerInferenceComponentTimeouts",
     "SagemakerInferenceComponentTimeoutsOutputReference",
 ]
@@ -7108,53 +5447,6 @@ def _typecheckingstub__27470edd7dfd76605c3cb5f6fb12cf548d90ee7b35a6762b7b785be49
     *,
     type: builtins.str,
     value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fee809fc428e40bc511417d8f4a9aed52e08d29652140674f10c1aa714dffc2e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a9337ef95b3fd21086c6c1ad911a1c6072c8567fac73c2a08b7423f3c5042502(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__47cad48cf5b0011b272486ed5d3cd7b09efb517cf3251e172a2eee2cdbe63a54(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bc81b670d2f8b60e22eb550016c45faa5496ab2f28267db6081ca4ca38350b2e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a0c41c79a2b2f1c122a708add7a32fe085759a99010d9b7e8744099d42f70c13(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__80ea0bcb4d00c5c7f8d7da339bc8efaaba6a7050ca4bcc35df5a5faa7052277a(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d32c066bd0a73f7c1c4073a66374871e648f98e53ec6b295e076829429a322b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentDeploymentConfigRollingUpdatePolicyRollbackMaximumBatchSize]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -7811,65 +6103,6 @@ def _typecheckingstub__3ca66e660bd8ce329ad84f38f401be1e7076abbafe532fabfb4df1bc1
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__e0ebe2297ee1a238e5456cdde427d22a4188c47df633a48690072eb6508b613b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e8afe6482903f490697074be58205c489429c965881802825f9df5759d6d7a14(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d7c28751f709f77ec64677ae76a60f2f62c5173b9d75d62c79c205cc09f6b846(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentSpecificationsComputeResourceRequirements]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__030822de2209ecf6716e03dce7f790ecf8b15ca50192af79c369015b7a2e5ec0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__206ed6097927a17c5f1ca3d5eb46a5e04c74a1ebc8a3f52e061ff12939edc6b1(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30bb2bee0c6de9d4f58d46c4477dec98b3e61790a0a01ff8626ac6e6990ecbed(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e29cc430af8c819e0bc331db707c78299f7f5036ab02ccb300bcfb98a27c4d4a(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2105715825bb295ca4d09723fb4e80afc9c5d683ac1aadf9f36f8a7e9fb40d52(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0bb22da2fa6ed47c0eccf81f23a0d094b9cded3603a2402ad315dc45606eb09b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentSpecificationsComputeResourceRequirements]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__1ff56303b2fe39f5ba1cbb9ee437c688a9b468fbf4ec226a27fce7e431f311c0(
     *,
     artifact_url: typing.Optional[builtins.str] = None,
@@ -7887,26 +6120,6 @@ def _typecheckingstub__e4bd04e50449b051425e7ac0199bfc4a9ea2f4a6f343598e8237e1369
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a9444a95236d65cc85345121f84fe4d59aa731581d76e91e1548fd4eb6edd678(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__60a90d689c4f88c91056458ebab3fb8d1227de0e9127a4698ea1b8c7ff68ad7f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b27cd49cdd1419f00d8dc9450b7c123e42e78b132532b9f282e42bdcc074de80(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3895e5d55e5725707b9d3563a103822a740cd885b69795befd369cd1f2530601(
     *,
     metrics_endpoint_path: builtins.str,
@@ -7915,260 +6128,9 @@ def _typecheckingstub__3895e5d55e5725707b9d3563a103822a740cd885b69795befd369cd1f
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a4a6b3a41d63eb7adb55bc7d0eebee516372652867e77a0c616380ea9c3e0021(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fe45af034b605d59fd5bee63c5f1f66e7f605c1cb5e82ca3ae9f7807dcb8a478(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ed855832cbb58a7b2b08e7c77a274cc03d69870cebd8b0113d752695bc7f7623(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__76ae254c2681c9b82b37774259f064f9660dbbf134feabb0e69350c4c860543b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0086d2062bc7e069e7e48049ea25b9996767ccbe4bcc83613fc45f2ad28c182a(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94e9654e723bc0e40a65add778ad14ff45308f2204f6baef7c4c723d6110d085(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__21e8bb401d70291c2f3e4b80ff482fdc0d0cf5342c8bde0aaa6cfd49f3d1a1b2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9c87a125e98e6bf0b5a186dab29132df2dd39650d67b059f4022f183b918dea9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f870cc9952ada517118884f463faafb2ccca0432d18cac03194bf82855eb48a4(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfigMetricsEndpoint, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be722dfdcf65bd49cae8452d9294efff839ddb4ed24c91ad34862f8c45b99fac(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f91f4017204c25f559fb3e3a7952a3b14b4bcb28630ad1303a042df2f230bdc5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f9dab0cb830683c2d3d466e44ec152847f8fe41f0d8f8900dd7891115cf46c85(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8d9e882d9bad355d82a3e45ab6e6a7e3059b850ba4d758b61eb001368c0a0813(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentSpecificationsContainer]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cf454f83519f722fcb486bd301b929f0a56b9e5516e06812e565e4223828c5ed(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be16c6eb5b57fbf2e668a76e14230691fd43597a6fe84aedf56500c80c115967(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerInferenceComponentSpecificationsContainerContainerMetricsConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__384d1506c82dee83f93538ad3d9e0504c5602535ff3902e782600bb1df3e8de5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__550431a5598d735d6d0ed5873a60223093976f6f891955a4f66656cef84bae19(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4efde066078cb52adff6e94cd719e317140e4aeec79ce5ab795fe623fd9e107e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9f415bc4e845bab5a69ff492be887d300f2237633a7471d73d78500aa1cbc4bb(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentSpecificationsContainer]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__4f2032d77c7b8a2ac959562e6d1d34599b6b1ddb3e463dd69cb495708e041c5b(
     *,
     enable_caching: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fe13f19af1bc6730842b127b34eb7b74aeebb1a52b468b26c979a83bf795333e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b27bb8f15d6033f0b07c4652682078c9302feecbf24144349265df6163e664eb(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a293783f00601d3c444f94e5de4880b3858dc8eeb948277e510ab7b607f8ab43(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentSpecificationsDataCacheConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a5a115a5ca57d26f147abf971464d06aa189b74dc2b397c7d318e50b56bd4b26(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9afbe10441b09faa0452b4d89c3b93e8f49e12ea52adaf2af787d39978c720fd(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5dbcdf406b78574bd46a426675e39bed4e9323853aff90088a24c5ef624fd634(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentSpecificationsDataCacheConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__732fa9be3c6e4d767a838daae3814eaa53bddad080109fcad28acff560ebcedf(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__de2e2d65b7a3975e0c05b7cef25f7c6bd7a1584dd9ea65d49cfd7597747f1f55(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff2cfa7368c1277229b6a19b77d8c6ad412994fa94b380f6ba76b462ede21867(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentSpecifications]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__67877f69a09fcc98df3e4a53e4463ccc9f7aee019503f2a5d242ecd9aaa59dba(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f8de3e8abc3c61513d409482770b6de46ec6d5487ac8b3e416faccd677ac607b(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerInferenceComponentSpecificationsComputeResourceRequirements, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d28e4764cfe1a8c007dbb4526afd091091cb1f75f166a20a702a79dcf2f85bf2(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerInferenceComponentSpecificationsContainer, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a26649d8929ed1aba3b80b3199985cee5847c05bd1c51477ea8c6ec0a1d955ec(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerInferenceComponentSpecificationsDataCacheConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4608f4713749e37717ec0d14a9e077bbfd52fcc270a1d8790c93088647da405d(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerInferenceComponentSpecificationsSchedulingConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__76f55cc624d33cd5fec6dacfca117a9647c7236f05ad979eb4c7a4079c45a14e(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerInferenceComponentSpecificationsStartupParameters, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__234a17b6ad4a6b63c73e37df7b1a3914371bdaa7cbfd37718acc32764dc8ae39(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d42ccfa27431266a4a6573c03a412897679fbdce5dd942014fa31e1113aac927(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__77285465d7165341378ef654e7cfa5911808ce8deb3ecf10f701f7b840625873(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8b98586455705c19e2a9b8665b0d5303df06fa2d01fc8368523f258267192acf(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentSpecifications]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -8189,151 +6151,10 @@ def _typecheckingstub__8c5d0cf2a8771cac68ae68ba74fed7c4926f97ef78dc9e58a2c05c962
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__68422fbfb5e7349b869c871121c51f7535a50eab3a1e0a46961d440908a6698a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__559b43dedffd8dd43862ebbef756fe6e9d3a732b80ef66e6ef09f70a2dcfbe49(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__12d99bcd250a87d915c3f3ad20a978c6e2e3f5b15c470edf506cdd38a56da390(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1ee63bcf423ec8e3c552010e8078c51af75a71eaa8a3529d2b4bc39f81f03098(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cb4fbccfd43462653534c7319cace418e224cad6e296cefa0ee869da8e8ccfc9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f06a0010af955f14979cbb6c12defab2b1db3b987e6ee69cc33af13b2419d23e(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b958cf961be35d94de3635703fc75af43aa7237f7a81fdac1f1ade81c6a98bdf(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a9989ec663d2afeff6d6b610ee9cf6dbab6695f813cca2a705361fff9ced265e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0a3d638ae9a90da4e58ec884fb7928b0d896c8691493f8e5905b3aea33430678(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c3d2d0ea2d0e3558fc49bbbcf3c89f7dfe0e8a55b6b37d599441a73b248c8329(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentSpecificationsSchedulingConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__107714d0b82ef41c4ce21d79aadc2f6769c35f0ce9bee5fa05fb0ba89b62bdfd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ce197982b75f4a540e90d4f39bdb50e611c5fa84782bf34a3a4d50570489fccd(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerInferenceComponentSpecificationsSchedulingConfigAvailabilityZoneBalance, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7671a2bdb480a29b7e0b435db78d18346062d9289afd92c201c3ccdb266a7349(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30bc0794aab1fd5601344315071feaece661dffa6a0b2b4bc27c191621efcd76(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentSpecificationsSchedulingConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__43ad68672cb1669eada159556ffb7d6eb3793e64789049f9b7e56bef88eb997b(
     *,
     container_startup_health_check_timeout_in_seconds: typing.Optional[jsii.Number] = None,
     model_data_download_timeout_in_seconds: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__19c2174481696deda3c8280c8f15658c5c6973f646c975f2070f680cb84c2d87(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__75fd6cb6cd5f0e038c5c00ed42bb5ec20f90bdcb7df16fe2d3b45cb5431059d7(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4cb6e8b6f340f1dbc0f1c983ff42663e9c62d6f6fdd04726f605eca0da8e0019(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerInferenceComponentSpecificationsStartupParameters]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e5457e93fed00e7c6b69f240861762867ba7543a0d48ebd8050e31054939e63f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__055bf0c87cec0a700bad37130aac2a3d20fd35224770d57154730289bdc5a10b(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ca9ad48fbe289d093092558a8e0c4cccaf21d5cb531a33b1b3e14d317d2e4f5b(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__51231851bcd18fa750607fb0e2b8270b0ded96d505961943a0b99e970682b87f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerInferenceComponentSpecificationsStartupParameters]],
 ) -> None:
     """Type checking stubs"""
     pass

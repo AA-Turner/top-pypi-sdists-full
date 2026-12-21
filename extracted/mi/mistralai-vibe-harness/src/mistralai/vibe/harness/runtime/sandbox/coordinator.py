@@ -286,7 +286,8 @@ class SandboxCoordinator:
             return self._watching and self._sandbox_idle()
 
         while True:
-            # Never beside the idle release's pause, which takes a checkpoint of its own.
+            # Never beside the idle release's pause, which takes a checkpoint of its own: both
+            # also delete checkpoints, and the durability runs them one at a time.
             with self._waking_on(
                 lambda: (
                     self._watching
@@ -330,6 +331,23 @@ class SandboxCoordinator:
             yield condition
         finally:
             self._wake_on = None
+
+    async def session_ended(self, *, revivable: bool) -> None:
+        """Call the durability's ``ended()``, which deletes what only this Session needed, such as
+        its checkpoints; does nothing without a durability, or while the sandbox is kept for a
+        next run (Continue-As-New), which still needs those checkpoints.
+
+        ``revivable``: a later run of the Session may restore its last checkpoint, which is then
+        kept. Call it after the Session has closed and its sandbox's deletion was attempted.
+        """
+
+        if self._lifecycle is None:
+            return
+        if self._sandbox is not None and self._sandbox.kept_for_continuation:
+            return
+        # A release cancelled at the close may still be pausing: its checkpoint is deleted too.
+        await self._wait_until(lambda: not self._checkpointing)
+        await self._lifecycle.ended(revivable=revivable)
 
     async def stop_watching(self, watch: asyncio.Task[None]) -> None:
         """End ``watch``, a task running ``watch_idle``, and wait for it.

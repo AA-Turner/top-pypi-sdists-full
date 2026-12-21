@@ -9,16 +9,33 @@ or the installation documentation).
 
 Run it as `python3 -m aiocoap.cli.defaults`."""
 
-import sys
-from aiocoap.meta import version
-from aiocoap.defaults import (
-    has_reuse_port,
-    get_default_clienttransports,
-    get_default_servertransports,
-    missing_module_functions,
-)
 import argparse
 import os
+import socket
+import sys
+
+from aiocoap.defaults import (
+    get_default_clienttransports,
+    get_default_servertransports,
+    has_reuse_port,
+    missing_module_functions,
+)
+from aiocoap.meta import version
+
+
+def describe_ai_addrconfig_v6():
+    try:
+        addrs = socket.getaddrinfo(
+            "::1",
+            1234,
+            family=socket.AF_UNSPEC,
+            type=socket.SOCK_DGRAM,
+            proto=socket.IPPROTO_UDP,
+            flags=socket.AI_ADDRCONFIG,
+        )
+        return f"returned {len(addrs)} result(s)"
+    except socket.gaierror:
+        return "raises gaierror"
 
 
 def main(argv=None):
@@ -64,6 +81,10 @@ def main(argv=None):
     print(
         "SO_REUSEPORT available (default, selected): %s, %s"
         % (has_reuse_port(use_env=False), has_reuse_port())
+    )
+    print(
+        "Behavior of real getaddrinfo('::1', …, AI_ADDRCONFIG) is:",
+        describe_ai_addrconfig_v6(),
     )
 
     if error:

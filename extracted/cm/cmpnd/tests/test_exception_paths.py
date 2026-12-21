@@ -98,6 +98,20 @@ class TestGetProgramSignatureFallback:
         result = get_program_signature(program)
         assert result is None
 
+    def test_reads_a_dspy_programs_first_predictor(self):
+        """DSPy's ``predictors()`` returns predictors, with no names beside them."""
+        import dspy
+
+        from cmpnd.identity import build_signature_summary, get_program_signature
+
+        class Program(dspy.Module):
+            def __init__(self):
+                super().__init__()
+                self.sort = dspy.Predict("event -> category, rationale")
+
+        for program in (Program(), dspy.Predict("event -> category, rationale")):
+            assert build_signature_summary(get_program_signature(program)) == "event -> category, rationale"
+
     def test_program_with_no_predictors_or_signature(self):
         """Program without predictors or signature should return None."""
         from cmpnd.identity import get_program_signature

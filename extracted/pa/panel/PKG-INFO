@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: panel
-Version: 1.11.2
+Version: 1.12.0
 Summary: The powerful data exploration & web app framework for Python.
 Project-URL: Homepage, https://panel.holoviz.org
 Project-URL: Source, https://github.com/holoviz/panel
@@ -32,7 +32,7 @@ Classifier: Topic :: Scientific/Engineering :: Information Analysis
 Classifier: Topic :: Scientific/Engineering :: Visualization
 Classifier: Topic :: Software Development :: Libraries
 Requires-Python: >=3.12
-Requires-Dist: bokeh<3.11.0,>=3.10.0
+Requires-Dist: bokeh<3.12.0,>=3.10.0
 Requires-Dist: linkify-it-py
 Requires-Dist: markdown
 Requires-Dist: markdown-it-py
@@ -40,8 +40,8 @@ Requires-Dist: mdit-py-plugins
 Requires-Dist: narwhals>=2
 Requires-Dist: nh3
 Requires-Dist: packaging
-Requires-Dist: panel-material-ui<0.18,>=0.16.6
-Requires-Dist: param<3.0,>=2.1.0
+Requires-Dist: panel-material-ui<0.19,>=0.16.6
+Requires-Dist: param<3.0,>=2.5.0
 Requires-Dist: pyviz-comms>=2.0.0
 Requires-Dist: requests
 Requires-Dist: tqdm
@@ -185,9 +185,9 @@ drawer = pn.ui.Drawer(assistant, anchor="right", variant="docked")
 page.main.append(drawer)
 ```
 
-<a href="https://github.com/holoviz/lumen/blob/main/examples/ai/penguin_copilot.py"><img src="https://raw.githubusercontent.com/holoviz/panel/main/doc/homepage/src/assets/ai/penguin_copilot.webp" alt="A chat assistant beside a penguin dashboard, showing updated filters and chart settings"/></a>
+<a href="https://github.com/holoviz/lumen/tree/main/examples"><img src="https://raw.githubusercontent.com/holoviz/panel/main/doc/homepage/src/assets/ai/penguin_copilot.webp" alt="A chat assistant beside a penguin dashboard, showing updated filters and chart settings"/></a>
 
-One request updates the species filter, x-axis and color setting in Lumen's [penguin copilot](https://github.com/holoviz/lumen/blob/main/examples/ai/penguin_copilot.py).
+One request updates the species filter, x-axis and color setting in Lumen's [penguin copilot](https://github.com/holoviz/lumen/tree/main/examples).
 
 ## Organize your app as it grows
 

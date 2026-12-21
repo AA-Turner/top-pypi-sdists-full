@@ -1,7 +1,7 @@
 r'''
 # `aws_xray_indexing_rule`
 
-Refer to the Terraform Registry for docs: [`aws_xray_indexing_rule`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule).
+Refer to the Terraform Registry for docs: [`aws_xray_indexing_rule`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class XrayIndexingRule(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.xrayIndexingRule.XrayIndexingRule",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule aws_xray_indexing_rule}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule aws_xray_indexing_rule}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class XrayIndexingRule(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule aws_xray_indexing_rule} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule aws_xray_indexing_rule} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#name XrayIndexingRule#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#region XrayIndexingRule#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#rule XrayIndexingRule#rule}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#name XrayIndexingRule#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#region XrayIndexingRule#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#rule XrayIndexingRule#rule}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class XrayIndexingRule(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the XrayIndexingRule to import.
-        :param import_from_id: The id of the existing XrayIndexingRule that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing XrayIndexingRule that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the XrayIndexingRule to import is found.
         '''
         if __debug__:
@@ -245,9 +245,9 @@ class XrayIndexingRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#name XrayIndexingRule#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#region XrayIndexingRule#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#rule XrayIndexingRule#rule}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#name XrayIndexingRule#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#region XrayIndexingRule#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#rule XrayIndexingRule#rule}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -353,7 +353,7 @@ class XrayIndexingRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#name XrayIndexingRule#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#name XrayIndexingRule#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -362,7 +362,7 @@ class XrayIndexingRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#region XrayIndexingRule#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#region XrayIndexingRule#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -373,7 +373,7 @@ class XrayIndexingRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["XrayIndexingRuleRule"]]]:
         '''rule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#rule XrayIndexingRule#rule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#rule XrayIndexingRule#rule}
         '''
         result = self._values.get("rule")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["XrayIndexingRuleRule"]]], result)
@@ -402,7 +402,7 @@ class XrayIndexingRuleRule:
         probabilistic: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["XrayIndexingRuleRuleProbabilistic", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param probabilistic: probabilistic block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#probabilistic XrayIndexingRule#probabilistic}
+        :param probabilistic: probabilistic block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#probabilistic XrayIndexingRule#probabilistic}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__453a3931f848c5fc2354e17d0b0b26e0badc7f120fae16ad2f6dc9e6e6b41aa3)
@@ -417,7 +417,7 @@ class XrayIndexingRuleRule:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["XrayIndexingRuleRuleProbabilistic"]]]:
         '''probabilistic block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#probabilistic XrayIndexingRule#probabilistic}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#probabilistic XrayIndexingRule#probabilistic}
         '''
         result = self._values.get("probabilistic")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["XrayIndexingRuleRuleProbabilistic"]]], result)
@@ -566,7 +566,7 @@ class XrayIndexingRuleRuleOutputReference(
 class XrayIndexingRuleRuleProbabilistic:
     def __init__(self, *, desired_sampling_percentage: jsii.Number) -> None:
         '''
-        :param desired_sampling_percentage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#desired_sampling_percentage XrayIndexingRule#desired_sampling_percentage}.
+        :param desired_sampling_percentage: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#desired_sampling_percentage XrayIndexingRule#desired_sampling_percentage}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__27b1a34a004ce0d33f8b14ac1d10d6d9dd381b0bac178831c7275866ab636753)
@@ -577,7 +577,7 @@ class XrayIndexingRuleRuleProbabilistic:
 
     @builtins.property
     def desired_sampling_percentage(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_indexing_rule#desired_sampling_percentage XrayIndexingRule#desired_sampling_percentage}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_indexing_rule#desired_sampling_percentage XrayIndexingRule#desired_sampling_percentage}.'''
         result = self._values.get("desired_sampling_percentage")
         assert result is not None, "Required property 'desired_sampling_percentage' is missing"
         return typing.cast(jsii.Number, result)

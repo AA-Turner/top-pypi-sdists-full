@@ -1,7 +1,7 @@
 r'''
 # `aws_glue_classifier`
 
-Refer to the Terraform Registry for docs: [`aws_glue_classifier`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier).
+Refer to the Terraform Registry for docs: [`aws_glue_classifier`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class GlueClassifier(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.glueClassifier.GlueClassifier",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier aws_glue_classifier}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier aws_glue_classifier}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class GlueClassifier(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier aws_glue_classifier} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier aws_glue_classifier} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#name GlueClassifier#name}.
-        :param csv_classifier: csv_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#csv_classifier GlueClassifier#csv_classifier}
-        :param grok_classifier: grok_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#grok_classifier GlueClassifier#grok_classifier}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#id GlueClassifier#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param json_classifier: json_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#json_classifier GlueClassifier#json_classifier}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#region GlueClassifier#region}
-        :param xml_classifier: xml_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#xml_classifier GlueClassifier#xml_classifier}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#name GlueClassifier#name}.
+        :param csv_classifier: csv_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#csv_classifier GlueClassifier#csv_classifier}
+        :param grok_classifier: grok_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#grok_classifier GlueClassifier#grok_classifier}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#id GlueClassifier#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param json_classifier: json_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#json_classifier GlueClassifier#json_classifier}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#region GlueClassifier#region}
+        :param xml_classifier: xml_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#xml_classifier GlueClassifier#xml_classifier}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class GlueClassifier(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the GlueClassifier to import.
-        :param import_from_id: The id of the existing GlueClassifier that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing GlueClassifier that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the GlueClassifier to import is found.
         '''
         if __debug__:
@@ -151,15 +151,15 @@ class GlueClassifier(
         serde: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param allow_single_column: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#allow_single_column GlueClassifier#allow_single_column}.
-        :param contains_header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#contains_header GlueClassifier#contains_header}.
-        :param custom_datatype_configured: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#custom_datatype_configured GlueClassifier#custom_datatype_configured}.
-        :param custom_datatypes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#custom_datatypes GlueClassifier#custom_datatypes}.
-        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#delimiter GlueClassifier#delimiter}.
-        :param disable_value_trimming: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#disable_value_trimming GlueClassifier#disable_value_trimming}.
-        :param header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#header GlueClassifier#header}.
-        :param quote_symbol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#quote_symbol GlueClassifier#quote_symbol}.
-        :param serde: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#serde GlueClassifier#serde}.
+        :param allow_single_column: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#allow_single_column GlueClassifier#allow_single_column}.
+        :param contains_header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#contains_header GlueClassifier#contains_header}.
+        :param custom_datatype_configured: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#custom_datatype_configured GlueClassifier#custom_datatype_configured}.
+        :param custom_datatypes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#custom_datatypes GlueClassifier#custom_datatypes}.
+        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#delimiter GlueClassifier#delimiter}.
+        :param disable_value_trimming: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#disable_value_trimming GlueClassifier#disable_value_trimming}.
+        :param header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#header GlueClassifier#header}.
+        :param quote_symbol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#quote_symbol GlueClassifier#quote_symbol}.
+        :param serde: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#serde GlueClassifier#serde}.
         '''
         value = GlueClassifierCsvClassifier(
             allow_single_column=allow_single_column,
@@ -184,9 +184,9 @@ class GlueClassifier(
         custom_patterns: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.
-        :param grok_pattern: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#grok_pattern GlueClassifier#grok_pattern}.
-        :param custom_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#custom_patterns GlueClassifier#custom_patterns}.
+        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.
+        :param grok_pattern: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#grok_pattern GlueClassifier#grok_pattern}.
+        :param custom_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#custom_patterns GlueClassifier#custom_patterns}.
         '''
         value = GlueClassifierGrokClassifier(
             classification=classification,
@@ -199,7 +199,7 @@ class GlueClassifier(
     @jsii.member(jsii_name="putJsonClassifier")
     def put_json_classifier(self, *, json_path: builtins.str) -> None:
         '''
-        :param json_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#json_path GlueClassifier#json_path}.
+        :param json_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#json_path GlueClassifier#json_path}.
         '''
         value = GlueClassifierJsonClassifier(json_path=json_path)
 
@@ -213,8 +213,8 @@ class GlueClassifier(
         row_tag: builtins.str,
     ) -> None:
         '''
-        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.
-        :param row_tag: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#row_tag GlueClassifier#row_tag}.
+        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.
+        :param row_tag: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#row_tag GlueClassifier#row_tag}.
         '''
         value = GlueClassifierXmlClassifier(
             classification=classification, row_tag=row_tag
@@ -399,13 +399,13 @@ class GlueClassifierConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#name GlueClassifier#name}.
-        :param csv_classifier: csv_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#csv_classifier GlueClassifier#csv_classifier}
-        :param grok_classifier: grok_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#grok_classifier GlueClassifier#grok_classifier}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#id GlueClassifier#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param json_classifier: json_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#json_classifier GlueClassifier#json_classifier}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#region GlueClassifier#region}
-        :param xml_classifier: xml_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#xml_classifier GlueClassifier#xml_classifier}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#name GlueClassifier#name}.
+        :param csv_classifier: csv_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#csv_classifier GlueClassifier#csv_classifier}
+        :param grok_classifier: grok_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#grok_classifier GlueClassifier#grok_classifier}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#id GlueClassifier#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param json_classifier: json_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#json_classifier GlueClassifier#json_classifier}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#region GlueClassifier#region}
+        :param xml_classifier: xml_classifier block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#xml_classifier GlueClassifier#xml_classifier}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -531,7 +531,7 @@ class GlueClassifierConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#name GlueClassifier#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#name GlueClassifier#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -540,7 +540,7 @@ class GlueClassifierConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def csv_classifier(self) -> typing.Optional["GlueClassifierCsvClassifier"]:
         '''csv_classifier block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#csv_classifier GlueClassifier#csv_classifier}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#csv_classifier GlueClassifier#csv_classifier}
         '''
         result = self._values.get("csv_classifier")
         return typing.cast(typing.Optional["GlueClassifierCsvClassifier"], result)
@@ -549,14 +549,14 @@ class GlueClassifierConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def grok_classifier(self) -> typing.Optional["GlueClassifierGrokClassifier"]:
         '''grok_classifier block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#grok_classifier GlueClassifier#grok_classifier}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#grok_classifier GlueClassifier#grok_classifier}
         '''
         result = self._values.get("grok_classifier")
         return typing.cast(typing.Optional["GlueClassifierGrokClassifier"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#id GlueClassifier#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#id GlueClassifier#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -568,7 +568,7 @@ class GlueClassifierConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def json_classifier(self) -> typing.Optional["GlueClassifierJsonClassifier"]:
         '''json_classifier block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#json_classifier GlueClassifier#json_classifier}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#json_classifier GlueClassifier#json_classifier}
         '''
         result = self._values.get("json_classifier")
         return typing.cast(typing.Optional["GlueClassifierJsonClassifier"], result)
@@ -577,7 +577,7 @@ class GlueClassifierConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#region GlueClassifier#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#region GlueClassifier#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -586,7 +586,7 @@ class GlueClassifierConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def xml_classifier(self) -> typing.Optional["GlueClassifierXmlClassifier"]:
         '''xml_classifier block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#xml_classifier GlueClassifier#xml_classifier}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#xml_classifier GlueClassifier#xml_classifier}
         '''
         result = self._values.get("xml_classifier")
         return typing.cast(typing.Optional["GlueClassifierXmlClassifier"], result)
@@ -633,15 +633,15 @@ class GlueClassifierCsvClassifier:
         serde: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param allow_single_column: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#allow_single_column GlueClassifier#allow_single_column}.
-        :param contains_header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#contains_header GlueClassifier#contains_header}.
-        :param custom_datatype_configured: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#custom_datatype_configured GlueClassifier#custom_datatype_configured}.
-        :param custom_datatypes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#custom_datatypes GlueClassifier#custom_datatypes}.
-        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#delimiter GlueClassifier#delimiter}.
-        :param disable_value_trimming: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#disable_value_trimming GlueClassifier#disable_value_trimming}.
-        :param header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#header GlueClassifier#header}.
-        :param quote_symbol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#quote_symbol GlueClassifier#quote_symbol}.
-        :param serde: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#serde GlueClassifier#serde}.
+        :param allow_single_column: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#allow_single_column GlueClassifier#allow_single_column}.
+        :param contains_header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#contains_header GlueClassifier#contains_header}.
+        :param custom_datatype_configured: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#custom_datatype_configured GlueClassifier#custom_datatype_configured}.
+        :param custom_datatypes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#custom_datatypes GlueClassifier#custom_datatypes}.
+        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#delimiter GlueClassifier#delimiter}.
+        :param disable_value_trimming: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#disable_value_trimming GlueClassifier#disable_value_trimming}.
+        :param header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#header GlueClassifier#header}.
+        :param quote_symbol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#quote_symbol GlueClassifier#quote_symbol}.
+        :param serde: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#serde GlueClassifier#serde}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c6ec247aa8a842aa7ebc50048759fb009e49ee93d9cf53b0186104f99345b88e)
@@ -678,13 +678,13 @@ class GlueClassifierCsvClassifier:
     def allow_single_column(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#allow_single_column GlueClassifier#allow_single_column}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#allow_single_column GlueClassifier#allow_single_column}.'''
         result = self._values.get("allow_single_column")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def contains_header(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#contains_header GlueClassifier#contains_header}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#contains_header GlueClassifier#contains_header}.'''
         result = self._values.get("contains_header")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -692,19 +692,19 @@ class GlueClassifierCsvClassifier:
     def custom_datatype_configured(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#custom_datatype_configured GlueClassifier#custom_datatype_configured}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#custom_datatype_configured GlueClassifier#custom_datatype_configured}.'''
         result = self._values.get("custom_datatype_configured")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def custom_datatypes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#custom_datatypes GlueClassifier#custom_datatypes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#custom_datatypes GlueClassifier#custom_datatypes}.'''
         result = self._values.get("custom_datatypes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def delimiter(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#delimiter GlueClassifier#delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#delimiter GlueClassifier#delimiter}.'''
         result = self._values.get("delimiter")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -712,25 +712,25 @@ class GlueClassifierCsvClassifier:
     def disable_value_trimming(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#disable_value_trimming GlueClassifier#disable_value_trimming}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#disable_value_trimming GlueClassifier#disable_value_trimming}.'''
         result = self._values.get("disable_value_trimming")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def header(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#header GlueClassifier#header}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#header GlueClassifier#header}.'''
         result = self._values.get("header")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def quote_symbol(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#quote_symbol GlueClassifier#quote_symbol}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#quote_symbol GlueClassifier#quote_symbol}.'''
         result = self._values.get("quote_symbol")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def serde(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#serde GlueClassifier#serde}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#serde GlueClassifier#serde}.'''
         result = self._values.get("serde")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1010,9 +1010,9 @@ class GlueClassifierGrokClassifier:
         custom_patterns: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.
-        :param grok_pattern: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#grok_pattern GlueClassifier#grok_pattern}.
-        :param custom_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#custom_patterns GlueClassifier#custom_patterns}.
+        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.
+        :param grok_pattern: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#grok_pattern GlueClassifier#grok_pattern}.
+        :param custom_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#custom_patterns GlueClassifier#custom_patterns}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5a5637422d6b2e219f84d2be95967a40401cf8a815c6e2317be1294e7b7c28df)
@@ -1028,21 +1028,21 @@ class GlueClassifierGrokClassifier:
 
     @builtins.property
     def classification(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.'''
         result = self._values.get("classification")
         assert result is not None, "Required property 'classification' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def grok_pattern(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#grok_pattern GlueClassifier#grok_pattern}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#grok_pattern GlueClassifier#grok_pattern}.'''
         result = self._values.get("grok_pattern")
         assert result is not None, "Required property 'grok_pattern' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def custom_patterns(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#custom_patterns GlueClassifier#custom_patterns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#custom_patterns GlueClassifier#custom_patterns}.'''
         result = self._values.get("custom_patterns")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1157,7 +1157,7 @@ class GlueClassifierGrokClassifierOutputReference(
 class GlueClassifierJsonClassifier:
     def __init__(self, *, json_path: builtins.str) -> None:
         '''
-        :param json_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#json_path GlueClassifier#json_path}.
+        :param json_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#json_path GlueClassifier#json_path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__23715933b08f471b4c10c9722292cf4594eae6e96b85dccec1cbffdecfcba8fd)
@@ -1168,7 +1168,7 @@ class GlueClassifierJsonClassifier:
 
     @builtins.property
     def json_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#json_path GlueClassifier#json_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#json_path GlueClassifier#json_path}.'''
         result = self._values.get("json_path")
         assert result is not None, "Required property 'json_path' is missing"
         return typing.cast(builtins.str, result)
@@ -1246,8 +1246,8 @@ class GlueClassifierJsonClassifierOutputReference(
 class GlueClassifierXmlClassifier:
     def __init__(self, *, classification: builtins.str, row_tag: builtins.str) -> None:
         '''
-        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.
-        :param row_tag: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#row_tag GlueClassifier#row_tag}.
+        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.
+        :param row_tag: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#row_tag GlueClassifier#row_tag}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2964c124429eaa6e02ac9d54390cdae27554585b337c1b874dbd471b9ba3e33d)
@@ -1260,14 +1260,14 @@ class GlueClassifierXmlClassifier:
 
     @builtins.property
     def classification(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#classification GlueClassifier#classification}.'''
         result = self._values.get("classification")
         assert result is not None, "Required property 'classification' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def row_tag(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_classifier#row_tag GlueClassifier#row_tag}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_classifier#row_tag GlueClassifier#row_tag}.'''
         result = self._values.get("row_tag")
         assert result is not None, "Required property 'row_tag' is missing"
         return typing.cast(builtins.str, result)

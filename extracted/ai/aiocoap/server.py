@@ -107,7 +107,7 @@ class TimeResource(resource.ObservableResource):
         self.reschedule()
 
     def reschedule(self):
-        self.handle = asyncio.get_event_loop().call_later(5, self.notify)
+        self.handle = asyncio.get_running_loop().call_later(5, self.notify)
 
     def update_observation_count(self, count):
         if count and self.handle is None:
@@ -127,8 +127,11 @@ class WhoAmI(resource.Resource):
     async def render_get(self, request):
         text = ["Used protocol: %s." % request.remote.scheme]
 
-        text.append("Request came from %s." % request.remote.hostinfo)
-        text.append("The server address used %s." % request.remote.hostinfo_local)
+        try:
+            text.append("Request came from %s." % request.remote.hostinfo)
+            text.append("The server address used %s." % request.remote.hostinfo_local)
+        except aiocoap.error.AnonymousHost as e:
+            text.append("Network peer: %r" % request.remote)
 
         claims = list(request.remote.authenticated_claims)
         if claims:

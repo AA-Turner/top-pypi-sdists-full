@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.16)
 # Link against the static library so examples are self-contained and have
 # no runtime dependency on libdoppler.so / doppler.dll.
 
-foreach(_ex nco_demo fir_demo hbdecim_demo fft_demo agc_demo corr_demo cic_demo rate_converter_demo
+foreach(_ex nco_demo fir_demo hbdecim_demo fft_demo fft_many_demo agc_demo corr_demo cic_demo rate_converter_demo matrix_dft_demo matrix_dft_refine_demo
              ccsds_link_demo dsss_burst_receiver_demo burst_capture_demo
              wfmgen_demo wfmgen_frame_demo wfmgen_data_source_demo wfmgen_ofdm_demo framed_link_demo
              data_source_link_demo
@@ -35,7 +35,7 @@ find_package(Threads REQUIRED)
 # (dp_thread.h); ring_backed_demo names its file in the temp directory.
 foreach(_ex async_dsss_pool_demo async_dsss_receiver_lifecycle async_dsss_receiver_spec_demo
              delay_doppler_batch_demo delay_doppler_bank_demo
-             ring_threaded_demo ring_backed_demo)
+             ring_threaded_demo ring_backed_demo pool_demo)
     add_executable(${_ex} ${_ex}.c)
     target_include_directories(${_ex} PRIVATE
         ${CMAKE_SOURCE_DIR}/native/inc

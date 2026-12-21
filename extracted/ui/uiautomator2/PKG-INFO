@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: uiautomator2
-Version: 3.15.0
+Version: 3.15.1
 Summary: uiautomator for android device
 Project-URL: Homepage, https://github.com/openatx/uiautomator2
 Author-email: codeskyblue <codeskyblue@gmail.com>
@@ -1092,6 +1092,16 @@ Selector supports the below parameters. Refer to [UiSelector Java doc](http://de
   d(scrollable=True).scroll.vertical.toEnd()
   # scroll forward vertically until specific ui object appears
   d(scrollable=True).scroll.vertical.to(text="Security")
+  ```
+
+  For long lists, pass `http_timeout` to any scroll action. Use a positive
+  number of seconds up to 2147483.647 per request. Omit it or pass `None`
+  to use the default. On timeout, the client attempts to restart the
+  uiautomator server and retries the request once. This can interrupt a
+  gesture or repeat a scroll. The element wait timeout is unchanged.
+
+  ```python
+  d(scrollable=True).scroll.to(text="Security", http_timeout=600)
   ```
 
 ### Input Method (IME)

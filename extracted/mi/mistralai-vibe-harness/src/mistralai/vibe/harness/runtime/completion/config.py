@@ -9,7 +9,7 @@ providers read theirs from the environment at each call instead.
 import os
 from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
-from typing import Annotated, Literal, cast, get_args
+from typing import Annotated, Literal, LiteralString, cast, get_args
 
 from pydantic import (
     BaseModel,
@@ -19,8 +19,10 @@ from pydantic import (
     SerializationInfo,
     SerializerFunctionWrapHandler,
     TypeAdapter,
+    ValidationError,
     WrapSerializer,
 )
+from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 
 from ...mistral_api import MISTRAL_API_URL_ENV_VARS
 from ..http import shown_origin, url_origin
@@ -114,7 +116,90 @@ def _completion_config_type(value: object) -> object:
     return getattr(value, "type", None)
 
 
+class _Hidden:
+    """What a config's error shows in place of its input, which may hold a typed key."""
+
+    def __repr__(self) -> str:
+        return "<hidden>"
+
+
+_HIDDEN = _Hidden()
+
+
+def _hidden_input(value: object) -> object:
+    # A key is text: a number, a bool or None stays, for a reader that tells a null from text.
+    return value if value is None or isinstance(value, bool | int | float) else _HIDDEN
+
+
+# The context of a union's tag error that the schema gives, never the input: what a reader
+# needs to write the missing tag.
+_SCHEMA_CONTEXT = frozenset({"discriminator", "expected_tags"})
+# Pydantic's message for a tag no variant takes, which quotes the tag: here it is hidden.
+_UNION_TAG_INVALID = (
+    "Input tag <hidden> found using {discriminator} does not match any of the expected tags: "
+    "{expected_tags}"
+)
+
+
+def _hidden_detail(detail: ErrorDetails) -> InitErrorDetails:
+    # The rendered message is the template, so pydantic's own types and a validator's are
+    # rebuilt alike, and one that reuses a pydantic type's name needs none of its context.
+    # Of the context, only what the schema gives stays.
+    context = {
+        name: value for name, value in detail.get("ctx", {}).items() if name in _SCHEMA_CONTEXT
+    }
+    message = (
+        _UNION_TAG_INVALID
+        if detail["type"] == "union_tag_invalid" and context.keys() == _SCHEMA_CONTEXT
+        else detail["msg"]
+    )
+    return {
+        "type": PydanticCustomError(
+            cast(LiteralString, detail["type"]), cast(LiteralString, message), context or None
+        ),
+        "loc": detail["loc"],
+        "input": _hidden_input(detail["input"]),
+    }
+
+
+def _without_inputs(error: ValidationError) -> ValidationError:
+    """`error` with each text input hidden: its locations, types and messages stay.
+
+    A message is kept as its validator wrote it, so a config's validator must not quote a
+    value that may hold a key.
+    """
+    return ValidationError.from_exception_data(
+        error.title, [_hidden_detail(detail) for detail in error.errors(include_url=False)]
+    )
+
+
+def _parsed_completion_config(value: object) -> object:
+    """Parse a config; its `ValidationError` hides each text input, at any depth.
+
+    Raised outside the handler, so no traceback or error report chains the error that
+    showed them.
+    """
+    try:
+        return _validate_completion_config(value)
+    except ValidationError as error:
+        hidden = _without_inputs(error)
+    raise hidden
+
+
 def _parse_completion_config_value(value: object) -> object:
+    """Parse a config given to a field: a refused `type` raises a `ValidationError` too, whose
+    input, unlike the one Pydantic would record for the field, is hidden."""
+    try:
+        return _parsed_completion_config(value)
+    except UnsupportedCompletionProviderError as error:
+        refused = ValidationError.from_exception_data(
+            "CompletionConfig",
+            [{"type": "value_error", "loc": (), "input": _HIDDEN, "ctx": {"error": error}}],
+        )
+    raise refused
+
+
+def _validate_completion_config(value: object) -> object:
     type_value = _completion_config_type(value)
     if isinstance(type_value, str):
         extension_cls = resolve_completion_extension(type_value)
@@ -180,10 +265,11 @@ def parse_completion_config(value: object) -> CompletionConfig:
 
     A `type` claimed by a registered `CompletionConfigBase` subclass validates
     against that extension's own model instead of the closed built-in union. An
-    unrecognized `type` raises `UnsupportedCompletionProviderError`.
+    unrecognized `type` raises `UnsupportedCompletionProviderError`. A `ValidationError`
+    hides each text input of the config, where a key may have been typed.
     """
 
-    return cast(CompletionConfig, _parse_completion_config_value(value))
+    return cast(CompletionConfig, _parsed_completion_config(value))
 
 
 _COMPLETION_CONFIG_ADAPTER = TypeAdapter(CompletionConfig)

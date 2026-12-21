@@ -5,7 +5,7 @@ requires-python = ">=3.12,<3.14"
 
 [project]
 name = "marin-core"
-version = "0.2.532.dev50603826217"
+version = "0.2.533.dev50739499811"
 
 requires-python = ">=3.12"
 dependencies = [
@@ -16,23 +16,23 @@ dependencies = [
     "datasets>=5.0.1,<6",
     "draccus>=0.11.6",
     "fasttext-wheel>=0.9.2",
-    "marin-evalrecords==0.2.532.dev50603826217",
-    "marin-fray==0.2.532.dev50603826217",
-    "marin-finestore==0.2.532.dev50603826217",
-    "marin-iris==0.2.532.dev50603826217",
-    "marin-rigging[prometheus]==0.2.532.dev50603826217",
+    "marin-evalrecords==0.2.533.dev50739499811",
+    "marin-fray==0.2.533.dev50739499811",
+    "marin-finestore==0.2.533.dev50739499811",
+    "marin-iris==0.2.533.dev50739499811",
+    "marin-rigging[prometheus]==0.2.533.dev50739499811",
     "marin-skyrlrecipe",
-    "marin-rolloutengine==0.2.532.dev50603826217",
-    "marin-taskcompendium[pipeline]==0.2.532.dev50603826217",
+    "marin-rolloutengine==0.2.533.dev50739499811",
+    "marin-taskcompendium[pipeline]==0.2.533.dev50739499811",
     "fsspec>=2025.3.0",
     "gcsfs",
     "google-api-python-client>=2.175.0",
     "google-cloud-storage",
     "huggingface-hub",
-    "marin-haliax==0.2.532.dev50603826217",
+    "marin-haliax==0.2.533.dev50739499811",
     "jax>=0.9.2,<0.13",
     "jaxopt>=0.8.3",
-    "marin-levanter[serve]==0.2.532.dev50603826217",
+    "marin-levanter[serve]==0.2.533.dev50739499811",
     "transformers>=5.5.3,<6.0",
     "markdownify>=0.14.1",
     "mcp>=2",
@@ -51,7 +51,7 @@ dependencies = [
     "tqdm",
     "tqdm-loggable",
     "wandb>0.24.0",
-    "marin-zephyr==0.2.532.dev50603826217",
+    "marin-zephyr==0.2.533.dev50739499811",
     "openai-harmony>=0.0.8",
     "tokenizers",
 ]
@@ -178,7 +178,7 @@ cpu = [
 ]
 
 # AMD GPUs: Levanter's ROCm JAX stack.
-rocm = ["marin-levanter[rocm]==0.2.532.dev50603826217"]
+rocm = ["marin-levanter[rocm]==0.2.533.dev50739499811"]
 
 vizier = [
     "google-vizier[jax]",
@@ -191,7 +191,7 @@ dedup = [
 ]
 
 # The Daytona SDK for evaluation workers that run task machines on Daytona.
-daytona = ["marin-shellbox[daytona]==0.2.532.dev50603826217"]
+daytona = ["marin-shellbox[daytona]==0.2.533.dev50739499811"]
 
 datakit = [
     "luxical",

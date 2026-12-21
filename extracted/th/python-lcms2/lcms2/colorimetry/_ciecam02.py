@@ -8,6 +8,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .. import _lcms2
+from .._white_points import white_xyz
 from ._core import _triple
 
 __all__ = ["CIECAM02"]
@@ -20,8 +21,9 @@ class CIECAM02:
 
     Parameters
     ----------
-    white_point : array_like
-        XYZ of the adopted white, with ``Y = 1`` (for example :data:`D65`).
+    white_point : str or array_like
+        The adopted white: an illuminant name (``"D65"``) or XYZ with ``Y = 1`` (for example
+        :data:`D65`).
     adapting_luminance : float, optional
         Luminance of the adapting field ``La`` in cd/m2 (typically 20% of the white's).
         Defaults to 64.
@@ -50,40 +52,17 @@ class CIECAM02:
 
     def __init__(
         self,
-        white_point: ArrayLike,
+        white_point: ArrayLike | str,
         adapting_luminance: float = 64.0,
         background: float = 20.0,
         surround: str = "average",
         degree: float | str = "auto",
     ) -> None:
-        """Fix the viewing conditions.
-
-        Parameters
-        ----------
-        white_point : array_like
-            XYZ of the adopted white, with ``Y = 1`` (for example :data:`D65`).
-        adapting_luminance : float, optional
-            Luminance of the adapting field ``La`` in cd/m2. Defaults to 64.
-        background : float, optional
-            Relative luminance of the background ``Yb`` in percent of the white. Defaults to 20.
-        surround : {"average", "dim", "dark", "cutsheet"}, optional
-            Viewing surround. Defaults to ``"average"``.
-        degree : float or "auto", optional
-            Degree of adaptation D in 0..1, or ``"auto"``. Defaults to ``"auto"``.
-
-        Raises
-        ------
-        ValueError
-            If `white_point` is not an XYZ triple with ``Y > 0``, `surround` is unknown, or
-            `degree` is outside 0..1.
-
-        Examples
-        --------
-        >>> from lcms2.colorimetry import CIECAM02, D65
-        >>> CIECAM02(D65, surround="dim").surround
-        'dim'
-        """
-        white = np.asarray(white_point, dtype=np.float64)
+        white = (
+            white_xyz(white_point)
+            if isinstance(white_point, str)
+            else np.asarray(white_point, dtype=np.float64)
+        )
         if white.shape != (3,) or white[1] <= 0:
             raise ValueError(f"white_point must be an XYZ triple with Y > 0, got {white_point!r}")
         key = str(surround).lower()

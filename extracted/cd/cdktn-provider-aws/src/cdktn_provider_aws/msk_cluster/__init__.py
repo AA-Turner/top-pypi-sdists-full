@@ -1,7 +1,7 @@
 r'''
 # `aws_msk_cluster`
 
-Refer to the Terraform Registry for docs: [`aws_msk_cluster`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster).
+Refer to the Terraform Registry for docs: [`aws_msk_cluster`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class MskCluster(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.mskCluster.MskCluster",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster aws_msk_cluster}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster aws_msk_cluster}.'''
 
     def __init__(
         self,
@@ -80,27 +80,27 @@ class MskCluster(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster aws_msk_cluster} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster aws_msk_cluster} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param broker_node_group_info: broker_node_group_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#broker_node_group_info MskCluster#broker_node_group_info}
-        :param cluster_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#cluster_name MskCluster#cluster_name}.
-        :param kafka_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#kafka_version MskCluster#kafka_version}.
-        :param number_of_broker_nodes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#number_of_broker_nodes MskCluster#number_of_broker_nodes}.
-        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
-        :param configuration_info: configuration_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#configuration_info MskCluster#configuration_info}
-        :param encryption_info: encryption_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#encryption_info MskCluster#encryption_info}
-        :param enhanced_monitoring: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enhanced_monitoring MskCluster#enhanced_monitoring}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#id MskCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param logging_info: logging_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#logging_info MskCluster#logging_info}
-        :param open_monitoring: open_monitoring block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#open_monitoring MskCluster#open_monitoring}
-        :param rebalancing: rebalancing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#rebalancing MskCluster#rebalancing}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#region MskCluster#region}
-        :param storage_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#storage_mode MskCluster#storage_mode}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tags MskCluster#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tags_all MskCluster#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#timeouts MskCluster#timeouts}
+        :param broker_node_group_info: broker_node_group_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#broker_node_group_info MskCluster#broker_node_group_info}
+        :param cluster_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#cluster_name MskCluster#cluster_name}.
+        :param kafka_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#kafka_version MskCluster#kafka_version}.
+        :param number_of_broker_nodes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#number_of_broker_nodes MskCluster#number_of_broker_nodes}.
+        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
+        :param configuration_info: configuration_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#configuration_info MskCluster#configuration_info}
+        :param encryption_info: encryption_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#encryption_info MskCluster#encryption_info}
+        :param enhanced_monitoring: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enhanced_monitoring MskCluster#enhanced_monitoring}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#id MskCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param logging_info: logging_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#logging_info MskCluster#logging_info}
+        :param open_monitoring: open_monitoring block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#open_monitoring MskCluster#open_monitoring}
+        :param rebalancing: rebalancing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#rebalancing MskCluster#rebalancing}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#region MskCluster#region}
+        :param storage_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#storage_mode MskCluster#storage_mode}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tags MskCluster#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tags_all MskCluster#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#timeouts MskCluster#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -155,7 +155,7 @@ class MskCluster(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the MskCluster to import.
-        :param import_from_id: The id of the existing MskCluster that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing MskCluster that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the MskCluster to import is found.
         '''
         if __debug__:
@@ -178,12 +178,12 @@ class MskCluster(
         storage_info: typing.Optional[typing.Union["MskClusterBrokerNodeGroupInfoStorageInfo", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_subnets MskCluster#client_subnets}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#instance_type MskCluster#instance_type}.
-        :param security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#security_groups MskCluster#security_groups}.
-        :param az_distribution: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#az_distribution MskCluster#az_distribution}.
-        :param connectivity_info: connectivity_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#connectivity_info MskCluster#connectivity_info}
-        :param storage_info: storage_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#storage_info MskCluster#storage_info}
+        :param client_subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_subnets MskCluster#client_subnets}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#instance_type MskCluster#instance_type}.
+        :param security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#security_groups MskCluster#security_groups}.
+        :param az_distribution: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#az_distribution MskCluster#az_distribution}.
+        :param connectivity_info: connectivity_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#connectivity_info MskCluster#connectivity_info}
+        :param storage_info: storage_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#storage_info MskCluster#storage_info}
         '''
         value = MskClusterBrokerNodeGroupInfo(
             client_subnets=client_subnets,
@@ -205,9 +205,9 @@ class MskCluster(
         unauthenticated: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param sasl: sasl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tls MskCluster#tls}
-        :param unauthenticated: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#unauthenticated MskCluster#unauthenticated}.
+        :param sasl: sasl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tls MskCluster#tls}
+        :param unauthenticated: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#unauthenticated MskCluster#unauthenticated}.
         '''
         value = MskClusterClientAuthentication(
             sasl=sasl, tls=tls, unauthenticated=unauthenticated
@@ -223,8 +223,8 @@ class MskCluster(
         revision: jsii.Number,
     ) -> None:
         '''
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#arn MskCluster#arn}.
-        :param revision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#revision MskCluster#revision}.
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#arn MskCluster#arn}.
+        :param revision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#revision MskCluster#revision}.
         '''
         value = MskClusterConfigurationInfo(arn=arn, revision=revision)
 
@@ -238,8 +238,8 @@ class MskCluster(
         encryption_in_transit: typing.Optional[typing.Union["MskClusterEncryptionInfoEncryptionInTransit", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param encryption_at_rest_kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#encryption_at_rest_kms_key_arn MskCluster#encryption_at_rest_kms_key_arn}.
-        :param encryption_in_transit: encryption_in_transit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#encryption_in_transit MskCluster#encryption_in_transit}
+        :param encryption_at_rest_kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#encryption_at_rest_kms_key_arn MskCluster#encryption_at_rest_kms_key_arn}.
+        :param encryption_in_transit: encryption_in_transit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#encryption_in_transit MskCluster#encryption_in_transit}
         '''
         value = MskClusterEncryptionInfo(
             encryption_at_rest_kms_key_arn=encryption_at_rest_kms_key_arn,
@@ -255,7 +255,7 @@ class MskCluster(
         broker_logs: typing.Union["MskClusterLoggingInfoBrokerLogs", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param broker_logs: broker_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#broker_logs MskCluster#broker_logs}
+        :param broker_logs: broker_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#broker_logs MskCluster#broker_logs}
         '''
         value = MskClusterLoggingInfo(broker_logs=broker_logs)
 
@@ -268,7 +268,7 @@ class MskCluster(
         prometheus: typing.Union["MskClusterOpenMonitoringPrometheus", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param prometheus: prometheus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#prometheus MskCluster#prometheus}
+        :param prometheus: prometheus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#prometheus MskCluster#prometheus}
         '''
         value = MskClusterOpenMonitoring(prometheus=prometheus)
 
@@ -277,7 +277,7 @@ class MskCluster(
     @jsii.member(jsii_name="putRebalancing")
     def put_rebalancing(self, *, status: builtins.str) -> None:
         '''
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#status MskCluster#status}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#status MskCluster#status}.
         '''
         value = MskClusterRebalancing(status=status)
 
@@ -292,9 +292,9 @@ class MskCluster(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#create MskCluster#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#delete MskCluster#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#update MskCluster#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#create MskCluster#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#delete MskCluster#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#update MskCluster#update}.
         '''
         value = MskClusterTimeouts(create=create, delete=delete, update=update)
 
@@ -734,12 +734,12 @@ class MskClusterBrokerNodeGroupInfo:
         storage_info: typing.Optional[typing.Union["MskClusterBrokerNodeGroupInfoStorageInfo", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_subnets MskCluster#client_subnets}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#instance_type MskCluster#instance_type}.
-        :param security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#security_groups MskCluster#security_groups}.
-        :param az_distribution: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#az_distribution MskCluster#az_distribution}.
-        :param connectivity_info: connectivity_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#connectivity_info MskCluster#connectivity_info}
-        :param storage_info: storage_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#storage_info MskCluster#storage_info}
+        :param client_subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_subnets MskCluster#client_subnets}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#instance_type MskCluster#instance_type}.
+        :param security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#security_groups MskCluster#security_groups}.
+        :param az_distribution: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#az_distribution MskCluster#az_distribution}.
+        :param connectivity_info: connectivity_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#connectivity_info MskCluster#connectivity_info}
+        :param storage_info: storage_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#storage_info MskCluster#storage_info}
         '''
         if isinstance(connectivity_info, dict):
             connectivity_info = MskClusterBrokerNodeGroupInfoConnectivityInfo(**connectivity_info)
@@ -767,28 +767,28 @@ class MskClusterBrokerNodeGroupInfo:
 
     @builtins.property
     def client_subnets(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_subnets MskCluster#client_subnets}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_subnets MskCluster#client_subnets}.'''
         result = self._values.get("client_subnets")
         assert result is not None, "Required property 'client_subnets' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def instance_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#instance_type MskCluster#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#instance_type MskCluster#instance_type}.'''
         result = self._values.get("instance_type")
         assert result is not None, "Required property 'instance_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def security_groups(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#security_groups MskCluster#security_groups}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#security_groups MskCluster#security_groups}.'''
         result = self._values.get("security_groups")
         assert result is not None, "Required property 'security_groups' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def az_distribution(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#az_distribution MskCluster#az_distribution}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#az_distribution MskCluster#az_distribution}.'''
         result = self._values.get("az_distribution")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -798,7 +798,7 @@ class MskClusterBrokerNodeGroupInfo:
     ) -> typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfo"]:
         '''connectivity_info block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#connectivity_info MskCluster#connectivity_info}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#connectivity_info MskCluster#connectivity_info}
         '''
         result = self._values.get("connectivity_info")
         return typing.cast(typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfo"], result)
@@ -809,7 +809,7 @@ class MskClusterBrokerNodeGroupInfo:
     ) -> typing.Optional["MskClusterBrokerNodeGroupInfoStorageInfo"]:
         '''storage_info block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#storage_info MskCluster#storage_info}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#storage_info MskCluster#storage_info}
         '''
         result = self._values.get("storage_info")
         return typing.cast(typing.Optional["MskClusterBrokerNodeGroupInfoStorageInfo"], result)
@@ -844,9 +844,9 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfo:
         vpc_connectivity: typing.Optional[typing.Union["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivity", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param network_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#network_type MskCluster#network_type}.
-        :param public_access: public_access block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#public_access MskCluster#public_access}
-        :param vpc_connectivity: vpc_connectivity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#vpc_connectivity MskCluster#vpc_connectivity}
+        :param network_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#network_type MskCluster#network_type}.
+        :param public_access: public_access block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#public_access MskCluster#public_access}
+        :param vpc_connectivity: vpc_connectivity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#vpc_connectivity MskCluster#vpc_connectivity}
         '''
         if isinstance(public_access, dict):
             public_access = MskClusterBrokerNodeGroupInfoConnectivityInfoPublicAccess(**public_access)
@@ -867,7 +867,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfo:
 
     @builtins.property
     def network_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#network_type MskCluster#network_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#network_type MskCluster#network_type}.'''
         result = self._values.get("network_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -877,7 +877,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfo:
     ) -> typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfoPublicAccess"]:
         '''public_access block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#public_access MskCluster#public_access}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#public_access MskCluster#public_access}
         '''
         result = self._values.get("public_access")
         return typing.cast(typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfoPublicAccess"], result)
@@ -888,7 +888,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfo:
     ) -> typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivity"]:
         '''vpc_connectivity block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#vpc_connectivity MskCluster#vpc_connectivity}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#vpc_connectivity MskCluster#vpc_connectivity}
         '''
         result = self._values.get("vpc_connectivity")
         return typing.cast(typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivity"], result)
@@ -928,7 +928,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoOutputReference(
     @jsii.member(jsii_name="putPublicAccess")
     def put_public_access(self, *, type: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#type MskCluster#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#type MskCluster#type}.
         '''
         value = MskClusterBrokerNodeGroupInfoConnectivityInfoPublicAccess(type=type)
 
@@ -941,7 +941,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoOutputReference(
         client_authentication: typing.Optional[typing.Union["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthentication", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
+        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
         '''
         value = MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivity(
             client_authentication=client_authentication
@@ -1032,7 +1032,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoOutputReference(
 class MskClusterBrokerNodeGroupInfoConnectivityInfoPublicAccess:
     def __init__(self, *, type: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#type MskCluster#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#type MskCluster#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__306d8c427adcfb5fd4259a2424579f64cc667fce1249a75ca7afbe7429c5c21d)
@@ -1043,7 +1043,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoPublicAccess:
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#type MskCluster#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#type MskCluster#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1130,7 +1130,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivity:
         client_authentication: typing.Optional[typing.Union["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthentication", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
+        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
         '''
         if isinstance(client_authentication, dict):
             client_authentication = MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthentication(**client_authentication)
@@ -1147,7 +1147,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivity:
     ) -> typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthentication"]:
         '''client_authentication block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
         '''
         result = self._values.get("client_authentication")
         return typing.cast(typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthentication"], result)
@@ -1177,8 +1177,8 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenti
         tls: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param sasl: sasl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
-        :param tls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tls MskCluster#tls}.
+        :param sasl: sasl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
+        :param tls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tls MskCluster#tls}.
         '''
         if isinstance(sasl, dict):
             sasl = MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenticationSasl(**sasl)
@@ -1198,7 +1198,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenti
     ) -> typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenticationSasl"]:
         '''sasl block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
         '''
         result = self._values.get("sasl")
         return typing.cast(typing.Optional["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenticationSasl"], result)
@@ -1207,7 +1207,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenti
     def tls(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tls MskCluster#tls}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tls MskCluster#tls}.'''
         result = self._values.get("tls")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1251,8 +1251,8 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenti
         scram: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param iam: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#iam MskCluster#iam}.
-        :param scram: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#scram MskCluster#scram}.
+        :param iam: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#iam MskCluster#iam}.
+        :param scram: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#scram MskCluster#scram}.
         '''
         value = MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenticationSasl(
             iam=iam, scram=scram
@@ -1335,8 +1335,8 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenti
         scram: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param iam: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#iam MskCluster#iam}.
-        :param scram: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#scram MskCluster#scram}.
+        :param iam: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#iam MskCluster#iam}.
+        :param scram: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#scram MskCluster#scram}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9df4ba994d902312ca1c0663eeb6d5a79e522ace7f761610439ab6e378dddebc)
@@ -1352,7 +1352,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenti
     def iam(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#iam MskCluster#iam}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#iam MskCluster#iam}.'''
         result = self._values.get("iam")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1360,7 +1360,7 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthenti
     def scram(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#scram MskCluster#scram}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#scram MskCluster#scram}.'''
         result = self._values.get("scram")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1494,8 +1494,8 @@ class MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityOutputReferenc
         tls: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param sasl: sasl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
-        :param tls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tls MskCluster#tls}.
+        :param sasl: sasl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
+        :param tls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tls MskCluster#tls}.
         '''
         value = MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivityClientAuthentication(
             sasl=sasl, tls=tls
@@ -1568,9 +1568,9 @@ class MskClusterBrokerNodeGroupInfoOutputReference(
         vpc_connectivity: typing.Optional[typing.Union["MskClusterBrokerNodeGroupInfoConnectivityInfoVpcConnectivity", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param network_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#network_type MskCluster#network_type}.
-        :param public_access: public_access block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#public_access MskCluster#public_access}
-        :param vpc_connectivity: vpc_connectivity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#vpc_connectivity MskCluster#vpc_connectivity}
+        :param network_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#network_type MskCluster#network_type}.
+        :param public_access: public_access block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#public_access MskCluster#public_access}
+        :param vpc_connectivity: vpc_connectivity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#vpc_connectivity MskCluster#vpc_connectivity}
         '''
         value = MskClusterBrokerNodeGroupInfoConnectivityInfo(
             network_type=network_type,
@@ -1587,7 +1587,7 @@ class MskClusterBrokerNodeGroupInfoOutputReference(
         ebs_storage_info: typing.Optional[typing.Union["MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfo", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param ebs_storage_info: ebs_storage_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#ebs_storage_info MskCluster#ebs_storage_info}
+        :param ebs_storage_info: ebs_storage_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#ebs_storage_info MskCluster#ebs_storage_info}
         '''
         value = MskClusterBrokerNodeGroupInfoStorageInfo(
             ebs_storage_info=ebs_storage_info
@@ -1729,7 +1729,7 @@ class MskClusterBrokerNodeGroupInfoStorageInfo:
         ebs_storage_info: typing.Optional[typing.Union["MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfo", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param ebs_storage_info: ebs_storage_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#ebs_storage_info MskCluster#ebs_storage_info}
+        :param ebs_storage_info: ebs_storage_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#ebs_storage_info MskCluster#ebs_storage_info}
         '''
         if isinstance(ebs_storage_info, dict):
             ebs_storage_info = MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfo(**ebs_storage_info)
@@ -1746,7 +1746,7 @@ class MskClusterBrokerNodeGroupInfoStorageInfo:
     ) -> typing.Optional["MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfo"]:
         '''ebs_storage_info block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#ebs_storage_info MskCluster#ebs_storage_info}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#ebs_storage_info MskCluster#ebs_storage_info}
         '''
         result = self._values.get("ebs_storage_info")
         return typing.cast(typing.Optional["MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfo"], result)
@@ -1779,8 +1779,8 @@ class MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfo:
         volume_size: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param provisioned_throughput: provisioned_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#provisioned_throughput MskCluster#provisioned_throughput}
-        :param volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#volume_size MskCluster#volume_size}.
+        :param provisioned_throughput: provisioned_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#provisioned_throughput MskCluster#provisioned_throughput}
+        :param volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#volume_size MskCluster#volume_size}.
         '''
         if isinstance(provisioned_throughput, dict):
             provisioned_throughput = MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfoProvisionedThroughput(**provisioned_throughput)
@@ -1800,14 +1800,14 @@ class MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfo:
     ) -> typing.Optional["MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfoProvisionedThroughput"]:
         '''provisioned_throughput block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#provisioned_throughput MskCluster#provisioned_throughput}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#provisioned_throughput MskCluster#provisioned_throughput}
         '''
         result = self._values.get("provisioned_throughput")
         return typing.cast(typing.Optional["MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfoProvisionedThroughput"], result)
 
     @builtins.property
     def volume_size(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#volume_size MskCluster#volume_size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#volume_size MskCluster#volume_size}.'''
         result = self._values.get("volume_size")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1851,8 +1851,8 @@ class MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfoOutputReference(
         volume_throughput: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
-        :param volume_throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#volume_throughput MskCluster#volume_throughput}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
+        :param volume_throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#volume_throughput MskCluster#volume_throughput}.
         '''
         value = MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfoProvisionedThroughput(
             enabled=enabled, volume_throughput=volume_throughput
@@ -1930,8 +1930,8 @@ class MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfoProvisionedThroughpu
         volume_throughput: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
-        :param volume_throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#volume_throughput MskCluster#volume_throughput}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
+        :param volume_throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#volume_throughput MskCluster#volume_throughput}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ba1ad7955650aac3e33fb3651dfd2c695fe83ac0229592e7425ad386b7ecb8bb)
@@ -1947,13 +1947,13 @@ class MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfoProvisionedThroughpu
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def volume_throughput(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#volume_throughput MskCluster#volume_throughput}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#volume_throughput MskCluster#volume_throughput}.'''
         result = self._values.get("volume_throughput")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2082,8 +2082,8 @@ class MskClusterBrokerNodeGroupInfoStorageInfoOutputReference(
         volume_size: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param provisioned_throughput: provisioned_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#provisioned_throughput MskCluster#provisioned_throughput}
-        :param volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#volume_size MskCluster#volume_size}.
+        :param provisioned_throughput: provisioned_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#provisioned_throughput MskCluster#provisioned_throughput}
+        :param volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#volume_size MskCluster#volume_size}.
         '''
         value = MskClusterBrokerNodeGroupInfoStorageInfoEbsStorageInfo(
             provisioned_throughput=provisioned_throughput, volume_size=volume_size
@@ -2141,9 +2141,9 @@ class MskClusterClientAuthentication:
         unauthenticated: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param sasl: sasl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tls MskCluster#tls}
-        :param unauthenticated: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#unauthenticated MskCluster#unauthenticated}.
+        :param sasl: sasl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tls MskCluster#tls}
+        :param unauthenticated: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#unauthenticated MskCluster#unauthenticated}.
         '''
         if isinstance(sasl, dict):
             sasl = MskClusterClientAuthenticationSasl(**sasl)
@@ -2166,7 +2166,7 @@ class MskClusterClientAuthentication:
     def sasl(self) -> typing.Optional["MskClusterClientAuthenticationSasl"]:
         '''sasl block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#sasl MskCluster#sasl}
         '''
         result = self._values.get("sasl")
         return typing.cast(typing.Optional["MskClusterClientAuthenticationSasl"], result)
@@ -2175,7 +2175,7 @@ class MskClusterClientAuthentication:
     def tls(self) -> typing.Optional["MskClusterClientAuthenticationTls"]:
         '''tls block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tls MskCluster#tls}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tls MskCluster#tls}
         '''
         result = self._values.get("tls")
         return typing.cast(typing.Optional["MskClusterClientAuthenticationTls"], result)
@@ -2184,7 +2184,7 @@ class MskClusterClientAuthentication:
     def unauthenticated(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#unauthenticated MskCluster#unauthenticated}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#unauthenticated MskCluster#unauthenticated}.'''
         result = self._values.get("unauthenticated")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2228,8 +2228,8 @@ class MskClusterClientAuthenticationOutputReference(
         scram: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param iam: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#iam MskCluster#iam}.
-        :param scram: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#scram MskCluster#scram}.
+        :param iam: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#iam MskCluster#iam}.
+        :param scram: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#scram MskCluster#scram}.
         '''
         value = MskClusterClientAuthenticationSasl(iam=iam, scram=scram)
 
@@ -2242,7 +2242,7 @@ class MskClusterClientAuthenticationOutputReference(
         certificate_authority_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#certificate_authority_arns MskCluster#certificate_authority_arns}.
+        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#certificate_authority_arns MskCluster#certificate_authority_arns}.
         '''
         value = MskClusterClientAuthenticationTls(
             certificate_authority_arns=certificate_authority_arns
@@ -2335,8 +2335,8 @@ class MskClusterClientAuthenticationSasl:
         scram: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param iam: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#iam MskCluster#iam}.
-        :param scram: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#scram MskCluster#scram}.
+        :param iam: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#iam MskCluster#iam}.
+        :param scram: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#scram MskCluster#scram}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__aba29c3a9d4c40aca3e28c3dc1ec1380764ddebca111d09c7c46ca007684fc75)
@@ -2352,7 +2352,7 @@ class MskClusterClientAuthenticationSasl:
     def iam(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#iam MskCluster#iam}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#iam MskCluster#iam}.'''
         result = self._values.get("iam")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2360,7 +2360,7 @@ class MskClusterClientAuthenticationSasl:
     def scram(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#scram MskCluster#scram}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#scram MskCluster#scram}.'''
         result = self._values.get("scram")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2476,7 +2476,7 @@ class MskClusterClientAuthenticationTls:
         certificate_authority_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#certificate_authority_arns MskCluster#certificate_authority_arns}.
+        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#certificate_authority_arns MskCluster#certificate_authority_arns}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3b5b51362b528456d869d0212fe6d82669530d74a05c6762cd42ed9fe9935480)
@@ -2487,7 +2487,7 @@ class MskClusterClientAuthenticationTls:
 
     @builtins.property
     def certificate_authority_arns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#certificate_authority_arns MskCluster#certificate_authority_arns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#certificate_authority_arns MskCluster#certificate_authority_arns}.'''
         result = self._values.get("certificate_authority_arns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2629,23 +2629,23 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param broker_node_group_info: broker_node_group_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#broker_node_group_info MskCluster#broker_node_group_info}
-        :param cluster_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#cluster_name MskCluster#cluster_name}.
-        :param kafka_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#kafka_version MskCluster#kafka_version}.
-        :param number_of_broker_nodes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#number_of_broker_nodes MskCluster#number_of_broker_nodes}.
-        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
-        :param configuration_info: configuration_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#configuration_info MskCluster#configuration_info}
-        :param encryption_info: encryption_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#encryption_info MskCluster#encryption_info}
-        :param enhanced_monitoring: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enhanced_monitoring MskCluster#enhanced_monitoring}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#id MskCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param logging_info: logging_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#logging_info MskCluster#logging_info}
-        :param open_monitoring: open_monitoring block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#open_monitoring MskCluster#open_monitoring}
-        :param rebalancing: rebalancing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#rebalancing MskCluster#rebalancing}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#region MskCluster#region}
-        :param storage_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#storage_mode MskCluster#storage_mode}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tags MskCluster#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tags_all MskCluster#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#timeouts MskCluster#timeouts}
+        :param broker_node_group_info: broker_node_group_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#broker_node_group_info MskCluster#broker_node_group_info}
+        :param cluster_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#cluster_name MskCluster#cluster_name}.
+        :param kafka_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#kafka_version MskCluster#kafka_version}.
+        :param number_of_broker_nodes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#number_of_broker_nodes MskCluster#number_of_broker_nodes}.
+        :param client_authentication: client_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
+        :param configuration_info: configuration_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#configuration_info MskCluster#configuration_info}
+        :param encryption_info: encryption_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#encryption_info MskCluster#encryption_info}
+        :param enhanced_monitoring: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enhanced_monitoring MskCluster#enhanced_monitoring}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#id MskCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param logging_info: logging_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#logging_info MskCluster#logging_info}
+        :param open_monitoring: open_monitoring block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#open_monitoring MskCluster#open_monitoring}
+        :param rebalancing: rebalancing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#rebalancing MskCluster#rebalancing}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#region MskCluster#region}
+        :param storage_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#storage_mode MskCluster#storage_mode}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tags MskCluster#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tags_all MskCluster#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#timeouts MskCluster#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -2808,7 +2808,7 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def broker_node_group_info(self) -> "MskClusterBrokerNodeGroupInfo":
         '''broker_node_group_info block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#broker_node_group_info MskCluster#broker_node_group_info}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#broker_node_group_info MskCluster#broker_node_group_info}
         '''
         result = self._values.get("broker_node_group_info")
         assert result is not None, "Required property 'broker_node_group_info' is missing"
@@ -2816,21 +2816,21 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def cluster_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#cluster_name MskCluster#cluster_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#cluster_name MskCluster#cluster_name}.'''
         result = self._values.get("cluster_name")
         assert result is not None, "Required property 'cluster_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def kafka_version(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#kafka_version MskCluster#kafka_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#kafka_version MskCluster#kafka_version}.'''
         result = self._values.get("kafka_version")
         assert result is not None, "Required property 'kafka_version' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def number_of_broker_nodes(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#number_of_broker_nodes MskCluster#number_of_broker_nodes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#number_of_broker_nodes MskCluster#number_of_broker_nodes}.'''
         result = self._values.get("number_of_broker_nodes")
         assert result is not None, "Required property 'number_of_broker_nodes' is missing"
         return typing.cast(jsii.Number, result)
@@ -2841,7 +2841,7 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["MskClusterClientAuthentication"]:
         '''client_authentication block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_authentication MskCluster#client_authentication}
         '''
         result = self._values.get("client_authentication")
         return typing.cast(typing.Optional["MskClusterClientAuthentication"], result)
@@ -2850,7 +2850,7 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def configuration_info(self) -> typing.Optional["MskClusterConfigurationInfo"]:
         '''configuration_info block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#configuration_info MskCluster#configuration_info}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#configuration_info MskCluster#configuration_info}
         '''
         result = self._values.get("configuration_info")
         return typing.cast(typing.Optional["MskClusterConfigurationInfo"], result)
@@ -2859,20 +2859,20 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def encryption_info(self) -> typing.Optional["MskClusterEncryptionInfo"]:
         '''encryption_info block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#encryption_info MskCluster#encryption_info}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#encryption_info MskCluster#encryption_info}
         '''
         result = self._values.get("encryption_info")
         return typing.cast(typing.Optional["MskClusterEncryptionInfo"], result)
 
     @builtins.property
     def enhanced_monitoring(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enhanced_monitoring MskCluster#enhanced_monitoring}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enhanced_monitoring MskCluster#enhanced_monitoring}.'''
         result = self._values.get("enhanced_monitoring")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#id MskCluster#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#id MskCluster#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -2884,7 +2884,7 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def logging_info(self) -> typing.Optional["MskClusterLoggingInfo"]:
         '''logging_info block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#logging_info MskCluster#logging_info}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#logging_info MskCluster#logging_info}
         '''
         result = self._values.get("logging_info")
         return typing.cast(typing.Optional["MskClusterLoggingInfo"], result)
@@ -2893,7 +2893,7 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def open_monitoring(self) -> typing.Optional["MskClusterOpenMonitoring"]:
         '''open_monitoring block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#open_monitoring MskCluster#open_monitoring}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#open_monitoring MskCluster#open_monitoring}
         '''
         result = self._values.get("open_monitoring")
         return typing.cast(typing.Optional["MskClusterOpenMonitoring"], result)
@@ -2902,7 +2902,7 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def rebalancing(self) -> typing.Optional["MskClusterRebalancing"]:
         '''rebalancing block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#rebalancing MskCluster#rebalancing}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#rebalancing MskCluster#rebalancing}
         '''
         result = self._values.get("rebalancing")
         return typing.cast(typing.Optional["MskClusterRebalancing"], result)
@@ -2911,26 +2911,26 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#region MskCluster#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#region MskCluster#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def storage_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#storage_mode MskCluster#storage_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#storage_mode MskCluster#storage_mode}.'''
         result = self._values.get("storage_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tags MskCluster#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tags MskCluster#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#tags_all MskCluster#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#tags_all MskCluster#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2938,7 +2938,7 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["MskClusterTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#timeouts MskCluster#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#timeouts MskCluster#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["MskClusterTimeouts"], result)
@@ -2963,8 +2963,8 @@ class MskClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class MskClusterConfigurationInfo:
     def __init__(self, *, arn: builtins.str, revision: jsii.Number) -> None:
         '''
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#arn MskCluster#arn}.
-        :param revision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#revision MskCluster#revision}.
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#arn MskCluster#arn}.
+        :param revision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#revision MskCluster#revision}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9eb1721493e58b1de7ab22101047c5ac35d60aeb7a313a82155002a5aa9d51aa)
@@ -2977,14 +2977,14 @@ class MskClusterConfigurationInfo:
 
     @builtins.property
     def arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#arn MskCluster#arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#arn MskCluster#arn}.'''
         result = self._values.get("arn")
         assert result is not None, "Required property 'arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def revision(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#revision MskCluster#revision}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#revision MskCluster#revision}.'''
         result = self._values.get("revision")
         assert result is not None, "Required property 'revision' is missing"
         return typing.cast(jsii.Number, result)
@@ -3087,8 +3087,8 @@ class MskClusterEncryptionInfo:
         encryption_in_transit: typing.Optional[typing.Union["MskClusterEncryptionInfoEncryptionInTransit", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param encryption_at_rest_kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#encryption_at_rest_kms_key_arn MskCluster#encryption_at_rest_kms_key_arn}.
-        :param encryption_in_transit: encryption_in_transit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#encryption_in_transit MskCluster#encryption_in_transit}
+        :param encryption_at_rest_kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#encryption_at_rest_kms_key_arn MskCluster#encryption_at_rest_kms_key_arn}.
+        :param encryption_in_transit: encryption_in_transit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#encryption_in_transit MskCluster#encryption_in_transit}
         '''
         if isinstance(encryption_in_transit, dict):
             encryption_in_transit = MskClusterEncryptionInfoEncryptionInTransit(**encryption_in_transit)
@@ -3104,7 +3104,7 @@ class MskClusterEncryptionInfo:
 
     @builtins.property
     def encryption_at_rest_kms_key_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#encryption_at_rest_kms_key_arn MskCluster#encryption_at_rest_kms_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#encryption_at_rest_kms_key_arn MskCluster#encryption_at_rest_kms_key_arn}.'''
         result = self._values.get("encryption_at_rest_kms_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3114,7 +3114,7 @@ class MskClusterEncryptionInfo:
     ) -> typing.Optional["MskClusterEncryptionInfoEncryptionInTransit"]:
         '''encryption_in_transit block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#encryption_in_transit MskCluster#encryption_in_transit}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#encryption_in_transit MskCluster#encryption_in_transit}
         '''
         result = self._values.get("encryption_in_transit")
         return typing.cast(typing.Optional["MskClusterEncryptionInfoEncryptionInTransit"], result)
@@ -3144,8 +3144,8 @@ class MskClusterEncryptionInfoEncryptionInTransit:
         in_cluster: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param client_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_broker MskCluster#client_broker}.
-        :param in_cluster: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#in_cluster MskCluster#in_cluster}.
+        :param client_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_broker MskCluster#client_broker}.
+        :param in_cluster: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#in_cluster MskCluster#in_cluster}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__be64ac9451a8117f425a860a8978541fb37bf0a93a22480e21ccb2c5a644d40d)
@@ -3159,7 +3159,7 @@ class MskClusterEncryptionInfoEncryptionInTransit:
 
     @builtins.property
     def client_broker(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_broker MskCluster#client_broker}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_broker MskCluster#client_broker}.'''
         result = self._values.get("client_broker")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3167,7 +3167,7 @@ class MskClusterEncryptionInfoEncryptionInTransit:
     def in_cluster(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#in_cluster MskCluster#in_cluster}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#in_cluster MskCluster#in_cluster}.'''
         result = self._values.get("in_cluster")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3296,8 +3296,8 @@ class MskClusterEncryptionInfoOutputReference(
         in_cluster: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param client_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#client_broker MskCluster#client_broker}.
-        :param in_cluster: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#in_cluster MskCluster#in_cluster}.
+        :param client_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#client_broker MskCluster#client_broker}.
+        :param in_cluster: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#in_cluster MskCluster#in_cluster}.
         '''
         value = MskClusterEncryptionInfoEncryptionInTransit(
             client_broker=client_broker, in_cluster=in_cluster
@@ -3372,7 +3372,7 @@ class MskClusterLoggingInfo:
         broker_logs: typing.Union["MskClusterLoggingInfoBrokerLogs", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param broker_logs: broker_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#broker_logs MskCluster#broker_logs}
+        :param broker_logs: broker_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#broker_logs MskCluster#broker_logs}
         '''
         if isinstance(broker_logs, dict):
             broker_logs = MskClusterLoggingInfoBrokerLogs(**broker_logs)
@@ -3387,7 +3387,7 @@ class MskClusterLoggingInfo:
     def broker_logs(self) -> "MskClusterLoggingInfoBrokerLogs":
         '''broker_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#broker_logs MskCluster#broker_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#broker_logs MskCluster#broker_logs}
         '''
         result = self._values.get("broker_logs")
         assert result is not None, "Required property 'broker_logs' is missing"
@@ -3423,9 +3423,9 @@ class MskClusterLoggingInfoBrokerLogs:
         s3: typing.Optional[typing.Union["MskClusterLoggingInfoBrokerLogsS3", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#cloudwatch_logs MskCluster#cloudwatch_logs}
-        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#firehose MskCluster#firehose}
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#s3 MskCluster#s3}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#cloudwatch_logs MskCluster#cloudwatch_logs}
+        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#firehose MskCluster#firehose}
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#s3 MskCluster#s3}
         '''
         if isinstance(cloudwatch_logs, dict):
             cloudwatch_logs = MskClusterLoggingInfoBrokerLogsCloudwatchLogs(**cloudwatch_logs)
@@ -3452,7 +3452,7 @@ class MskClusterLoggingInfoBrokerLogs:
     ) -> typing.Optional["MskClusterLoggingInfoBrokerLogsCloudwatchLogs"]:
         '''cloudwatch_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#cloudwatch_logs MskCluster#cloudwatch_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#cloudwatch_logs MskCluster#cloudwatch_logs}
         '''
         result = self._values.get("cloudwatch_logs")
         return typing.cast(typing.Optional["MskClusterLoggingInfoBrokerLogsCloudwatchLogs"], result)
@@ -3461,7 +3461,7 @@ class MskClusterLoggingInfoBrokerLogs:
     def firehose(self) -> typing.Optional["MskClusterLoggingInfoBrokerLogsFirehose"]:
         '''firehose block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#firehose MskCluster#firehose}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#firehose MskCluster#firehose}
         '''
         result = self._values.get("firehose")
         return typing.cast(typing.Optional["MskClusterLoggingInfoBrokerLogsFirehose"], result)
@@ -3470,7 +3470,7 @@ class MskClusterLoggingInfoBrokerLogs:
     def s3(self) -> typing.Optional["MskClusterLoggingInfoBrokerLogsS3"]:
         '''s3 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#s3 MskCluster#s3}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#s3 MskCluster#s3}
         '''
         result = self._values.get("s3")
         return typing.cast(typing.Optional["MskClusterLoggingInfoBrokerLogsS3"], result)
@@ -3500,8 +3500,8 @@ class MskClusterLoggingInfoBrokerLogsCloudwatchLogs:
         log_group: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
-        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#log_group MskCluster#log_group}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
+        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#log_group MskCluster#log_group}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5f47e3d68484b053848dc8efd91ab0d74e8f7931ce5897389d06afbe47b27797)
@@ -3515,14 +3515,14 @@ class MskClusterLoggingInfoBrokerLogsCloudwatchLogs:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def log_group(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#log_group MskCluster#log_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#log_group MskCluster#log_group}.'''
         result = self._values.get("log_group")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3632,8 +3632,8 @@ class MskClusterLoggingInfoBrokerLogsFirehose:
         delivery_stream: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
-        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#delivery_stream MskCluster#delivery_stream}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
+        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#delivery_stream MskCluster#delivery_stream}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__08aba106276867d21f90703503d39efc73392544ad02d5d778e4d236fd386ba7)
@@ -3647,14 +3647,14 @@ class MskClusterLoggingInfoBrokerLogsFirehose:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def delivery_stream(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#delivery_stream MskCluster#delivery_stream}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#delivery_stream MskCluster#delivery_stream}.'''
         result = self._values.get("delivery_stream")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3779,8 +3779,8 @@ class MskClusterLoggingInfoBrokerLogsOutputReference(
         log_group: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
-        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#log_group MskCluster#log_group}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
+        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#log_group MskCluster#log_group}.
         '''
         value = MskClusterLoggingInfoBrokerLogsCloudwatchLogs(
             enabled=enabled, log_group=log_group
@@ -3796,8 +3796,8 @@ class MskClusterLoggingInfoBrokerLogsOutputReference(
         delivery_stream: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
-        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#delivery_stream MskCluster#delivery_stream}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
+        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#delivery_stream MskCluster#delivery_stream}.
         '''
         value = MskClusterLoggingInfoBrokerLogsFirehose(
             enabled=enabled, delivery_stream=delivery_stream
@@ -3814,9 +3814,9 @@ class MskClusterLoggingInfoBrokerLogsOutputReference(
         prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#bucket MskCluster#bucket}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#prefix MskCluster#prefix}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#bucket MskCluster#bucket}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#prefix MskCluster#prefix}.
         '''
         value = MskClusterLoggingInfoBrokerLogsS3(
             enabled=enabled, bucket=bucket, prefix=prefix
@@ -3902,9 +3902,9 @@ class MskClusterLoggingInfoBrokerLogsS3:
         prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#bucket MskCluster#bucket}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#prefix MskCluster#prefix}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#bucket MskCluster#bucket}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#prefix MskCluster#prefix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__053b78ca785f59ce06e1f436012d85a7a420fb958b4a061979e0227515b25f83)
@@ -3921,20 +3921,20 @@ class MskClusterLoggingInfoBrokerLogsS3:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled MskCluster#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def bucket(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#bucket MskCluster#bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#bucket MskCluster#bucket}.'''
         result = self._values.get("bucket")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#prefix MskCluster#prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#prefix MskCluster#prefix}.'''
         result = self._values.get("prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4079,9 +4079,9 @@ class MskClusterLoggingInfoOutputReference(
         s3: typing.Optional[typing.Union["MskClusterLoggingInfoBrokerLogsS3", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#cloudwatch_logs MskCluster#cloudwatch_logs}
-        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#firehose MskCluster#firehose}
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#s3 MskCluster#s3}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#cloudwatch_logs MskCluster#cloudwatch_logs}
+        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#firehose MskCluster#firehose}
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#s3 MskCluster#s3}
         '''
         value = MskClusterLoggingInfoBrokerLogs(
             cloudwatch_logs=cloudwatch_logs, firehose=firehose, s3=s3
@@ -4124,7 +4124,7 @@ class MskClusterOpenMonitoring:
         prometheus: typing.Union["MskClusterOpenMonitoringPrometheus", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param prometheus: prometheus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#prometheus MskCluster#prometheus}
+        :param prometheus: prometheus block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#prometheus MskCluster#prometheus}
         '''
         if isinstance(prometheus, dict):
             prometheus = MskClusterOpenMonitoringPrometheus(**prometheus)
@@ -4139,7 +4139,7 @@ class MskClusterOpenMonitoring:
     def prometheus(self) -> "MskClusterOpenMonitoringPrometheus":
         '''prometheus block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#prometheus MskCluster#prometheus}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#prometheus MskCluster#prometheus}
         '''
         result = self._values.get("prometheus")
         assert result is not None, "Required property 'prometheus' is missing"
@@ -4185,8 +4185,8 @@ class MskClusterOpenMonitoringOutputReference(
         node_exporter: typing.Optional[typing.Union["MskClusterOpenMonitoringPrometheusNodeExporter", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param jmx_exporter: jmx_exporter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#jmx_exporter MskCluster#jmx_exporter}
-        :param node_exporter: node_exporter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#node_exporter MskCluster#node_exporter}
+        :param jmx_exporter: jmx_exporter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#jmx_exporter MskCluster#jmx_exporter}
+        :param node_exporter: node_exporter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#node_exporter MskCluster#node_exporter}
         '''
         value = MskClusterOpenMonitoringPrometheus(
             jmx_exporter=jmx_exporter, node_exporter=node_exporter
@@ -4233,8 +4233,8 @@ class MskClusterOpenMonitoringPrometheus:
         node_exporter: typing.Optional[typing.Union["MskClusterOpenMonitoringPrometheusNodeExporter", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param jmx_exporter: jmx_exporter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#jmx_exporter MskCluster#jmx_exporter}
-        :param node_exporter: node_exporter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#node_exporter MskCluster#node_exporter}
+        :param jmx_exporter: jmx_exporter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#jmx_exporter MskCluster#jmx_exporter}
+        :param node_exporter: node_exporter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#node_exporter MskCluster#node_exporter}
         '''
         if isinstance(jmx_exporter, dict):
             jmx_exporter = MskClusterOpenMonitoringPrometheusJmxExporter(**jmx_exporter)
@@ -4256,7 +4256,7 @@ class MskClusterOpenMonitoringPrometheus:
     ) -> typing.Optional["MskClusterOpenMonitoringPrometheusJmxExporter"]:
         '''jmx_exporter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#jmx_exporter MskCluster#jmx_exporter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#jmx_exporter MskCluster#jmx_exporter}
         '''
         result = self._values.get("jmx_exporter")
         return typing.cast(typing.Optional["MskClusterOpenMonitoringPrometheusJmxExporter"], result)
@@ -4267,7 +4267,7 @@ class MskClusterOpenMonitoringPrometheus:
     ) -> typing.Optional["MskClusterOpenMonitoringPrometheusNodeExporter"]:
         '''node_exporter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#node_exporter MskCluster#node_exporter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#node_exporter MskCluster#node_exporter}
         '''
         result = self._values.get("node_exporter")
         return typing.cast(typing.Optional["MskClusterOpenMonitoringPrometheusNodeExporter"], result)
@@ -4296,7 +4296,7 @@ class MskClusterOpenMonitoringPrometheusJmxExporter:
         enabled_in_broker: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param enabled_in_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.
+        :param enabled_in_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5e5809a2f16f4778c024b8ad562c2a8ef3dfe70c871bff13b41a7576d2e2f6e1)
@@ -4309,7 +4309,7 @@ class MskClusterOpenMonitoringPrometheusJmxExporter:
     def enabled_in_broker(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.'''
         result = self._values.get("enabled_in_broker")
         assert result is not None, "Required property 'enabled_in_broker' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -4400,7 +4400,7 @@ class MskClusterOpenMonitoringPrometheusNodeExporter:
         enabled_in_broker: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param enabled_in_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.
+        :param enabled_in_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f24c52efb9065b50d9271c536dd35740d26c07afe8131563004999012b83b0ed)
@@ -4413,7 +4413,7 @@ class MskClusterOpenMonitoringPrometheusNodeExporter:
     def enabled_in_broker(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.'''
         result = self._values.get("enabled_in_broker")
         assert result is not None, "Required property 'enabled_in_broker' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -4428,68 +4428,6 @@ class MskClusterOpenMonitoringPrometheusNodeExporter:
         return "MskClusterOpenMonitoringPrometheusNodeExporter(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class MskClusterOpenMonitoringPrometheusNodeExporterOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mskCluster.MskClusterOpenMonitoringPrometheusNodeExporterOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__03b0263ba7dadb40963f806aa08f13a54da66d8c4a9d81f49173d0bf5e68aae3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="enabledInBrokerInput")
-    def enabled_in_broker_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enabledInBrokerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabledInBroker")
-    def enabled_in_broker(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enabledInBroker"))
-
-    @enabled_in_broker.setter
-    def enabled_in_broker(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0d861092c9ab6b4f4266f2a176d08e7abf2dbcc5d2523f33d6669a3445f36a33)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enabledInBroker", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["MskClusterOpenMonitoringPrometheusNodeExporter"]:
-        return typing.cast(typing.Optional["MskClusterOpenMonitoringPrometheusNodeExporter"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["MskClusterOpenMonitoringPrometheusNodeExporter"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__83166f3cc0856b1b6b34839cf3b4e7c62f3d1f50dbe1fe4782bce30b210ad911)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class MskClusterOpenMonitoringPrometheusOutputReference(
@@ -4519,7 +4457,7 @@ class MskClusterOpenMonitoringPrometheusOutputReference(
         enabled_in_broker: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param enabled_in_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.
+        :param enabled_in_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.
         '''
         value = MskClusterOpenMonitoringPrometheusJmxExporter(
             enabled_in_broker=enabled_in_broker
@@ -4534,7 +4472,7 @@ class MskClusterOpenMonitoringPrometheusOutputReference(
         enabled_in_broker: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param enabled_in_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.
+        :param enabled_in_broker: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#enabled_in_broker MskCluster#enabled_in_broker}.
         '''
         value = MskClusterOpenMonitoringPrometheusNodeExporter(
             enabled_in_broker=enabled_in_broker
@@ -4561,8 +4499,8 @@ class MskClusterOpenMonitoringPrometheusOutputReference(
     @jsii.member(jsii_name="nodeExporter")
     def node_exporter(
         self,
-    ) -> "MskClusterOpenMonitoringPrometheusNodeExporterOutputReference":
-        return typing.cast("MskClusterOpenMonitoringPrometheusNodeExporterOutputReference", jsii.get(self, "nodeExporter"))
+    ) -> "MskClusterOpenMonitoringPrometheusJmxExporterOutputReference":
+        return typing.cast("MskClusterOpenMonitoringPrometheusJmxExporterOutputReference", jsii.get(self, "nodeExporter"))
 
     @builtins.property
     @jsii.member(jsii_name="jmxExporterInput")
@@ -4602,7 +4540,7 @@ class MskClusterOpenMonitoringPrometheusOutputReference(
 class MskClusterRebalancing:
     def __init__(self, *, status: builtins.str) -> None:
         '''
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#status MskCluster#status}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#status MskCluster#status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__27b3db0a3883bed7e2c26cdab5a9ffd85a8c4b97aa6bd0aede02e94dcfc84121)
@@ -4613,7 +4551,7 @@ class MskClusterRebalancing:
 
     @builtins.property
     def status(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#status MskCluster#status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#status MskCluster#status}.'''
         result = self._values.get("status")
         assert result is not None, "Required property 'status' is missing"
         return typing.cast(builtins.str, result)
@@ -4694,9 +4632,9 @@ class MskClusterTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#create MskCluster#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#delete MskCluster#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#update MskCluster#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#create MskCluster#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#delete MskCluster#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#update MskCluster#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5162eebdc6db158f67782b2d38107927b48187dc7833db5d29ee87b782dc146f)
@@ -4713,19 +4651,19 @@ class MskClusterTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#create MskCluster#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#create MskCluster#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#delete MskCluster#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#delete MskCluster#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_cluster#update MskCluster#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_cluster#update MskCluster#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4891,7 +4829,6 @@ __all__ = [
     "MskClusterOpenMonitoringPrometheusJmxExporter",
     "MskClusterOpenMonitoringPrometheusJmxExporterOutputReference",
     "MskClusterOpenMonitoringPrometheusNodeExporter",
-    "MskClusterOpenMonitoringPrometheusNodeExporterOutputReference",
     "MskClusterOpenMonitoringPrometheusOutputReference",
     "MskClusterRebalancing",
     "MskClusterRebalancingOutputReference",
@@ -5674,25 +5611,6 @@ def _typecheckingstub__4806210b508fd4edd5f55b9127f0247500499694781484173166a4d08
 def _typecheckingstub__f24c52efb9065b50d9271c536dd35740d26c07afe8131563004999012b83b0ed(
     *,
     enabled_in_broker: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__03b0263ba7dadb40963f806aa08f13a54da66d8c4a9d81f49173d0bf5e68aae3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0d861092c9ab6b4f4266f2a176d08e7abf2dbcc5d2523f33d6669a3445f36a33(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__83166f3cc0856b1b6b34839cf3b4e7c62f3d1f50dbe1fe4782bce30b210ad911(
-    value: typing.Optional[MskClusterOpenMonitoringPrometheusNodeExporter],
 ) -> None:
     """Type checking stubs"""
     pass

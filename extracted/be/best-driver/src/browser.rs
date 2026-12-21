@@ -130,45 +130,108 @@ pub async fn resolve_cdp_ws_url(endpoint: &str) -> DriverResult<(String, u16)> {
     Ok((ws_url, port))
 }
 
-/// Builds `Emulation.setUserAgentOverride` params when Chrome reports `HeadlessChrome/`, aligning UA + Sec-CH-UA.
-pub fn build_headless_ua_override(raw_ua: &str) -> Option<Value> {
-    if !raw_ua.contains("HeadlessChrome/") {
+/// Computes authentic Chromium GREASE brand, version, and 3-brand permutation order
+/// matching `components/embedder_support/user_agent_utils.cc` (`GenerateBrandVersionList`).
+fn chromium_grease_and_order(major: u32) -> (String, &'static str, [usize; 3]) {
+    const GREASY_CHARS: [char; 11] = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'];
+    const GREASED_VERSIONS: [&str; 3] = ["8", "99", "24"];
+    const ORDERS: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let idx = major as usize;
+    let brand = format!(
+        "Not{}A{}Brand",
+        GREASY_CHARS[idx % GREASY_CHARS.len()],
+        GREASY_CHARS[(idx + 1) % GREASY_CHARS.len()]
+    );
+    let ver = GREASED_VERSIONS[idx % GREASED_VERSIONS.len()];
+    let order = ORDERS[idx % ORDERS.len()];
+    (brand, ver, order)
+}
+
+/// Extracts the exact Chromium build version (e.g. `"159.0.8154.108"`) from `Browser.getVersion().product`
+/// such as `"Chrome/159.0.8154.108"` or `"HeadlessChrome/159.0.8154.108"`.
+fn extract_product_version(product: &str) -> Option<String> {
+    let (_, ver) = product.rsplit_once('/')?;
+    let v = ver.split_whitespace().next()?.trim();
+    if v.split('.').count() >= 2 && v.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        Some(v.to_string())
+    } else {
+        None
+    }
+}
+
+/// Builds `Emulation.setUserAgentOverride` params when Chrome reports `HeadlessChrome/`
+/// (or when we injected a clean `--user-agent=` CLI flag for headless ServiceWorkers, which
+/// clears Chrome's default high-entropy UA-CH metadata unless restored via CDP).
+pub fn build_headless_ua_override(
+    raw_ua: &str,
+    product: Option<&str>,
+    force_metadata: bool,
+) -> Option<Value> {
+    if !force_metadata && !raw_ua.contains("HeadlessChrome/") {
         return None;
     }
     let clean_ua = raw_ua.replace("HeadlessChrome/", "Chrome/");
-    let full_ver = clean_ua
+    let ua_ver = clean_ua
         .split("Chrome/")
         .nth(1)
         .and_then(|s| s.split_whitespace().next())
         .unwrap_or("130.0.0.0")
         .to_string();
-    let major = full_ver.split('.').next().unwrap_or("130").to_string();
-    let grease = if major.parse::<u32>().map(|v| v % 2 == 0).unwrap_or(false) {
-        "24"
+    let full_ver = product
+        .and_then(extract_product_version)
+        .unwrap_or_else(|| ua_ver.clone());
+    let major_str = full_ver.split('.').next().unwrap_or("130").to_string();
+    let major_num = major_str.parse::<u32>().unwrap_or(130);
+
+    let (grease_brand, grease_ver, order) = chromium_grease_and_order(major_num);
+    let grease_full = format!("{grease_ver}.0.0.0");
+    let primary_brand = if clean_ua.contains("Edg/") {
+        "Microsoft Edge"
     } else {
-        "99"
+        "Google Chrome"
     };
-    let grease_full = format!("{grease}.0.0.0");
+
+    // Slot 0 = GREASE, Slot 1 = Chromium, Slot 2 = primary brand; placed at `order[slot]`
+    let base_brands = [
+        (grease_brand.as_str(), grease_ver, grease_full.as_str()),
+        ("Chromium", major_str.as_str(), full_ver.as_str()),
+        (primary_brand, major_str.as_str(), full_ver.as_str()),
+    ];
+    let mut ordered_brands = [("", "", ""); 3];
+    for (slot, &pos) in order.iter().enumerate() {
+        ordered_brands[pos] = base_brands[slot];
+    }
+
+    let brands_json: Vec<Value> = ordered_brands
+        .iter()
+        .map(|(b, v, _)| json!({ "brand": b, "version": v }))
+        .collect();
+    let full_list_json: Vec<Value> = ordered_brands
+        .iter()
+        .map(|(b, _, fv)| json!({ "brand": b, "version": fv }))
+        .collect();
+
     let (platform, platform_ver, arch) = if clean_ua.contains("Windows") {
         ("Windows", "10.0.0", "x86")
     } else if clean_ua.contains("Mac OS X") {
-        ("macOS", "14.0.0", "arm")
+        let mac_arch = if cfg!(target_arch = "aarch64") { "arm" } else { "x86" };
+        ("macOS", "14.0.0", mac_arch)
     } else {
-        ("Linux", "6.5.0", "x86")
+        let linux_arch = if cfg!(target_arch = "aarch64") { "arm" } else { "x86" };
+        ("Linux", "6.5.0", linux_arch)
     };
     Some(json!({
         "userAgent": clean_ua,
         "userAgentMetadata": {
-            "brands": [
-                { "brand": "Google Chrome", "version": major },
-                { "brand": "Chromium", "version": major },
-                { "brand": "Not)A;Brand", "version": grease }
-            ],
-            "fullVersionList": [
-                { "brand": "Google Chrome", "version": full_ver },
-                { "brand": "Chromium", "version": full_ver },
-                { "brand": "Not)A;Brand", "version": grease_full }
-            ],
+            "brands": brands_json,
+            "fullVersionList": full_list_json,
             "fullVersion": full_ver,
             "platform": platform,
             "platformVersion": platform_ver,
@@ -247,14 +310,757 @@ fn merge_browser_args(mut base: Vec<String>, extras: Option<Vec<String>>) -> Vec
     base
 }
 
+#[cfg(target_os = "windows")]
+#[allow(clippy::upper_case_acronyms)]
+mod win32_cloak {
+    use std::collections::HashSet;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+    use std::time::Duration;
+
+    type HWND = *mut c_void;
+    type BOOL = i32;
+    type LPARAM = isize;
+    type DWORD = u32;
+    type HRESULT = i32;
+    type EnumWindowsProc = unsafe extern "system" fn(HWND, LPARAM) -> BOOL;
+
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TRANSPARENT: isize = 0x0000_0020;
+    const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+    const WS_EX_APPWINDOW: isize = 0x0004_0000;
+    const WS_EX_LAYERED: isize = 0x0008_0000;
+    const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+    const LWA_ALPHA: DWORD = 0x0000_0002;
+    const HWND_BOTTOM: HWND = 1isize as HWND;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
+
+    const CLSCTX_INPROC_SERVER: DWORD = 0x1;
+    const COINIT_APARTMENTTHREADED: DWORD = 0x2;
+    const STARTF_FORCEOFFFEEDBACK: DWORD = 0x0000_0080;
+    const WAIT_TIMEOUT: DWORD = 0x0000_0102;
+
+    #[repr(C)]
+    struct STARTUPINFOW {
+        cb: DWORD,
+        lp_reserved: *mut u16,
+        lp_desktop: *mut u16,
+        lp_title: *mut u16,
+        dw_x: DWORD,
+        dw_y: DWORD,
+        dw_x_size: DWORD,
+        dw_y_size: DWORD,
+        dw_x_count_chars: DWORD,
+        dw_y_count_chars: DWORD,
+        dw_fill_attribute: DWORD,
+        dw_flags: DWORD,
+        w_show_window: u16,
+        cb_reserved2: u16,
+        lp_reserved2: *mut u8,
+        h_std_input: *mut c_void,
+        h_std_output: *mut c_void,
+        h_std_error: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct PROCESS_INFORMATION {
+        h_process: *mut c_void,
+        h_thread: *mut c_void,
+        dw_process_id: DWORD,
+        dw_thread_id: DWORD,
+    }
+
+    #[repr(C)]
+    struct RECT {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    struct GUID {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    // CLSID_TaskbarList = {56FDF344-FD6D-11d0-958A-006097C9A090}
+    const CLSID_TASKBAR_LIST: GUID = GUID {
+        data1: 0x56FD_F344,
+        data2: 0xFD6D,
+        data3: 0x11D0,
+        data4: [0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90],
+    };
+    // IID_ITaskbarList = {56FDF342-FD6D-11d0-958A-006097C9A090}
+    const IID_ITASKBAR_LIST: GUID = GUID {
+        data1: 0x56FD_F342,
+        data2: 0xFD6D,
+        data3: 0x11D0,
+        data4: [0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90],
+    };
+
+    #[repr(C)]
+    struct ITaskbarListVtbl {
+        query_interface: unsafe extern "system" fn(*mut ITaskbarList, *const GUID, *mut *mut c_void) -> HRESULT,
+        add_ref: unsafe extern "system" fn(*mut ITaskbarList) -> u32,
+        release: unsafe extern "system" fn(*mut ITaskbarList) -> u32,
+        hr_init: unsafe extern "system" fn(*mut ITaskbarList) -> HRESULT,
+        add_tab: unsafe extern "system" fn(*mut ITaskbarList, HWND) -> HRESULT,
+        delete_tab: unsafe extern "system" fn(*mut ITaskbarList, HWND) -> HRESULT,
+    }
+
+    #[repr(C)]
+    struct ITaskbarList {
+        vtbl: *const ITaskbarListVtbl,
+    }
+
+    // UTF-16 prefix "Chrome_WidgetWin_"
+    const CHROME_CLASS_PREFIX: [u16; 17] = [
+        b'C' as u16, b'h' as u16, b'r' as u16, b'o' as u16, b'm' as u16, b'e' as u16,
+        b'_' as u16, b'W' as u16, b'i' as u16, b'd' as u16, b'g' as u16, b'e' as u16,
+        b't' as u16, b'W' as u16, b'i' as u16, b'n' as u16, b'_' as u16,
+    ];
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(lp_enum_func: EnumWindowsProc, l_param: LPARAM) -> BOOL;
+        fn GetWindowThreadProcessId(hwnd: HWND, lpdw_process_id: *mut DWORD) -> DWORD;
+        fn IsWindow(hwnd: HWND) -> BOOL;
+        fn IsWindowVisible(hwnd: HWND) -> BOOL;
+        fn GetForegroundWindow() -> HWND;
+        fn SetForegroundWindow(hwnd: HWND) -> BOOL;
+        fn GetClassNameW(hwnd: HWND, lp_class_name: *mut u16, n_max_count: i32) -> i32;
+        fn GetWindowRect(hwnd: HWND, lp_rect: *mut RECT) -> BOOL;
+        fn SetLayeredWindowAttributes(
+            hwnd: HWND,
+            cr_key: DWORD,
+            b_alpha: u8,
+            dw_flags: DWORD,
+        ) -> BOOL;
+        fn SetWindowPos(
+            hwnd: HWND,
+            hwnd_insert_after: HWND,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> BOOL;
+        #[cfg(target_pointer_width = "64")]
+        fn GetWindowLongPtrW(hwnd: HWND, n_index: i32) -> isize;
+        #[cfg(target_pointer_width = "64")]
+        fn SetWindowLongPtrW(hwnd: HWND, n_index: i32, dw_new_long: isize) -> isize;
+        #[cfg(target_pointer_width = "32")]
+        fn GetWindowLongW(hwnd: HWND, n_index: i32) -> i32;
+        #[cfg(target_pointer_width = "32")]
+        fn SetWindowLongW(hwnd: HWND, n_index: i32, dw_new_long: i32) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateProcessW(
+            lp_application_name: *const u16,
+            lp_command_line: *mut u16,
+            lp_process_attributes: *mut c_void,
+            lp_thread_attributes: *mut c_void,
+            b_inherit_handles: BOOL,
+            dw_creation_flags: DWORD,
+            lp_environment: *mut c_void,
+            lp_current_directory: *const u16,
+            lp_startup_info: *const STARTUPINFOW,
+            lp_process_information: *mut PROCESS_INFORMATION,
+        ) -> BOOL;
+        fn WaitForSingleObject(h_handle: *mut c_void, dw_milliseconds: DWORD) -> DWORD;
+        fn TerminateProcess(h_process: *mut c_void, u_exit_code: u32) -> BOOL;
+        fn CloseHandle(h_object: *mut c_void) -> BOOL;
+    }
+
+    pub fn quote_win_arg(arg: &str, out: &mut Vec<u16>) {
+        let needs_quotes = arg.is_empty() || arg.bytes().any(|b| b == b' ' || b == b'\t' || b == b'"');
+        if !needs_quotes {
+            out.extend(arg.encode_utf16());
+            return;
+        }
+        out.push(b'"' as u16);
+        let mut backslashes = 0usize;
+        for ch in arg.encode_utf16() {
+            if ch == b'\\' as u16 {
+                backslashes += 1;
+            } else if ch == b'"' as u16 {
+                for _ in 0..(backslashes * 2 + 1) {
+                    out.push(b'\\' as u16);
+                }
+                out.push(b'"' as u16);
+                backslashes = 0;
+            } else {
+                for _ in 0..backslashes {
+                    out.push(b'\\' as u16);
+                }
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+        for _ in 0..(backslashes * 2) {
+            out.push(b'\\' as u16);
+        }
+        out.push(b'"' as u16);
+    }
+
+    /// Spawns Chromium via `CreateProcessW` with `STARTF_FORCEOFFFEEDBACK` so Windows never turns
+    /// the user's mouse cursor into the spinning "app starting" busy ring during background launch.
+    pub fn spawn_no_feedback(
+        binary: &std::path::Path,
+        args: &[String],
+    ) -> std::io::Result<(*mut c_void, u32)> {
+        let bin_str = binary.to_string_lossy();
+        let mut app_wide: Vec<u16> = bin_str.encode_utf16().collect();
+        app_wide.push(0);
+
+        let mut cmdline: Vec<u16> = Vec::with_capacity(512);
+        quote_win_arg(&bin_str, &mut cmdline);
+        for a in args {
+            cmdline.push(b' ' as u16);
+            quote_win_arg(a, &mut cmdline);
+        }
+        cmdline.push(0);
+
+        let si = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as DWORD,
+            lp_reserved: std::ptr::null_mut(),
+            lp_desktop: std::ptr::null_mut(),
+            lp_title: std::ptr::null_mut(),
+            dw_x: 0,
+            dw_y: 0,
+            dw_x_size: 0,
+            dw_y_size: 0,
+            dw_x_count_chars: 0,
+            dw_y_count_chars: 0,
+            dw_fill_attribute: 0,
+            dw_flags: STARTF_FORCEOFFFEEDBACK,
+            w_show_window: 0,
+            cb_reserved2: 0,
+            lp_reserved2: std::ptr::null_mut(),
+            h_std_input: std::ptr::null_mut(),
+            h_std_output: std::ptr::null_mut(),
+            h_std_error: std::ptr::null_mut(),
+        };
+        let mut pi = PROCESS_INFORMATION {
+            h_process: std::ptr::null_mut(),
+            h_thread: std::ptr::null_mut(),
+            dw_process_id: 0,
+            dw_thread_id: 0,
+        };
+        let ok = unsafe {
+            CreateProcessW(
+                app_wide.as_ptr(),
+                cmdline.as_mut_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &si,
+                &mut pi,
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if !pi.h_thread.is_null() {
+            unsafe {
+                let _ = CloseHandle(pi.h_thread);
+            }
+        }
+        Ok((pi.h_process, pi.dw_process_id))
+    }
+
+    pub fn is_handle_alive(handle: *mut c_void) -> bool {
+        if handle.is_null() {
+            return false;
+        }
+        unsafe { WaitForSingleObject(handle, 0) == WAIT_TIMEOUT }
+    }
+
+    pub fn kill_handle(handle: *mut c_void) {
+        if handle.is_null() {
+            return;
+        }
+        unsafe {
+            let _ = TerminateProcess(handle, 1);
+            let _ = WaitForSingleObject(handle, 3000);
+        }
+    }
+
+    pub fn close_handle(handle: *mut c_void) {
+        if !handle.is_null() {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+
+    static CLOAKED_PIDS: OnceLock<StdMutex<HashSet<u32>>> = OnceLock::new();
+    static LAST_USER_FG: AtomicIsize = AtomicIsize::new(0);
+
+    fn cloaked_pids() -> &'static StdMutex<HashSet<u32>> {
+        CLOAKED_PIDS.get_or_init(|| StdMutex::new(HashSet::new()))
+    }
+
+    fn is_cloaked_pid(pid: u32) -> bool {
+        cloaked_pids()
+            .lock()
+            .map(|set| set.contains(&pid))
+            .unwrap_or(false)
+    }
+
+    unsafe fn is_cloaked_hwnd(hwnd: HWND) -> bool {
+        const CLOAK_MASK: isize = WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
+        (get_ex_style(hwnd) & CLOAK_MASK) == CLOAK_MASK
+    }
+
+    pub fn capture_foreground_hwnd() -> isize {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if !fg.is_null() && IsWindow(fg) != 0 {
+                let mut fg_pid: DWORD = 0;
+                let _ = GetWindowThreadProcessId(fg, &mut fg_pid);
+                if !is_cloaked_pid(fg_pid) && !is_cloaked_hwnd(fg) {
+                    let v = fg as isize;
+                    LAST_USER_FG.store(v, Ordering::Relaxed);
+                    return v;
+                }
+            }
+            LAST_USER_FG.load(Ordering::Relaxed)
+        }
+    }
+
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: DWORD) -> HRESULT;
+        fn CoUninitialize();
+        fn CoCreateInstance(
+            rclsid: *const GUID,
+            p_unk_outer: *mut c_void,
+            dw_cls_context: DWORD,
+            riid: *const GUID,
+            ppv: *mut *mut c_void,
+        ) -> HRESULT;
+    }
+
+    #[inline]
+    unsafe fn get_ex_style(hwnd: HWND) -> isize {
+        #[cfg(target_pointer_width = "64")]
+        {
+            GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        }
+        #[cfg(target_pointer_width = "32")]
+        {
+            GetWindowLongW(hwnd, GWL_EXSTYLE) as isize
+        }
+    }
+
+    #[inline]
+    unsafe fn set_ex_style(hwnd: HWND, style: isize) {
+        #[cfg(target_pointer_width = "64")]
+        {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+        }
+        #[cfg(target_pointer_width = "32")]
+        {
+            let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, style as i32);
+        }
+    }
+
+    struct EnumCtx {
+        pid: DWORD,
+        matches: Vec<HWND>,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, l_param: LPARAM) -> BOOL {
+        let ctx = &mut *(l_param as *mut EnumCtx);
+        let mut proc_id: DWORD = 0;
+        let _ = GetWindowThreadProcessId(hwnd, &mut proc_id);
+        if proc_id == ctx.pid && IsWindowVisible(hwnd) != 0 {
+            let mut buf = [0u16; 64];
+            let len = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len >= CHROME_CLASS_PREFIX.len() as i32
+                && buf[..CHROME_CLASS_PREFIX.len()] == CHROME_CLASS_PREFIX
+            {
+                ctx.matches.push(hwnd);
+            }
+        }
+        1
+    }
+
+    struct TaskbarGuard {
+        ptr: *mut ITaskbarList,
+        com_inited: bool,
+    }
+
+    impl TaskbarGuard {
+        fn new() -> Self {
+            unsafe {
+                let hr = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+                let com_inited = hr == 0 || hr == 1; // S_OK or S_FALSE
+                let mut raw: *mut c_void = std::ptr::null_mut();
+                let mut ptr: *mut ITaskbarList = std::ptr::null_mut();
+                if CoCreateInstance(
+                    &CLSID_TASKBAR_LIST,
+                    std::ptr::null_mut(),
+                    CLSCTX_INPROC_SERVER,
+                    &IID_ITASKBAR_LIST,
+                    &mut raw,
+                ) >= 0
+                    && !raw.is_null()
+                {
+                    let tb = raw as *mut ITaskbarList;
+                    if ((*(*tb).vtbl).hr_init)(tb) >= 0 {
+                        ptr = tb;
+                    } else {
+                        let _ = ((*(*tb).vtbl).release)(tb);
+                    }
+                }
+                Self { ptr, com_inited }
+            }
+        }
+
+        fn delete_tab(&self, hwnd: HWND) {
+            if !self.ptr.is_null() {
+                unsafe {
+                    let _ = ((*(*self.ptr).vtbl).delete_tab)(self.ptr, hwnd);
+                }
+            }
+        }
+    }
+
+    impl Drop for TaskbarGuard {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.ptr.is_null() {
+                    let _ = ((*(*self.ptr).vtbl).release)(self.ptr);
+                    self.ptr = std::ptr::null_mut();
+                }
+                if self.com_inited {
+                    CoUninitialize();
+                }
+            }
+        }
+    }
+
+    fn cloak_pid_windows(
+        pid: u32,
+        reposition_offscreen: bool,
+        cloaked: &mut HashSet<isize>,
+        taskbar: &TaskbarGuard,
+    ) -> bool {
+        let mut ctx = EnumCtx {
+            pid,
+            matches: Vec::new(),
+        };
+        unsafe {
+            let _ = EnumWindows(enum_cb, (&mut ctx as *mut EnumCtx) as LPARAM);
+        }
+        const REQUIRED_EX: isize =
+            WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+
+        for hwnd in ctx.matches {
+            let key = hwnd as isize;
+            unsafe {
+                let cur = get_ex_style(hwnd);
+                let target = (cur & !WS_EX_APPWINDOW) | REQUIRED_EX;
+                let mut rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                let got_rect = GetWindowRect(hwnd, &mut rect) != 0;
+                let needs_move =
+                    reposition_offscreen && got_rect && (rect.left < -10000 || rect.top < -10000);
+                let is_new = !cloaked.contains(&key);
+                let style_drifted = (cur & REQUIRED_EX) != REQUIRED_EX || (cur & WS_EX_APPWINDOW) != 0;
+
+                if is_new || style_drifted || needs_move {
+                    // Never call synchronous `ShowWindow(SW_HIDE)`: it can stall concurrent `Target.createTarget`.
+                    // Instead: make fully transparent first, remove from Explorer Taskbar via `ITaskbarList::DeleteTab`,
+                    // and reposition off-screen startup window onto (10, 10) at HWND_BOTTOM asynchronously.
+                    set_ex_style(hwnd, target);
+                    let _ = SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+                    taskbar.delete_tab(hwnd);
+                    let mut flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS;
+                    let (nx, ny) = if needs_move {
+                        (10, 10)
+                    } else {
+                        flags |= SWP_NOMOVE;
+                        (0, 0)
+                    };
+                    let _ = SetWindowPos(hwnd, HWND_BOTTOM, nx, ny, 0, 0, flags);
+                    cloaked.insert(key);
+                }
+            }
+        }
+        !cloaked.is_empty()
+    }
+
+    fn restore_focus_if_stolen(pid: u32, last_other_fg: &mut isize, last_restored_from: &mut isize) {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.is_null() {
+                if *last_restored_from != -1 {
+                    let shared = LAST_USER_FG.load(Ordering::Relaxed);
+                    let target = if shared != 0 { shared } else { *last_other_fg } as HWND;
+                    if !target.is_null() && IsWindow(target) != 0 && !is_cloaked_hwnd(target) {
+                        let _ = SetForegroundWindow(target);
+                        *last_restored_from = -1;
+                    }
+                }
+                return;
+            }
+            let mut fg_pid: DWORD = 0;
+            let _ = GetWindowThreadProcessId(fg, &mut fg_pid);
+            if fg_pid != pid {
+                if !is_cloaked_pid(fg_pid) && !is_cloaked_hwnd(fg) {
+                    let v = fg as isize;
+                    *last_other_fg = v;
+                    LAST_USER_FG.store(v, Ordering::Relaxed);
+                    *last_restored_from = 0;
+                }
+                return;
+            }
+            // Chrome stole foreground focus — restore the user's previous non-cloaked window
+            // WITHOUT `AttachThreadInput` (which can stall Chrome's UI thread or spin the cursor).
+            let fg_key = fg as isize;
+            if *last_restored_from == fg_key {
+                return;
+            }
+            let shared = LAST_USER_FG.load(Ordering::Relaxed);
+            let target = if shared != 0 { shared } else { *last_other_fg } as HWND;
+            if !target.is_null() && IsWindow(target) != 0 && !is_cloaked_hwnd(target) {
+                let _ = SetForegroundWindow(target);
+                *last_restored_from = fg_key;
+            }
+        }
+    }
+
+    pub struct CloakWatcher {
+        pid: u32,
+        stop: Arc<AtomicBool>,
+        ready: Arc<AtomicBool>,
+    }
+
+    impl CloakWatcher {
+        pub fn spawn(pid: u32, reposition_offscreen: bool, initial_fg: isize) -> Self {
+            if let Ok(mut set) = cloaked_pids().lock() {
+                set.insert(pid);
+            }
+            let stop = Arc::new(AtomicBool::new(false));
+            let ready = Arc::new(AtomicBool::new(false));
+            let stop_c = Arc::clone(&stop);
+            let ready_c = Arc::clone(&ready);
+            // Run on a dedicated lightweight OS thread so Win32/COM calls never block Tokio workers.
+            let _ = std::thread::Builder::new()
+                .name(format!("bd-cloak-{pid}"))
+                .spawn(move || {
+                    let taskbar = TaskbarGuard::new();
+                    let mut cloaked: HashSet<isize> = HashSet::new();
+                    let mut last_other_fg = initial_fg;
+                    let mut last_restored_from: isize = 0;
+                    let fast_until = std::time::Instant::now() + Duration::from_secs(3);
+                    while !stop_c.load(Ordering::Relaxed) {
+                        let has_cloaked =
+                            cloak_pid_windows(pid, reposition_offscreen, &mut cloaked, &taskbar);
+                        restore_focus_if_stolen(pid, &mut last_other_fg, &mut last_restored_from);
+                        if has_cloaked {
+                            ready_c.store(true, Ordering::Release);
+                        }
+                        let delay = if std::time::Instant::now() < fast_until {
+                            Duration::from_millis(10)
+                        } else {
+                            Duration::from_millis(120)
+                        };
+                        std::thread::sleep(delay);
+                    }
+                    if let Ok(mut set) = cloaked_pids().lock() {
+                        set.remove(&pid);
+                    }
+                });
+            Self { pid, stop, ready }
+        }
+
+        pub fn is_ready(&self) -> bool {
+            self.ready.load(Ordering::Acquire)
+        }
+
+        pub fn stop(&self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Ok(mut set) = cloaked_pids().lock() {
+                set.remove(&self.pid);
+            }
+        }
+    }
+
+    impl Drop for CloakWatcher {
+        fn drop(&mut self) {
+            self.stop();
+        }
+    }
+}
+
+enum ManagedChild {
+    Std(Child),
+    #[cfg(target_os = "windows")]
+    Win32 { handle: isize, pid: u32 },
+}
+
+impl ManagedChild {
+    #[cfg(target_os = "windows")]
+    fn id(&self) -> u32 {
+        match self {
+            Self::Std(c) => c.id(),
+            Self::Win32 { pid, .. } => *pid,
+        }
+    }
+
+    fn is_alive(&mut self) -> bool {
+        match self {
+            Self::Std(c) => matches!(c.try_wait(), Ok(None)),
+            #[cfg(target_os = "windows")]
+            Self::Win32 { handle, .. } => win32_cloak::is_handle_alive(*handle as *mut std::ffi::c_void),
+        }
+    }
+
+    fn kill(&mut self) {
+        match self {
+            Self::Std(c) => {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            #[cfg(target_os = "windows")]
+            Self::Win32 { handle, .. } => {
+                win32_cloak::kill_handle(*handle as *mut std::ffi::c_void);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for ManagedChild {
+    fn drop(&mut self) {
+        if let Self::Win32 { handle, .. } = self {
+            win32_cloak::close_handle(*handle as *mut std::ffi::c_void);
+            *handle = 0;
+        }
+    }
+}
+
 pub struct BrowserProcess {
-    pub child: Child,
+    child: ManagedChild,
     pub port: u16,
     pub ws_url: String,
     // Held for RAII: the temp profile is removed when the process struct drops unless detached
     _temp_dir: Option<TempDir>,
     pub user_data_dir: PathBuf,
     detached: Arc<AtomicBool>,
+    /// True when we injected `--user-agent=` at launch for headless ServiceWorker parity.
+    pub auto_ua_applied: bool,
+    /// Optional background Win32 window cloak watcher (stopped cleanly on drop/kill).
+    #[cfg(target_os = "windows")]
+    cloak_watcher: Option<win32_cloak::CloakWatcher>,
+}
+
+/// Detects the installed Chromium major version (cached per binary path) and builds an authentic
+/// reduced User-Agent string (`Chrome/<major>.0.0.0`) so headless ServiceWorkers never leak `HeadlessChrome/`.
+fn detect_headless_clean_ua(binary: &std::path::Path) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex as StdMutex, OnceLock};
+
+    static CACHE: OnceLock<StdMutex<HashMap<PathBuf, Option<String>>>> = OnceLock::new();
+    let map = CACHE.get_or_init(|| StdMutex::new(HashMap::new()));
+    if let Ok(guard) = map.lock() {
+        if let Some(cached) = guard.get(binary) {
+            return cached.clone();
+        }
+    }
+
+    let major: Option<u32> = {
+        #[cfg(target_os = "windows")]
+        {
+            // Fast path on Windows (~0.1 ms, zero subprocess): Chrome/Edge/Brave place a `<major>.0.x.y`
+            // directory directly alongside the executable.
+            binary.parent().and_then(|dir| {
+                std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()).filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let mut parts = name.split('.');
+                    let maj = parts.next()?.parse::<u32>().ok()?;
+                    let _min = parts.next()?.parse::<u32>().ok()?;
+                    let _bld = parts.next()?.parse::<u32>().ok()?;
+                    if maj >= 80 && e.file_type().ok()?.is_dir() {
+                        Some(maj)
+                    } else {
+                        None
+                    }
+                }).max()
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Command::new(binary)
+                .arg("--version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .and_then(|out| {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    text.split_whitespace().find_map(|tok| {
+                        let mut parts = tok.split('.');
+                        let maj = parts.next()?.parse::<u32>().ok()?;
+                        let _min = parts.next()?.parse::<u32>().ok()?;
+                        if maj >= 80 { Some(maj) } else { None }
+                    })
+                })
+        }
+    };
+
+    let ua = major.map(|maj| {
+        let os_token = if cfg!(target_os = "windows") {
+            "Windows NT 10.0; Win64; x64"
+        } else if cfg!(target_os = "macos") {
+            "Macintosh; Intel Mac OS X 10_15_7"
+        } else if cfg!(target_arch = "aarch64") {
+            "X11; Linux aarch64"
+        } else {
+            "X11; Linux x86_64"
+        };
+        let is_edge = binary
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.to_ascii_lowercase().contains("edge"))
+            .unwrap_or(false);
+        if is_edge {
+            format!(
+                "Mozilla/5.0 ({os_token}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{maj}.0.0.0 Safari/537.36 Edg/{maj}.0.0.0"
+            )
+        } else {
+            format!(
+                "Mozilla/5.0 ({os_token}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{maj}.0.0.0 Safari/537.36"
+            )
+        }
+    });
+
+    if let Ok(mut guard) = map.lock() {
+        guard.insert(binary.to_path_buf(), ua.clone());
+    }
+    ua
 }
 
 impl BrowserProcess {
@@ -320,6 +1126,7 @@ impl BrowserProcess {
         Some((port, format!("ws://127.0.0.1:{}{}", port, ws_path)))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn launch(
         headless: bool,
         user_data_dir: Option<String>,
@@ -327,6 +1134,7 @@ impl BrowserProcess {
         extra_args: Option<Vec<String>>,
         detached: Arc<AtomicBool>,
         start_url: Option<String>,
+        hide_window: bool,
     ) -> DriverResult<Self> {
         let binary = Self::find_chrome(browser_path.as_deref())?;
 
@@ -356,6 +1164,13 @@ impl BrowserProcess {
         // Remove any stale DevToolsActivePort from a previous crashed run on a persistent profile
         let _ = std::fs::remove_file(data_dir.join("DevToolsActivePort"));
 
+        let disable_features = if cfg!(target_os = "windows") && hide_window && !headless {
+            // Keep Chromium's compositor & rAF active when the headful Win32 window is cloaked
+            "--disable-features=IsolateOrigins,site-per-process,TLSTrustAnchorIDs,CalculateNativeWinOcclusion"
+        } else {
+            "--disable-features=IsolateOrigins,site-per-process,TLSTrustAnchorIDs"
+        };
+
         let mut args = vec![
             format!("--user-data-dir={}", data_dir.display()),
             "--no-first-run".to_string(),
@@ -364,12 +1179,10 @@ impl BrowserProcess {
             "--disable-infobars".to_string(),
             "--silent-debugger-extension-api".to_string(),
             "--disable-blink-features=AutomationControlled".to_string(),
-            "--disable-features=IsolateOrigins,site-per-process,TLSTrustAnchorIDs".to_string(),
+            disable_features.to_string(),
             "--disable-quic".to_string(),
-            "--disable-ipc-flooding-protection".to_string(),
             "--password-store=basic".to_string(),
             "--use-mock-keychain".to_string(),
-            "--disable-popup-blocking".to_string(),
             "--disable-prompt-on-repost".to_string(),
             "--disable-background-networking".to_string(),
             "--disable-component-update".to_string(),
@@ -381,8 +1194,55 @@ impl BrowserProcess {
             args.insert(0, "--remote-debugging-port=0".to_string());
         }
 
+        #[cfg(target_os = "windows")]
+        let mut reposition_offscreen = false;
+        #[cfg(target_os = "windows")]
+        if hide_window && !headless {
+            let has_win_pos = extra_args
+                .as_ref()
+                .map(|list| list.iter().any(|a| a.starts_with("--window-position=")))
+                .unwrap_or(false);
+            if !has_win_pos {
+                // Launch off-screen so there is 0ms flash on monitor; win32_cloak sets alpha=0 first,
+                // then snaps the transparent window back to (10, 10) for authentic `screenX`/`screenY`.
+                args.push("--window-position=-32000,-32000".to_string());
+                reposition_offscreen = true;
+            }
+        }
+
+        let mut auto_ua_applied = false;
         if headless {
             args.push("--headless=new".to_string());
+            let has_screen_info = extra_args
+                .as_ref()
+                .map(|list| list.iter().any(|a| a.starts_with("--screen-info=")))
+                .unwrap_or(false);
+            if !has_screen_info {
+                // Ensure headless virtual display is always larger than the window (default 1280x800)
+                // with a realistic 40px taskbar inset (`availHeight = height - 40`).
+                let (mut sw, mut sh) = (1920u32, 1080u32);
+                if let Some(list) = extra_args.as_ref() {
+                    if let Some((w, h)) = list.iter().rev().find_map(|a| {
+                        let raw = a.strip_prefix("--window-size=")?;
+                        let (ws, hs) = raw.split_once(',')?;
+                        Some((ws.trim().parse::<u32>().ok()?, hs.trim().parse::<u32>().ok()?))
+                    }) {
+                        sw = sw.max(w);
+                        sh = sh.max(h.saturating_add(40));
+                    }
+                }
+                args.push(format!("--screen-info={{{}x{} workAreaBottom=40}}", sw, sh));
+            }
+            let has_custom_ua = extra_args
+                .as_ref()
+                .map(|list| list.iter().any(|a| a.starts_with("--user-agent=")))
+                .unwrap_or(false);
+            if !has_custom_ua {
+                if let Some(clean_ua) = detect_headless_clean_ua(&binary) {
+                    args.push(format!("--user-agent={}", clean_ua));
+                    auto_ua_applied = true;
+                }
+            }
         }
 
         // Auto-add `--no-sandbox` / `--disable-dev-shm-usage` on Linux containers, root, CI,
@@ -422,12 +1282,86 @@ impl BrowserProcess {
             args.push(url.to_string());
         }
 
-        let mut child = Command::new(&binary)
-            .args(&args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| DriverError::Launch(format!("Lỗi khi khởi chạy process trình duyệt: {}", e)))?;
+        #[cfg(target_os = "windows")]
+        let initial_fg = if hide_window && !headless {
+            win32_cloak::capture_foreground_hwnd()
+        } else {
+            0
+        };
+
+        // On Windows, spawn background (`headless` or `hide_window`) Chrome with `STARTF_FORCEOFFFEEDBACK`
+        // so Windows never turns the user's cursor into the spinning "app starting" busy ring.
+        let mut child: ManagedChild = {
+            #[cfg(target_os = "windows")]
+            {
+                if headless || hide_window {
+                    match win32_cloak::spawn_no_feedback(&binary, &args) {
+                        Ok((handle, pid)) => ManagedChild::Win32 {
+                            handle: handle as isize,
+                            pid,
+                        },
+                        Err(_) => ManagedChild::Std(
+                            Command::new(&binary)
+                                .args(&args)
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn()
+                                .map_err(|e| {
+                                    DriverError::Launch(format!(
+                                        "Lỗi khi khởi chạy process trình duyệt: {}",
+                                        e
+                                    ))
+                                })?,
+                        ),
+                    }
+                } else {
+                    ManagedChild::Std(
+                        Command::new(&binary)
+                            .args(&args)
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn()
+                            .map_err(|e| {
+                                DriverError::Launch(format!(
+                                    "Lỗi khi khởi chạy process trình duyệt: {}",
+                                    e
+                                ))
+                            })?,
+                    )
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                ManagedChild::Std(
+                    Command::new(&binary)
+                        .args(&args)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .map_err(|e| {
+                            DriverError::Launch(format!(
+                                "Lỗi khi khởi chạy process trình duyệt: {}",
+                                e
+                            ))
+                        })?,
+                )
+            }
+        };
+
+        #[cfg(target_os = "windows")]
+        let cloak_watcher = if hide_window && !headless {
+            Some(win32_cloak::CloakWatcher::spawn(
+                child.id(),
+                reposition_offscreen,
+                initial_fg,
+            ))
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = hide_window;
+        }
 
         let mut bound_port: u16 = explicit_port.unwrap_or(0);
         let mut browser_ws_url = String::new();
@@ -448,21 +1382,36 @@ impl BrowserProcess {
                     break;
                 }
             }
-            if let Ok(Some(status)) = child.try_wait() {
-                return Err(DriverError::Launch(format!(
-                    "Trình duyệt thoát sớm trước khi mở cổng CDP (status={})",
-                    status
-                )));
+            if !child.is_alive() {
+                #[cfg(target_os = "windows")]
+                if let Some(w) = cloak_watcher {
+                    w.stop();
+                }
+                return Err(DriverError::Launch(
+                    "Trình duyệt thoát sớm trước khi mở cổng CDP".to_string(),
+                ));
             }
         }
 
         if browser_ws_url.is_empty() || bound_port == 0 {
-            let mut proc = child;
-            let _ = proc.kill();
-            let _ = proc.wait();
+            #[cfg(target_os = "windows")]
+            if let Some(w) = cloak_watcher {
+                w.stop();
+            }
+            child.kill();
             return Err(DriverError::Timeout(
                 "Timeout khi kết nối remote debugging port của Chrome".to_string(),
             ));
+        }
+
+        // Wait briefly (up to 400ms) for the initial window to be cloaked & snapped to (10, 10)
+        // so the very first JS probe sees authentic `screenX`/`screenY`.
+        #[cfg(target_os = "windows")]
+        if let Some(ref w) = cloak_watcher {
+            let wait_end = tokio::time::Instant::now() + Duration::from_millis(400);
+            while !w.is_ready() && tokio::time::Instant::now() < wait_end {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         }
 
         Ok(Self {
@@ -472,36 +1421,45 @@ impl BrowserProcess {
             _temp_dir: temp_dir,
             user_data_dir: data_dir,
             detached,
+            auto_ua_applied,
+            #[cfg(target_os = "windows")]
+            cloak_watcher,
         })
     }
 
     /// Checks whether the Chromium child process is still running.
     pub fn is_alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.child.is_alive()
     }
 
     /// Non-blocking async graceful shutdown so stopping many browsers in parallel never starves Tokio workers.
     pub async fn wait_graceful_or_kill_async(&mut self, max_wait: Duration) {
         let deadline = tokio::time::Instant::now() + max_wait;
         while tokio::time::Instant::now() < deadline {
-            match self.child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) => tokio::time::sleep(Duration::from_millis(50)).await,
-                Err(_) => break,
+            if !self.child.is_alive() {
+                return;
             }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
         self.kill();
     }
 
     /// Kill and reap so Chrome releases the profile directory before it is deleted.
     pub fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        #[cfg(target_os = "windows")]
+        if let Some(ref w) = self.cloak_watcher {
+            w.stop();
+        }
+        self.child.kill();
     }
 }
 
 impl Drop for BrowserProcess {
     fn drop(&mut self) {
+        #[cfg(target_os = "windows")]
+        if let Some(ref w) = self.cloak_watcher {
+            w.stop();
+        }
         if self.detached.load(Ordering::SeqCst) {
             // Preserve the profile directory on disk while Chromium keeps running independently
             if let Some(td) = self._temp_dir.take() {
@@ -519,20 +1477,39 @@ mod tests {
 
     #[test]
     fn headless_ua_override_strips_headless_and_sets_metadata() {
-        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36";
-        let ov = build_headless_ua_override(ua).expect("should override headless UA");
+        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36";
+        let ov = build_headless_ua_override(ua, Some("Chrome/159.0.8154.108"), false)
+            .expect("should override headless UA");
         assert_eq!(
             ov["userAgent"].as_str().unwrap(),
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
         );
         assert_eq!(ov["userAgentMetadata"]["platform"].as_str().unwrap(), "Windows");
-        assert_eq!(ov["userAgentMetadata"]["fullVersion"].as_str().unwrap(), "157.0.0.0");
+        assert_eq!(
+            ov["userAgentMetadata"]["fullVersion"].as_str().unwrap(),
+            "159.0.8154.108"
+        );
+        // Matches Chromium's exact GREASE brand and permutation for major 159
+        let brands = ov["userAgentMetadata"]["brands"].as_array().unwrap();
+        assert_eq!(brands[0]["brand"].as_str().unwrap(), "Google Chrome");
+        assert_eq!(brands[1]["brand"].as_str().unwrap(), "Not/A)Brand");
+        assert_eq!(brands[1]["version"].as_str().unwrap(), "8");
+        assert_eq!(brands[2]["brand"].as_str().unwrap(), "Chromium");
+        let full_list = ov["userAgentMetadata"]["fullVersionList"].as_array().unwrap();
+        assert_eq!(full_list[0]["version"].as_str().unwrap(), "159.0.8154.108");
+        assert_eq!(full_list[1]["version"].as_str().unwrap(), "8.0.0.0");
+
+        // When auto `--user-agent=` stripped HeadlessChrome at launch, force_metadata=true still restores UA-CH
+        let clean_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+        let forced = build_headless_ua_override(clean_ua, Some("Chrome/159.0.8154.108"), true)
+            .expect("should restore UA-CH metadata when forced");
+        assert_eq!(forced["userAgentMetadata"]["fullVersion"].as_str().unwrap(), "159.0.8154.108");
     }
 
     #[test]
     fn headful_ua_is_not_overridden() {
-        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
-        assert!(build_headless_ua_override(ua).is_none());
+        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+        assert!(build_headless_ua_override(ua, Some("Chrome/159.0.8154.108"), false).is_none());
     }
 
     #[test]

@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.php_version_status import PhpVersionStatus
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="PhpVersionCatalogEntry")
 
@@ -23,12 +24,17 @@ class PhpVersionCatalogEntry:
         is_default (bool): Whether this is the default version for new sites — of the queried product line when
             `product_line` was given, else true if it is a default on any line.
         product_lines (list[str]): The product-line codes this version is offered on.
+        missing_extensions (list[str] | Unset): Floor PHP extensions this version does NOT carry on our fleet, so an
+            application that needs one cannot run on it (PHP 8.6 -> `["ioncube_loader"]` until ionCube publishes a loader).
+            The picker labels such a version ("no ionCube"), and `setSitePhpVersion` refuses a site whose application needs
+            one with 422 `refusal.php.extensionUnavailable`. Empty for a version that has the full floor.
     """
 
     version: str
     status: PhpVersionStatus
     is_default: bool
     product_lines: list[str]
+    missing_extensions: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +46,10 @@ class PhpVersionCatalogEntry:
 
         product_lines = self.product_lines
 
+        missing_extensions: list[str] | Unset = UNSET
+        if not isinstance(self.missing_extensions, Unset):
+            missing_extensions = self.missing_extensions
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -50,6 +60,8 @@ class PhpVersionCatalogEntry:
                 "product_lines": product_lines,
             }
         )
+        if missing_extensions is not UNSET:
+            field_dict["missing_extensions"] = missing_extensions
 
         return field_dict
 
@@ -64,11 +76,14 @@ class PhpVersionCatalogEntry:
 
         product_lines = cast(list[str], d.pop("product_lines"))
 
+        missing_extensions = cast(list[str], d.pop("missing_extensions", UNSET))
+
         php_version_catalog_entry = cls(
             version=version,
             status=status,
             is_default=is_default,
             product_lines=product_lines,
+            missing_extensions=missing_extensions,
         )
 
         php_version_catalog_entry.additional_properties = d

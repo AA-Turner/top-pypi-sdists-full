@@ -1,7 +1,7 @@
 r'''
 # `aws_bedrock_evaluation_job`
 
-Refer to the Terraform Registry for docs: [`aws_bedrock_evaluation_job`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job).
+Refer to the Terraform Registry for docs: [`aws_bedrock_evaluation_job`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class BedrockEvaluationJob(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJob",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job aws_bedrock_evaluation_job}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job aws_bedrock_evaluation_job}.'''
 
     def __init__(
         self,
@@ -75,22 +75,22 @@ class BedrockEvaluationJob(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job aws_bedrock_evaluation_job} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job aws_bedrock_evaluation_job} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param job_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#job_name BedrockEvaluationJob#job_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#role_arn BedrockEvaluationJob#role_arn}.
-        :param application_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#application_type BedrockEvaluationJob#application_type}.
-        :param customer_encryption_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#customer_encryption_key_id BedrockEvaluationJob#customer_encryption_key_id}.
-        :param evaluation_config: evaluation_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#evaluation_config BedrockEvaluationJob#evaluation_config}
-        :param inference_config: inference_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#inference_config BedrockEvaluationJob#inference_config}
-        :param job_description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#job_description BedrockEvaluationJob#job_description}.
-        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#output_data_config BedrockEvaluationJob#output_data_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#region BedrockEvaluationJob#region}
-        :param skip_destroy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#skip_destroy BedrockEvaluationJob#skip_destroy}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#tags BedrockEvaluationJob#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#timeouts BedrockEvaluationJob#timeouts}
+        :param job_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#job_name BedrockEvaluationJob#job_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#role_arn BedrockEvaluationJob#role_arn}.
+        :param application_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#application_type BedrockEvaluationJob#application_type}.
+        :param customer_encryption_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#customer_encryption_key_id BedrockEvaluationJob#customer_encryption_key_id}.
+        :param evaluation_config: evaluation_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#evaluation_config BedrockEvaluationJob#evaluation_config}
+        :param inference_config: inference_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#inference_config BedrockEvaluationJob#inference_config}
+        :param job_description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#job_description BedrockEvaluationJob#job_description}.
+        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#output_data_config BedrockEvaluationJob#output_data_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#region BedrockEvaluationJob#region}
+        :param skip_destroy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#skip_destroy BedrockEvaluationJob#skip_destroy}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#tags BedrockEvaluationJob#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#timeouts BedrockEvaluationJob#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -140,7 +140,7 @@ class BedrockEvaluationJob(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the BedrockEvaluationJob to import.
-        :param import_from_id: The id of the existing BedrockEvaluationJob that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing BedrockEvaluationJob that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the BedrockEvaluationJob to import is found.
         '''
         if __debug__:
@@ -198,8 +198,8 @@ class BedrockEvaluationJob(
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#create BedrockEvaluationJob#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#delete BedrockEvaluationJob#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#create BedrockEvaluationJob#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#delete BedrockEvaluationJob#delete}
         '''
         value = BedrockEvaluationJobTimeouts(create=create, delete=delete)
 
@@ -543,18 +543,18 @@ class BedrockEvaluationJobConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param job_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#job_name BedrockEvaluationJob#job_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#role_arn BedrockEvaluationJob#role_arn}.
-        :param application_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#application_type BedrockEvaluationJob#application_type}.
-        :param customer_encryption_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#customer_encryption_key_id BedrockEvaluationJob#customer_encryption_key_id}.
-        :param evaluation_config: evaluation_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#evaluation_config BedrockEvaluationJob#evaluation_config}
-        :param inference_config: inference_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#inference_config BedrockEvaluationJob#inference_config}
-        :param job_description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#job_description BedrockEvaluationJob#job_description}.
-        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#output_data_config BedrockEvaluationJob#output_data_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#region BedrockEvaluationJob#region}
-        :param skip_destroy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#skip_destroy BedrockEvaluationJob#skip_destroy}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#tags BedrockEvaluationJob#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#timeouts BedrockEvaluationJob#timeouts}
+        :param job_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#job_name BedrockEvaluationJob#job_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#role_arn BedrockEvaluationJob#role_arn}.
+        :param application_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#application_type BedrockEvaluationJob#application_type}.
+        :param customer_encryption_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#customer_encryption_key_id BedrockEvaluationJob#customer_encryption_key_id}.
+        :param evaluation_config: evaluation_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#evaluation_config BedrockEvaluationJob#evaluation_config}
+        :param inference_config: inference_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#inference_config BedrockEvaluationJob#inference_config}
+        :param job_description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#job_description BedrockEvaluationJob#job_description}.
+        :param output_data_config: output_data_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#output_data_config BedrockEvaluationJob#output_data_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#region BedrockEvaluationJob#region}
+        :param skip_destroy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#skip_destroy BedrockEvaluationJob#skip_destroy}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#tags BedrockEvaluationJob#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#timeouts BedrockEvaluationJob#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -688,27 +688,27 @@ class BedrockEvaluationJobConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def job_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#job_name BedrockEvaluationJob#job_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#job_name BedrockEvaluationJob#job_name}.'''
         result = self._values.get("job_name")
         assert result is not None, "Required property 'job_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#role_arn BedrockEvaluationJob#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#role_arn BedrockEvaluationJob#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def application_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#application_type BedrockEvaluationJob#application_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#application_type BedrockEvaluationJob#application_type}.'''
         result = self._values.get("application_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def customer_encryption_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#customer_encryption_key_id BedrockEvaluationJob#customer_encryption_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#customer_encryption_key_id BedrockEvaluationJob#customer_encryption_key_id}.'''
         result = self._values.get("customer_encryption_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -718,7 +718,7 @@ class BedrockEvaluationJobConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfig"]]]:
         '''evaluation_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#evaluation_config BedrockEvaluationJob#evaluation_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#evaluation_config BedrockEvaluationJob#evaluation_config}
         '''
         result = self._values.get("evaluation_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfig"]]], result)
@@ -729,14 +729,14 @@ class BedrockEvaluationJobConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfig"]]]:
         '''inference_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#inference_config BedrockEvaluationJob#inference_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#inference_config BedrockEvaluationJob#inference_config}
         '''
         result = self._values.get("inference_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfig"]]], result)
 
     @builtins.property
     def job_description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#job_description BedrockEvaluationJob#job_description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#job_description BedrockEvaluationJob#job_description}.'''
         result = self._values.get("job_description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -746,7 +746,7 @@ class BedrockEvaluationJobConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobOutputDataConfig"]]]:
         '''output_data_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#output_data_config BedrockEvaluationJob#output_data_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#output_data_config BedrockEvaluationJob#output_data_config}
         '''
         result = self._values.get("output_data_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobOutputDataConfig"]]], result)
@@ -755,7 +755,7 @@ class BedrockEvaluationJobConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#region BedrockEvaluationJob#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#region BedrockEvaluationJob#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -764,13 +764,13 @@ class BedrockEvaluationJobConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def skip_destroy(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#skip_destroy BedrockEvaluationJob#skip_destroy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#skip_destroy BedrockEvaluationJob#skip_destroy}.'''
         result = self._values.get("skip_destroy")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#tags BedrockEvaluationJob#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#tags BedrockEvaluationJob#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -778,7 +778,7 @@ class BedrockEvaluationJobConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["BedrockEvaluationJobTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#timeouts BedrockEvaluationJob#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#timeouts BedrockEvaluationJob#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["BedrockEvaluationJobTimeouts"], result)
@@ -808,8 +808,8 @@ class BedrockEvaluationJobEvaluationConfig:
         human: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigHuman", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param automated: automated block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#automated BedrockEvaluationJob#automated}
-        :param human: human block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#human BedrockEvaluationJob#human}
+        :param automated: automated block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#automated BedrockEvaluationJob#automated}
+        :param human: human block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#human BedrockEvaluationJob#human}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1aebd80df5fd356179aa7e3b5f781e95ad11e0f2ab8b9a3feacc02485ae4febd)
@@ -827,7 +827,7 @@ class BedrockEvaluationJobEvaluationConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomated"]]]:
         '''automated block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#automated BedrockEvaluationJob#automated}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#automated BedrockEvaluationJob#automated}
         '''
         result = self._values.get("automated")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomated"]]], result)
@@ -838,7 +838,7 @@ class BedrockEvaluationJobEvaluationConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHuman"]]]:
         '''human block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#human BedrockEvaluationJob#human}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#human BedrockEvaluationJob#human}
         '''
         result = self._values.get("human")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHuman"]]], result)
@@ -873,9 +873,9 @@ class BedrockEvaluationJobEvaluationConfigAutomated:
         evaluator_model_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param custom_metric_config: custom_metric_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#custom_metric_config BedrockEvaluationJob#custom_metric_config}
-        :param dataset_metric_config: dataset_metric_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset_metric_config BedrockEvaluationJob#dataset_metric_config}
-        :param evaluator_model_config: evaluator_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#evaluator_model_config BedrockEvaluationJob#evaluator_model_config}
+        :param custom_metric_config: custom_metric_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#custom_metric_config BedrockEvaluationJob#custom_metric_config}
+        :param dataset_metric_config: dataset_metric_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset_metric_config BedrockEvaluationJob#dataset_metric_config}
+        :param evaluator_model_config: evaluator_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#evaluator_model_config BedrockEvaluationJob#evaluator_model_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e7859fb2c5fb9102cdb4fd4b3304e043d221686ae7108d973fd5570ed6390e72)
@@ -896,7 +896,7 @@ class BedrockEvaluationJobEvaluationConfigAutomated:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfig"]]]:
         '''custom_metric_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#custom_metric_config BedrockEvaluationJob#custom_metric_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#custom_metric_config BedrockEvaluationJob#custom_metric_config}
         '''
         result = self._values.get("custom_metric_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfig"]]], result)
@@ -907,7 +907,7 @@ class BedrockEvaluationJobEvaluationConfigAutomated:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig"]]]:
         '''dataset_metric_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset_metric_config BedrockEvaluationJob#dataset_metric_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset_metric_config BedrockEvaluationJob#dataset_metric_config}
         '''
         result = self._values.get("dataset_metric_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig"]]], result)
@@ -918,7 +918,7 @@ class BedrockEvaluationJobEvaluationConfigAutomated:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfig"]]]:
         '''evaluator_model_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#evaluator_model_config BedrockEvaluationJob#evaluator_model_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#evaluator_model_config BedrockEvaluationJob#evaluator_model_config}
         '''
         result = self._values.get("evaluator_model_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfig"]]], result)
@@ -951,8 +951,8 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfig:
         evaluator_model_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param custom_metric: custom_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#custom_metric BedrockEvaluationJob#custom_metric}
-        :param evaluator_model_config: evaluator_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#evaluator_model_config BedrockEvaluationJob#evaluator_model_config}
+        :param custom_metric: custom_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#custom_metric BedrockEvaluationJob#custom_metric}
+        :param evaluator_model_config: evaluator_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#evaluator_model_config BedrockEvaluationJob#evaluator_model_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0f133ec20fc5f353702bb8eeab97e79fe7ae3f825029b38e1ce18ba09ff815e0)
@@ -970,7 +970,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetric"]]]:
         '''custom_metric block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#custom_metric BedrockEvaluationJob#custom_metric}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#custom_metric BedrockEvaluationJob#custom_metric}
         '''
         result = self._values.get("custom_metric")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetric"]]], result)
@@ -981,7 +981,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig"]]]:
         '''evaluator_model_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#evaluator_model_config BedrockEvaluationJob#evaluator_model_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#evaluator_model_config BedrockEvaluationJob#evaluator_model_config}
         '''
         result = self._values.get("evaluator_model_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig"]]], result)
@@ -1010,7 +1010,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
         custom_metric_definition: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricCustomMetricDefinition", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param custom_metric_definition: custom_metric_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#custom_metric_definition BedrockEvaluationJob#custom_metric_definition}
+        :param custom_metric_definition: custom_metric_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#custom_metric_definition BedrockEvaluationJob#custom_metric_definition}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__108155cb0d3b4b79c4c38d2b92a7302c5a4f70489f85c44f794093a544281a32)
@@ -1025,7 +1025,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricCustomMetricDefinition"]]]:
         '''custom_metric_definition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#custom_metric_definition BedrockEvaluationJob#custom_metric_definition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#custom_metric_definition BedrockEvaluationJob#custom_metric_definition}
         '''
         result = self._values.get("custom_metric_definition")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricCustomMetricDefinition"]]], result)
@@ -1060,9 +1060,9 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
         rating_scale: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricCustomMetricDefinitionRatingScale", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param instructions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#instructions BedrockEvaluationJob#instructions}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.
-        :param rating_scale: rating_scale block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rating_scale BedrockEvaluationJob#rating_scale}
+        :param instructions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#instructions BedrockEvaluationJob#instructions}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.
+        :param rating_scale: rating_scale block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rating_scale BedrockEvaluationJob#rating_scale}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__56925897b4dd09757b1f954040b9d5036fbbcba86807f03d6dc340bc6cf90102)
@@ -1078,14 +1078,14 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
 
     @builtins.property
     def instructions(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#instructions BedrockEvaluationJob#instructions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#instructions BedrockEvaluationJob#instructions}.'''
         result = self._values.get("instructions")
         assert result is not None, "Required property 'instructions' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -1096,7 +1096,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricCustomMetricDefinitionRatingScale"]]]:
         '''rating_scale block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rating_scale BedrockEvaluationJob#rating_scale}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rating_scale BedrockEvaluationJob#rating_scale}
         '''
         result = self._values.get("rating_scale")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricCustomMetricDefinitionRatingScale"]]], result)
@@ -1289,8 +1289,8 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
         value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricCustomMetricDefinitionRatingScaleValue", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param definition: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#definition BedrockEvaluationJob#definition}.
-        :param value: value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#value BedrockEvaluationJob#value}
+        :param definition: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#definition BedrockEvaluationJob#definition}.
+        :param value: value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#value BedrockEvaluationJob#value}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f7d6229bf0b710dd3aecd58b828301fccf76c2b38435c411e9428d54824dbd70)
@@ -1304,7 +1304,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
 
     @builtins.property
     def definition(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#definition BedrockEvaluationJob#definition}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#definition BedrockEvaluationJob#definition}.'''
         result = self._values.get("definition")
         assert result is not None, "Required property 'definition' is missing"
         return typing.cast(builtins.str, result)
@@ -1315,7 +1315,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricCustomMetricDefinitionRatingScaleValue"]]]:
         '''value block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#value BedrockEvaluationJob#value}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#value BedrockEvaluationJob#value}
         '''
         result = self._values.get("value")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricCustomMetricDefinitionRatingScaleValue"]]], result)
@@ -1491,8 +1491,8 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
         string_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param float_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#float_value BedrockEvaluationJob#float_value}.
-        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#string_value BedrockEvaluationJob#string_value}.
+        :param float_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#float_value BedrockEvaluationJob#float_value}.
+        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#string_value BedrockEvaluationJob#string_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__efadf19ba456af645a554d1a9fb9a7d89292bf5eea9cc5656f0ea641a1dde4fc)
@@ -1506,13 +1506,13 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetri
 
     @builtins.property
     def float_value(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#float_value BedrockEvaluationJob#float_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#float_value BedrockEvaluationJob#float_value}.'''
         result = self._values.get("float_value")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def string_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#string_value BedrockEvaluationJob#string_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#string_value BedrockEvaluationJob#string_value}.'''
         result = self._values.get("string_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1809,7 +1809,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorMo
         bedrock_evaluator_model: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param bedrock_evaluator_model: bedrock_evaluator_model block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#bedrock_evaluator_model BedrockEvaluationJob#bedrock_evaluator_model}
+        :param bedrock_evaluator_model: bedrock_evaluator_model block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#bedrock_evaluator_model BedrockEvaluationJob#bedrock_evaluator_model}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__00c44a1ac366b2f153c27be89a9a42186d2472844e5d295fde3877ea67c02d5a)
@@ -1824,7 +1824,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorMo
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]]]:
         '''bedrock_evaluator_model block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#bedrock_evaluator_model BedrockEvaluationJob#bedrock_evaluator_model}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#bedrock_evaluator_model BedrockEvaluationJob#bedrock_evaluator_model}
         '''
         result = self._values.get("bedrock_evaluator_model")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]]], result)
@@ -1849,7 +1849,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorMo
 class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel:
     def __init__(self, *, model_identifier: builtins.str) -> None:
         '''
-        :param model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.
+        :param model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f202aeb1caa28c5f6ff8512730fcf93f4205e7455a48a5256bf0dde1d931cb82)
@@ -1860,7 +1860,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorMo
 
     @builtins.property
     def model_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.'''
         result = self._values.get("model_identifier")
         assert result is not None, "Required property 'model_identifier' is missing"
         return typing.cast(builtins.str, result)
@@ -1875,250 +1875,6 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorMo
         return "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd32ad3a7e69029526a1c4c84b2c2bae7505514ed29120eabe23b5534e221507)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__71200c190a9ac95225246ee1fe10d0bbf070f7b7845e7cd3f6abaff0d4a498fa)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b71386d31ae17149d4935ca90e713d35b8004966e466b50fa8e77fab09399b01)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b8d65148e8b4e6a8c5fa43ba317dc3735068436901f5597c48d4e09639fd39a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="modelIdentifierInput")
-    def model_identifier_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "modelIdentifierInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelIdentifier")
-    def model_identifier(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "modelIdentifier"))
-
-    @model_identifier.setter
-    def model_identifier(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__363ce2a4369ee509d6a902f31022411456c856523be478ab68f9afadea8cd0c0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "modelIdentifier", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2f2c686f4ae82eb118efa0082379a52d0a3dcdebfaaa1ccaacac337ac3c59d32)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a242e3f881c912911dfb9e0602f929540655f9585900113d3e8078fbcd6e2ae)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bb4c63b710833197fcc1a2e11c83a377acdc9628bae55c55ed4b440a6e27d587)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a53f58be76b119ab7aa6dd9c45f6936d45256c7c69ae49a851c869cec2503a7c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1bd7ebc02010310f5f59fe259159e69d37e4d69fca2e829dc48e85173854245e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putBedrockEvaluatorModel")
-    def put_bedrock_evaluator_model(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7858d500d9e3136e1e9319ea1b277bcd387799fa08b608632fee56dff64bec0a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putBedrockEvaluatorModel", [value]))
-
-    @jsii.member(jsii_name="resetBedrockEvaluatorModel")
-    def reset_bedrock_evaluator_model(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBedrockEvaluatorModel", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="bedrockEvaluatorModel")
-    def bedrock_evaluator_model(
-        self,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelList":
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelList", jsii.get(self, "bedrockEvaluatorModel"))
-
-    @builtins.property
-    @jsii.member(jsii_name="bedrockEvaluatorModelInput")
-    def bedrock_evaluator_model_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel"]]], jsii.get(self, "bedrockEvaluatorModelInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0193e8171913a9d74a3d933edb68a674fe526dcef28ba2480f23cf3440e0d13f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigList(
@@ -2246,8 +2002,8 @@ class BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigOutputRefer
     @jsii.member(jsii_name="evaluatorModelConfig")
     def evaluator_model_config(
         self,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigList":
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigList", jsii.get(self, "evaluatorModelConfig"))
+    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfigList":
+        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfigList", jsii.get(self, "evaluatorModelConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="customMetricInput")
@@ -2299,9 +2055,9 @@ class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig:
         dataset: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param metric_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#metric_names BedrockEvaluationJob#metric_names}.
-        :param task_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#task_type BedrockEvaluationJob#task_type}.
-        :param dataset: dataset block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset BedrockEvaluationJob#dataset}
+        :param metric_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#metric_names BedrockEvaluationJob#metric_names}.
+        :param task_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#task_type BedrockEvaluationJob#task_type}.
+        :param dataset: dataset block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset BedrockEvaluationJob#dataset}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__16030703b7687160914b6729413b8d9b5f3d0df27c3eed2f3adc86ee466cf4ae)
@@ -2317,14 +2073,14 @@ class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig:
 
     @builtins.property
     def metric_names(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#metric_names BedrockEvaluationJob#metric_names}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#metric_names BedrockEvaluationJob#metric_names}.'''
         result = self._values.get("metric_names")
         assert result is not None, "Required property 'metric_names' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def task_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#task_type BedrockEvaluationJob#task_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#task_type BedrockEvaluationJob#task_type}.'''
         result = self._values.get("task_type")
         assert result is not None, "Required property 'task_type' is missing"
         return typing.cast(builtins.str, result)
@@ -2335,7 +2091,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]]]:
         '''dataset block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset BedrockEvaluationJob#dataset}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset BedrockEvaluationJob#dataset}
         '''
         result = self._values.get("dataset")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]]], result)
@@ -2365,8 +2121,8 @@ class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset:
         dataset_location: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.
-        :param dataset_location: dataset_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset_location BedrockEvaluationJob#dataset_location}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.
+        :param dataset_location: dataset_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset_location BedrockEvaluationJob#dataset_location}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__61408c8fee2cf376a6f8bd467a4ac2956b64069a7b6ec33b5bd3f7568ee1dd75)
@@ -2380,7 +2136,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -2391,7 +2147,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]]]:
         '''dataset_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset_location BedrockEvaluationJob#dataset_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset_location BedrockEvaluationJob#dataset_location}
         '''
         result = self._values.get("dataset_location")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]]], result)
@@ -2416,7 +2172,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset:
 class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation:
     def __init__(self, *, s3_uri: builtins.str) -> None:
         '''
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1314ca20315ff0ae20691b4b36d1ea2fc3a148363a954384c528a586af728efe)
@@ -2427,7 +2183,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDat
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -2444,430 +2200,6 @@ class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDat
         )
 
 
-class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8bd8810eb5b0782ad34cd40771b942d2972c1d36c2a16e87a02807ff2283a28e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b8e3b27f1ddb70d110b3ed8fa4aa3451c2c1380336dd8414330626ae5036f6ea)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7f3831d33bb277dd32555ed075eafaeae9679ec73ce9fd3aa0fd2b0c89a6ac2b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24f30670993a1e690d7da6ac73c6b450d74c63cf1aea7ac53350007732628bea)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="s3UriInput")
-    def s3_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3UriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Uri")
-    def s3_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Uri"))
-
-    @s3_uri.setter
-    def s3_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e53f643ed563bab7875834f60c2437c5ba840bc526aa4e34acc337707d610f5e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c0ebff37e097e1ca17c3fd19e1991a2bccdadaa3c005d52a6723f829769b00a9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f4dd412c0fa402921e67777b39f050bbd42a0caa4d7ee80ef562628dbd7b12b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d9221dbbd366bfd8abb172c3ed81a34e089e3db88b0644c6085fabef911f2bbf)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7f1b478a7e5bad5ad8fd8def1b36545d6bbba2ffb6b1e97e8727931ccbf76561)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__99352e9cd0cd53967b4605ae676a5c0759922445c6b1fe8df7d2338923036cf7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putDatasetLocation")
-    def put_dataset_location(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c8b8edc53bb3e54872f3b99042e957d1692bf4f705bf0218c43afed7e1b32025)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putDatasetLocation", [value]))
-
-    @jsii.member(jsii_name="resetDatasetLocation")
-    def reset_dataset_location(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDatasetLocation", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="datasetLocation")
-    def dataset_location(
-        self,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationList":
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationList", jsii.get(self, "datasetLocation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="datasetLocationInput")
-    def dataset_location_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation"]]], jsii.get(self, "datasetLocationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f141fbb155f49f2065ca261f544c1d57ffb5301457f6fb65f4e038dd6ab4f541)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a99b0391abf07f4bcb3563963bd4625b0077ce9e4bd004ab4263629ed6f38cba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__76621d4f2068df07bd1004206e3edeba31deef4a7a36a78e9ac93c36eb763cbe)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8f3bc8654929297cc34514834ca5c0dd9866c275c329dade748346cca99545df)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__67043d65e789699d94cdf54bad3969adedfe7543985b16539e2ca74f06b8adf4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2afae5bdbeb7d1eb628eca71e377d4c247d74abfb1501dd9a47e6c0f3d87bd45)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putDataset")
-    def put_dataset(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d0e479c3a07efb5cd413c5f53698e6a1344a2e61f09ed740a6649512461b9c35)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putDataset", [value]))
-
-    @jsii.member(jsii_name="resetDataset")
-    def reset_dataset(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDataset", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataset")
-    def dataset(
-        self,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetList":
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetList", jsii.get(self, "dataset"))
-
-    @builtins.property
-    @jsii.member(jsii_name="datasetInput")
-    def dataset_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset"]]], jsii.get(self, "datasetInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricNamesInput")
-    def metric_names_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "metricNamesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="taskTypeInput")
-    def task_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "taskTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricNames")
-    def metric_names(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "metricNames"))
-
-    @metric_names.setter
-    def metric_names(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bb9ac8ad77977426a89e9db605222e1af15df98dc379725b7e8c2f21007f6eed)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "metricNames", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="taskType")
-    def task_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "taskType"))
-
-    @task_type.setter
-    def task_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__70b001944ba812027a58a10bf74579f25522a8a693a4a5dfff104b0280771e9e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "taskType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b3aeafde2b7919aa246d1e0c7736018dfd90780b24dcf176c18addab9540198)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfig",
     jsii_struct_bases=[],
@@ -2880,7 +2212,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfig:
         bedrock_evaluator_model: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfigBedrockEvaluatorModel", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param bedrock_evaluator_model: bedrock_evaluator_model block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#bedrock_evaluator_model BedrockEvaluationJob#bedrock_evaluator_model}
+        :param bedrock_evaluator_model: bedrock_evaluator_model block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#bedrock_evaluator_model BedrockEvaluationJob#bedrock_evaluator_model}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6adba6686db3ad217a7da6391f9888b5a881d9ee6d3221307364d01ce112908c)
@@ -2895,7 +2227,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfigBedrockEvaluatorModel"]]]:
         '''bedrock_evaluator_model block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#bedrock_evaluator_model BedrockEvaluationJob#bedrock_evaluator_model}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#bedrock_evaluator_model BedrockEvaluationJob#bedrock_evaluator_model}
         '''
         result = self._values.get("bedrock_evaluator_model")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfigBedrockEvaluatorModel"]]], result)
@@ -2920,7 +2252,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfig:
 class BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfigBedrockEvaluatorModel:
     def __init__(self, *, model_identifier: builtins.str) -> None:
         '''
-        :param model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.
+        :param model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8758db15e415af3404d9ca6080ef3cacf69e046117f912242b8eb0aace1f29f1)
@@ -2931,7 +2263,7 @@ class BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfigBedrockEv
 
     @builtins.property
     def model_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.'''
         result = self._values.get("model_identifier")
         assert result is not None, "Required property 'model_identifier' is missing"
         return typing.cast(builtins.str, result)
@@ -3334,8 +2666,8 @@ class BedrockEvaluationJobEvaluationConfigAutomatedOutputReference(
     @jsii.member(jsii_name="datasetMetricConfig")
     def dataset_metric_config(
         self,
-    ) -> "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigList":
-        return typing.cast("BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigList", jsii.get(self, "datasetMetricConfig"))
+    ) -> "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigList":
+        return typing.cast("BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigList", jsii.get(self, "datasetMetricConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="evaluatorModelConfig")
@@ -3401,9 +2733,9 @@ class BedrockEvaluationJobEvaluationConfigHuman:
         human_workflow_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigHumanHumanWorkflowConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param custom_metric: custom_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#custom_metric BedrockEvaluationJob#custom_metric}
-        :param dataset_metric_config: dataset_metric_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset_metric_config BedrockEvaluationJob#dataset_metric_config}
-        :param human_workflow_config: human_workflow_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#human_workflow_config BedrockEvaluationJob#human_workflow_config}
+        :param custom_metric: custom_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#custom_metric BedrockEvaluationJob#custom_metric}
+        :param dataset_metric_config: dataset_metric_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset_metric_config BedrockEvaluationJob#dataset_metric_config}
+        :param human_workflow_config: human_workflow_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#human_workflow_config BedrockEvaluationJob#human_workflow_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a934b9350430027b550ab06c4d094e19f446bde8c633a5186631ff2efcc475ea)
@@ -3424,7 +2756,7 @@ class BedrockEvaluationJobEvaluationConfigHuman:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanCustomMetric"]]]:
         '''custom_metric block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#custom_metric BedrockEvaluationJob#custom_metric}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#custom_metric BedrockEvaluationJob#custom_metric}
         '''
         result = self._values.get("custom_metric")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanCustomMetric"]]], result)
@@ -3435,7 +2767,7 @@ class BedrockEvaluationJobEvaluationConfigHuman:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfig"]]]:
         '''dataset_metric_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset_metric_config BedrockEvaluationJob#dataset_metric_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset_metric_config BedrockEvaluationJob#dataset_metric_config}
         '''
         result = self._values.get("dataset_metric_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfig"]]], result)
@@ -3446,7 +2778,7 @@ class BedrockEvaluationJobEvaluationConfigHuman:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanHumanWorkflowConfig"]]]:
         '''human_workflow_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#human_workflow_config BedrockEvaluationJob#human_workflow_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#human_workflow_config BedrockEvaluationJob#human_workflow_config}
         '''
         result = self._values.get("human_workflow_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanHumanWorkflowConfig"]]], result)
@@ -3481,9 +2813,9 @@ class BedrockEvaluationJobEvaluationConfigHumanCustomMetric:
         description: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.
-        :param rating_method: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rating_method BedrockEvaluationJob#rating_method}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#description BedrockEvaluationJob#description}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.
+        :param rating_method: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rating_method BedrockEvaluationJob#rating_method}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#description BedrockEvaluationJob#description}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__19f6bc9d578dcf8caedfcd765f14b9b25602b783383a997c7c5406703019d314)
@@ -3499,21 +2831,21 @@ class BedrockEvaluationJobEvaluationConfigHumanCustomMetric:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def rating_method(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rating_method BedrockEvaluationJob#rating_method}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rating_method BedrockEvaluationJob#rating_method}.'''
         result = self._values.get("rating_method")
         assert result is not None, "Required property 'rating_method' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#description BedrockEvaluationJob#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#description BedrockEvaluationJob#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3700,9 +3032,9 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfig:
         dataset: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDataset", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param metric_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#metric_names BedrockEvaluationJob#metric_names}.
-        :param task_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#task_type BedrockEvaluationJob#task_type}.
-        :param dataset: dataset block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset BedrockEvaluationJob#dataset}
+        :param metric_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#metric_names BedrockEvaluationJob#metric_names}.
+        :param task_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#task_type BedrockEvaluationJob#task_type}.
+        :param dataset: dataset block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset BedrockEvaluationJob#dataset}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3f826294ff16ea3b2259c94a727fe8c37c4701a85f72445850ee44c8822e51df)
@@ -3718,14 +3050,14 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfig:
 
     @builtins.property
     def metric_names(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#metric_names BedrockEvaluationJob#metric_names}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#metric_names BedrockEvaluationJob#metric_names}.'''
         result = self._values.get("metric_names")
         assert result is not None, "Required property 'metric_names' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def task_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#task_type BedrockEvaluationJob#task_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#task_type BedrockEvaluationJob#task_type}.'''
         result = self._values.get("task_type")
         assert result is not None, "Required property 'task_type' is missing"
         return typing.cast(builtins.str, result)
@@ -3736,7 +3068,7 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDataset"]]]:
         '''dataset block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset BedrockEvaluationJob#dataset}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset BedrockEvaluationJob#dataset}
         '''
         result = self._values.get("dataset")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDataset"]]], result)
@@ -3766,8 +3098,8 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDataset:
         dataset_location: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.
-        :param dataset_location: dataset_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset_location BedrockEvaluationJob#dataset_location}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.
+        :param dataset_location: dataset_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset_location BedrockEvaluationJob#dataset_location}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e3fc10de76c2a7181335c480c9424080d9661a6d701484cb026b310b47234609)
@@ -3781,7 +3113,7 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDataset:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#name BedrockEvaluationJob#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -3792,7 +3124,7 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDataset:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation"]]]:
         '''dataset_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#dataset_location BedrockEvaluationJob#dataset_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#dataset_location BedrockEvaluationJob#dataset_location}
         '''
         result = self._values.get("dataset_location")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation"]]], result)
@@ -3817,7 +3149,7 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDataset:
 class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation:
     def __init__(self, *, s3_uri: builtins.str) -> None:
         '''
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__14097654a3acdce4fee0dab1dec90eec63904296c75026c1950cdb066d0e50eb)
@@ -3828,7 +3160,7 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDataset
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -3843,121 +3175,6 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDataset
         return "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__34fb635dfed971a2f70d47c03440916799ba191e121a17dd2ba88d7960e852e0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1298f58d5ba9e909d757c4168446c99ae4d8a4f28e91e4ca3be238bd5768c4c6)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c8ae01807f85208b2a7954e9d23b4658f8787b5301d0266922ac3a3d7d45b9fd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78c9f5663061166cc3760897bfd1bc0191cb36d61904b8e5594d56d1a4e6b6dc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="s3UriInput")
-    def s3_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3UriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Uri")
-    def s3_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Uri"))
-
-    @s3_uri.setter
-    def s3_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7fcfdc7e50bc9ece75062cf8294d71131e9294b8b7d85dcda789e6ca4c6f962f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e3f1d0d3e2567a64c4ae1acc682b978bf5d386849747617579435e2bbe81e0cf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetList(
@@ -4059,10 +3276,8 @@ class BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetOutputR
 
     @builtins.property
     @jsii.member(jsii_name="datasetLocation")
-    def dataset_location(
-        self,
-    ) -> "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationList":
-        return typing.cast("BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationList", jsii.get(self, "datasetLocation"))
+    def dataset_location(self) -> "BedrockEvaluationJobOutputDataConfigList":
+        return typing.cast("BedrockEvaluationJobOutputDataConfigList", jsii.get(self, "datasetLocation"))
 
     @builtins.property
     @jsii.member(jsii_name="datasetLocationInput")
@@ -4285,8 +3500,8 @@ class BedrockEvaluationJobEvaluationConfigHumanHumanWorkflowConfig:
         instructions: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param flow_definition_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#flow_definition_arn BedrockEvaluationJob#flow_definition_arn}.
-        :param instructions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#instructions BedrockEvaluationJob#instructions}.
+        :param flow_definition_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#flow_definition_arn BedrockEvaluationJob#flow_definition_arn}.
+        :param instructions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#instructions BedrockEvaluationJob#instructions}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c63e8ca6b4e930204b137b7c431e7545a41b90499fb6440c3267575231c7cdb7)
@@ -4300,14 +3515,14 @@ class BedrockEvaluationJobEvaluationConfigHumanHumanWorkflowConfig:
 
     @builtins.property
     def flow_definition_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#flow_definition_arn BedrockEvaluationJob#flow_definition_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#flow_definition_arn BedrockEvaluationJob#flow_definition_arn}.'''
         result = self._values.get("flow_definition_arn")
         assert result is not None, "Required property 'flow_definition_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def instructions(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#instructions BedrockEvaluationJob#instructions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#instructions BedrockEvaluationJob#instructions}.'''
         result = self._values.get("instructions")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4819,8 +4034,8 @@ class BedrockEvaluationJobInferenceConfig:
         rag_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigRagConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param model: model block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model BedrockEvaluationJob#model}
-        :param rag_config: rag_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rag_config BedrockEvaluationJob#rag_config}
+        :param model: model block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model BedrockEvaluationJob#model}
+        :param rag_config: rag_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rag_config BedrockEvaluationJob#rag_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9b646474a183f8312fb0c37a5b8f11ac149f0e92fe381bee259a6d334b2c6be9)
@@ -4838,7 +4053,7 @@ class BedrockEvaluationJobInferenceConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigModel"]]]:
         '''model block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model BedrockEvaluationJob#model}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model BedrockEvaluationJob#model}
         '''
         result = self._values.get("model")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigModel"]]], result)
@@ -4849,7 +4064,7 @@ class BedrockEvaluationJobInferenceConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfig"]]]:
         '''rag_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rag_config BedrockEvaluationJob#rag_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rag_config BedrockEvaluationJob#rag_config}
         '''
         result = self._values.get("rag_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfig"]]], result)
@@ -4936,8 +4151,8 @@ class BedrockEvaluationJobInferenceConfigModel:
         precomputed_inference_source: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigModelPrecomputedInferenceSource", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param bedrock_model: bedrock_model block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#bedrock_model BedrockEvaluationJob#bedrock_model}
-        :param precomputed_inference_source: precomputed_inference_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#precomputed_inference_source BedrockEvaluationJob#precomputed_inference_source}
+        :param bedrock_model: bedrock_model block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#bedrock_model BedrockEvaluationJob#bedrock_model}
+        :param precomputed_inference_source: precomputed_inference_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#precomputed_inference_source BedrockEvaluationJob#precomputed_inference_source}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9d3d4d38ea6aeed73a5ad289140be7e1def0640fc44caac5ffc75b3b8f958e57)
@@ -4955,7 +4170,7 @@ class BedrockEvaluationJobInferenceConfigModel:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigModelBedrockModel"]]]:
         '''bedrock_model block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#bedrock_model BedrockEvaluationJob#bedrock_model}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#bedrock_model BedrockEvaluationJob#bedrock_model}
         '''
         result = self._values.get("bedrock_model")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigModelBedrockModel"]]], result)
@@ -4966,7 +4181,7 @@ class BedrockEvaluationJobInferenceConfigModel:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigModelPrecomputedInferenceSource"]]]:
         '''precomputed_inference_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#precomputed_inference_source BedrockEvaluationJob#precomputed_inference_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#precomputed_inference_source BedrockEvaluationJob#precomputed_inference_source}
         '''
         result = self._values.get("precomputed_inference_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigModelPrecomputedInferenceSource"]]], result)
@@ -5001,9 +4216,9 @@ class BedrockEvaluationJobInferenceConfigModelBedrockModel:
         performance_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigModelBedrockModelPerformanceConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.
-        :param inference_params: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#inference_params BedrockEvaluationJob#inference_params}.
-        :param performance_config: performance_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#performance_config BedrockEvaluationJob#performance_config}
+        :param model_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.
+        :param inference_params: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#inference_params BedrockEvaluationJob#inference_params}.
+        :param performance_config: performance_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#performance_config BedrockEvaluationJob#performance_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2b3b753b1bb64d33030731b1e318ba3d89a02e4fde5f911254eb62bcf7a99310)
@@ -5020,14 +4235,14 @@ class BedrockEvaluationJobInferenceConfigModelBedrockModel:
 
     @builtins.property
     def model_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model_identifier BedrockEvaluationJob#model_identifier}.'''
         result = self._values.get("model_identifier")
         assert result is not None, "Required property 'model_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def inference_params(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#inference_params BedrockEvaluationJob#inference_params}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#inference_params BedrockEvaluationJob#inference_params}.'''
         result = self._values.get("inference_params")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5037,7 +4252,7 @@ class BedrockEvaluationJobInferenceConfigModelBedrockModel:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigModelBedrockModelPerformanceConfig"]]]:
         '''performance_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#performance_config BedrockEvaluationJob#performance_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#performance_config BedrockEvaluationJob#performance_config}
         '''
         result = self._values.get("performance_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigModelBedrockModelPerformanceConfig"]]], result)
@@ -5229,7 +4444,7 @@ class BedrockEvaluationJobInferenceConfigModelBedrockModelOutputReference(
 class BedrockEvaluationJobInferenceConfigModelBedrockModelPerformanceConfig:
     def __init__(self, *, latency: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param latency: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#latency BedrockEvaluationJob#latency}.
+        :param latency: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#latency BedrockEvaluationJob#latency}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d4bba2fc1a42908b8a74b848350661028f9803301f9a57390ee991e8c6c03890)
@@ -5240,7 +4455,7 @@ class BedrockEvaluationJobInferenceConfigModelBedrockModelPerformanceConfig:
 
     @builtins.property
     def latency(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#latency BedrockEvaluationJob#latency}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#latency BedrockEvaluationJob#latency}.'''
         result = self._values.get("latency")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5543,7 +4758,7 @@ class BedrockEvaluationJobInferenceConfigModelOutputReference(
 class BedrockEvaluationJobInferenceConfigModelPrecomputedInferenceSource:
     def __init__(self, *, inference_source_identifier: builtins.str) -> None:
         '''
-        :param inference_source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#inference_source_identifier BedrockEvaluationJob#inference_source_identifier}.
+        :param inference_source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#inference_source_identifier BedrockEvaluationJob#inference_source_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1721e3e1c83cd10e763b99f160e089d1464b839c1f73d6d8eadd69eb583c1f3d)
@@ -5554,7 +4769,7 @@ class BedrockEvaluationJobInferenceConfigModelPrecomputedInferenceSource:
 
     @builtins.property
     def inference_source_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#inference_source_identifier BedrockEvaluationJob#inference_source_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#inference_source_identifier BedrockEvaluationJob#inference_source_identifier}.'''
         result = self._values.get("inference_source_identifier")
         assert result is not None, "Required property 'inference_source_identifier' is missing"
         return typing.cast(builtins.str, result)
@@ -5804,8 +5019,8 @@ class BedrockEvaluationJobInferenceConfigRagConfig:
         precomputed_rag_source_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param knowledge_base_config: knowledge_base_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#knowledge_base_config BedrockEvaluationJob#knowledge_base_config}
-        :param precomputed_rag_source_config: precomputed_rag_source_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#precomputed_rag_source_config BedrockEvaluationJob#precomputed_rag_source_config}
+        :param knowledge_base_config: knowledge_base_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#knowledge_base_config BedrockEvaluationJob#knowledge_base_config}
+        :param precomputed_rag_source_config: precomputed_rag_source_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#precomputed_rag_source_config BedrockEvaluationJob#precomputed_rag_source_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6a6fbc1f6bfde4e3893614f0f8fac2e24b8f71715108328f96f818f44c3cc37f)
@@ -5823,7 +5038,7 @@ class BedrockEvaluationJobInferenceConfigRagConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfig"]]]:
         '''knowledge_base_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#knowledge_base_config BedrockEvaluationJob#knowledge_base_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#knowledge_base_config BedrockEvaluationJob#knowledge_base_config}
         '''
         result = self._values.get("knowledge_base_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfig"]]], result)
@@ -5834,7 +5049,7 @@ class BedrockEvaluationJobInferenceConfigRagConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfig"]]]:
         '''precomputed_rag_source_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#precomputed_rag_source_config BedrockEvaluationJob#precomputed_rag_source_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#precomputed_rag_source_config BedrockEvaluationJob#precomputed_rag_source_config}
         '''
         result = self._values.get("precomputed_rag_source_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfig"]]], result)
@@ -5867,8 +5082,8 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfig:
         retrieve_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param retrieve_and_generate_config: retrieve_and_generate_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieve_and_generate_config BedrockEvaluationJob#retrieve_and_generate_config}
-        :param retrieve_config: retrieve_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieve_config BedrockEvaluationJob#retrieve_config}
+        :param retrieve_and_generate_config: retrieve_and_generate_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieve_and_generate_config BedrockEvaluationJob#retrieve_and_generate_config}
+        :param retrieve_config: retrieve_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieve_config BedrockEvaluationJob#retrieve_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2d4dd4c80d4609a4e916c0eb4d674c38c85e673a4758c22762117e8150118dd8)
@@ -5886,7 +5101,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfig"]]]:
         '''retrieve_and_generate_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieve_and_generate_config BedrockEvaluationJob#retrieve_and_generate_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieve_and_generate_config BedrockEvaluationJob#retrieve_and_generate_config}
         '''
         result = self._values.get("retrieve_and_generate_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfig"]]], result)
@@ -5897,7 +5112,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfig"]]]:
         '''retrieve_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieve_config BedrockEvaluationJob#retrieve_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieve_config BedrockEvaluationJob#retrieve_config}
         '''
         result = self._values.get("retrieve_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfig"]]], result)
@@ -6092,9 +5307,9 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAnd
         retrieval_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfigRetrievalConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param knowledge_base_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#knowledge_base_id BedrockEvaluationJob#knowledge_base_id}.
-        :param model_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model_arn BedrockEvaluationJob#model_arn}.
-        :param retrieval_configuration: retrieval_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieval_configuration BedrockEvaluationJob#retrieval_configuration}
+        :param knowledge_base_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#knowledge_base_id BedrockEvaluationJob#knowledge_base_id}.
+        :param model_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model_arn BedrockEvaluationJob#model_arn}.
+        :param retrieval_configuration: retrieval_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieval_configuration BedrockEvaluationJob#retrieval_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cc79c201935a47270666a056c5e07b82dcf6867c52b877cd1258ba68f88bce80)
@@ -6110,14 +5325,14 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAnd
 
     @builtins.property
     def knowledge_base_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#knowledge_base_id BedrockEvaluationJob#knowledge_base_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#knowledge_base_id BedrockEvaluationJob#knowledge_base_id}.'''
         result = self._values.get("knowledge_base_id")
         assert result is not None, "Required property 'knowledge_base_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def model_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#model_arn BedrockEvaluationJob#model_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#model_arn BedrockEvaluationJob#model_arn}.'''
         result = self._values.get("model_arn")
         assert result is not None, "Required property 'model_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -6128,7 +5343,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAnd
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfigRetrievalConfiguration"]]]:
         '''retrieval_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieval_configuration BedrockEvaluationJob#retrieval_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieval_configuration BedrockEvaluationJob#retrieval_configuration}
         '''
         result = self._values.get("retrieval_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfigRetrievalConfiguration"]]], result)
@@ -6320,7 +5535,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAnd
         vector_search_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfigRetrievalConfigurationVectorSearchConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param vector_search_configuration: vector_search_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#vector_search_configuration BedrockEvaluationJob#vector_search_configuration}
+        :param vector_search_configuration: vector_search_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#vector_search_configuration BedrockEvaluationJob#vector_search_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4ecd7e01941ef6495b32e08e255f69b94a5246f81bd39eb08297aa83afbcc8e6)
@@ -6335,7 +5550,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAnd
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfigRetrievalConfigurationVectorSearchConfiguration"]]]:
         '''vector_search_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#vector_search_configuration BedrockEvaluationJob#vector_search_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#vector_search_configuration BedrockEvaluationJob#vector_search_configuration}
         '''
         result = self._values.get("vector_search_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfigRetrievalConfigurationVectorSearchConfiguration"]]], result)
@@ -6493,7 +5708,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAnd
         number_of_results: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param number_of_results: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#number_of_results BedrockEvaluationJob#number_of_results}.
+        :param number_of_results: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#number_of_results BedrockEvaluationJob#number_of_results}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__323938ead05cf1d952894309b4c70c7cad77bd30e3144851eff7dd981d865ae6)
@@ -6504,7 +5719,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAnd
 
     @builtins.property
     def number_of_results(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#number_of_results BedrockEvaluationJob#number_of_results}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#number_of_results BedrockEvaluationJob#number_of_results}.'''
         result = self._values.get("number_of_results")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -6655,8 +5870,8 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
         knowledge_base_retrieval_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param knowledge_base_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#knowledge_base_id BedrockEvaluationJob#knowledge_base_id}.
-        :param knowledge_base_retrieval_configuration: knowledge_base_retrieval_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#knowledge_base_retrieval_configuration BedrockEvaluationJob#knowledge_base_retrieval_configuration}
+        :param knowledge_base_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#knowledge_base_id BedrockEvaluationJob#knowledge_base_id}.
+        :param knowledge_base_retrieval_configuration: knowledge_base_retrieval_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#knowledge_base_retrieval_configuration BedrockEvaluationJob#knowledge_base_retrieval_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f3d6310f04053009dde427eef727e3e90a5eb537cfd97ec7a485a5edaf128869)
@@ -6670,7 +5885,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
 
     @builtins.property
     def knowledge_base_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#knowledge_base_id BedrockEvaluationJob#knowledge_base_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#knowledge_base_id BedrockEvaluationJob#knowledge_base_id}.'''
         result = self._values.get("knowledge_base_id")
         assert result is not None, "Required property 'knowledge_base_id' is missing"
         return typing.cast(builtins.str, result)
@@ -6681,7 +5896,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration"]]]:
         '''knowledge_base_retrieval_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#knowledge_base_retrieval_configuration BedrockEvaluationJob#knowledge_base_retrieval_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#knowledge_base_retrieval_configuration BedrockEvaluationJob#knowledge_base_retrieval_configuration}
         '''
         result = self._values.get("knowledge_base_retrieval_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration"]]], result)
@@ -6710,7 +5925,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
         vector_search_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param vector_search_configuration: vector_search_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#vector_search_configuration BedrockEvaluationJob#vector_search_configuration}
+        :param vector_search_configuration: vector_search_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#vector_search_configuration BedrockEvaluationJob#vector_search_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8812d6430dd6036634532895b9d31458fb3d9a51807e8d9503b650e3eda0a6b6)
@@ -6725,7 +5940,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]]]:
         '''vector_search_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#vector_search_configuration BedrockEvaluationJob#vector_search_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#vector_search_configuration BedrockEvaluationJob#vector_search_configuration}
         '''
         result = self._values.get("vector_search_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]]], result)
@@ -6742,135 +5957,6 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
         )
 
 
-class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9f6a72f33692581e3cddcfc6dbca1889acf9485be17a4ac602dc98112d78e423)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ec45d3d43138072330e3a50ddc28662d501042dfa70caeb4a9e3dbd5f524ca7a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c3ddd9ee55a8a4c2482eb4e6ce57820bf0718b19abd1128656df046cddb7b77a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__62654b4da1707c744b6d4a8b7a91993d231424bbcd2f20105b4bdb7126db1d25)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putVectorSearchConfiguration")
-    def put_vector_search_configuration(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cfd5cb399e1becae5b9f9124f7316fcf863530126e6cf24f4225556f5a8636e3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putVectorSearchConfiguration", [value]))
-
-    @jsii.member(jsii_name="resetVectorSearchConfiguration")
-    def reset_vector_search_configuration(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVectorSearchConfiguration", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="vectorSearchConfiguration")
-    def vector_search_configuration(
-        self,
-    ) -> "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationList":
-        return typing.cast("BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationList", jsii.get(self, "vectorSearchConfiguration"))
-
-    @builtins.property
-    @jsii.member(jsii_name="vectorSearchConfigurationInput")
-    def vector_search_configuration_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]]], jsii.get(self, "vectorSearchConfigurationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__589defc80e1f8cbe0f9b67c0954b249223d0f67b04eb6b59d2f6a4b1ef711bae)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration",
     jsii_struct_bases=[],
@@ -6883,7 +5969,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
         number_of_results: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param number_of_results: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#number_of_results BedrockEvaluationJob#number_of_results}.
+        :param number_of_results: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#number_of_results BedrockEvaluationJob#number_of_results}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__48f328a58df39268b9bf425834b8dd61213011f6e94c2626d0930621f393a526)
@@ -6894,7 +5980,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
 
     @builtins.property
     def number_of_results(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#number_of_results BedrockEvaluationJob#number_of_results}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#number_of_results BedrockEvaluationJob#number_of_results}.'''
         result = self._values.get("number_of_results")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -6908,125 +5994,6 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
         return "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3fc795c26fbf04e3318c6cf08297d855483578ccbe49a7abea539d32d8a5063b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__54f02d6e26f436c3ded9e10cb3263481c12d9ca1ec168cd213cfcb4112a58609)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__25d5bed430f474ef29dbe047a7905df53f6910cd2f66662187803d03bd0ee60f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a3dbb5bfd3c4647920299cd2305c7cf9181abad0b2735ad6d9aef9cfd7c0f05d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetNumberOfResults")
-    def reset_number_of_results(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetNumberOfResults", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="numberOfResultsInput")
-    def number_of_results_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "numberOfResultsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="numberOfResults")
-    def number_of_results(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "numberOfResults"))
-
-    @number_of_results.setter
-    def number_of_results(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__20cdfb0898a46a3cc99ccfca299e31e2f1b99da8645492ffd53900fe9cbf6623)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "numberOfResults", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__061e19a21ccf32479c7a9e1a71d6ddbcd506103b4401cd343fb09b11278d9d70)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigList(
@@ -7130,8 +6097,8 @@ class BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveCon
     @jsii.member(jsii_name="knowledgeBaseRetrievalConfiguration")
     def knowledge_base_retrieval_configuration(
         self,
-    ) -> "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationList":
-        return typing.cast("BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationList", jsii.get(self, "knowledgeBaseRetrievalConfiguration"))
+    ) -> "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfigRetrievalConfigurationList":
+        return typing.cast("BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfigRetrievalConfigurationList", jsii.get(self, "knowledgeBaseRetrievalConfiguration"))
 
     @builtins.property
     @jsii.member(jsii_name="knowledgeBaseIdInput")
@@ -7351,8 +6318,8 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfig:
         retrieve_source_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param retrieve_and_generate_source_config: retrieve_and_generate_source_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieve_and_generate_source_config BedrockEvaluationJob#retrieve_and_generate_source_config}
-        :param retrieve_source_config: retrieve_source_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieve_source_config BedrockEvaluationJob#retrieve_source_config}
+        :param retrieve_and_generate_source_config: retrieve_and_generate_source_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieve_and_generate_source_config BedrockEvaluationJob#retrieve_and_generate_source_config}
+        :param retrieve_source_config: retrieve_source_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieve_source_config BedrockEvaluationJob#retrieve_source_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d672d38cb7269f0efc18bcba189edb0e8303ef1d5c07df5f8296b66676fea30b)
@@ -7370,7 +6337,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig"]]]:
         '''retrieve_and_generate_source_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieve_and_generate_source_config BedrockEvaluationJob#retrieve_and_generate_source_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieve_and_generate_source_config BedrockEvaluationJob#retrieve_and_generate_source_config}
         '''
         result = self._values.get("retrieve_and_generate_source_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig"]]], result)
@@ -7381,7 +6348,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfig"]]]:
         '''retrieve_source_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#retrieve_source_config BedrockEvaluationJob#retrieve_source_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#retrieve_source_config BedrockEvaluationJob#retrieve_source_config}
         '''
         result = self._values.get("retrieve_source_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfig"]]], result)
@@ -7516,8 +6483,8 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigOutp
     @jsii.member(jsii_name="retrieveAndGenerateSourceConfig")
     def retrieve_and_generate_source_config(
         self,
-    ) -> "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigList":
-        return typing.cast("BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigList", jsii.get(self, "retrieveAndGenerateSourceConfig"))
+    ) -> "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfigList":
+        return typing.cast("BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfigList", jsii.get(self, "retrieveAndGenerateSourceConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="retrieveSourceConfig")
@@ -7566,7 +6533,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigOutp
 class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig:
     def __init__(self, *, rag_source_identifier: builtins.str) -> None:
         '''
-        :param rag_source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rag_source_identifier BedrockEvaluationJob#rag_source_identifier}.
+        :param rag_source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rag_source_identifier BedrockEvaluationJob#rag_source_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__43bfd5cc27728aaa0a35f179f77447e7f7069b9c7114f96d2efd449580327e37)
@@ -7577,7 +6544,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetr
 
     @builtins.property
     def rag_source_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rag_source_identifier BedrockEvaluationJob#rag_source_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rag_source_identifier BedrockEvaluationJob#rag_source_identifier}.'''
         result = self._values.get("rag_source_identifier")
         assert result is not None, "Required property 'rag_source_identifier' is missing"
         return typing.cast(builtins.str, result)
@@ -7594,121 +6561,6 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetr
         )
 
 
-class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8952a19c6de1512e39eb91a0d05889a30cae29107b17a4766fe5ddc0adf0ab67)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf72202d81aaff6ecca28e445c2890c9d28763269e92cba47349534d076a8c63)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8be166a46776e96fbe83faef2868cc2ff1e730d14033dbc57096be39f55e3c3c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cc63d520428b6489254d13c80bc64646dd48a749fb1d0d3e1478fe0fdb8df8e3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="ragSourceIdentifierInput")
-    def rag_source_identifier_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ragSourceIdentifierInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ragSourceIdentifier")
-    def rag_source_identifier(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ragSourceIdentifier"))
-
-    @rag_source_identifier.setter
-    def rag_source_identifier(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5629e2685262ee5f963999cf5498e3df37257af6907af401b8b0e8df0f23f927)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ragSourceIdentifier", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__adb9c9a56ab0da169edaeed556a03c4310f1ad410104c3c9d6106dd00eac70c4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.bedrockEvaluationJob.BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfig",
     jsii_struct_bases=[],
@@ -7717,7 +6569,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetr
 class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfig:
     def __init__(self, *, rag_source_identifier: builtins.str) -> None:
         '''
-        :param rag_source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rag_source_identifier BedrockEvaluationJob#rag_source_identifier}.
+        :param rag_source_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rag_source_identifier BedrockEvaluationJob#rag_source_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__688b19555713ddbdd27b157660669f9d91fda172cccd6508d92bd63c53119c44)
@@ -7728,7 +6580,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetr
 
     @builtins.property
     def rag_source_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#rag_source_identifier BedrockEvaluationJob#rag_source_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#rag_source_identifier BedrockEvaluationJob#rag_source_identifier}.'''
         result = self._values.get("rag_source_identifier")
         assert result is not None, "Required property 'rag_source_identifier' is missing"
         return typing.cast(builtins.str, result)
@@ -7868,7 +6720,7 @@ class BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetr
 class BedrockEvaluationJobOutputDataConfig:
     def __init__(self, *, s3_uri: builtins.str) -> None:
         '''
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__17b71ec046be2eb92a212d9f94bace1ad26b5203bb6094307603ac4601731f2d)
@@ -7879,7 +6731,7 @@ class BedrockEvaluationJobOutputDataConfig:
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#s3_uri BedrockEvaluationJob#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -8024,8 +6876,8 @@ class BedrockEvaluationJobTimeouts:
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#create BedrockEvaluationJob#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#delete BedrockEvaluationJob#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#create BedrockEvaluationJob#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#delete BedrockEvaluationJob#delete}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__10d0a51d5f012713057f2ecd6b492652bdd1f086706fadfbe14160df56a02216)
@@ -8041,7 +6893,7 @@ class BedrockEvaluationJobTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#create BedrockEvaluationJob#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#create BedrockEvaluationJob#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -8050,7 +6902,7 @@ class BedrockEvaluationJobTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_evaluation_job#delete BedrockEvaluationJob#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_evaluation_job#delete BedrockEvaluationJob#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -8167,21 +7019,11 @@ __all__ = [
     "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigCustomMetricOutputReference",
     "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig",
     "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel",
-    "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelList",
-    "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModelOutputReference",
-    "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigList",
-    "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigOutputReference",
     "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigList",
     "BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigOutputReference",
     "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig",
     "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset",
     "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation",
-    "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationList",
-    "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocationOutputReference",
-    "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetList",
-    "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetOutputReference",
-    "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigList",
-    "BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigOutputReference",
     "BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfig",
     "BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfigBedrockEvaluatorModel",
     "BedrockEvaluationJobEvaluationConfigAutomatedEvaluatorModelConfigBedrockEvaluatorModelList",
@@ -8197,8 +7039,6 @@ __all__ = [
     "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfig",
     "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDataset",
     "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation",
-    "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationList",
-    "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocationOutputReference",
     "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetList",
     "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetOutputReference",
     "BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigList",
@@ -8240,11 +7080,7 @@ __all__ = [
     "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveAndGenerateConfigRetrievalConfigurationVectorSearchConfigurationOutputReference",
     "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfig",
     "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration",
-    "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationList",
-    "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationOutputReference",
     "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration",
-    "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationList",
-    "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfigurationOutputReference",
     "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigList",
     "BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigOutputReference",
     "BedrockEvaluationJobInferenceConfigRagConfigList",
@@ -8253,8 +7089,6 @@ __all__ = [
     "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigList",
     "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigOutputReference",
     "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig",
-    "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigList",
-    "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfigOutputReference",
     "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfig",
     "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfigList",
     "BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveSourceConfigOutputReference",
@@ -8653,88 +7487,6 @@ def _typecheckingstub__f202aeb1caa28c5f6ff8512730fcf93f4205e7455a48a5256bf0dde1d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__cd32ad3a7e69029526a1c4c84b2c2bae7505514ed29120eabe23b5534e221507(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__71200c190a9ac95225246ee1fe10d0bbf070f7b7845e7cd3f6abaff0d4a498fa(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b71386d31ae17149d4935ca90e713d35b8004966e466b50fa8e77fab09399b01(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b8d65148e8b4e6a8c5fa43ba317dc3735068436901f5597c48d4e09639fd39a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__363ce2a4369ee509d6a902f31022411456c856523be478ab68f9afadea8cd0c0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2f2c686f4ae82eb118efa0082379a52d0a3dcdebfaaa1ccaacac337ac3c59d32(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a242e3f881c912911dfb9e0602f929540655f9585900113d3e8078fbcd6e2ae(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bb4c63b710833197fcc1a2e11c83a377acdc9628bae55c55ed4b440a6e27d587(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a53f58be76b119ab7aa6dd9c45f6936d45256c7c69ae49a851c869cec2503a7c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1bd7ebc02010310f5f59fe259159e69d37e4d69fca2e829dc48e85173854245e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7858d500d9e3136e1e9319ea1b277bcd387799fa08b608632fee56dff64bec0a(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfigBedrockEvaluatorModel, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0193e8171913a9d74a3d933edb68a674fe526dcef28ba2480f23cf3440e0d13f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockEvaluationJobEvaluationConfigAutomatedCustomMetricConfigEvaluatorModelConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__c328fae382c0e3ceb35ad195fd9671a8f4a0ed7b3d4e35b43900752e8c3bb7ab(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -8802,147 +7554,6 @@ def _typecheckingstub__61408c8fee2cf376a6f8bd467a4ac2956b64069a7b6ec33b5bd3f7568
 def _typecheckingstub__1314ca20315ff0ae20691b4b36d1ea2fc3a148363a954384c528a586af728efe(
     *,
     s3_uri: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8bd8810eb5b0782ad34cd40771b942d2972c1d36c2a16e87a02807ff2283a28e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b8e3b27f1ddb70d110b3ed8fa4aa3451c2c1380336dd8414330626ae5036f6ea(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7f3831d33bb277dd32555ed075eafaeae9679ec73ce9fd3aa0fd2b0c89a6ac2b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__24f30670993a1e690d7da6ac73c6b450d74c63cf1aea7ac53350007732628bea(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e53f643ed563bab7875834f60c2437c5ba840bc526aa4e34acc337707d610f5e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c0ebff37e097e1ca17c3fd19e1991a2bccdadaa3c005d52a6723f829769b00a9(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f4dd412c0fa402921e67777b39f050bbd42a0caa4d7ee80ef562628dbd7b12b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d9221dbbd366bfd8abb172c3ed81a34e089e3db88b0644c6085fabef911f2bbf(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7f1b478a7e5bad5ad8fd8def1b36545d6bbba2ffb6b1e97e8727931ccbf76561(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__99352e9cd0cd53967b4605ae676a5c0759922445c6b1fe8df7d2338923036cf7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c8b8edc53bb3e54872f3b99042e957d1692bf4f705bf0218c43afed7e1b32025(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDatasetDatasetLocation, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f141fbb155f49f2065ca261f544c1d57ffb5301457f6fb65f4e038dd6ab4f541(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a99b0391abf07f4bcb3563963bd4625b0077ce9e4bd004ab4263629ed6f38cba(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__76621d4f2068df07bd1004206e3edeba31deef4a7a36a78e9ac93c36eb763cbe(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8f3bc8654929297cc34514834ca5c0dd9866c275c329dade748346cca99545df(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__67043d65e789699d94cdf54bad3969adedfe7543985b16539e2ca74f06b8adf4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2afae5bdbeb7d1eb628eca71e377d4c247d74abfb1501dd9a47e6c0f3d87bd45(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d0e479c3a07efb5cd413c5f53698e6a1344a2e61f09ed740a6649512461b9c35(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfigDataset, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bb9ac8ad77977426a89e9db605222e1af15df98dc379725b7e8c2f21007f6eed(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__70b001944ba812027a58a10bf74579f25522a8a693a4a5dfff104b0280771e9e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b3aeafde2b7919aa246d1e0c7736018dfd90780b24dcf176c18addab9540198(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockEvaluationJobEvaluationConfigAutomatedDatasetMetricConfig]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -9187,47 +7798,6 @@ def _typecheckingstub__e3fc10de76c2a7181335c480c9424080d9661a6d701484cb026b310b4
 def _typecheckingstub__14097654a3acdce4fee0dab1dec90eec63904296c75026c1950cdb066d0e50eb(
     *,
     s3_uri: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__34fb635dfed971a2f70d47c03440916799ba191e121a17dd2ba88d7960e852e0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1298f58d5ba9e909d757c4168446c99ae4d8a4f28e91e4ca3be238bd5768c4c6(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c8ae01807f85208b2a7954e9d23b4658f8787b5301d0266922ac3a3d7d45b9fd(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__78c9f5663061166cc3760897bfd1bc0191cb36d61904b8e5594d56d1a4e6b6dc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7fcfdc7e50bc9ece75062cf8294d71131e9294b8b7d85dcda789e6ca4c6f962f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e3f1d0d3e2567a64c4ae1acc682b978bf5d386849747617579435e2bbe81e0cf(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockEvaluationJobEvaluationConfigHumanDatasetMetricConfigDatasetDatasetLocation]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -9991,91 +8561,9 @@ def _typecheckingstub__8812d6430dd6036634532895b9d31458fb3d9a51807e8d9503b650e3e
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__9f6a72f33692581e3cddcfc6dbca1889acf9485be17a4ac602dc98112d78e423(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ec45d3d43138072330e3a50ddc28662d501042dfa70caeb4a9e3dbd5f524ca7a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c3ddd9ee55a8a4c2482eb4e6ce57820bf0718b19abd1128656df046cddb7b77a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__62654b4da1707c744b6d4a8b7a91993d231424bbcd2f20105b4bdb7126db1d25(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cfd5cb399e1becae5b9f9124f7316fcf863530126e6cf24f4225556f5a8636e3(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__589defc80e1f8cbe0f9b67c0954b249223d0f67b04eb6b59d2f6a4b1ef711bae(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfiguration]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__48f328a58df39268b9bf425834b8dd61213011f6e94c2626d0930621f393a526(
     *,
     number_of_results: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3fc795c26fbf04e3318c6cf08297d855483578ccbe49a7abea539d32d8a5063b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__54f02d6e26f436c3ded9e10cb3263481c12d9ca1ec168cd213cfcb4112a58609(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__25d5bed430f474ef29dbe047a7905df53f6910cd2f66662187803d03bd0ee60f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a3dbb5bfd3c4647920299cd2305c7cf9181abad0b2735ad6d9aef9cfd7c0f05d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__20cdfb0898a46a3cc99ccfca299e31e2f1b99da8645492ffd53900fe9cbf6623(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__061e19a21ccf32479c7a9e1a71d6ddbcd506103b4401cd343fb09b11278d9d70(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockEvaluationJobInferenceConfigRagConfigKnowledgeBaseConfigRetrieveConfigKnowledgeBaseRetrievalConfigurationVectorSearchConfiguration]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -10232,47 +8720,6 @@ def _typecheckingstub__151814ff1c3902c38ee7aa83ec03aac66238b60a3adf321713057be4f
 def _typecheckingstub__43bfd5cc27728aaa0a35f179f77447e7f7069b9c7114f96d2efd449580327e37(
     *,
     rag_source_identifier: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8952a19c6de1512e39eb91a0d05889a30cae29107b17a4766fe5ddc0adf0ab67(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf72202d81aaff6ecca28e445c2890c9d28763269e92cba47349534d076a8c63(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8be166a46776e96fbe83faef2868cc2ff1e730d14033dbc57096be39f55e3c3c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cc63d520428b6489254d13c80bc64646dd48a749fb1d0d3e1478fe0fdb8df8e3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5629e2685262ee5f963999cf5498e3df37257af6907af401b8b0e8df0f23f927(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__adb9c9a56ab0da169edaeed556a03c4310f1ad410104c3c9d6106dd00eac70c4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BedrockEvaluationJobInferenceConfigRagConfigPrecomputedRagSourceConfigRetrieveAndGenerateSourceConfig]],
 ) -> None:
     """Type checking stubs"""
     pass

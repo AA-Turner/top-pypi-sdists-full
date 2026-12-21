@@ -3,8 +3,6 @@ from collections.abc import Callable, Collection
 from typing import Any
 from ._io.profile import ICCProfile
 
-XYZ_U1F15_SCALE: float
-
 class BuiltTransform:
     to_xyz: Callable[[np.ndarray], np.ndarray]
     from_xyz: Callable[[np.ndarray], np.ndarray]

@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import io
 import json
 from datetime import date, datetime
-from urllib.parse import parse_qs
+from typing import BinaryIO
+from urllib.parse import parse_qs, quote
 from uuid import UUID
 from xml.etree.ElementTree import Element, SubElement, tostring
 from xml.parsers.expat import ExpatError
@@ -20,8 +23,18 @@ from .exceptions import (
     XeroRateLimitExceeded,
     XeroTenantIdNotSet,
     XeroUnauthorized,
+    XeroUnexpectedResponse,
 )
 from .utils import isplural, json_load_object_hook, singular
+
+
+class XeroObjectList(list):
+    """A list subclass that also carries the originating HTTP response, so callers can
+    reach response metadata (e.g. rate-limit headers)."""
+
+    def __init__(self, data=(), *, response=None):
+        super().__init__(data)
+        self.response = response
 
 
 class BaseManager:
@@ -42,6 +55,8 @@ class BaseManager:
         "Invoices": ["email", "online_invoice"],
         "Organisations": ["actions"],
         "CreditNotes": ["put_allocation", "delete_allocation"],
+        "Prepayments": ["put_allocation", "delete_allocation"],
+        "Overpayments": ["put_allocation", "delete_allocation"],
     }
     OBJECT_FILTER_FIELDS = {
         "Invoices": {
@@ -70,8 +85,16 @@ class BaseManager:
             "paymentsOnly": bool,
         },
         "Budgets": {
+            "IDs": list,
             "DateFrom": date,
             "DateTo": date,
+        },
+        "LinkedTransactions": {
+            "LinkedTransactionID": UUID,
+            "SourceTransactionID": UUID,
+            "TargetTransactionID": UUID,
+            "ContactID": UUID,
+            "Status": str,
         },
         "Contacts": {
             "IDs": list,
@@ -137,6 +160,7 @@ class BaseManager:
         "IsPurchased",
         "IsSold",
         "IsTrackedAsInventory",
+        "AddToWatchlist",
     )
     DECIMAL_FIELDS = (
         "Hours",
@@ -153,6 +177,7 @@ class BaseManager:
         "DateString",
         "HasErrors",
         "DueDateString",
+        "PlannedPaymentDateString",
         "HasAccount",
         "ID",
     )
@@ -168,7 +193,7 @@ class BaseManager:
         pass
 
     def dict_to_xml(self, root_elm, data):
-        for key in data.keys():
+        for key in data:
             # Xero will complain if we send back these fields.
             if key in self.NO_SEND_FIELDS:
                 continue
@@ -182,19 +207,26 @@ class BaseManager:
                 self.dict_to_xml(elm, sub_data)
 
             # Key references a list/tuple
-            elif isinstance(sub_data, list) or isinstance(sub_data, tuple):
+            elif isinstance(sub_data, list | tuple):
                 # key name is a plural. This means each item
                 # in the list needs to be wrapped in an XML
                 # node that is a singular version of the list name.
                 if isplural(key):
                     for d in sub_data:
-                        self.dict_to_xml(SubElement(elm, singular(key)), d)
-
+                        sub_elm = SubElement(elm, singular(key))
+                        if isinstance(d, dict):
+                            self.dict_to_xml(sub_elm, d)
+                        else:
+                            sub_elm.text = str(d)
                 # key name isn't a plural. Just insert the content
                 # as an XML node with subnodes
                 else:
                     for d in sub_data:
-                        self.dict_to_xml(elm, d)
+                        if isinstance(d, dict):
+                            self.dict_to_xml(elm, d)
+                        else:
+                            sub_elm = SubElement(elm, "Value")
+                            sub_elm.text = str(d)
 
             # Normal element - just insert the data.
             else:
@@ -202,14 +234,20 @@ class BaseManager:
                     val = "true" if sub_data else "false"
                 elif key in self.DATE_FIELDS:
                     val = sub_data.strftime("%Y-%m-%dT%H:%M:%S")
+                elif key in self.DATETIME_FIELDS and isinstance(sub_data, datetime):
+                    # isoformat keeps any UTC offset and fractional seconds.
+                    val = sub_data.isoformat()
                 else:
                     val = str(sub_data)
                 elm.text = val
 
         return root_elm
 
-    def _prepare_data_for_save(self, data):
-        if isinstance(data, list) or isinstance(data, tuple):
+    def _prepare_data_for_save(
+        self,
+        data: dict | list[dict] | tuple[dict],
+    ) -> bytes:
+        if isinstance(data, (list, tuple)):
             root_elm = Element(self.name)
             for d in data:
                 sub_elm = SubElement(root_elm, self.singular)
@@ -223,16 +261,21 @@ class BaseManager:
     def _parse_api_response(self, response, resource_name):
         data = json.loads(response.text, object_hook=json_load_object_hook)
         assert data["Status"] == "OK", (
-            "Expected the API to say OK but received %s" % data["Status"]
+            f"Expected the API to say OK but received {data['Status']}"
         )
 
         try:
-            return data[resource_name]
+            data = data[resource_name]
         except KeyError:
-            return data
+            pass
+
+        if isinstance(data, list):
+            return XeroObjectList(data, response=response)
+        return data
 
     def _get_data(self, func):
         """This is the decorator for our DECORATED_METHODS.
+
         Each of the decorated methods must return:
             uri, params, method, body, headers, singleobject
         """
@@ -240,14 +283,29 @@ class BaseManager:
         def wrapper(*args, **kwargs):
             timeout = kwargs.pop("timeout", None)
 
-            uri, params, method, body, headers, singleobject = func(*args, **kwargs)
+            uri, params, method, body, headers, _singleobject = func(*args, **kwargs)
 
             if headers is None:
                 headers = {}
 
-            # Send xml by default, but remember we might upload a binary attachment with a custom mime-type
+            # Send xml by default, but remember we might upload a binary
+            # attachment with a custom mime-type
             if "Content-Type" not in headers:
                 headers["Content-Type"] = "application/xml"
+
+            # Validate any idempotency key provided by the wrapped function
+            # Xero docs suggest a max of 128 chars, but also kill an empty string
+            # if that was somehow provided. Additionally, force the user to
+            # coerce any other type to string before calling.
+            if "Idempotency-Key" in headers:
+                idempotency_key = headers["Idempotency-Key"]
+                if not isinstance(idempotency_key, str):
+                    raise TypeError("Idempotency key must be a string.")
+                if not (0 < len(idempotency_key) <= 128):
+                    raise ValueError(
+                        "A provided Idempotency key must be between "
+                        "1 and 128 characters long."
+                    )
 
             if isinstance(self.credentials, OAuth2Credentials):
                 if self.credentials.tenant_id:
@@ -255,8 +313,8 @@ class BaseManager:
                 else:
                     raise XeroTenantIdNotSet
 
-            # Use the JSON API by default, but remember we might request a PDF (application/pdf)
-            # so don't force the Accept header.
+            # Use the JSON API by default, but remember we might request a PDF
+            # (application/pdf) so don't force the Accept header.
             if "Accept" not in headers:
                 headers["Accept"] = "application/json"
 
@@ -274,9 +332,24 @@ class BaseManager:
             )
 
             if response.status_code == 200:
+                content_type = response.headers["content-type"]
                 # If we haven't got XML or JSON, assume we're being returned a
-                # binary file
-                if not response.headers["content-type"].startswith("application/json"):
+                # binary file. That assumption is only safe when the caller
+                # actually asked for a non-JSON representation (e.g.
+                # Accept: application/pdf for invoice PDFs, or the attachment
+                # download methods). When the caller expected JSON, an HTML
+                # error page served with a 200 status (issue #225) must raise
+                # instead of coming back as a bytestring.
+                if not content_type.startswith("application/json"):
+                    if headers.get("Accept", "").startswith("application/json"):
+                        raise XeroUnexpectedResponse(
+                            response,
+                            msg=(
+                                "Expected an 'application/json' response but the "
+                                f"server returned '{content_type}' with status 200. "
+                                "The body may be an HTML error page."
+                            ),
+                        )
                     return response.content
 
                 return self._parse_api_response(response, self.name)
@@ -287,10 +360,10 @@ class BaseManager:
             elif response.status_code == 400:
                 try:
                     raise XeroBadRequest(response)
-                except (ValueError, ExpatError):
+                except (ValueError, ExpatError) as e:
                     raise XeroExceptionUnknown(
                         response, msg="Unable to parse Xero API response"
-                    )
+                    ) from e
 
             elif response.status_code == 401:
                 raise XeroUnauthorized(response)
@@ -324,7 +397,7 @@ class BaseManager:
                 # If you parse the response text and there's nothing
                 # encoded, it must be a not-available error.
                 payload = parse_qs(response.text)
-                if payload:
+                if "oauth_problem" in payload:
                     raise XeroRateLimitExceeded(response, payload)
                 else:
                     raise XeroNotAvailable(response)
@@ -334,30 +407,29 @@ class BaseManager:
         return wrapper
 
     def _get(self, id, headers=None, params=None):
-        uri = "/".join([self.base_url, self.name, id])
+        uri = f"{self.base_url}/{self.name}/{id}"
         uri_params = self.extra_params.copy()
         uri_params.update(params if params else {})
         return uri, uri_params, "get", None, headers, True
 
     def _get_history(self, id):
-        uri = "/".join([self.base_url, self.name, id, "history"]) + "/"
+        uri = f"{self.base_url}/{self.name}/{id}/history" + "/"
         return uri, {}, "get", None, None, False
 
     def _get_attachments(self, id):
         """Retrieve a list of attachments associated with this Xero object."""
-        uri = "/".join([self.base_url, self.name, id, "Attachments"]) + "/"
+        uri = f"{self.base_url}/{self.name}/{id}/Attachments" + "/"
         return uri, {}, "get", None, None, False
 
     def _get_attachment_data(self, id, filename):
-        """
-        Retrieve the contents of a specific attachment (identified by filename).
-        """
-        uri = "/".join([self.base_url, self.name, id, "Attachments", filename])
-        return uri, {}, "get", None, None, False
+        """Retrieve the contents of a specific attachment (identified by filename)."""
+        uri = f"{self.base_url}/{self.name}/{id}/Attachments/{quote(filename, safe='')}"
+        # Declare the binary representation so _get_data does not mistake an
+        # attachment download for an HTML error page (issue #225).
+        return uri, {}, "get", None, {"Accept": "application/octet-stream"}, False
 
     def get_attachment(self, id, filename, file):
-        """
-        Retrieve the contents of a specific attachment (identified by filename).
+        """Retrieve the contents of a specific attachment (identified by filename).
 
         Writes data to file object, returns length of data written.
         """
@@ -366,19 +438,20 @@ class BaseManager:
         return len(data)
 
     def _email(self, id):
-        uri = "/".join([self.base_url, self.name, id, "Email"])
-        return uri, {}, "post", None, None, True
+        uri = f"{self.base_url}/{self.name}/{id}/Email"
+        # The email endpoint returns the invoice as a PDF (issue #225).
+        return uri, {}, "post", None, {"Accept": "application/pdf"}, True
 
     def _online_invoice(self, id):
-        uri = "/".join([self.base_url, self.name, id, "OnlineInvoice"])
+        uri = f"{self.base_url}/{self.name}/{id}/OnlineInvoice"
         return uri, {}, "get", None, None, True
 
     def _actions(self):
-        uri = "/".join([self.base_url, self.name, "Actions"])
+        uri = f"{self.base_url}/{self.name}/Actions"
         return uri, {}, "get", None, None, False
 
     def _put_allocation(self, id, data):
-        uri = "/".join([self.base_url, self.name, id, "Allocations"])
+        uri = f"{self.base_url}/{self.name}/{id}/Allocations"
         root_elm = Element("Allocation")
         if "Amount" in data:
             data["AppliedAmount"] = data["Amount"]
@@ -388,66 +461,200 @@ class BaseManager:
         return uri, {}, "put", body, None, False
 
     def _delete_allocation(self, cn_id, allocation_id):
-        uri = "/".join([self.base_url, self.name, cn_id, "Allocations", allocation_id])
+        uri = f"{self.base_url}/{self.name}/{cn_id}/Allocations/{allocation_id}"
         return uri, {}, "delete", None, None, True
 
-    def save_or_put(self, data, method="post", headers=None, summarize_errors=True):
-        uri = "/".join([self.base_url, self.name])
+    def save_or_put(
+        self,
+        data: dict | list[dict] | tuple[dict],
+        method: str = "post",
+        headers: dict | None = None,
+        summarize_errors: bool = True,
+        *,
+        idempotency_key: str | None = None,
+    ):
+        uri = f"{self.base_url}/{self.name}"
         body = self._prepare_data_for_save(data)
         params = self.extra_params.copy()
+        headers = headers or {}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         if not summarize_errors:
             params["summarizeErrors"] = "false"
         return uri, params, method, body, headers, False
 
-    def _save(self, data):
-        return self.save_or_put(data, method="post")
+    def _save(
+        self,
+        data: dict | list[dict] | tuple[dict],
+        summarize_errors: bool = True,
+        *,
+        idempotency_key: str | None = None,
+    ):
+        """POST one or more items to the Xero API.
 
-    def _put(self, data, summarize_errors=True):
-        return self.save_or_put(data, method="put", summarize_errors=summarize_errors)
+        :param data: The item (as a dictionary) or list/tuple of items to send.
+        :param summarize_errors: If set to False, the response from Xero will itemise
+            any errors against the item that they relate to.
+        :param idempotency_key: Optional idempotency key for the request. See
+            https://developer.xero.com/documentation/guides/idempotent-
+            requests/idempotency/ for more information.
+        """
+        return self.save_or_put(
+            data,
+            method="post",
+            summarize_errors=summarize_errors,
+            idempotency_key=idempotency_key,
+        )
+
+    def _put(
+        self,
+        data: dict | list[dict] | tuple[dict],
+        summarize_errors: bool = True,
+        *,
+        idempotency_key: str | None = None,
+    ):
+        """PUT one or more items to the Xero API.
+
+        :param data: The item (as a dictionary) or list/tuple of items to send.
+        :param summarize_errors: If set to False, the response from Xero will itemise
+            any errors against the item that they relate to.
+        :param idempotency_key: Optional idempotency key for the request. See
+            https://developer.xero.com/documentation/guides/idempotent-
+            requests/idempotency/ for more information.
+        """
+        return self.save_or_put(
+            data,
+            method="put",
+            summarize_errors=summarize_errors,
+            idempotency_key=idempotency_key,
+        )
 
     def _delete(self, id):
-        uri = "/".join([self.base_url, self.name, id])
+        uri = f"{self.base_url}/{self.name}/{id}"
         return uri, {}, "delete", None, None, False
 
-    def _put_history_data(self, id, details):
+    def _put_history_data(
+        self,
+        id: str,
+        details: str,
+        *,
+        idempotency_key: str | None = None,
+    ):
         """Add a history note to the Xero object."""
-        uri = "/".join([self.base_url, self.name, id, "history"])
+        if not isinstance(details, str):
+            raise TypeError("details must be a string")
+        if len(details) > 2500:
+            raise ValueError(
+                "Xero allows a maximum of 2500 characters for history details.\n"
+                "See https://developer.xero.com/documentation/api/accounting/historyandnotes#put-history"
+            )
+
+        uri = f"{self.base_url}/{self.name}/{id}/history"
+        headers = {}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         details_data = {"Details": details}
         root_elm = Element("HistoryRecord")
         self.dict_to_xml(root_elm, details_data)
         data = tostring(root_elm)
-        return uri, {}, "put", data, None, False
+        return uri, {}, "put", data, headers, False
 
-    def _put_history(self, id, details):
-        """Upload a history note to the Xero object."""
-        return self._put_history_data(id, details)
+    def _put_history(
+        self,
+        id: str,
+        details: str,
+        *,
+        idempotency_key: str | None = None,
+    ):
+        """Upload a history note to the Xero object.
+
+        :param id: The UUID of the object you wish to add a history note against.
+        :param details: A string (up to 2500 characters) containing the note you wish to
+            add. See
+            https://developer.xero.com/documentation/api/accounting/historyandnotes#put-
+            history for more information.
+        :param idempotency_key: Optional idempotency key for the request. See
+            https://developer.xero.com/documentation/guides/idempotent-
+            requests/idempotency/ for more information.
+        """
+        return self._put_history_data(id, details, idempotency_key=idempotency_key)
 
     def _put_attachment_data(
-        self, id, filename, data, content_type, include_online=False
+        self,
+        id: str,
+        filename: str,
+        data: bytes,
+        content_type: str,
+        include_online: bool = False,
+        *,
+        idempotency_key: str | None = None,
     ):
-        """Upload an attachment to the Xero object."""
-        uri = "/".join([self.base_url, self.name, id, "Attachments", filename])
+        """Upload an attachment to the Xero object from a bytestring.
+
+        :param id: The UUID of the Xero object you wish to add an attachment to.
+        :param filename: The filename of the file you are uploading. This will display
+            in the Xero UI for end users.
+        :param data: The binary data of the file you are uploading. To upload a file-
+            like object instead, use the put_attachment() method.
+        :param content_type: The content type of the file you are uploading.
+        :param include_online: Whether to make this file available to the public via the
+            online invoice URL. If false it will still be available in the Xero UI, but
+            only for members of the organisation.
+        :param idempotency_key: Optional idempotency key for the request. See
+            https://developer.xero.com/documentation/guides/idempotent-
+            requests/idempotency/ for more information.
+        """
+        uri = f"{self.base_url}/{self.name}/{id}/Attachments/{quote(filename, safe='')}"
         params = {"IncludeOnline": "true"} if include_online else {}
         headers = {"Content-Type": content_type, "Content-Length": str(len(data))}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         return uri, params, "put", io.BytesIO(data), headers, False
 
-    def put_attachment(self, id, filename, file, content_type, include_online=False):
-        """Upload an attachment to the Xero object (from file object)."""
+    def put_attachment(
+        self,
+        id: str,
+        filename: str,
+        file: BinaryIO,
+        content_type: str,
+        include_online: bool = False,
+        *,
+        idempotency_key: str | None = None,
+    ):
+        """Upload an attachment to the Xero object (from file object).
+
+        :param id: The UUID of the Xero object you wish to add an attachment to.
+        :param filename: The filename of the file you are uploading. This will display
+            in the Xero UI for end users.
+        :param file: A file-like object containing the attachment to upload.
+        :param content_type: The content type of the file you are uploading.
+        :param include_online: Whether to make this file available to the public via the
+            online invoice URL. If false it will still be available in the Xero UI, but
+            only for members of the organisation.
+        :param idempotency_key: Optional idempotency key for the request. See
+            https://developer.xero.com/documentation/guides/idempotent-
+            requests/idempotency/ for more information.
+        """
         return self.put_attachment_data(
-            id, filename, file.read(), content_type, include_online=include_online
+            id,
+            filename,
+            file.read(),
+            content_type,
+            include_online=include_online,
+            idempotency_key=idempotency_key,
         )
 
     def prepare_filtering_date(self, val):
         if isinstance(val, datetime):
             val = val.strftime("%a, %d %b %Y %H:%M:%S GMT")
         else:
-            val = '"%s"' % val
+            val = f'"{val}"'
         return {"If-Modified-Since": val}
 
     def _filter(self, **kwargs):
         params = self.extra_params.copy()
         headers = None
-        uri = "/".join([self.base_url, self.name])
+        uri = f"{self.base_url}/{self.name}"
 
         if kwargs:
             if "since" in kwargs:
@@ -456,13 +663,13 @@ class BaseManager:
                 del kwargs["since"]
 
             def get_filter_value(key, value, value_type=None):
-                if key in self.BOOLEAN_FIELDS or value_type == bool:
+                if key in self.BOOLEAN_FIELDS or value_type is bool:
                     return "true" if value else "false"
-                elif key in self.DATE_FIELDS or value_type == date:
+                elif key in self.DATE_FIELDS or value_type is date:
                     return f"{value.year}-{value.month}-{value.day}"
-                elif key in self.DATETIME_FIELDS or value_type == datetime:
+                elif key in self.DATETIME_FIELDS or value_type is datetime:
                     return value.isoformat()
-                elif key.endswith("ID") or value_type == UUID:
+                elif key.endswith("ID") or value_type is UUID:
                     return "%s" % (
                         value.hex if type(value) is UUID else UUID(value).hex
                     )
@@ -472,17 +679,15 @@ class BaseManager:
             def get_filter_params(key, value):
                 last_key = key.split("_")[-1]
                 if last_key.endswith("ID"):
-                    return 'Guid("%s")' % str(value)
+                    return f'Guid("{value!s}")'
                 if key in self.BOOLEAN_FIELDS:
                     return "true" if value else "false"
                 elif key in self.DATE_FIELDS:
-                    return "DateTime({},{},{})".format(
-                        value.year, value.month, value.day
-                    )
+                    return f"DateTime({value.year},{value.month},{value.day})"
                 elif key in self.DATETIME_FIELDS:
                     return value.isoformat()
                 else:
-                    return '"%s"' % str(value)
+                    return f'"{value!s}"'
 
             def generate_param(key, value):
                 parts = key.split("__")
@@ -510,10 +715,10 @@ class BaseManager:
             KNOWN_PARAMETERS = ["order", "offset", "page", "pageSize"]
             object_params = self.OBJECT_FILTER_FIELDS.get(self.name, {})
             LIST_PARAMETERS = list(
-                filter(lambda x: object_params[x] == list, object_params)
+                filter(lambda x: object_params[x] is list, object_params)
             )
             EXTRA_PARAMETERS = list(
-                filter(lambda x: object_params[x] != list, object_params)
+                filter(lambda x: object_params[x] is not list, object_params)
             )
 
             # Move any known parameter names to the query string
@@ -522,13 +727,12 @@ class BaseManager:
                     params[param] = get_filter_value(
                         param, kwargs.pop(param), object_params.get(param, None)
                     )
-            # Support xero optimised list filtering; validate IDs we send but may need other validation
+            # Support xero optimised list filtering; validate IDs we send but
+            # may need other validation
             for param in LIST_PARAMETERS:
                 if param in kwargs:
                     if param.endswith("IDs"):
-                        params[param] = ",".join(
-                            map(lambda x: UUID(x).hex, kwargs.pop(param))
-                        )
+                        params[param] = ",".join(UUID(x).hex for x in kwargs.pop(param))
                     else:
                         params[param] = ",".join(kwargs.pop(param))
 
@@ -538,8 +742,8 @@ class BaseManager:
                 raw = kwargs.pop("raw")
                 filter_params.append(raw)
 
-            # Treat any remaining arguments as filter predicates
-            # Xero will break if you search without a check for null in the first position:
+            # Treat any remaining arguments as filter predicates Xero will break
+            # if you search without a check for null in the first position:
             # http://developer.xero.com/documentation/getting-started/http-requests-and-responses/#title3
             sortedkwargs = sorted(
                 kwargs.items(), key=lambda item: -1 if "isnull" in item[0] else 0
@@ -553,5 +757,5 @@ class BaseManager:
         return uri, params, "get", None, headers, False
 
     def _all(self):
-        uri = "/".join([self.base_url, self.name])
+        uri = f"{self.base_url}/{self.name}"
         return uri, {}, "get", None, None, False

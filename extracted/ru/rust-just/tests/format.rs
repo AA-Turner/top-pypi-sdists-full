@@ -6,9 +6,9 @@ fn check_without_fmt() {
     .arg("--check")
     .justfile("")
     .stderr_regex(
-      "error: the following required arguments were not provided:
-  --fmt
-(.|\\n)+",
+      r"error: the following required arguments were not provided:
+  <--fmt\|--fmt-files <FILE>\.\.\.>
+(.|\n)+",
     )
     .status(2);
 }
@@ -86,9 +86,29 @@ fn check_found_diff() {
         +x := ``
       ",
     )
+    .stderr_regex("error: formatted file `.*justfile` differs from original\n")
+    .failure();
+}
+
+#[test]
+fn comment_in_delimiter_error() {
+  Test::new()
+    .arg("--fmt")
+    .justfile(
+      "
+        x := (
+          # foo
+          'bar'
+        )
+      ",
+    )
     .stderr(
       "
-        error: formatted justfile differs from original
+        error: formatting would drop comment
+         ——▶ justfile:2:3
+          │
+        2 │   # foo
+          │   ^^^^^
       ",
     )
     .failure();
@@ -113,7 +133,7 @@ fn check_diff_color() {
         .arg("--color")
         .arg("always")
         .stdout("\n    \u{1b}[31m-x:=``\n    \u{1b}[0m\u{1b}[32m+x := ``\n    \u{1b}[0m")
-        .stderr("\n    \u{1b}[1;31merror\u{1b}[0m: \u{1b}[1mformatted justfile differs from original\u{1b}[0m\n  ")
+        .stderr_regex("\u{1b}\\[1;31merror\u{1b}\\[0m: \u{1b}\\[1mformatted file `.*justfile` differs from original\u{1b}\\[0m\n")
         .failure();
 }
 
@@ -1526,11 +1546,7 @@ fn indentation_check_with_custom() {
     .args(["--fmt", "--check", "--indentation", "  "])
     .justfile("foo:\n    echo bar\n")
     .stdout(" foo:\n-    echo bar\n+  echo bar\n")
-    .stderr(
-      "
-        error: formatted justfile differs from original
-      ",
-    )
+    .stderr_regex("error: formatted file `.*justfile` differs from original\n")
     .failure();
 }
 
@@ -1848,14 +1864,14 @@ fn trailing_comment_does_not_become_doc_comment() {
 }
 
 #[test]
-fn trailing_comment_recipe_with_body_is_stripped() {
+fn trailing_comment_recipe_with_body() {
   assert_dump(
     "
         foo: # bar
           echo baz
       ",
     "
-        foo:
+        foo: # bar
             echo baz
       ",
   );
@@ -1874,7 +1890,7 @@ fn trailing_comment_export() {
 }
 
 #[test]
-fn trailing_comment_recipe_with_dependencies_and_body_is_stripped() {
+fn trailing_comment_recipe_with_dependencies_and_body() {
   assert_dump(
     "
         foo: bar # baz
@@ -1883,9 +1899,23 @@ fn trailing_comment_recipe_with_dependencies_and_body_is_stripped() {
         bar:
       ",
     "
-        foo: bar
+        foo: bar # baz
             echo qux
 
+        bar:
+      ",
+  );
+}
+
+#[test]
+fn trailing_comment_attribute() {
+  assert_dump(
+    "
+        [no-cd] # foo
+        bar:
+      ",
+    "
+        [no-cd] # foo
         bar:
       ",
   );
@@ -1984,5 +2014,118 @@ fn allow_empty_justfile() {
   Test::new()
     .justfile("")
     .args(["--fmt", "--check"])
+    .success();
+}
+
+#[test]
+fn format_files() {
+  Test::new()
+    .write("foo", "x   := 'foo'")
+    .write("bar", "y :=  'bar'")
+    .args(["--fmt-files", "foo", "bar"])
+    .expect_file("foo", "x := 'foo'\n")
+    .expect_file("bar", "y := 'bar'\n")
+    .stderr(
+      "
+        wrote justfile to `foo`
+        wrote justfile to `bar`
+      ",
+    )
+    .success();
+}
+
+#[test]
+fn format_file_in_subdirectory() {
+  Test::new()
+    .write("foo/bar", "x   := 'baz'")
+    .args(["--fmt-files", "foo/bar"])
+    .expect_file("foo/bar", "x := 'baz'\n")
+    .stderr("wrote justfile to `foo/bar`\n")
+    .success();
+}
+
+#[test]
+fn format_file_with_equals_sign() {
+  Test::new()
+    .write("foo=bar", "x   := 'baz'")
+    .args(["--fmt-files", "foo=bar"])
+    .expect_file("foo=bar", "x := 'baz'\n")
+    .stderr("wrote justfile to `foo=bar`\n")
+    .success();
+}
+
+#[test]
+fn format_files_check() {
+  Test::new()
+    .write("foo", "")
+    .args(["--fmt-files", "foo", "--check"])
+    .success();
+}
+
+#[test]
+fn format_files_continues_after_error() {
+  Test::new()
+    .write("foo", "x :=")
+    .write("bar", "y:=``\n")
+    .args(["--fmt-files", "foo", "bar", "--check"])
+    .stdout(
+      "
+        -y:=``
+        +y := ``
+      ",
+    )
+    .stderr(
+      "
+        error: expected backtick, '!', '[', identifier, '(', '/', or string, but found end of file
+         ——▶ foo:1:5
+          │
+        1 │ x :=
+          │     ^
+        error: formatted file `bar` differs from original
+        error: formatting failed for 2 files
+      ",
+    )
+    .failure();
+}
+
+#[test]
+fn format_files_check_quiet() {
+  Test::new()
+    .write("foo", "x:=``\n")
+    .write("bar", "y:=``\n")
+    .args(["--fmt-files", "foo", "bar", "--check", "--quiet"])
+    .failure();
+}
+
+#[test]
+fn format_files_single_file_error() {
+  Test::new()
+    .write("foo", "x:=``\n")
+    .args(["--fmt-files", "foo", "--check"])
+    .stdout(
+      "
+        -x:=``
+        +x := ``
+      ",
+    )
+    .stderr("error: formatted file `foo` differs from original\n")
+    .failure();
+}
+
+#[test]
+fn format_files_overrides() {
+  Test::new()
+    .args(["--set", "foo", "bar", "--fmt-files", "baz"])
+    .stderr("error: `--format-files` used with unexpected overrides: `foo=bar`\n")
+    .failure();
+}
+
+#[test]
+fn search_directory_after_check() {
+  Test::new()
+    .justfile("")
+    .write("foo/justfile", "x   := 'bar'")
+    .current_dir("foo")
+    .args(["--fmt", "--check", ".."])
     .success();
 }

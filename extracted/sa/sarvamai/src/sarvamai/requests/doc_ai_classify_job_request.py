@@ -14,7 +14,7 @@ class DocAiClassifyJobRequestParams(typing_extensions.TypedDict):
     config: typing_extensions.NotRequired[DocAiClassifyConfigParams]
     config_id: typing_extensions.NotRequired[str]
     """
-    Saved configuration ID. Exactly one of `config`, `config_id` and `processor`.
+    The ID of a saved Split or Classify setup, in the form `proc_...`. Send exactly one of `config`, `config_id` and `processor`. Setups are created in the app; list yours with `GET /doc-ai/v1/processors`. The latest published version is used.
     """
 
     processor: typing_extensions.NotRequired[DocAiProcessorParams]

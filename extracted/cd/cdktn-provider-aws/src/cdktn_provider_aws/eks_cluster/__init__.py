@@ -1,7 +1,7 @@
 r'''
 # `aws_eks_cluster`
 
-Refer to the Terraform Registry for docs: [`aws_eks_cluster`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster).
+Refer to the Terraform Registry for docs: [`aws_eks_cluster`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class EksCluster(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.eksCluster.EksCluster",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster aws_eks_cluster}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster aws_eks_cluster}.'''
 
     def __init__(
         self,
@@ -89,36 +89,36 @@ class EksCluster(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster aws_eks_cluster} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster aws_eks_cluster} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#name EksCluster#name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#role_arn EksCluster#role_arn}.
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#vpc_config EksCluster#vpc_config}
-        :param access_config: access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#access_config EksCluster#access_config}
-        :param bootstrap_self_managed_addons: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#bootstrap_self_managed_addons EksCluster#bootstrap_self_managed_addons}.
-        :param compute_config: compute_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#compute_config EksCluster#compute_config}
-        :param control_plane_scaling_config: control_plane_scaling_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_scaling_config EksCluster#control_plane_scaling_config}
-        :param deletion_protection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#deletion_protection EksCluster#deletion_protection}.
-        :param enabled_cluster_log_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled_cluster_log_types EksCluster#enabled_cluster_log_types}.
-        :param encryption_config: encryption_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#encryption_config EksCluster#encryption_config}
-        :param force_update_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#force_update_version EksCluster#force_update_version}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#id EksCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kube_api_server_config: kube_api_server_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kube_api_server_config EksCluster#kube_api_server_config}
-        :param kube_controller_manager_config: kube_controller_manager_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kube_controller_manager_config EksCluster#kube_controller_manager_config}
-        :param kubernetes_network_config: kubernetes_network_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kubernetes_network_config EksCluster#kubernetes_network_config}
-        :param kube_scheduler_config: kube_scheduler_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kube_scheduler_config EksCluster#kube_scheduler_config}
-        :param outpost_config: outpost_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#outpost_config EksCluster#outpost_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#region EksCluster#region}
-        :param remote_network_config: remote_network_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#remote_network_config EksCluster#remote_network_config}
-        :param storage_config: storage_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#storage_config EksCluster#storage_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#tags EksCluster#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#tags_all EksCluster#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#timeouts EksCluster#timeouts}
-        :param upgrade_policy: upgrade_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#upgrade_policy EksCluster#upgrade_policy}
-        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#version EksCluster#version}.
-        :param zonal_shift_config: zonal_shift_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#zonal_shift_config EksCluster#zonal_shift_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#name EksCluster#name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#role_arn EksCluster#role_arn}.
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#vpc_config EksCluster#vpc_config}
+        :param access_config: access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#access_config EksCluster#access_config}
+        :param bootstrap_self_managed_addons: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#bootstrap_self_managed_addons EksCluster#bootstrap_self_managed_addons}.
+        :param compute_config: compute_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#compute_config EksCluster#compute_config}
+        :param control_plane_scaling_config: control_plane_scaling_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_scaling_config EksCluster#control_plane_scaling_config}
+        :param deletion_protection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#deletion_protection EksCluster#deletion_protection}.
+        :param enabled_cluster_log_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled_cluster_log_types EksCluster#enabled_cluster_log_types}.
+        :param encryption_config: encryption_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#encryption_config EksCluster#encryption_config}
+        :param force_update_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#force_update_version EksCluster#force_update_version}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#id EksCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kube_api_server_config: kube_api_server_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kube_api_server_config EksCluster#kube_api_server_config}
+        :param kube_controller_manager_config: kube_controller_manager_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kube_controller_manager_config EksCluster#kube_controller_manager_config}
+        :param kubernetes_network_config: kubernetes_network_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kubernetes_network_config EksCluster#kubernetes_network_config}
+        :param kube_scheduler_config: kube_scheduler_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kube_scheduler_config EksCluster#kube_scheduler_config}
+        :param outpost_config: outpost_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#outpost_config EksCluster#outpost_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#region EksCluster#region}
+        :param remote_network_config: remote_network_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#remote_network_config EksCluster#remote_network_config}
+        :param storage_config: storage_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#storage_config EksCluster#storage_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#tags EksCluster#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#tags_all EksCluster#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#timeouts EksCluster#timeouts}
+        :param upgrade_policy: upgrade_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#upgrade_policy EksCluster#upgrade_policy}
+        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#version EksCluster#version}.
+        :param zonal_shift_config: zonal_shift_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#zonal_shift_config EksCluster#zonal_shift_config}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -182,7 +182,7 @@ class EksCluster(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the EksCluster to import.
-        :param import_from_id: The id of the existing EksCluster that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing EksCluster that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the EksCluster to import is found.
         '''
         if __debug__:
@@ -201,8 +201,8 @@ class EksCluster(
         bootstrap_cluster_creator_admin_permissions: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param authentication_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#authentication_mode EksCluster#authentication_mode}.
-        :param bootstrap_cluster_creator_admin_permissions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#bootstrap_cluster_creator_admin_permissions EksCluster#bootstrap_cluster_creator_admin_permissions}.
+        :param authentication_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#authentication_mode EksCluster#authentication_mode}.
+        :param bootstrap_cluster_creator_admin_permissions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#bootstrap_cluster_creator_admin_permissions EksCluster#bootstrap_cluster_creator_admin_permissions}.
         '''
         value = EksClusterAccessConfig(
             authentication_mode=authentication_mode,
@@ -220,9 +220,9 @@ class EksCluster(
         node_role_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
-        :param node_pools: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#node_pools EksCluster#node_pools}.
-        :param node_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#node_role_arn EksCluster#node_role_arn}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
+        :param node_pools: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#node_pools EksCluster#node_pools}.
+        :param node_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#node_role_arn EksCluster#node_role_arn}.
         '''
         value = EksClusterComputeConfig(
             enabled=enabled, node_pools=node_pools, node_role_arn=node_role_arn
@@ -237,7 +237,7 @@ class EksCluster(
         tier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param tier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#tier EksCluster#tier}.
+        :param tier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#tier EksCluster#tier}.
         '''
         value = EksClusterControlPlaneScalingConfig(tier=tier)
 
@@ -251,8 +251,8 @@ class EksCluster(
         resources: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param provider: provider block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#provider EksCluster#provider}
-        :param resources: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#resources EksCluster#resources}.
+        :param provider: provider block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#provider EksCluster#provider}
+        :param resources: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#resources EksCluster#resources}.
         '''
         value = EksClusterEncryptionConfig(provider=provider, resources=resources)
 
@@ -266,8 +266,8 @@ class EksCluster(
         service_node_port_range: typing.Optional[typing.Union["EksClusterKubeApiServerConfigServiceNodePortRange", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param event_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#event_ttl EksCluster#event_ttl}.
-        :param service_node_port_range: service_node_port_range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#service_node_port_range EksCluster#service_node_port_range}
+        :param event_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#event_ttl EksCluster#event_ttl}.
+        :param service_node_port_range: service_node_port_range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#service_node_port_range EksCluster#service_node_port_range}
         '''
         value = EksClusterKubeApiServerConfig(
             event_ttl=event_ttl, service_node_port_range=service_node_port_range
@@ -283,8 +283,8 @@ class EksCluster(
         pod_gc_controller_config: typing.Optional[typing.Union["EksClusterKubeControllerManagerConfigPodGcControllerConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param horizontal_pod_autoscaler_controller_config: horizontal_pod_autoscaler_controller_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_controller_config EksCluster#horizontal_pod_autoscaler_controller_config}
-        :param pod_gc_controller_config: pod_gc_controller_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#pod_gc_controller_config EksCluster#pod_gc_controller_config}
+        :param horizontal_pod_autoscaler_controller_config: horizontal_pod_autoscaler_controller_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_controller_config EksCluster#horizontal_pod_autoscaler_controller_config}
+        :param pod_gc_controller_config: pod_gc_controller_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#pod_gc_controller_config EksCluster#pod_gc_controller_config}
         '''
         value = EksClusterKubeControllerManagerConfig(
             horizontal_pod_autoscaler_controller_config=horizontal_pod_autoscaler_controller_config,
@@ -302,9 +302,9 @@ class EksCluster(
         service_ipv4_cidr: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param elastic_load_balancing: elastic_load_balancing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#elastic_load_balancing EksCluster#elastic_load_balancing}
-        :param ip_family: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#ip_family EksCluster#ip_family}.
-        :param service_ipv4_cidr: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#service_ipv4_cidr EksCluster#service_ipv4_cidr}.
+        :param elastic_load_balancing: elastic_load_balancing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#elastic_load_balancing EksCluster#elastic_load_balancing}
+        :param ip_family: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#ip_family EksCluster#ip_family}.
+        :param service_ipv4_cidr: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#service_ipv4_cidr EksCluster#service_ipv4_cidr}.
         '''
         value = EksClusterKubernetesNetworkConfig(
             elastic_load_balancing=elastic_load_balancing,
@@ -321,7 +321,7 @@ class EksCluster(
         node_resources_fit: typing.Optional[typing.Union["EksClusterKubeSchedulerConfigNodeResourcesFit", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param node_resources_fit: node_resources_fit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#node_resources_fit EksCluster#node_resources_fit}
+        :param node_resources_fit: node_resources_fit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#node_resources_fit EksCluster#node_resources_fit}
         '''
         value = EksClusterKubeSchedulerConfig(node_resources_fit=node_resources_fit)
 
@@ -338,11 +338,11 @@ class EksCluster(
         etcd_placement: typing.Optional[typing.Union["EksClusterOutpostConfigEtcdPlacement", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param control_plane_instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_instance_type EksCluster#control_plane_instance_type}.
-        :param outpost_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#outpost_arns EksCluster#outpost_arns}.
-        :param control_plane_placement: control_plane_placement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_placement EksCluster#control_plane_placement}
-        :param etcd_instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#etcd_instance_type EksCluster#etcd_instance_type}.
-        :param etcd_placement: etcd_placement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#etcd_placement EksCluster#etcd_placement}
+        :param control_plane_instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_instance_type EksCluster#control_plane_instance_type}.
+        :param outpost_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#outpost_arns EksCluster#outpost_arns}.
+        :param control_plane_placement: control_plane_placement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_placement EksCluster#control_plane_placement}
+        :param etcd_instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#etcd_instance_type EksCluster#etcd_instance_type}.
+        :param etcd_placement: etcd_placement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#etcd_placement EksCluster#etcd_placement}
         '''
         value = EksClusterOutpostConfig(
             control_plane_instance_type=control_plane_instance_type,
@@ -362,8 +362,8 @@ class EksCluster(
         remote_pod_networks: typing.Optional[typing.Union["EksClusterRemoteNetworkConfigRemotePodNetworks", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param remote_node_networks: remote_node_networks block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#remote_node_networks EksCluster#remote_node_networks}
-        :param remote_pod_networks: remote_pod_networks block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#remote_pod_networks EksCluster#remote_pod_networks}
+        :param remote_node_networks: remote_node_networks block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#remote_node_networks EksCluster#remote_node_networks}
+        :param remote_pod_networks: remote_pod_networks block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#remote_pod_networks EksCluster#remote_pod_networks}
         '''
         value = EksClusterRemoteNetworkConfig(
             remote_node_networks=remote_node_networks,
@@ -379,7 +379,7 @@ class EksCluster(
         block_storage: typing.Optional[typing.Union["EksClusterStorageConfigBlockStorage", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param block_storage: block_storage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#block_storage EksCluster#block_storage}
+        :param block_storage: block_storage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#block_storage EksCluster#block_storage}
         '''
         value = EksClusterStorageConfig(block_storage=block_storage)
 
@@ -394,9 +394,9 @@ class EksCluster(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#create EksCluster#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#delete EksCluster#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#update EksCluster#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#create EksCluster#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#delete EksCluster#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#update EksCluster#update}.
         '''
         value = EksClusterTimeouts(create=create, delete=delete, update=update)
 
@@ -409,7 +409,7 @@ class EksCluster(
         support_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param support_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#support_type EksCluster#support_type}.
+        :param support_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#support_type EksCluster#support_type}.
         '''
         value = EksClusterUpgradePolicy(support_type=support_type)
 
@@ -427,12 +427,12 @@ class EksCluster(
         security_group_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#subnet_ids EksCluster#subnet_ids}.
-        :param control_plane_egress_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_egress_mode EksCluster#control_plane_egress_mode}.
-        :param endpoint_private_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#endpoint_private_access EksCluster#endpoint_private_access}.
-        :param endpoint_public_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#endpoint_public_access EksCluster#endpoint_public_access}.
-        :param public_access_cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#public_access_cidrs EksCluster#public_access_cidrs}.
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#security_group_ids EksCluster#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#subnet_ids EksCluster#subnet_ids}.
+        :param control_plane_egress_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_egress_mode EksCluster#control_plane_egress_mode}.
+        :param endpoint_private_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#endpoint_private_access EksCluster#endpoint_private_access}.
+        :param endpoint_public_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#endpoint_public_access EksCluster#endpoint_public_access}.
+        :param public_access_cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#public_access_cidrs EksCluster#public_access_cidrs}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#security_group_ids EksCluster#security_group_ids}.
         '''
         value = EksClusterVpcConfig(
             subnet_ids=subnet_ids,
@@ -452,7 +452,7 @@ class EksCluster(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
         '''
         value = EksClusterZonalShiftConfig(enabled=enabled)
 
@@ -1003,8 +1003,8 @@ class EksClusterAccessConfig:
         bootstrap_cluster_creator_admin_permissions: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param authentication_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#authentication_mode EksCluster#authentication_mode}.
-        :param bootstrap_cluster_creator_admin_permissions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#bootstrap_cluster_creator_admin_permissions EksCluster#bootstrap_cluster_creator_admin_permissions}.
+        :param authentication_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#authentication_mode EksCluster#authentication_mode}.
+        :param bootstrap_cluster_creator_admin_permissions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#bootstrap_cluster_creator_admin_permissions EksCluster#bootstrap_cluster_creator_admin_permissions}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__618278714d42a51347b205fd4a247f05e912322646b1f07b8cf20b194c76b507)
@@ -1018,7 +1018,7 @@ class EksClusterAccessConfig:
 
     @builtins.property
     def authentication_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#authentication_mode EksCluster#authentication_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#authentication_mode EksCluster#authentication_mode}.'''
         result = self._values.get("authentication_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1026,7 +1026,7 @@ class EksClusterAccessConfig:
     def bootstrap_cluster_creator_admin_permissions(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#bootstrap_cluster_creator_admin_permissions EksCluster#bootstrap_cluster_creator_admin_permissions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#bootstrap_cluster_creator_admin_permissions EksCluster#bootstrap_cluster_creator_admin_permissions}.'''
         result = self._values.get("bootstrap_cluster_creator_admin_permissions")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1247,9 +1247,9 @@ class EksClusterComputeConfig:
         node_role_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
-        :param node_pools: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#node_pools EksCluster#node_pools}.
-        :param node_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#node_role_arn EksCluster#node_role_arn}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
+        :param node_pools: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#node_pools EksCluster#node_pools}.
+        :param node_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#node_role_arn EksCluster#node_role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ad6f4fef01510681bcc83690f407e9afcf285e3f0b85bc26c0ba530726cc3c15)
@@ -1268,19 +1268,19 @@ class EksClusterComputeConfig:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def node_pools(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#node_pools EksCluster#node_pools}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#node_pools EksCluster#node_pools}.'''
         result = self._values.get("node_pools")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def node_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#node_role_arn EksCluster#node_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#node_role_arn EksCluster#node_role_arn}.'''
         result = self._values.get("node_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1482,32 +1482,32 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#name EksCluster#name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#role_arn EksCluster#role_arn}.
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#vpc_config EksCluster#vpc_config}
-        :param access_config: access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#access_config EksCluster#access_config}
-        :param bootstrap_self_managed_addons: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#bootstrap_self_managed_addons EksCluster#bootstrap_self_managed_addons}.
-        :param compute_config: compute_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#compute_config EksCluster#compute_config}
-        :param control_plane_scaling_config: control_plane_scaling_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_scaling_config EksCluster#control_plane_scaling_config}
-        :param deletion_protection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#deletion_protection EksCluster#deletion_protection}.
-        :param enabled_cluster_log_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled_cluster_log_types EksCluster#enabled_cluster_log_types}.
-        :param encryption_config: encryption_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#encryption_config EksCluster#encryption_config}
-        :param force_update_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#force_update_version EksCluster#force_update_version}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#id EksCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kube_api_server_config: kube_api_server_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kube_api_server_config EksCluster#kube_api_server_config}
-        :param kube_controller_manager_config: kube_controller_manager_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kube_controller_manager_config EksCluster#kube_controller_manager_config}
-        :param kubernetes_network_config: kubernetes_network_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kubernetes_network_config EksCluster#kubernetes_network_config}
-        :param kube_scheduler_config: kube_scheduler_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kube_scheduler_config EksCluster#kube_scheduler_config}
-        :param outpost_config: outpost_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#outpost_config EksCluster#outpost_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#region EksCluster#region}
-        :param remote_network_config: remote_network_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#remote_network_config EksCluster#remote_network_config}
-        :param storage_config: storage_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#storage_config EksCluster#storage_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#tags EksCluster#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#tags_all EksCluster#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#timeouts EksCluster#timeouts}
-        :param upgrade_policy: upgrade_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#upgrade_policy EksCluster#upgrade_policy}
-        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#version EksCluster#version}.
-        :param zonal_shift_config: zonal_shift_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#zonal_shift_config EksCluster#zonal_shift_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#name EksCluster#name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#role_arn EksCluster#role_arn}.
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#vpc_config EksCluster#vpc_config}
+        :param access_config: access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#access_config EksCluster#access_config}
+        :param bootstrap_self_managed_addons: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#bootstrap_self_managed_addons EksCluster#bootstrap_self_managed_addons}.
+        :param compute_config: compute_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#compute_config EksCluster#compute_config}
+        :param control_plane_scaling_config: control_plane_scaling_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_scaling_config EksCluster#control_plane_scaling_config}
+        :param deletion_protection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#deletion_protection EksCluster#deletion_protection}.
+        :param enabled_cluster_log_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled_cluster_log_types EksCluster#enabled_cluster_log_types}.
+        :param encryption_config: encryption_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#encryption_config EksCluster#encryption_config}
+        :param force_update_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#force_update_version EksCluster#force_update_version}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#id EksCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kube_api_server_config: kube_api_server_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kube_api_server_config EksCluster#kube_api_server_config}
+        :param kube_controller_manager_config: kube_controller_manager_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kube_controller_manager_config EksCluster#kube_controller_manager_config}
+        :param kubernetes_network_config: kubernetes_network_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kubernetes_network_config EksCluster#kubernetes_network_config}
+        :param kube_scheduler_config: kube_scheduler_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kube_scheduler_config EksCluster#kube_scheduler_config}
+        :param outpost_config: outpost_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#outpost_config EksCluster#outpost_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#region EksCluster#region}
+        :param remote_network_config: remote_network_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#remote_network_config EksCluster#remote_network_config}
+        :param storage_config: storage_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#storage_config EksCluster#storage_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#tags EksCluster#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#tags_all EksCluster#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#timeouts EksCluster#timeouts}
+        :param upgrade_policy: upgrade_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#upgrade_policy EksCluster#upgrade_policy}
+        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#version EksCluster#version}.
+        :param zonal_shift_config: zonal_shift_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#zonal_shift_config EksCluster#zonal_shift_config}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1710,14 +1710,14 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#name EksCluster#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#name EksCluster#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#role_arn EksCluster#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#role_arn EksCluster#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1726,7 +1726,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def vpc_config(self) -> "EksClusterVpcConfig":
         '''vpc_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#vpc_config EksCluster#vpc_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#vpc_config EksCluster#vpc_config}
         '''
         result = self._values.get("vpc_config")
         assert result is not None, "Required property 'vpc_config' is missing"
@@ -1736,7 +1736,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def access_config(self) -> typing.Optional["EksClusterAccessConfig"]:
         '''access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#access_config EksCluster#access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#access_config EksCluster#access_config}
         '''
         result = self._values.get("access_config")
         return typing.cast(typing.Optional["EksClusterAccessConfig"], result)
@@ -1745,7 +1745,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def bootstrap_self_managed_addons(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#bootstrap_self_managed_addons EksCluster#bootstrap_self_managed_addons}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#bootstrap_self_managed_addons EksCluster#bootstrap_self_managed_addons}.'''
         result = self._values.get("bootstrap_self_managed_addons")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1753,7 +1753,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def compute_config(self) -> typing.Optional["EksClusterComputeConfig"]:
         '''compute_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#compute_config EksCluster#compute_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#compute_config EksCluster#compute_config}
         '''
         result = self._values.get("compute_config")
         return typing.cast(typing.Optional["EksClusterComputeConfig"], result)
@@ -1764,7 +1764,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EksClusterControlPlaneScalingConfig"]:
         '''control_plane_scaling_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_scaling_config EksCluster#control_plane_scaling_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_scaling_config EksCluster#control_plane_scaling_config}
         '''
         result = self._values.get("control_plane_scaling_config")
         return typing.cast(typing.Optional["EksClusterControlPlaneScalingConfig"], result)
@@ -1773,13 +1773,13 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def deletion_protection(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#deletion_protection EksCluster#deletion_protection}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#deletion_protection EksCluster#deletion_protection}.'''
         result = self._values.get("deletion_protection")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def enabled_cluster_log_types(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled_cluster_log_types EksCluster#enabled_cluster_log_types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled_cluster_log_types EksCluster#enabled_cluster_log_types}.'''
         result = self._values.get("enabled_cluster_log_types")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1787,7 +1787,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def encryption_config(self) -> typing.Optional["EksClusterEncryptionConfig"]:
         '''encryption_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#encryption_config EksCluster#encryption_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#encryption_config EksCluster#encryption_config}
         '''
         result = self._values.get("encryption_config")
         return typing.cast(typing.Optional["EksClusterEncryptionConfig"], result)
@@ -1796,13 +1796,13 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def force_update_version(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#force_update_version EksCluster#force_update_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#force_update_version EksCluster#force_update_version}.'''
         result = self._values.get("force_update_version")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#id EksCluster#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#id EksCluster#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1816,7 +1816,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EksClusterKubeApiServerConfig"]:
         '''kube_api_server_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kube_api_server_config EksCluster#kube_api_server_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kube_api_server_config EksCluster#kube_api_server_config}
         '''
         result = self._values.get("kube_api_server_config")
         return typing.cast(typing.Optional["EksClusterKubeApiServerConfig"], result)
@@ -1827,7 +1827,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EksClusterKubeControllerManagerConfig"]:
         '''kube_controller_manager_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kube_controller_manager_config EksCluster#kube_controller_manager_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kube_controller_manager_config EksCluster#kube_controller_manager_config}
         '''
         result = self._values.get("kube_controller_manager_config")
         return typing.cast(typing.Optional["EksClusterKubeControllerManagerConfig"], result)
@@ -1838,7 +1838,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EksClusterKubernetesNetworkConfig"]:
         '''kubernetes_network_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kubernetes_network_config EksCluster#kubernetes_network_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kubernetes_network_config EksCluster#kubernetes_network_config}
         '''
         result = self._values.get("kubernetes_network_config")
         return typing.cast(typing.Optional["EksClusterKubernetesNetworkConfig"], result)
@@ -1847,7 +1847,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def kube_scheduler_config(self) -> typing.Optional["EksClusterKubeSchedulerConfig"]:
         '''kube_scheduler_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#kube_scheduler_config EksCluster#kube_scheduler_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#kube_scheduler_config EksCluster#kube_scheduler_config}
         '''
         result = self._values.get("kube_scheduler_config")
         return typing.cast(typing.Optional["EksClusterKubeSchedulerConfig"], result)
@@ -1856,7 +1856,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def outpost_config(self) -> typing.Optional["EksClusterOutpostConfig"]:
         '''outpost_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#outpost_config EksCluster#outpost_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#outpost_config EksCluster#outpost_config}
         '''
         result = self._values.get("outpost_config")
         return typing.cast(typing.Optional["EksClusterOutpostConfig"], result)
@@ -1865,7 +1865,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#region EksCluster#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#region EksCluster#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1874,7 +1874,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def remote_network_config(self) -> typing.Optional["EksClusterRemoteNetworkConfig"]:
         '''remote_network_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#remote_network_config EksCluster#remote_network_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#remote_network_config EksCluster#remote_network_config}
         '''
         result = self._values.get("remote_network_config")
         return typing.cast(typing.Optional["EksClusterRemoteNetworkConfig"], result)
@@ -1883,20 +1883,20 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def storage_config(self) -> typing.Optional["EksClusterStorageConfig"]:
         '''storage_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#storage_config EksCluster#storage_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#storage_config EksCluster#storage_config}
         '''
         result = self._values.get("storage_config")
         return typing.cast(typing.Optional["EksClusterStorageConfig"], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#tags EksCluster#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#tags EksCluster#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#tags_all EksCluster#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#tags_all EksCluster#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1904,7 +1904,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["EksClusterTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#timeouts EksCluster#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#timeouts EksCluster#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["EksClusterTimeouts"], result)
@@ -1913,14 +1913,14 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def upgrade_policy(self) -> typing.Optional["EksClusterUpgradePolicy"]:
         '''upgrade_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#upgrade_policy EksCluster#upgrade_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#upgrade_policy EksCluster#upgrade_policy}
         '''
         result = self._values.get("upgrade_policy")
         return typing.cast(typing.Optional["EksClusterUpgradePolicy"], result)
 
     @builtins.property
     def version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#version EksCluster#version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#version EksCluster#version}.'''
         result = self._values.get("version")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1928,7 +1928,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def zonal_shift_config(self) -> typing.Optional["EksClusterZonalShiftConfig"]:
         '''zonal_shift_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#zonal_shift_config EksCluster#zonal_shift_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#zonal_shift_config EksCluster#zonal_shift_config}
         '''
         result = self._values.get("zonal_shift_config")
         return typing.cast(typing.Optional["EksClusterZonalShiftConfig"], result)
@@ -1953,7 +1953,7 @@ class EksClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class EksClusterControlPlaneScalingConfig:
     def __init__(self, *, tier: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param tier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#tier EksCluster#tier}.
+        :param tier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#tier EksCluster#tier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3ded5aae813f8f463b1eedd1007545e5ecb7ef18f03a8a8e16af110439ced3b4)
@@ -1964,7 +1964,7 @@ class EksClusterControlPlaneScalingConfig:
 
     @builtins.property
     def tier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#tier EksCluster#tier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#tier EksCluster#tier}.'''
         result = self._values.get("tier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2050,8 +2050,8 @@ class EksClusterEncryptionConfig:
         resources: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param provider: provider block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#provider EksCluster#provider}
-        :param resources: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#resources EksCluster#resources}.
+        :param provider: provider block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#provider EksCluster#provider}
+        :param resources: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#resources EksCluster#resources}.
         '''
         if isinstance(provider, dict):
             provider = EksClusterEncryptionConfigProvider(**provider)
@@ -2068,7 +2068,7 @@ class EksClusterEncryptionConfig:
     def provider(self) -> "EksClusterEncryptionConfigProvider":
         '''provider block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#provider EksCluster#provider}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#provider EksCluster#provider}
         '''
         result = self._values.get("provider")
         assert result is not None, "Required property 'provider' is missing"
@@ -2076,7 +2076,7 @@ class EksClusterEncryptionConfig:
 
     @builtins.property
     def resources(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#resources EksCluster#resources}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#resources EksCluster#resources}.'''
         result = self._values.get("resources")
         assert result is not None, "Required property 'resources' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2116,7 +2116,7 @@ class EksClusterEncryptionConfigOutputReference(
     @jsii.member(jsii_name="putProvider")
     def put_provider(self, *, key_arn: builtins.str) -> None:
         '''
-        :param key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#key_arn EksCluster#key_arn}.
+        :param key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#key_arn EksCluster#key_arn}.
         '''
         value = EksClusterEncryptionConfigProvider(key_arn=key_arn)
 
@@ -2173,7 +2173,7 @@ class EksClusterEncryptionConfigOutputReference(
 class EksClusterEncryptionConfigProvider:
     def __init__(self, *, key_arn: builtins.str) -> None:
         '''
-        :param key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#key_arn EksCluster#key_arn}.
+        :param key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#key_arn EksCluster#key_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__825dfb9a4b4de6c2e85c31e673e58025c4cc275b041836c63ca6984800d6aef3)
@@ -2184,7 +2184,7 @@ class EksClusterEncryptionConfigProvider:
 
     @builtins.property
     def key_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#key_arn EksCluster#key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#key_arn EksCluster#key_arn}.'''
         result = self._values.get("key_arn")
         assert result is not None, "Required property 'key_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -2468,8 +2468,8 @@ class EksClusterKubeApiServerConfig:
         service_node_port_range: typing.Optional[typing.Union["EksClusterKubeApiServerConfigServiceNodePortRange", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param event_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#event_ttl EksCluster#event_ttl}.
-        :param service_node_port_range: service_node_port_range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#service_node_port_range EksCluster#service_node_port_range}
+        :param event_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#event_ttl EksCluster#event_ttl}.
+        :param service_node_port_range: service_node_port_range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#service_node_port_range EksCluster#service_node_port_range}
         '''
         if isinstance(service_node_port_range, dict):
             service_node_port_range = EksClusterKubeApiServerConfigServiceNodePortRange(**service_node_port_range)
@@ -2485,7 +2485,7 @@ class EksClusterKubeApiServerConfig:
 
     @builtins.property
     def event_ttl(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#event_ttl EksCluster#event_ttl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#event_ttl EksCluster#event_ttl}.'''
         result = self._values.get("event_ttl")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2495,7 +2495,7 @@ class EksClusterKubeApiServerConfig:
     ) -> typing.Optional["EksClusterKubeApiServerConfigServiceNodePortRange"]:
         '''service_node_port_range block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#service_node_port_range EksCluster#service_node_port_range}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#service_node_port_range EksCluster#service_node_port_range}
         '''
         result = self._values.get("service_node_port_range")
         return typing.cast(typing.Optional["EksClusterKubeApiServerConfigServiceNodePortRange"], result)
@@ -2540,8 +2540,8 @@ class EksClusterKubeApiServerConfigOutputReference(
         min_port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#max_port EksCluster#max_port}.
-        :param min_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#min_port EksCluster#min_port}.
+        :param max_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#max_port EksCluster#max_port}.
+        :param min_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#min_port EksCluster#min_port}.
         '''
         value = EksClusterKubeApiServerConfigServiceNodePortRange(
             max_port=max_port, min_port=min_port
@@ -2617,8 +2617,8 @@ class EksClusterKubeApiServerConfigServiceNodePortRange:
         min_port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#max_port EksCluster#max_port}.
-        :param min_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#min_port EksCluster#min_port}.
+        :param max_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#max_port EksCluster#max_port}.
+        :param min_port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#min_port EksCluster#min_port}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__72266592e3051b0f3e3158d691f274db64e1284da7562db44d9a99e9a4fa98ff)
@@ -2632,13 +2632,13 @@ class EksClusterKubeApiServerConfigServiceNodePortRange:
 
     @builtins.property
     def max_port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#max_port EksCluster#max_port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#max_port EksCluster#max_port}.'''
         result = self._values.get("max_port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def min_port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#min_port EksCluster#min_port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#min_port EksCluster#min_port}.'''
         result = self._values.get("min_port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2750,8 +2750,8 @@ class EksClusterKubeControllerManagerConfig:
         pod_gc_controller_config: typing.Optional[typing.Union["EksClusterKubeControllerManagerConfigPodGcControllerConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param horizontal_pod_autoscaler_controller_config: horizontal_pod_autoscaler_controller_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_controller_config EksCluster#horizontal_pod_autoscaler_controller_config}
-        :param pod_gc_controller_config: pod_gc_controller_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#pod_gc_controller_config EksCluster#pod_gc_controller_config}
+        :param horizontal_pod_autoscaler_controller_config: horizontal_pod_autoscaler_controller_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_controller_config EksCluster#horizontal_pod_autoscaler_controller_config}
+        :param pod_gc_controller_config: pod_gc_controller_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#pod_gc_controller_config EksCluster#pod_gc_controller_config}
         '''
         if isinstance(horizontal_pod_autoscaler_controller_config, dict):
             horizontal_pod_autoscaler_controller_config = EksClusterKubeControllerManagerConfigHorizontalPodAutoscalerControllerConfig(**horizontal_pod_autoscaler_controller_config)
@@ -2773,7 +2773,7 @@ class EksClusterKubeControllerManagerConfig:
     ) -> typing.Optional["EksClusterKubeControllerManagerConfigHorizontalPodAutoscalerControllerConfig"]:
         '''horizontal_pod_autoscaler_controller_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_controller_config EksCluster#horizontal_pod_autoscaler_controller_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_controller_config EksCluster#horizontal_pod_autoscaler_controller_config}
         '''
         result = self._values.get("horizontal_pod_autoscaler_controller_config")
         return typing.cast(typing.Optional["EksClusterKubeControllerManagerConfigHorizontalPodAutoscalerControllerConfig"], result)
@@ -2784,7 +2784,7 @@ class EksClusterKubeControllerManagerConfig:
     ) -> typing.Optional["EksClusterKubeControllerManagerConfigPodGcControllerConfig"]:
         '''pod_gc_controller_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#pod_gc_controller_config EksCluster#pod_gc_controller_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#pod_gc_controller_config EksCluster#pod_gc_controller_config}
         '''
         result = self._values.get("pod_gc_controller_config")
         return typing.cast(typing.Optional["EksClusterKubeControllerManagerConfigPodGcControllerConfig"], result)
@@ -2815,7 +2815,7 @@ class EksClusterKubeControllerManagerConfigHorizontalPodAutoscalerControllerConf
         horizontal_pod_autoscaler_sync_period: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param horizontal_pod_autoscaler_sync_period: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_sync_period EksCluster#horizontal_pod_autoscaler_sync_period}.
+        :param horizontal_pod_autoscaler_sync_period: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_sync_period EksCluster#horizontal_pod_autoscaler_sync_period}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3899b56d584c21365293c86d1602ee158f03c8641f1a13429165afa0a435db42)
@@ -2826,7 +2826,7 @@ class EksClusterKubeControllerManagerConfigHorizontalPodAutoscalerControllerConf
 
     @builtins.property
     def horizontal_pod_autoscaler_sync_period(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_sync_period EksCluster#horizontal_pod_autoscaler_sync_period}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_sync_period EksCluster#horizontal_pod_autoscaler_sync_period}.'''
         result = self._values.get("horizontal_pod_autoscaler_sync_period")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2930,7 +2930,7 @@ class EksClusterKubeControllerManagerConfigOutputReference(
         horizontal_pod_autoscaler_sync_period: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param horizontal_pod_autoscaler_sync_period: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_sync_period EksCluster#horizontal_pod_autoscaler_sync_period}.
+        :param horizontal_pod_autoscaler_sync_period: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#horizontal_pod_autoscaler_sync_period EksCluster#horizontal_pod_autoscaler_sync_period}.
         '''
         value = EksClusterKubeControllerManagerConfigHorizontalPodAutoscalerControllerConfig(
             horizontal_pod_autoscaler_sync_period=horizontal_pod_autoscaler_sync_period
@@ -2945,7 +2945,7 @@ class EksClusterKubeControllerManagerConfigOutputReference(
         terminated_pod_gc_threshold: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param terminated_pod_gc_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#terminated_pod_gc_threshold EksCluster#terminated_pod_gc_threshold}.
+        :param terminated_pod_gc_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#terminated_pod_gc_threshold EksCluster#terminated_pod_gc_threshold}.
         '''
         value = EksClusterKubeControllerManagerConfigPodGcControllerConfig(
             terminated_pod_gc_threshold=terminated_pod_gc_threshold
@@ -3019,7 +3019,7 @@ class EksClusterKubeControllerManagerConfigPodGcControllerConfig:
         terminated_pod_gc_threshold: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param terminated_pod_gc_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#terminated_pod_gc_threshold EksCluster#terminated_pod_gc_threshold}.
+        :param terminated_pod_gc_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#terminated_pod_gc_threshold EksCluster#terminated_pod_gc_threshold}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cb25e2bdd65964eaea8c66e0f68d92a795ad930785b593664c1032c80eb7b6af)
@@ -3030,7 +3030,7 @@ class EksClusterKubeControllerManagerConfigPodGcControllerConfig:
 
     @builtins.property
     def terminated_pod_gc_threshold(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#terminated_pod_gc_threshold EksCluster#terminated_pod_gc_threshold}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#terminated_pod_gc_threshold EksCluster#terminated_pod_gc_threshold}.'''
         result = self._values.get("terminated_pod_gc_threshold")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3117,7 +3117,7 @@ class EksClusterKubeSchedulerConfig:
         node_resources_fit: typing.Optional[typing.Union["EksClusterKubeSchedulerConfigNodeResourcesFit", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param node_resources_fit: node_resources_fit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#node_resources_fit EksCluster#node_resources_fit}
+        :param node_resources_fit: node_resources_fit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#node_resources_fit EksCluster#node_resources_fit}
         '''
         if isinstance(node_resources_fit, dict):
             node_resources_fit = EksClusterKubeSchedulerConfigNodeResourcesFit(**node_resources_fit)
@@ -3134,7 +3134,7 @@ class EksClusterKubeSchedulerConfig:
     ) -> typing.Optional["EksClusterKubeSchedulerConfigNodeResourcesFit"]:
         '''node_resources_fit block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#node_resources_fit EksCluster#node_resources_fit}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#node_resources_fit EksCluster#node_resources_fit}
         '''
         result = self._values.get("node_resources_fit")
         return typing.cast(typing.Optional["EksClusterKubeSchedulerConfigNodeResourcesFit"], result)
@@ -3163,7 +3163,7 @@ class EksClusterKubeSchedulerConfigNodeResourcesFit:
         scoring_strategy: typing.Optional[typing.Union["EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategy", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param scoring_strategy: scoring_strategy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#scoring_strategy EksCluster#scoring_strategy}
+        :param scoring_strategy: scoring_strategy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#scoring_strategy EksCluster#scoring_strategy}
         '''
         if isinstance(scoring_strategy, dict):
             scoring_strategy = EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategy(**scoring_strategy)
@@ -3180,7 +3180,7 @@ class EksClusterKubeSchedulerConfigNodeResourcesFit:
     ) -> typing.Optional["EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategy"]:
         '''scoring_strategy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#scoring_strategy EksCluster#scoring_strategy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#scoring_strategy EksCluster#scoring_strategy}
         '''
         result = self._values.get("scoring_strategy")
         return typing.cast(typing.Optional["EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategy"], result)
@@ -3225,8 +3225,8 @@ class EksClusterKubeSchedulerConfigNodeResourcesFitOutputReference(
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param resource: resource block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#resource EksCluster#resource}
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#type EksCluster#type}.
+        :param resource: resource block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#resource EksCluster#resource}
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#type EksCluster#type}.
         '''
         value = EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategy(
             resource=resource, type=type
@@ -3283,8 +3283,8 @@ class EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategy:
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param resource: resource block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#resource EksCluster#resource}
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#type EksCluster#type}.
+        :param resource: resource block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#resource EksCluster#resource}
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#type EksCluster#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__92db5cae99d1eb86bd7ebbe9abb06df879dd2576fe7cadc698bf8f6922b2449b)
@@ -3302,14 +3302,14 @@ class EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategy:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategyResource"]]]:
         '''resource block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#resource EksCluster#resource}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#resource EksCluster#resource}
         '''
         result = self._values.get("resource")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategyResource"]]], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#type EksCluster#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#type EksCluster#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3428,8 +3428,8 @@ class EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategyResource:
         weight: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#name EksCluster#name}.
-        :param weight: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#weight EksCluster#weight}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#name EksCluster#name}.
+        :param weight: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#weight EksCluster#weight}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e283311fd39a3043648144bcef6a9dfc0d44ec25dd6271c2520b23ab2a05eacb)
@@ -3443,13 +3443,13 @@ class EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategyResource:
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#name EksCluster#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#name EksCluster#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def weight(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#weight EksCluster#weight}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#weight EksCluster#weight}.'''
         result = self._values.get("weight")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3632,7 +3632,7 @@ class EksClusterKubeSchedulerConfigOutputReference(
         scoring_strategy: typing.Optional[typing.Union["EksClusterKubeSchedulerConfigNodeResourcesFitScoringStrategy", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param scoring_strategy: scoring_strategy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#scoring_strategy EksCluster#scoring_strategy}
+        :param scoring_strategy: scoring_strategy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#scoring_strategy EksCluster#scoring_strategy}
         '''
         value = EksClusterKubeSchedulerConfigNodeResourcesFit(
             scoring_strategy=scoring_strategy
@@ -3692,9 +3692,9 @@ class EksClusterKubernetesNetworkConfig:
         service_ipv4_cidr: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param elastic_load_balancing: elastic_load_balancing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#elastic_load_balancing EksCluster#elastic_load_balancing}
-        :param ip_family: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#ip_family EksCluster#ip_family}.
-        :param service_ipv4_cidr: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#service_ipv4_cidr EksCluster#service_ipv4_cidr}.
+        :param elastic_load_balancing: elastic_load_balancing block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#elastic_load_balancing EksCluster#elastic_load_balancing}
+        :param ip_family: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#ip_family EksCluster#ip_family}.
+        :param service_ipv4_cidr: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#service_ipv4_cidr EksCluster#service_ipv4_cidr}.
         '''
         if isinstance(elastic_load_balancing, dict):
             elastic_load_balancing = EksClusterKubernetesNetworkConfigElasticLoadBalancing(**elastic_load_balancing)
@@ -3717,20 +3717,20 @@ class EksClusterKubernetesNetworkConfig:
     ) -> typing.Optional["EksClusterKubernetesNetworkConfigElasticLoadBalancing"]:
         '''elastic_load_balancing block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#elastic_load_balancing EksCluster#elastic_load_balancing}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#elastic_load_balancing EksCluster#elastic_load_balancing}
         '''
         result = self._values.get("elastic_load_balancing")
         return typing.cast(typing.Optional["EksClusterKubernetesNetworkConfigElasticLoadBalancing"], result)
 
     @builtins.property
     def ip_family(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#ip_family EksCluster#ip_family}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#ip_family EksCluster#ip_family}.'''
         result = self._values.get("ip_family")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def service_ipv4_cidr(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#service_ipv4_cidr EksCluster#service_ipv4_cidr}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#service_ipv4_cidr EksCluster#service_ipv4_cidr}.'''
         result = self._values.get("service_ipv4_cidr")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3758,7 +3758,7 @@ class EksClusterKubernetesNetworkConfigElasticLoadBalancing:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f918198c26a048df2ab548bdbc33f5b33e04ae5b23cf9c197f76513239048245)
@@ -3771,7 +3771,7 @@ class EksClusterKubernetesNetworkConfigElasticLoadBalancing:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3785,70 +3785,6 @@ class EksClusterKubernetesNetworkConfigElasticLoadBalancing:
         return "EksClusterKubernetesNetworkConfigElasticLoadBalancing(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class EksClusterKubernetesNetworkConfigElasticLoadBalancingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.eksCluster.EksClusterKubernetesNetworkConfigElasticLoadBalancingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3b4fb709c4f4b4f7b7a46615fdb16decb6d72512a2918f28807f4ad9d0d0dd20)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetEnabled")
-    def reset_enabled(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnabled", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabledInput")
-    def enabled_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enabledInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabled")
-    def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enabled"))
-
-    @enabled.setter
-    def enabled(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6220556ea0cd370d75f50ec82ed243c769a99060ada6eb33af4e411c285a1b0f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enabled", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["EksClusterKubernetesNetworkConfigElasticLoadBalancing"]:
-        return typing.cast(typing.Optional["EksClusterKubernetesNetworkConfigElasticLoadBalancing"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["EksClusterKubernetesNetworkConfigElasticLoadBalancing"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fa73a1d0a12a3f036c1a5312db3b2c704e88b3112c003a1904fe926513426293)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class EksClusterKubernetesNetworkConfigOutputReference(
@@ -3878,7 +3814,7 @@ class EksClusterKubernetesNetworkConfigOutputReference(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
         '''
         value = EksClusterKubernetesNetworkConfigElasticLoadBalancing(enabled=enabled)
 
@@ -3900,8 +3836,8 @@ class EksClusterKubernetesNetworkConfigOutputReference(
     @jsii.member(jsii_name="elasticLoadBalancing")
     def elastic_load_balancing(
         self,
-    ) -> "EksClusterKubernetesNetworkConfigElasticLoadBalancingOutputReference":
-        return typing.cast("EksClusterKubernetesNetworkConfigElasticLoadBalancingOutputReference", jsii.get(self, "elasticLoadBalancing"))
+    ) -> "EksClusterStorageConfigBlockStorageOutputReference":
+        return typing.cast("EksClusterStorageConfigBlockStorageOutputReference", jsii.get(self, "elasticLoadBalancing"))
 
     @builtins.property
     @jsii.member(jsii_name="serviceIpv6Cidr")
@@ -3987,11 +3923,11 @@ class EksClusterOutpostConfig:
         etcd_placement: typing.Optional[typing.Union["EksClusterOutpostConfigEtcdPlacement", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param control_plane_instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_instance_type EksCluster#control_plane_instance_type}.
-        :param outpost_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#outpost_arns EksCluster#outpost_arns}.
-        :param control_plane_placement: control_plane_placement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_placement EksCluster#control_plane_placement}
-        :param etcd_instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#etcd_instance_type EksCluster#etcd_instance_type}.
-        :param etcd_placement: etcd_placement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#etcd_placement EksCluster#etcd_placement}
+        :param control_plane_instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_instance_type EksCluster#control_plane_instance_type}.
+        :param outpost_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#outpost_arns EksCluster#outpost_arns}.
+        :param control_plane_placement: control_plane_placement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_placement EksCluster#control_plane_placement}
+        :param etcd_instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#etcd_instance_type EksCluster#etcd_instance_type}.
+        :param etcd_placement: etcd_placement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#etcd_placement EksCluster#etcd_placement}
         '''
         if isinstance(control_plane_placement, dict):
             control_plane_placement = EksClusterOutpostConfigControlPlanePlacement(**control_plane_placement)
@@ -4017,14 +3953,14 @@ class EksClusterOutpostConfig:
 
     @builtins.property
     def control_plane_instance_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_instance_type EksCluster#control_plane_instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_instance_type EksCluster#control_plane_instance_type}.'''
         result = self._values.get("control_plane_instance_type")
         assert result is not None, "Required property 'control_plane_instance_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def outpost_arns(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#outpost_arns EksCluster#outpost_arns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#outpost_arns EksCluster#outpost_arns}.'''
         result = self._values.get("outpost_arns")
         assert result is not None, "Required property 'outpost_arns' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -4035,14 +3971,14 @@ class EksClusterOutpostConfig:
     ) -> typing.Optional["EksClusterOutpostConfigControlPlanePlacement"]:
         '''control_plane_placement block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_placement EksCluster#control_plane_placement}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_placement EksCluster#control_plane_placement}
         '''
         result = self._values.get("control_plane_placement")
         return typing.cast(typing.Optional["EksClusterOutpostConfigControlPlanePlacement"], result)
 
     @builtins.property
     def etcd_instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#etcd_instance_type EksCluster#etcd_instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#etcd_instance_type EksCluster#etcd_instance_type}.'''
         result = self._values.get("etcd_instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4050,7 +3986,7 @@ class EksClusterOutpostConfig:
     def etcd_placement(self) -> typing.Optional["EksClusterOutpostConfigEtcdPlacement"]:
         '''etcd_placement block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#etcd_placement EksCluster#etcd_placement}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#etcd_placement EksCluster#etcd_placement}
         '''
         result = self._values.get("etcd_placement")
         return typing.cast(typing.Optional["EksClusterOutpostConfigEtcdPlacement"], result)
@@ -4080,8 +4016,8 @@ class EksClusterOutpostConfigControlPlanePlacement:
         spread_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#group_name EksCluster#group_name}.
-        :param spread_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.
+        :param group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#group_name EksCluster#group_name}.
+        :param spread_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__782a98501bd35a01e54fb9ba56de27cf20640473d5a42cf80269a26152cb93bc)
@@ -4095,13 +4031,13 @@ class EksClusterOutpostConfigControlPlanePlacement:
 
     @builtins.property
     def group_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#group_name EksCluster#group_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#group_name EksCluster#group_name}.'''
         result = self._values.get("group_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def spread_level(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.'''
         result = self._values.get("spread_level")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4205,7 +4141,7 @@ class EksClusterOutpostConfigControlPlanePlacementOutputReference(
 class EksClusterOutpostConfigEtcdPlacement:
     def __init__(self, *, spread_level: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param spread_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.
+        :param spread_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__919b64dfee786006bd3dbe6a42f69cc6edf82b3ebe1fb9d36cbc777aa02c79cc)
@@ -4216,7 +4152,7 @@ class EksClusterOutpostConfigEtcdPlacement:
 
     @builtins.property
     def spread_level(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.'''
         result = self._values.get("spread_level")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4317,8 +4253,8 @@ class EksClusterOutpostConfigOutputReference(
         spread_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#group_name EksCluster#group_name}.
-        :param spread_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.
+        :param group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#group_name EksCluster#group_name}.
+        :param spread_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.
         '''
         value = EksClusterOutpostConfigControlPlanePlacement(
             group_name=group_name, spread_level=spread_level
@@ -4333,7 +4269,7 @@ class EksClusterOutpostConfigOutputReference(
         spread_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param spread_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.
+        :param spread_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#spread_level EksCluster#spread_level}.
         '''
         value = EksClusterOutpostConfigEtcdPlacement(spread_level=spread_level)
 
@@ -4457,8 +4393,8 @@ class EksClusterRemoteNetworkConfig:
         remote_pod_networks: typing.Optional[typing.Union["EksClusterRemoteNetworkConfigRemotePodNetworks", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param remote_node_networks: remote_node_networks block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#remote_node_networks EksCluster#remote_node_networks}
-        :param remote_pod_networks: remote_pod_networks block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#remote_pod_networks EksCluster#remote_pod_networks}
+        :param remote_node_networks: remote_node_networks block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#remote_node_networks EksCluster#remote_node_networks}
+        :param remote_pod_networks: remote_pod_networks block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#remote_pod_networks EksCluster#remote_pod_networks}
         '''
         if isinstance(remote_node_networks, dict):
             remote_node_networks = EksClusterRemoteNetworkConfigRemoteNodeNetworks(**remote_node_networks)
@@ -4480,7 +4416,7 @@ class EksClusterRemoteNetworkConfig:
     ) -> typing.Optional["EksClusterRemoteNetworkConfigRemoteNodeNetworks"]:
         '''remote_node_networks block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#remote_node_networks EksCluster#remote_node_networks}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#remote_node_networks EksCluster#remote_node_networks}
         '''
         result = self._values.get("remote_node_networks")
         return typing.cast(typing.Optional["EksClusterRemoteNetworkConfigRemoteNodeNetworks"], result)
@@ -4491,7 +4427,7 @@ class EksClusterRemoteNetworkConfig:
     ) -> typing.Optional["EksClusterRemoteNetworkConfigRemotePodNetworks"]:
         '''remote_pod_networks block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#remote_pod_networks EksCluster#remote_pod_networks}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#remote_pod_networks EksCluster#remote_pod_networks}
         '''
         result = self._values.get("remote_pod_networks")
         return typing.cast(typing.Optional["EksClusterRemoteNetworkConfigRemotePodNetworks"], result)
@@ -4535,7 +4471,7 @@ class EksClusterRemoteNetworkConfigOutputReference(
         cidrs: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.
+        :param cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.
         '''
         value = EksClusterRemoteNetworkConfigRemoteNodeNetworks(cidrs=cidrs)
 
@@ -4548,7 +4484,7 @@ class EksClusterRemoteNetworkConfigOutputReference(
         cidrs: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.
+        :param cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.
         '''
         value = EksClusterRemoteNetworkConfigRemotePodNetworks(cidrs=cidrs)
 
@@ -4566,8 +4502,8 @@ class EksClusterRemoteNetworkConfigOutputReference(
     @jsii.member(jsii_name="remoteNodeNetworks")
     def remote_node_networks(
         self,
-    ) -> "EksClusterRemoteNetworkConfigRemoteNodeNetworksOutputReference":
-        return typing.cast("EksClusterRemoteNetworkConfigRemoteNodeNetworksOutputReference", jsii.get(self, "remoteNodeNetworks"))
+    ) -> "EksClusterRemoteNetworkConfigRemotePodNetworksOutputReference":
+        return typing.cast("EksClusterRemoteNetworkConfigRemotePodNetworksOutputReference", jsii.get(self, "remoteNodeNetworks"))
 
     @builtins.property
     @jsii.member(jsii_name="remotePodNetworks")
@@ -4618,7 +4554,7 @@ class EksClusterRemoteNetworkConfigRemoteNodeNetworks:
         cidrs: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.
+        :param cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b81f348f09bde218cd1a26033ba6ee13aeb9ed110c7c2a2b90051b5176e511c2)
@@ -4629,7 +4565,7 @@ class EksClusterRemoteNetworkConfigRemoteNodeNetworks:
 
     @builtins.property
     def cidrs(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.'''
         result = self._values.get("cidrs")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -4645,65 +4581,6 @@ class EksClusterRemoteNetworkConfigRemoteNodeNetworks:
         )
 
 
-class EksClusterRemoteNetworkConfigRemoteNodeNetworksOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.eksCluster.EksClusterRemoteNetworkConfigRemoteNodeNetworksOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e5cc55bf9dbcddfe0080e1a42f19b737514e24fb674009bc1f551bf1ad05091)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetCidrs")
-    def reset_cidrs(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCidrs", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="cidrsInput")
-    def cidrs_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "cidrsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="cidrs")
-    def cidrs(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "cidrs"))
-
-    @cidrs.setter
-    def cidrs(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__538694ab2c447307ef2876bf27f549d33b0109f9e17c0758557a63fd5ee028dd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "cidrs", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["EksClusterRemoteNetworkConfigRemoteNodeNetworks"]:
-        return typing.cast(typing.Optional["EksClusterRemoteNetworkConfigRemoteNodeNetworks"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["EksClusterRemoteNetworkConfigRemoteNodeNetworks"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__abccdcda5233586c8ad568001f19697677dd2a81d0d9b486da7c717946aefa6e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.eksCluster.EksClusterRemoteNetworkConfigRemotePodNetworks",
     jsii_struct_bases=[],
@@ -4716,7 +4593,7 @@ class EksClusterRemoteNetworkConfigRemotePodNetworks:
         cidrs: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.
+        :param cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ad1626b961aea271b458dd6df61b845576824bb9c2804220310d67c47544cb08)
@@ -4727,7 +4604,7 @@ class EksClusterRemoteNetworkConfigRemotePodNetworks:
 
     @builtins.property
     def cidrs(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#cidrs EksCluster#cidrs}.'''
         result = self._values.get("cidrs")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -4814,7 +4691,7 @@ class EksClusterStorageConfig:
         block_storage: typing.Optional[typing.Union["EksClusterStorageConfigBlockStorage", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param block_storage: block_storage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#block_storage EksCluster#block_storage}
+        :param block_storage: block_storage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#block_storage EksCluster#block_storage}
         '''
         if isinstance(block_storage, dict):
             block_storage = EksClusterStorageConfigBlockStorage(**block_storage)
@@ -4829,7 +4706,7 @@ class EksClusterStorageConfig:
     def block_storage(self) -> typing.Optional["EksClusterStorageConfigBlockStorage"]:
         '''block_storage block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#block_storage EksCluster#block_storage}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#block_storage EksCluster#block_storage}
         '''
         result = self._values.get("block_storage")
         return typing.cast(typing.Optional["EksClusterStorageConfigBlockStorage"], result)
@@ -4858,7 +4735,7 @@ class EksClusterStorageConfigBlockStorage:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__69b3e399fbacf5f22b4264d7a7db092338930f3f2bc854c1231f681c57911758)
@@ -4871,7 +4748,7 @@ class EksClusterStorageConfigBlockStorage:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4976,7 +4853,7 @@ class EksClusterStorageConfigOutputReference(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
         '''
         value = EksClusterStorageConfigBlockStorage(enabled=enabled)
 
@@ -5025,9 +4902,9 @@ class EksClusterTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#create EksCluster#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#delete EksCluster#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#update EksCluster#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#create EksCluster#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#delete EksCluster#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#update EksCluster#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b0562bd4a009d0de96bba4233599d79cb0cc86f582743fb40b2a5784485e9b04)
@@ -5044,19 +4921,19 @@ class EksClusterTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#create EksCluster#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#create EksCluster#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#delete EksCluster#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#delete EksCluster#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#update EksCluster#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#update EksCluster#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5181,7 +5058,7 @@ class EksClusterTimeoutsOutputReference(
 class EksClusterUpgradePolicy:
     def __init__(self, *, support_type: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param support_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#support_type EksCluster#support_type}.
+        :param support_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#support_type EksCluster#support_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__394695f065a0a72373b0576cb657c8281455fb465725bdabc93801abf300c245)
@@ -5192,7 +5069,7 @@ class EksClusterUpgradePolicy:
 
     @builtins.property
     def support_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#support_type EksCluster#support_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#support_type EksCluster#support_type}.'''
         result = self._values.get("support_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5286,12 +5163,12 @@ class EksClusterVpcConfig:
         security_group_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#subnet_ids EksCluster#subnet_ids}.
-        :param control_plane_egress_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_egress_mode EksCluster#control_plane_egress_mode}.
-        :param endpoint_private_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#endpoint_private_access EksCluster#endpoint_private_access}.
-        :param endpoint_public_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#endpoint_public_access EksCluster#endpoint_public_access}.
-        :param public_access_cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#public_access_cidrs EksCluster#public_access_cidrs}.
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#security_group_ids EksCluster#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#subnet_ids EksCluster#subnet_ids}.
+        :param control_plane_egress_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_egress_mode EksCluster#control_plane_egress_mode}.
+        :param endpoint_private_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#endpoint_private_access EksCluster#endpoint_private_access}.
+        :param endpoint_public_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#endpoint_public_access EksCluster#endpoint_public_access}.
+        :param public_access_cidrs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#public_access_cidrs EksCluster#public_access_cidrs}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#security_group_ids EksCluster#security_group_ids}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0ad36e3c5c2fdc2116f9c5f3d7f8fb773c65938a6c7d4ed6ab7a5f13ae26b24d)
@@ -5317,14 +5194,14 @@ class EksClusterVpcConfig:
 
     @builtins.property
     def subnet_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#subnet_ids EksCluster#subnet_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#subnet_ids EksCluster#subnet_ids}.'''
         result = self._values.get("subnet_ids")
         assert result is not None, "Required property 'subnet_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def control_plane_egress_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#control_plane_egress_mode EksCluster#control_plane_egress_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#control_plane_egress_mode EksCluster#control_plane_egress_mode}.'''
         result = self._values.get("control_plane_egress_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5332,7 +5209,7 @@ class EksClusterVpcConfig:
     def endpoint_private_access(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#endpoint_private_access EksCluster#endpoint_private_access}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#endpoint_private_access EksCluster#endpoint_private_access}.'''
         result = self._values.get("endpoint_private_access")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -5340,19 +5217,19 @@ class EksClusterVpcConfig:
     def endpoint_public_access(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#endpoint_public_access EksCluster#endpoint_public_access}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#endpoint_public_access EksCluster#endpoint_public_access}.'''
         result = self._values.get("endpoint_public_access")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def public_access_cidrs(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#public_access_cidrs EksCluster#public_access_cidrs}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#public_access_cidrs EksCluster#public_access_cidrs}.'''
         result = self._values.get("public_access_cidrs")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def security_group_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#security_group_ids EksCluster#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#security_group_ids EksCluster#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -5559,7 +5436,7 @@ class EksClusterZonalShiftConfig:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0e24554a49fdbffca355298a48a51a1235cb4e48604b9dafcef404a25fe52c08)
@@ -5572,7 +5449,7 @@ class EksClusterZonalShiftConfig:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/eks_cluster#enabled EksCluster#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -5693,7 +5570,6 @@ __all__ = [
     "EksClusterKubeSchedulerConfigOutputReference",
     "EksClusterKubernetesNetworkConfig",
     "EksClusterKubernetesNetworkConfigElasticLoadBalancing",
-    "EksClusterKubernetesNetworkConfigElasticLoadBalancingOutputReference",
     "EksClusterKubernetesNetworkConfigOutputReference",
     "EksClusterOutpostConfig",
     "EksClusterOutpostConfigControlPlanePlacement",
@@ -5704,7 +5580,6 @@ __all__ = [
     "EksClusterRemoteNetworkConfig",
     "EksClusterRemoteNetworkConfigOutputReference",
     "EksClusterRemoteNetworkConfigRemoteNodeNetworks",
-    "EksClusterRemoteNetworkConfigRemoteNodeNetworksOutputReference",
     "EksClusterRemoteNetworkConfigRemotePodNetworks",
     "EksClusterRemoteNetworkConfigRemotePodNetworksOutputReference",
     "EksClusterStorageConfig",
@@ -6394,25 +6269,6 @@ def _typecheckingstub__f918198c26a048df2ab548bdbc33f5b33e04ae5b23cf9c197f7651323
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3b4fb709c4f4b4f7b7a46615fdb16decb6d72512a2918f28807f4ad9d0d0dd20(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6220556ea0cd370d75f50ec82ed243c769a99060ada6eb33af4e411c285a1b0f(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fa73a1d0a12a3f036c1a5312db3b2c704e88b3112c003a1904fe926513426293(
-    value: typing.Optional[EksClusterKubernetesNetworkConfigElasticLoadBalancing],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f51376f3b372b03c4fd6f584f0dd2dd661c847d1b6126e4507dd2130950a3497(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -6563,25 +6419,6 @@ def _typecheckingstub__33f526197427baa7c217ad1600e3ea1fdb0e1dd6e4f6c563115f0f2a1
 def _typecheckingstub__b81f348f09bde218cd1a26033ba6ee13aeb9ed110c7c2a2b90051b5176e511c2(
     *,
     cidrs: typing.Optional[typing.Sequence[builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3e5cc55bf9dbcddfe0080e1a42f19b737514e24fb674009bc1f551bf1ad05091(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__538694ab2c447307ef2876bf27f549d33b0109f9e17c0758557a63fd5ee028dd(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__abccdcda5233586c8ad568001f19697677dd2a81d0d9b486da7c717946aefa6e(
-    value: typing.Optional[EksClusterRemoteNetworkConfigRemoteNodeNetworks],
 ) -> None:
     """Type checking stubs"""
     pass

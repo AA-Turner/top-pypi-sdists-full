@@ -142,7 +142,7 @@ PROSE_CLASSES = [
     "whitespace-normal",
     "prose-sm",
     "prose-a:text-link",
-    "prose-blockquote:border-l-4",
+    "prose-blockquote:border-s-4",
     "prose-blockquote:not-italic",
     "prose-pre:bg-base-50",
     "prose-pre:rounded-default",
@@ -298,6 +298,7 @@ class UnfoldPrefixSuffixMixin(Input):
 
         if "prefix" in self.attrs:
             widget["prefix"] = self.attrs["prefix"]
+            self.attrs["class"] = " ".join([self.attrs["class"], "pl-9"])
             del self.attrs["prefix"]
 
         if "prefix_icon" in self.attrs:
@@ -307,6 +308,7 @@ class UnfoldPrefixSuffixMixin(Input):
 
         if "suffix" in self.attrs:
             widget["suffix"] = self.attrs["suffix"]
+            self.attrs["class"] = " ".join([self.attrs["class"], "pr-9"])
             del self.attrs["suffix"]
 
         if "suffix_icon" in self.attrs:
@@ -1041,9 +1043,14 @@ try:
             based_fields = kwargs.pop("based_fields", [])
             super().__init__(
                 attrs={
+                    "dir": "ltr",
                     **(attrs or {}),
                     "class": " ".join(
-                        [*INPUT_CLASSES, attrs.get("class", "") if attrs else ""]
+                        [
+                            *INPUT_CLASSES,
+                            "rtl:text-right",
+                            attrs.get("class", "") if attrs else "",
+                        ]
                     ),
                 },
                 based_fields=based_fields,

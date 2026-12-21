@@ -105,9 +105,10 @@ async def gather_limited(factories: list[Any], limit: int = _CONCURRENCY) -> lis
 
 
 class GitHubClient:
-    def __init__(self, credential_store: Any = None, *, transport: Any = None) -> None:
+    def __init__(self, credential_store: Any = None, *, transport: Any = None, github_app: Any = None) -> None:
         self._creds = credential_store
         self._transport = transport  # tests: async (method, endpoint, body) -> (status, json)
+        self._github_app = github_app
 
     def _token(self) -> str:
         if self._creds is None:
@@ -135,7 +136,15 @@ class GitHubClient:
         if self._transport is not None:
             status, data = await self._transport(method, endpoint, body)
             return self._check(status, data, endpoint, allow_404, rights)
-        token = self._token()
+        token = ""
+        if self._github_app and endpoint.startswith("repos/"):
+            from agntspace.agent_runs.github_app import AppError
+
+            try:
+                token = await self._github_app.token("/".join(endpoint.split("/")[1:3]), write=method != "GET")
+            except AppError as exc:
+                raise GitHubError("github_forbidden", str(exc)) from exc
+        token = token or self._token()
         if token:
             import httpx  # noqa: PLC0415
 

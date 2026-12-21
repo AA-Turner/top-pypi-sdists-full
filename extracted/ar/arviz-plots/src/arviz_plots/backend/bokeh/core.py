@@ -1,6 +1,6 @@
 """Bokeh interface layer."""
 
-# pylint: disable=protected-access
+# pylint: disable=protected-access, too-many-lines
 
 import math
 import warnings
@@ -17,6 +17,7 @@ from bokeh.models import (
     Div,
     FixedTicker,
     GridPlot,
+    LinearColorMapper,
     Range1d,
     Span,
     Title,
@@ -28,6 +29,7 @@ from bokeh.plotting import show as _show
 
 from arviz_plots.backend.alias_utils import create_aesthetic_handlers
 from arviz_plots.backend.none import get_default_aes as get_agnostic_default_aes
+from arviz_plots.backend.utils import color_limits
 
 
 class UnsetDefault:
@@ -427,9 +429,9 @@ def create_plotting_grid(
             if row != 0 and sharey == "col":
                 subplot_kws_i["y_range"] = shared_yrange[col]
             if width_ratios is not None:
-                subplot_kws["width"] = plot_widths[col]
+                subplot_kws_i["width"] = plot_widths[col]
             if height_ratios is not None:
-                subplot_kws["height"] = plot_height[row]
+                subplot_kws_i["height"] = plot_height[row]
 
             if row * cols + (col + 1) > number:
                 figures[row, col] = None
@@ -507,7 +509,88 @@ def hist(
 
     kwargs = {"bottom": bottom, "fill_color": facecolor, "line_color": edgecolor, "alpha": alpha}
 
-    return target.quad(top=y, left=l_e, right=r_e, **_filter_kwargs(kwargs, artist_kws))
+    return target.quad(
+        top=np.asarray(y) + bottom, left=l_e, right=r_e, **_filter_kwargs(kwargs, artist_kws)
+    )
+
+
+def _color_mapper(values, cmap, vmin, vmax):
+    """Create a color mapper for a bivariate histogram."""
+    from bokeh import palettes as bp
+
+    palette = getattr(bp, cmap)(256) if isinstance(cmap, str) else cmap
+    low, high = color_limits(values, vmin, vmax)
+    return LinearColorMapper(palette=palette, low=low, high=high)
+
+
+@expand_aesthetic_aliases
+def histogram2d(
+    x_edges,
+    y_edges,
+    values,
+    target,
+    *,
+    cmap="viridis",
+    alpha=unset,
+    vmin=None,
+    vmax=None,
+    **artist_kws,
+):
+    """Interface to Bokeh for a two-dimensional histogram."""
+    values = np.asarray(values)
+    left, bottom = np.meshgrid(x_edges[:-1], y_edges[:-1], indexing="ij")
+    right, top = np.meshgrid(x_edges[1:], y_edges[1:], indexing="ij")
+    source = ColumnDataSource(
+        data={
+            "left": left.ravel(),
+            "right": right.ravel(),
+            "bottom": bottom.ravel(),
+            "top": top.ravel(),
+            "values": values.ravel(),
+        }
+    )
+    kwargs = {
+        "fill_color": {"field": "values", "transform": _color_mapper(values, cmap, vmin, vmax)},
+        "fill_alpha": alpha,
+        "line_color": None,
+    }
+    return target.quad(
+        left="left",
+        right="right",
+        bottom="bottom",
+        top="top",
+        source=source,
+        **_filter_kwargs(kwargs, artist_kws),
+    )
+
+
+@expand_aesthetic_aliases
+def hexbin(
+    x_vertices,
+    y_vertices,
+    values,
+    target,
+    *,
+    cmap="viridis",
+    alpha=unset,
+    vmin=None,
+    vmax=None,
+    **artist_kws,
+):
+    """Interface to Bokeh for a precomputed hexagonal histogram."""
+    values = np.asarray(values)
+    source = ColumnDataSource(
+        data={"xs": list(x_vertices), "ys": list(y_vertices), "values": values}
+    )
+    mapper = _color_mapper(values, cmap, vmin, vmax)
+    color_field = {"field": "values", "transform": mapper}
+    kwargs = {
+        "fill_color": color_field,
+        "fill_alpha": alpha,
+        "line_color": color_field,
+        "line_alpha": alpha,
+    }
+    return target.patches(xs="xs", ys="ys", source=source, **_filter_kwargs(kwargs, artist_kws))
 
 
 @expand_aesthetic_aliases
@@ -784,7 +867,7 @@ def xlim(lims, target, **artist_kws):
 
 def ylim(lims, target, **artist_kws):
     """Interface to bokeh for setting limits for the y axis."""
-    target.y_range = Range1d(*lims, **artist_kws)
+    target.y_range.update(start=lims[0], end=lims[1], **artist_kws)
 
 
 @expand_aesthetic_aliases

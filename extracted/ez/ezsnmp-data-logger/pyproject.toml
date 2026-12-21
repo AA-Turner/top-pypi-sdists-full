@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ezsnmp-data-logger"
-version = "2026.11.29"
+version = "2026.12.20"
 description = "Self-contained C++17 SNMP Data Logger powered by ezsnmp with SWIG bindings (Python, Node.js, C#, Go), CLI, and cross-platform GUI."
 readme = "README.rst"
 license = "MIT"
@@ -31,11 +31,12 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: System :: Monitoring",
     "Topic :: System :: Networking :: Monitoring",
 ]
 dependencies = [
-    "ezsnmp>=2026.11.28",
+    "ezsnmp>=2026.12.19",
 ]
 
 [project.optional-dependencies]
@@ -80,7 +81,7 @@ repair-wheel-command = "auditwheel repair --strip -w {dest_dir} {wheel}"
 
 [tool.cibuildwheel.macos]
 archs = "arm64"
-environment = { PATH = "/usr/local/bin:/opt/homebrew/bin:$PATH", EZSNMP_BUILD_JOBS = "auto", EZSNMP_NETSNMP_CONFIG = "/usr/local/bin/net-snmp-config", EZSNMP_OPENSSL_INCLUDE_DIR = "/usr/local/include:/opt/homebrew/opt/openssl@3/include:/usr/local/opt/openssl@3/include", EZSNMP_OPENSSL_LIB_DIR = "/usr/local/lib:/opt/homebrew/opt/openssl@3/lib:/usr/local/opt/openssl@3/lib", DYLD_LIBRARY_PATH = "/usr/local/lib:/opt/homebrew/opt/openssl@3/lib:/usr/local/opt/openssl@3/lib" }
+environment = { PATH = "/usr/local/bin:/opt/homebrew/bin:$PATH", EZSNMP_BUILD_JOBS = "auto", EZSNMP_NETSNMP_CONFIG = "/usr/local/bin/net-snmp-config", OPENSSL_ROOT_DIR = "/opt/homebrew/opt/openssl@3", PKG_CONFIG_PATH = "/opt/homebrew/opt/openssl@3/lib/pkgconfig:/usr/local/opt/openssl@3/lib/pkgconfig", EZSNMP_OPENSSL_INCLUDE_DIR = "/opt/homebrew/opt/openssl@3/include:/usr/local/opt/openssl@3/include:/usr/local/include", EZSNMP_OPENSSL_LIB_DIR = "/opt/homebrew/opt/openssl@3/lib:/usr/local/opt/openssl@3/lib:/usr/local/lib", DYLD_LIBRARY_PATH = "/opt/homebrew/opt/openssl@3/lib:/usr/local/opt/openssl@3/lib:/usr/local/lib" }
 before-all = "HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3 && sudo bash tools/prepare_macos_netsnmp.sh && python3 tools/prepare_sqlite3_amalgamation.py && python3 tools/prepare_ezsnmp_source.py"
 repair-wheel-command = "delocate-wheel --require-archs {delocate_archs} -w {dest_dir} -v {wheel}"
 
@@ -97,7 +98,7 @@ repair-wheel-command = [
 
 [tool.black]
 line-length = 100
-target-version = ["py311", "py312", "py313"]
+target-version = ["py311", "py312", "py313", "py314", "py315"]
 extend-exclude = '''
 (
     ^/ezsnmp_data_logger/ezsnmp_data_logger\.py$

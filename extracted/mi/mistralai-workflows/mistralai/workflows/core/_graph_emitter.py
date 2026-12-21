@@ -256,7 +256,9 @@ def _collect_class_handlers_runtime(
             member = getattr(workflow_cls, attr_name)
         except Exception:
             continue
-        if id(member) in seen:
+        # Handlers are plain functions; probing other class attributes would run their
+        # __getattr__ (e.g. bind a structlog proxy under this module's name).
+        if id(member) in seen or not inspect.isfunction(member):
             continue
 
         for def_attr, kind in _HANDLER_DEF_ATTRS.items():

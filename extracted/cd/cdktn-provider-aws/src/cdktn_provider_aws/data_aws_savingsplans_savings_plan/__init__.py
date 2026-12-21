@@ -1,7 +1,7 @@
 r'''
 # `data_aws_savingsplans_savings_plan`
 
-Refer to the Terraform Registry for docs: [`data_aws_savingsplans_savings_plan`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/savingsplans_savings_plan).
+Refer to the Terraform Registry for docs: [`data_aws_savingsplans_savings_plan`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/savingsplans_savings_plan).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsSavingsplansSavingsPlan(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsSavingsplansSavingsPlan.DataAwsSavingsplansSavingsPlan",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/savingsplans_savings_plan aws_savingsplans_savings_plan}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/savingsplans_savings_plan aws_savingsplans_savings_plan}.'''
 
     def __init__(
         self,
@@ -64,11 +64,11 @@ class DataAwsSavingsplansSavingsPlan(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/savingsplans_savings_plan aws_savingsplans_savings_plan} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/savingsplans_savings_plan aws_savingsplans_savings_plan} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param savings_plan_id: The ID of the Savings Plan. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/savingsplans_savings_plan#savings_plan_id DataAwsSavingsplansSavingsPlan#savings_plan_id}
+        :param savings_plan_id: The ID of the Savings Plan. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/savingsplans_savings_plan#savings_plan_id DataAwsSavingsplansSavingsPlan#savings_plan_id}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -107,7 +107,7 @@ class DataAwsSavingsplansSavingsPlan(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsSavingsplansSavingsPlan to import.
-        :param import_from_id: The id of the existing DataAwsSavingsplansSavingsPlan that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/savingsplans_savings_plan#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsSavingsplansSavingsPlan that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/savingsplans_savings_plan#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsSavingsplansSavingsPlan to import is found.
         '''
         if __debug__:
@@ -285,7 +285,7 @@ class DataAwsSavingsplansSavingsPlanConfig(_cdktn_78ede62e.TerraformMetaArgument
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param savings_plan_id: The ID of the Savings Plan. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/savingsplans_savings_plan#savings_plan_id DataAwsSavingsplansSavingsPlan#savings_plan_id}
+        :param savings_plan_id: The ID of the Savings Plan. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/savingsplans_savings_plan#savings_plan_id DataAwsSavingsplansSavingsPlan#savings_plan_id}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -387,7 +387,7 @@ class DataAwsSavingsplansSavingsPlanConfig(_cdktn_78ede62e.TerraformMetaArgument
     def savings_plan_id(self) -> builtins.str:
         '''The ID of the Savings Plan.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/savingsplans_savings_plan#savings_plan_id DataAwsSavingsplansSavingsPlan#savings_plan_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/savingsplans_savings_plan#savings_plan_id DataAwsSavingsplansSavingsPlan#savings_plan_id}
         '''
         result = self._values.get("savings_plan_id")
         assert result is not None, "Required property 'savings_plan_id' is missing"

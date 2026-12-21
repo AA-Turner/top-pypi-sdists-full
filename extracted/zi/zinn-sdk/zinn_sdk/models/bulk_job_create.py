@@ -93,7 +93,13 @@ class BulkJobCreate:
             `params.footprint_acknowledged`; `passthrough` is not offered in bulk because its target differs per site.
             `dns_move` takes `params.to_vendor`, a free provider only (a paid provider needs its purchase). An item succeeds
             when the move has started; a site already there is `already_set`; any refusal of the single-site door is
-            `refused` with its sentence. Example: plugin_install.
+            `refused` with its sentence. `redirect_add` (`hosting.cdn.manage`) adds one redirect, shaped like the Redirects
+            card's rule: `params.path` (starts with /), `params.target`, `params.match` `exact` | `prefix`, `params.status`
+            301 | 302 | 307 | 308, `params.keep_query`; a site on our edge gets it at the edge zone, any other in its origin
+            `.htaccess`. `error_page_set` (`hosting.php.manage`) sets one custom error page: `params.code` (400, 401, 403,
+            404, 500, 502 or 503) and `params.path` (a page inside the site). A bad value is refused
+            `refusal.bulk.redirectInvalid` / `refusal.bulk.errorPageInvalid`; a site that already has it is `already_set`.
+            Page Rules have no bulk create on purpose (Cloudflare is retiring them). Example: plugin_install.
         selector (BulkSelector): Which sites a job targets.
 
             ⛔ There is no `all`. A job belongs to exactly one organization and `all` would span every tenant on the

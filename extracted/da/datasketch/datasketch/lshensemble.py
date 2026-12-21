@@ -9,7 +9,7 @@ import numpy as np
 from datasketch.lsh import MinHashLSH, integrate
 from datasketch.lshensemble_partition import optimal_partitions
 from datasketch.minhash import MinHash
-from datasketch.storage import _random_name
+from datasketch.storage import _RANDOM_NAME_LENGTH, _random_name
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ class MinHashLSHEnsemble:
     Args:
         threshold (float): The Containment threshold between 0.0 and
             1.0. The initialized LSH Ensemble will be optimized for the threshold by
-            minizing the false positive and false negative.
+            minimizing the false positive and false negative.
         num_perm (int): The number of permutation functions used
             by the MinHash to be indexed. For weighted MinHash, this
             is the sample size (`sample_size`).
@@ -76,7 +76,7 @@ class MinHashLSHEnsemble:
             `m` times more memory space than a MinHash LSH with the same number of
             sets indexed. The higher the `m` the better the accuracy.
         weights (Tuple[float, float]): Used to adjust the relative importance of
-            minizing false positive and false negative when optimizing
+            minimizing false positive and false negative when optimizing
             for the Containment threshold. Similar to the `weights` parameter
             in :class:`datasketch.MinHashLSH`.
         storage_config (Optional[Dict]): Type of storage service to use for storing
@@ -133,7 +133,7 @@ class MinHashLSHEnsemble:
         rs = self._init_optimal_params(weights)
         # Initialize multiple LSH indexes for each partition
         storage_config = storage_config if storage_config else {"type": "dict"}
-        basename = storage_config.get("basename", _random_name(11))
+        basename = storage_config.get("basename", _random_name(_RANDOM_NAME_LENGTH))
         self.indexes = [
             dict(
                 (
@@ -198,7 +198,9 @@ class MinHashLSHEnsemble:
                 and ``size`` is the size or number of unique items in the set.
 
         Raises:
-            ValueError: If the index is not empty or ``entries`` is empty.
+            ValueError: If the index is not empty, ``entries`` is empty,
+                a set size is not positive, a MinHash has the wrong length,
+                or a key appears more than once.
 
         """
         if not self.is_empty():
@@ -210,8 +212,19 @@ class MinHashLSHEnsemble:
                     raise ValueError("Set size must be positive")
                 queue.append((key, minhash, size))
             entries = list(queue)
+        elif any(size <= 0 for _, _, size in entries):
+            raise ValueError("Set size must be positive")
         if len(entries) == 0:
             raise ValueError("entries is empty")
+        # Check keys across all entries: sets of different sizes go to
+        # different partitions, which can't see each other's keys.
+        keys = set()
+        for key, minhash, _ in entries:
+            if len(minhash) != self.h:
+                raise ValueError(f"Expecting minhash with length {self.h}, got {len(minhash)}")
+            if key in keys:
+                raise ValueError("The given key already exists")
+            keys.add(key)
         # Create optimal partitions.
         sizes, counts = np.array(sorted(Counter(e[2] for e in entries).most_common())).T
         partitions = optimal_partitions(sizes, counts, len(self.indexes))
@@ -239,7 +252,13 @@ class MinHashLSHEnsemble:
         Returns:
             Generator[Hashable, None, None]: an iterator of keys.
 
+        Raises:
+            ValueError: If ``size`` is not positive. As with other generator
+                errors, this is raised when the result is first iterated.
+
         """
+        if size <= 0:
+            raise ValueError("Query size must be positive")
         for i, index in enumerate(self.indexes):
             u = self.uppers[i]
             if u is None:

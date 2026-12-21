@@ -5,7 +5,7 @@ import xarray as xr
 from arviz_base import convert_to_dataset, convert_to_datatree, extract, rcParams
 
 from arviz_stats.utils import get_array_function
-from arviz_stats.validate import validate_dims
+from arviz_stats.validate import validate_dims, validate_tail_prob
 
 
 def thin(
@@ -48,7 +48,9 @@ def thin(
     factor : str or int, default "auto"
         The thinning factor. If "auto", the thinning factor is computed based on bulk and tail
         effective sample size as suggested by Säilynoja et al. (2022) [1]_.
-        If an integer, the thinning factor is set to that value.
+        For DataTree inputs, "auto" can only be used with the ``posterior`` and
+        ``unconstrained_posterior`` groups, and the factor is computed from the
+        requested `group`. If an integer, the thinning factor is set to that value.
     chain_axis, draw_axis : int, optional
         Integer indicators of the axis that correspond to the chain and the draw dimension.
         `chain_axis` can be ``None``.
@@ -90,11 +92,12 @@ def thin(
             factor=factor,
             chain_axis=chain_axis,
             draw_axis=draw_axis,
+            prob=validate_tail_prob(None),
         )
 
     if isinstance(data, xr.core.groupby.DataArrayGroupBy | xr.core.groupby.DatasetGroupBy):
         # Make sure the grouped dimension is added as one of the dimensions to be reduced
-        sample_dims = list(set(validate_dims(sample_dims)).union(data.group1d.dims))
+        sample_dims = list(dict.fromkeys([*validate_dims(sample_dims), *data.group1d.dims]))
         return data.map(
             thin,
             sample_dims=sample_dims,
@@ -204,13 +207,15 @@ def weight_predictions(
     new_samples = (np.min(len_data) * weights).astype(int)
 
     new_idatas = [
-        extract(dt, group=group, num_samples=samples, random_seed=random_seed).reset_coords()
+        extract(
+            dt, group=group, sample_dims=sample_dims, num_samples=samples, random_seed=random_seed
+        ).reset_coords()
         for samples, dt in zip(new_samples, dts)
     ]
 
     weighted_samples = xr.DataTree.from_dict(
         {
-            group: xr.concat(new_idatas, dim="sample"),
+            group: xr.concat(new_idatas, dim="sample" if len(sample_dims) > 1 else sample_dims[0]),
             "observed_data": dts[0].observed_data,
         }
     )

@@ -13,9 +13,9 @@ from panel.layout.base import ListLike
 from panel.models.reactive_html import DOMEvent
 from param.parameterized import _syncing
 
-from ..base import COLORS, ColorType, ThemedTransform, TooltipTransform
+from ..base import COLOR_ALIASES, COLORS, ColorType, ThemedTransform, TooltipTransform
 from .base import MaterialWidget
-from .button import _ButtonBase
+from .button import _ButtonBase, _CompactButtonMixin
 
 #: Default MIME type of dragged MenuList items.
 DRAG_TYPE = "application/x-pmui-menu-item"
@@ -157,6 +157,9 @@ class MenuBase(MaterialWidget):
         if not isinstance(value, dict) or value.get('selectable', True):
             with _syncing(self, ['active', 'value']):
                 self.param.update(active=index, value=value)
+        self._run_click_callbacks(value)
+
+    def _run_click_callbacks(self, value):
         for fn in self._on_click_callbacks:
             try:
                 state.execute(partial(fn, value))
@@ -331,6 +334,369 @@ class TabMenu(MenuBase):
     _item_keys = ['label', 'icon', 'avatar', 'href', 'target', 'tooltip']
 
 
+class NavigationRail(MenuBase):
+    """
+    The `NavigationRail` component shows an app's top-level destinations as a
+    vertical column of icons with their labels below, following the Material 3
+    navigation rail. It is designed to fill the `rail` of a `Page`.
+
+    The active destination is highlighted with a filled icon inside a tinted
+    pill. Each destination can carry a badge, such as a count of unread items.
+
+    Rail items can be strings or objects with properties:
+
+    - `label`: The label of the destination (required)
+    - `icon`: The icon of the destination, rendered outlined unless the destination is active (optional)
+    - `active_icon`: The icon to show while the destination is active, defaults to `icon` (optional)
+    - `badge`: A number or short text shown as a badge on the icon; numbers above `badge_max` are shown as e.g. `99+` and `0` hides the badge (optional)
+    - `href`: Link to navigate to when the destination is clicked (optional)
+    - `target`: Link target (e.g. `"_blank"`) (optional)
+    - `tooltip`: The tooltip text shown on hover (optional)
+    - `selectable`: Whether clicking the destination makes it active (optional)
+    - `menu`: Sub-destinations shown in a menu beside the destination when it is clicked (optional)
+    - `items`: Makes a top-level item a section grouping these destinations (see below)
+
+    A top-level item with `items` is a section, e.g.
+    `{'label': 'Assets', 'icon': 'folder', 'items': [...]}`, like a nested
+    item of a `MenuList`. The narrow rail shows a section as a thin divider,
+    while a wide rail, e.g. in the drawer of a `Page` on small screens, shows
+    its label (and `icon`) as a header above its destinations. A section is
+    never active and never the `value`, and a section without any destinations
+    is not rendered. Sections do not nest: an item with `items` inside a
+    section is an ordinary destination and its `items` are ignored. A
+    top-level destination after a section is set apart from it by a divider.
+
+    A destination with a `menu` opens it instead of becoming active. Clicking
+    it still calls the `on_click` callbacks with the destination, e.g. to update
+    its `menu` while it opens. Clicking a sub-destination calls them with that
+    sub-destination and makes it the `value`, highlighting its destination.
+    Sub-destinations support `label`, `icon`, `href`, `target`, `tooltip` and
+    `selectable`, and a `None` sub-destination is shown as a divider. Menus are
+    one level deep, and a destination with a `menu` ignores its `href`. An
+    empty `menu` opens once `on_click` fills it.
+
+    `active` is the index of a top-level destination, or a tuple path like the
+    nested items of a `MenuList`: `(section, destination)` for a destination in
+    a section, with the index in its `menu` appended for a sub-destination,
+    e.g. `(destination, sub_destination)` or `(section, destination, sub_destination)`.
+
+    A top-level `None` item (or `{'label': '---'}`), the divider used by the
+    other menus, becomes a spacer in the rail which pushes the items after it
+    to the bottom, e.g. to keep Settings at the bottom of the rail.
+
+    :References:
+
+    - https://panel-material-ui.holoviz.org/reference/menus/NavigationRail.html
+    - https://m3.material.io/components/navigation-rail/overview
+
+    :Example:
+
+    >>> pmui.NavigationRail(items=[
+    ...     {'label': 'Home', 'icon': 'home'},
+    ...     {'label': 'Mail', 'items': [
+    ...         {'label': 'Inbox', 'icon': 'inbox', 'badge': 4},
+    ...         {'label': 'Sent', 'icon': 'send'},
+    ...     ]},
+    ...     None,
+    ...     {'label': 'Settings', 'icon': 'settings'},
+    ... ], active=0)
+    """
+
+    active = param.ClassSelector(default=None, class_=(int, tuple), doc="""
+        The index of the active top-level destination, or a tuple path to a
+        destination in a section or a sub-destination picked from a menu.""")
+
+    badge_color: ColorType = param.Selector(
+        objects=COLORS, default="error", doc="The color of the badges."
+    )  # type: ignore[assignment]
+
+    badge_max = param.Integer(default=99, bounds=(1, None), doc="""
+        The largest badge count shown as is; larger counts are shown as e.g. '99+'.""")
+
+    color: ColorType = param.Selector(
+        objects=COLORS, default="primary", doc="The color of the active destination."
+    )  # type: ignore[assignment]
+
+    width = param.Integer(default=None, bounds=(0, None), allow_None=True, doc="""
+        The width of the rail. By default the rail fills its container, e.g. the
+        `rail` of a `Page`.""")
+
+    _esm_base = "NavigationRail.jsx"
+    _item_keys = ['label', 'icon', 'active_icon', 'badge', 'href', 'target', 'tooltip', 'selectable', 'menu']
+    _section_keys = ['label', 'icon']
+    _menu_item_keys = ['label', 'icon', 'href', 'target', 'tooltip', 'selectable']
+
+    def __init__(self, **params):
+        if not any(p in params for p in ('sizing_mode', 'width', 'height')):
+            params['sizing_mode'] = 'stretch_both'
+        super().__init__(**params)
+        self.param.watch(self._sync_items, 'items', onlychanged=False)
+        self.param.watch(self._sync_value, 'value', onlychanged=False)
+
+    def _sync_items(self, event=None):
+        # The base class bounds active by the number of items, but active may
+        # be a path here. Re-derive the path from value instead, preserving
+        # the selected destination across badge updates and duplicate labels.
+        if self.value is None:
+            return
+        old_items = None if event is None else event.old
+        path = self._lookup_path(self.value, prefer_active=True, old_items=old_items)
+        if path is None:
+            self.active = None
+            return
+        new_active = self._to_index(path)
+        new_value = self._lookup_item(path)
+        if new_active != self.active:
+            self.active = new_active
+        elif new_value is not self.value:
+            with _syncing(self, ['value']):
+                self.value = new_value
+
+    @staticmethod
+    def _is_spacer(item):
+        return item is None or (isinstance(item, dict) and item.get('label') == '---')
+
+    @staticmethod
+    def _is_section(item):
+        return isinstance(item, dict) and isinstance(item.get('items'), list)
+
+    @staticmethod
+    def _menu(item):
+        menu = item.get('menu') if isinstance(item, dict) else None
+        return menu if isinstance(menu, list) else None
+
+    @staticmethod
+    def _to_index(path):
+        return path[0] if len(path) == 1 else path
+
+    def _filter_item(self, item, keys: list[str], depth: int = 0, children: bool = True):
+        if not isinstance(item, dict):
+            return item
+        if depth == 0 and self._is_section(item):
+            section = {k: v for k, v in item.items() if k in self._section_keys}
+            if children:
+                section['items'] = [self._filter_item(child, keys, depth=1) for child in item['items']]
+            return section
+        filtered = {k: v for k, v in item.items() if k in keys and (children or k != 'menu')}
+        if 'menu' in filtered:
+            menu = self._menu(filtered)
+            filtered['menu'] = None if menu is None else [
+                {k: v for k, v in sub.items() if k in self._menu_item_keys} if isinstance(sub, dict) else sub
+                for sub in menu
+            ]
+        return filtered
+
+    def _items_equal(self, item1, item2):
+        if any(self._is_spacer(item) for item in (item1, item2)):
+            return False
+        # A changing badge must not break the lookup of the active item, and
+        # items only makes a top-level item a section, which callers exclude
+        # by path; a nested item with items is an ordinary destination.
+        if isinstance(item1, dict) and isinstance(item2, dict):
+            item1 = {k: v for k, v in item1.items() if k not in ('badge', 'items')}
+            item2 = {k: v for k, v in item2.items() if k not in ('badge', 'items')}
+        return super()._items_equal(item1, item2)
+
+    def _walk(self, items=None):
+        """Yields the path and item of every section, destination and sub-destination."""
+        for i, item in enumerate(self.items if items is None else items):
+            yield (i,), item
+            if self._is_section(item):
+                for j, child in enumerate(item['items']):
+                    yield (i, j), child
+                    for k, sub in enumerate(self._menu(child) or []):
+                        yield (i, j, k), sub
+            else:
+                for j, sub in enumerate(self._menu(item) or []):
+                    yield (i, j), sub
+
+    @staticmethod
+    def _normalize_path(path):
+        if isinstance(path, int) and not isinstance(path, bool) and path >= 0:
+            return (path,)
+        if (
+            isinstance(path, tuple)
+            and path
+            and all(isinstance(i, int) and not isinstance(i, bool) and i >= 0 for i in path)
+        ):
+            return path
+        return None
+
+    def _resolve(self, path, items=None):
+        """
+        Returns the item at a path and its kind: 'section', 'destination' or
+        'menu' for a sub-destination, or (None, None) if there is none.
+        """
+        path = self._normalize_path(path)
+        if path is None:
+            return None, None
+        kind, children, item = None, (self.items if items is None else items), None
+        for i in path:
+            if children is None or i >= len(children):
+                return None, None
+            item = children[i]
+            if kind is None and self._is_section(item):
+                kind, children = 'section', item['items']
+            elif kind in (None, 'section'):
+                kind, children = 'destination', self._menu(item)
+            else:
+                kind, children = 'menu', None
+        return item, kind
+
+    def _lookup_item(self, index, items=None):
+        item, kind = self._resolve(index, items)
+        if kind == 'section' or self._is_spacer(item):
+            return None
+        if isinstance(item, tuple):
+            item = {'label': item[0], 'value': item[1]}
+        return item
+
+    def _ancestors(self, path, items=None):
+        items = self.items if items is None else items
+        ancestors = []
+        for depth in range(1, len(path)):
+            ancestor, _ = self._resolve(path[:depth], items)
+            ancestors.append(ancestor)
+        return ancestors
+
+    def _ancestors_equal(self, ancestors1, ancestors2):
+        return (
+            len(ancestors1) == len(ancestors2)
+            and all(self._items_equal(a1, a2) for a1, a2 in zip(ancestors1, ancestors2, strict=True))
+        )
+
+    def _lookup_path(self, item, items=None, *, prefer_active: bool = False, old_items=None):
+        if item is None or self._is_spacer(item):
+            return None
+        entries = [
+            (path, current) for path, current in self._walk(items)
+            if self._resolve(path, items)[1] != 'section' and not self._is_spacer(current)
+        ]
+        active_path = self._normalize_path(self.active) if prefer_active else None
+
+        def pick(paths):
+            if not paths:
+                return None
+            if active_path in paths:
+                return active_path
+            # Prefer the shallowest match, e.g. a destination over an equal sub-destination.
+            return min(paths, key=len)
+
+        identity_paths = [path for path, current in entries if current is item]
+        if identity_paths:
+            return pick(identity_paths)
+
+        item_id = item.get('id') if isinstance(item, dict) else None
+        if item_id is not None:
+            id_paths = [
+                path for path, current in entries
+                if isinstance(current, dict) and current.get('id') == item_id
+            ]
+            return pick(id_paths)
+
+        excluded_ids = set()
+        old_ancestors = None
+        sibling_ancestors = []
+        if old_items is not None:
+            old_entries = [
+                (path, current) for path, current in self._walk(old_items)
+                if self._resolve(path, old_items)[1] != 'section' and not self._is_spacer(current)
+            ]
+            old_selected_path = next(
+                (path for path, current in old_entries if current is item),
+                active_path,
+            )
+            if old_selected_path is not None and self._lookup_item(old_selected_path, old_items) is not None:
+                old_ancestors = self._ancestors(old_selected_path, old_items)
+            for path, current in old_entries:
+                if current is item or path == old_selected_path:
+                    continue
+                if isinstance(current, dict):
+                    excluded_ids.add(id(current))
+                if old_ancestors is not None and self._items_equal(current, item):
+                    sibling_ancestors.append(self._ancestors(path, old_items))
+
+        def is_surviving_sibling(path, current):
+            if isinstance(current, dict) and id(current) in excluded_ids:
+                return True
+            if old_ancestors is not None and sibling_ancestors:
+                cand_ancestors = self._ancestors(path, items)
+                if (
+                    not self._ancestors_equal(cand_ancestors, old_ancestors)
+                    and any(self._ancestors_equal(cand_ancestors, sib) for sib in sibling_ancestors)
+                ):
+                    return True
+            return False
+
+        if active_path is not None:
+            current = self._lookup_item(active_path, items)
+            if (
+                current is not None
+                and not is_surviving_sibling(active_path, current)
+                and self._items_equal(current, item)
+            ):
+                return active_path
+
+        equal_paths = [
+            path for path, current in entries
+            if not is_surviving_sibling(path, current) and self._items_equal(current, item)
+        ]
+        return pick(equal_paths)
+
+    @param.depends('active', watch=True)
+    def _sync_active(self):
+        if self.active is not None and self._lookup_item(self.active) is None:
+            # A section, a spacer or a path that addresses nothing.
+            self.active = None
+            return
+        super()._sync_active()
+
+    def _sync_value(self, event=None):
+        if event is not None and (
+            'value' in self._param__private.syncing
+            or event.old is event.new
+        ):
+            return
+        # Keep the active path while it holds the value, since sub-destinations
+        # in different menus often share a label.
+        path = None if self.value is None else self._lookup_path(self.value, prefer_active=True)
+        with _syncing(self, ['active']):
+            self.active = None if path is None else self._to_index(path)
+
+    def _process_click(self, msg, index, value):
+        if value is None:
+            # A section, a spacer or a stale click on an item that was removed.
+            return
+        index = self._to_index(index) if isinstance(index, tuple) else index
+        _, kind = self._resolve(index)
+        if kind == 'destination' and self._menu(value) is not None:
+            self._run_click_callbacks(value)
+            return
+        super()._process_click(msg, index, value)
+
+    def update_item(self, item, **updates):
+        # Sections never match in _items_equal, so look items up by identity first.
+        path = next((path for path, current in self._walk() if current is item), None)
+        if path is None:
+            path = self._lookup_path(item)
+        if path is None:
+            raise ValueError(f"{item!r} is not one of the rail's items.")
+
+        def replace(items, path, top=True):
+            items = list(items)
+            i, *rest = path
+            if rest:
+                parent = dict(items[i])
+                key = 'items' if top and self._is_section(parent) else 'menu'
+                parent[key] = replace(parent[key], rest, top=False)
+                items[i] = parent
+            else:
+                items[i] = dict(item, **updates)
+            return items
+
+        self.items = replace(self.items, path)
+
+
 class StepperMenu(MenuBase):
     """
     The `StepperMenu` displays progress through a sequence of numbered steps
@@ -470,6 +836,14 @@ class NestedBreadcrumbs(NestedMenuBase, BreadcrumbsBase):
     - `items`: List of nested child items (optional)
     - `selectable`: Whether the item can be selected in sibling menus (optional, defaults to True)
     - `tooltip`: The tooltip text shown on hover (optional)
+    - `secondary`: Secondary text shown right-aligned in sibling menus, e.g. a relative time (optional)
+    - `group`: A heading the item is listed under in sibling menus; consecutive items
+      with the same group share one heading (optional)
+
+    The trail is a single tab stop: the arrow keys move between segments, Enter
+    follows a segment and ArrowDown or Space opens its sibling menu, which in turn
+    supports ArrowUp/ArrowDown, Home/End, type-ahead, Escape and ArrowLeft/ArrowRight
+    to move to the neighbouring segment's menu.
 
     :References:
 
@@ -507,11 +881,51 @@ class NestedBreadcrumbs(NestedMenuBase, BreadcrumbsBase):
         "Select…" placeholder with a chevron menu, allowing the user to pick
         a child manually.""")
 
+    compact = param.Boolean(default=False, doc="""
+        Whether to render the compact form ``‹ parent / current ▾``, where the
+        current segment opens its sibling menu and ``‹`` goes up one level.""")
+
+    compact_below = param.Integer(default=None, bounds=(0, None), doc="""
+        Viewport width (in pixels) below which the compact form is used.
+        ``None`` (default) only uses it when ``compact`` is set.""")
+
+    current_opens_menu = param.Boolean(default=False, doc="""
+        Whether the last segment is a single button that opens its sibling
+        menu, as in the compact form, instead of a label that emits a click
+        next to a chevron.""")
+
+    intercept_links = param.Boolean(default=False, doc="""
+        Whether a plain click on an item with an ``href`` is only sent to Python
+        instead of also being followed by the browser. Clicks with a modifier
+        (ctrl, cmd, shift) or the middle button still follow the ``href``, e.g.
+        to open it in a new tab, and sibling menu rows with an ``href`` become
+        links too. Use this when the application routes clicks itself.""")
+
+    max_label_chars = param.Integer(default=None, bounds=(1, None), doc="""
+        The number of characters middle segments are shortened to when the
+        trail collapses (see ``overflow``). ``None`` skips this step.""")
+
+    menu_search_threshold = param.Integer(default=None, bounds=(0, None), doc="""
+        Sibling menus with more items than this open with a search field that
+        filters the items. ``None`` (default) never shows a search field.""")
+
+    overflow: t.Literal["wrap", "collapse"] = param.Selector(  # type: ignore[assignment]
+        default="wrap", objects=["wrap", "collapse"], doc="""
+        What happens when the trail does not fit its width. ``"wrap"`` (default)
+        wraps it onto further lines. ``"collapse"`` keeps it on one line and,
+        step by step until it fits, shortens middle segments to ``max_label_chars``,
+        folds them into one ``…`` segment whose menu lists them, truncates the
+        last segment and finally switches to the compact form. Requires the
+        component to have a constrained width, e.g. ``sizing_mode="stretch_width"``.""")
+
     path = param.ClassSelector(default=None, class_=tuple, doc="""
         The tuple containing indices of the currently rendered path.""")
 
     _esm_base = "NestedBreadcrumbs.jsx"
-    _item_keys = ['label', 'icon', 'avatar', 'href', 'target', 'items', 'selectable', 'tooltip']
+    _item_keys = [
+        'label', 'icon', 'avatar', 'href', 'target', 'items', 'selectable',
+        'tooltip', 'secondary', 'group'
+    ]
 
     def _handle_msg(self, msg):
         index = msg.get('item')
@@ -855,14 +1269,22 @@ class Tree(TreeLikeBase):
         return props
 
 
-class MenuButton(MenuBase, _ButtonBase):
+def _alias_item_colors(params):
+    for item in params.get('items', []):
+        if isinstance(item, dict) and 'color' in item:
+            item['color'] = COLOR_ALIASES.get(item['color'], item['color'])
+    return params
+
+
+class MenuButton(_CompactButtonMixin, MenuBase, _ButtonBase):
     """
     The `MenuButton` component is a button component that allows selecting from a list of items.
 
     MenuButton items can be strings or objects with properties:
       - `label`: The label of the menu button item (required)
       - `icon`: The icon of the menu button item (optional)
-      - `color`: The color of the menu button item (optional)
+      - `color`: Palette color such as `'error'`, or a CSS color, for the label and icon
+      - `hint`: Shortcut text on the right, e.g. `'Ctrl+S'`. Does not bind a key.
       - `href`: The URL to navigate to when the menu button item is clicked (optional)
       - `target`: The target to open the URL in (optional)
       - `tooltip`: The tooltip text shown on hover (optional)
@@ -874,10 +1296,10 @@ class MenuButton(MenuBase, _ButtonBase):
 
     :Example:
 
-    >>> pmui.MenuButton(items=[
+    >>> pn.ui.MenuButton(items=[
     ...     {'label': 'Open', 'icon': 'description'},
-    ...     {'label': 'Save', 'icon': 'save'},
-    ...     {'label': 'Exit', 'icon': 'close'},
+    ...     {'label': 'Save', 'hint': 'Ctrl+S'},
+    ...     {'label': 'Delete', 'icon': 'delete', 'color': 'error'},
     ... ], label='File', icon='storage')
     """
 
@@ -896,7 +1318,10 @@ class MenuButton(MenuBase, _ButtonBase):
         "button_type": None,
         "button_style": None
     }
-    _item_keys = ['label', 'icon', 'color', 'href', 'target', 'icon_size', 'tooltip']
+    _item_keys = ['label', 'icon', 'color', 'hint', 'href', 'target', 'icon_size', 'tooltip']
+
+    def _process_param_change(self, params):
+        return _alias_item_colors(super()._process_param_change(params))
 
 
 class SplitButton(MenuBase, _ButtonBase):
@@ -911,6 +1336,8 @@ class SplitButton(MenuBase, _ButtonBase):
     Each menu item can be a string or a dictionary with the following keys:
       - **`label`** (`str`, required): The text displayed for the menu item.
       - **`icon`** (`str`, optional): An icon to display next to the label.
+      - **`color`** (`str`, optional): Palette color such as `'error'`, or a CSS color, for the label and icon.
+      - **`hint`** (`str`, optional): Shortcut text on the right, e.g. `'Ctrl+S'`. Does not bind a key.
       - **`href`** (`str`, optional): A URL to open when the menu item is clicked.
       - **`target`** (`str`, optional): Where to open the linked URL (e.g., `_blank`).
       - **`tooltip`** (`str`, optional): Tooltip text shown on hover.
@@ -943,7 +1370,10 @@ class SplitButton(MenuBase, _ButtonBase):
         "button_type": None,
         "button_style": None
     }
-    _item_keys = ['label', 'icon', 'href', 'target', 'icon_size', 'tooltip']
+    _item_keys = ['label', 'icon', 'color', 'hint', 'href', 'target', 'icon_size', 'tooltip']
+
+    def _process_param_change(self, params):
+        return _alias_item_colors(super()._process_param_change(params))
 
     @staticmethod
     def _is_divider(item):
@@ -1407,6 +1837,7 @@ __all__ = [
     "MenuButton",
     "MenuList",
     "MenuToggle",
+    "NavigationRail",
     "NestedBreadcrumbs",
     "Pagination",
     "SpeedDial",

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: jcodemunch-mcp
-Version: 1.108.559
+Version: 1.108.560
 Summary: MCP server that gives AI coding agents the exact function or class they asked for, not the whole file. Runs on your machine, 81 languages. Free for non-commercial use; commercial use needs a one-time license.
 Project-URL: Homepage, https://github.com/jgravelle/jcodemunch-mcp
 Project-URL: Repository, https://github.com/jgravelle/jcodemunch-mcp
@@ -306,9 +306,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.560](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.560)** (2026-12-20) — a Groovy script's calls are no longer read as definitions
 - **[v1.108.559](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.559)** (2026-12-19) — the delete check no longer certifies Spring AOP advice or JAX-RS resources
 - **[v1.108.558](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.558)** (2026-12-18) — a C# file's importers are in the import graph
-- **[v1.108.557](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.557)** (2026-12-17) — the delete check no longer certifies what the Swift, Groovy or Apex runtime calls
 <!-- WHATSNEW:END -->
 
 ---

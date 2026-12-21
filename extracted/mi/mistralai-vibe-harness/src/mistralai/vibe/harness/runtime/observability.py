@@ -517,6 +517,10 @@ class TurnFinished(RuntimeModel):
     `state_bytes` is the size of the Session state the Runtime holds when the Turn ends: the
     length of its committed Core checkpoint, which Core serializes at every commit, in
     characters of that JSON (the UTF-8 size for ASCII text, up to 3 times less for CJK).
+
+    `root_turn_id` and `parent_turn_id` place the Turn among its Session Tree's Turns, as
+    `TurnLineage` does: both None when its lineage is unknown, and `parent_turn_id` None for a
+    Turn at the top.
     """
 
     type: Literal["turn.finished"] = "turn.finished"
@@ -529,6 +533,8 @@ class TurnFinished(RuntimeModel):
     code: str | None = None
     time_split: TurnTimeSplit | None = Field(default=None, exclude_if=lambda value: value is None)
     state_bytes: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+    root_turn_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    parent_turn_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CallbackWaitFinished(RuntimeModel):

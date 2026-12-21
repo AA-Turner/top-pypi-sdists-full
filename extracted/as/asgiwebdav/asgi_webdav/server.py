@@ -7,7 +7,12 @@ from logging import getLogger
 from typing import Any, cast
 
 from asgi_middleware_static_file import ASGIMiddlewareStaticFile
-from asgiref.typing import ASGIReceiveCallable, ASGISendCallable, HTTPScope
+from asgiref.typing import (
+    ASGI3Application,
+    ASGIReceiveCallable,
+    ASGISendCallable,
+    HTTPScope,
+)
 
 from asgi_webdav import __name__ as app_name
 from asgi_webdav import __version__
@@ -25,7 +30,14 @@ from asgi_webdav.helpers import is_browser_user_agent
 from asgi_webdav.log import get_dav_logging_config
 from asgi_webdav.middleware.cors import ASGIMiddlewareCORS
 from asgi_webdav.request import DAVRequest
-from asgi_webdav.response import DAVResponse, get_dav_sender
+from asgi_webdav.response import (
+    COMPRESSION_STATE_KEY,
+    CompressionLifespanWrapper,
+    CompressionService,
+    DAVResponse,
+    get_dav_sender,
+)
+from asgi_webdav.template import InvalidTemplateFailurePolicyError, TemplateLoader
 from asgi_webdav.web_dav import WebDAV
 from asgi_webdav.web_page import WebPage
 
@@ -33,30 +45,79 @@ logger = getLogger(__name__)
 
 
 _service_abnormal_exit_message = "ASGI WebDAV Server has stopped working!"
+_warned_missing_compression_service = False
+_ADMIN_PAGE_SECURITY_HEADERS: dict[bytes, bytes] = {
+    b"Content-Security-Policy": b"default-src 'none'; sandbox",
+    b"X-Content-Type-Options": b"nosniff",
+}
+
+
+def _get_compression_service(
+    scope: HTTPScope, config: Config
+) -> CompressionService | None:
+    global _warned_missing_compression_service
+    compression = config.compression
+    if not compression.enable or compression.worker_count <= 0:
+        return None
+
+    state = scope.get("state")
+    service: object = None
+    if isinstance(state, dict):
+        service = state.get(COMPRESSION_STATE_KEY)
+    if isinstance(service, CompressionService):
+        return service
+
+    if not _warned_missing_compression_service:
+        _warned_missing_compression_service = True
+        logger.warning(
+            "ASGI lifespan state is unavailable; response compression will "
+            "run synchronously on the event loop"
+        )
+    return None
 
 
 class DAVApp:
-    def __init__(self, config: Config):
+    def __init__(self, config: Config) -> None:
         logger.info(f"ASGI WebDAV Server(v{__version__}) starting...")
-        self.dav_auth = DAVAuth(config)
         try:
-            self.web_dav = WebDAV(config)
+            template_loader = TemplateLoader(
+                config.template_dir, config.template_failure_policy
+            )
+
+        except InvalidTemplateFailurePolicyError as e:
+            logger.critical(e)
+            logger.info(_service_abnormal_exit_message)
+            sys.exit(1)
+
+        self.template_loader = template_loader
+        self.dav_auth = DAVAuth(config, template_loader)
+        try:
+            self.web_dav = WebDAV(config, template_loader)
 
         except DAVExceptionProviderInitFailed as e:
             logger.critical(e)
             logger.info(_service_abnormal_exit_message)
             sys.exit(1)
 
-        self.web_page = WebPage()
+        self.web_page = WebPage(template_loader)
         self.config = config
 
     async def __call__(
         self, scope: HTTPScope, receive: ASGIReceiveCallable, send: ASGISendCallable
     ) -> None:
         request, response = await self.handle(scope, receive, send)
+        compression_service = _get_compression_service(scope, self.config)
 
-        response.process(config=self.config, request=request)
-        sender = get_dav_sender(config=self.config, response=response)
+        try:
+            await response.process(config=self.config, request=request)
+            sender = get_dav_sender(
+                config=self.config,
+                response=response,
+                compression_service=compression_service,
+            )
+        except BaseException:
+            await response.aclose()
+            raise
         if request.method in {DAVMethod.COPY, DAVMethod.MOVE}:
             logger.info(
                 "%s - %s %s %s - %s - %d - %s - %s",
@@ -81,7 +142,7 @@ class DAVApp:
                 request.client_user_agent,
             )
         logger.debug(request.headers)
-        logger.debug(f"response header:{response.headers}")
+        logger.debug("response header:%s", response.headers)
         await sender.send(request)
 
     async def handle(
@@ -106,6 +167,7 @@ class DAVApp:
             status, data = await self.web_page.enter(request)
             return request, DAVResponse(
                 status=status,
+                headers=dict(_ADMIN_PAGE_SECURITY_HEADERS),
                 content=data.encode("utf-8"),
             )
 
@@ -126,7 +188,9 @@ class DAVApp:
         return request, response
 
 
-def get_asgi_app(aep: AppEntryParameters, config_obj: dict[str, Any] | None = None):  # type: ignore
+def get_asgi_app(
+    aep: AppEntryParameters, config_obj: dict[str, Any] | None = None
+) -> CompressionLifespanWrapper:
     """create ASGI app"""
     logging.config.dictConfig(get_dav_logging_config(config=get_global_config()))
 
@@ -160,7 +224,7 @@ def get_asgi_app(aep: AppEntryParameters, config_obj: dict[str, Any] | None = No
     app = ASGIMiddlewareStaticFile(
         app=app,  # type: ignore
         static_url="_/static",
-        static_root_paths=[pathlib.Path(__file__).parent.joinpath("static")],
+        static_root_paths=app.template_loader.static_root_paths,
     )
 
     # CORS
@@ -203,7 +267,7 @@ def get_asgi_app(aep: AppEntryParameters, config_obj: dict[str, Any] | None = No
             aep.bind_port if aep.bind_port is not None else "?",
         )
     )
-    return app
+    return CompressionLifespanWrapper(app=cast(ASGI3Application, app), config=config)
 
 
 def convert_aep_to_uvicorn_kwargs(aep: AppEntryParameters) -> dict[str, Any]:
@@ -211,7 +275,7 @@ def convert_aep_to_uvicorn_kwargs(aep: AppEntryParameters) -> dict[str, Any]:
         "host": aep.bind_host,
         "port": aep.bind_port,
         "use_colors": aep.logging_use_colors,
-        "lifespan": "off",
+        "lifespan": "auto",
         "log_level": "warning",
         "access_log": False,
         "forwarded_allow_ips": "*",

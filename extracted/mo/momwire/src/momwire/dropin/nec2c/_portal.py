@@ -276,6 +276,7 @@ from ..._far_readout import (
     pattern_fields,
 )
 from ... import _lapack, _mesh_walk
+from ..._load_power import lumped_load_power
 from ..._near_buried import element_counts
 from ..._near_readout import (
     NEAR_FIELD_SUBDIV,
@@ -851,7 +852,9 @@ _GEOMETRY_CARDS = frozenset({"GW", "GA", "GH", "GM", "GS", "GX", "GR", "GE"})
 # just report requests: nec2c executes on reading them and then prints their
 # table after the power budget, which is why ``dipole_rp_pattern.out`` echoes
 # EX / FR / RP, runs, and only then echoes the trailing ``XQ`` — an ``XQ`` with
-# nothing new since the last execution produces no output at all.
+# nothing new since the last execution prints only its echo. An ``RP``/``NE``/
+# ``NH`` there prints one more table of that run under its echo (momwire#1611,
+# `_further_table`).
 _EXECUTE_CARDS = frozenset({"XQ", "RP", "NE", "NH"})
 
 # Cards that end a deck body. The framing caller normally splits on them
@@ -1673,6 +1676,38 @@ def _loading_cell(value: float | None) -> str:
 # --------------------------------------------------------------------------
 
 
+def _advise_r_resolution(entry, port, v_gap, v_applied, i_source) -> bool:
+    """momwire#1101: hand an H-matrix solve its served drive, so it can say
+    when its own error estimate is as large as the R it served
+    (`HMatrixSolver.advise_r_resolution`). One source only, where the served
+    drive is its own adjoint. True when the solver asks for the dense
+    fallback, which the caller then answers from."""
+    advise = getattr(entry["solver"], "advise_r_resolution", None)
+    current = complex(i_source[port])
+    if advise is None or current == 0:
+        return False
+    advise(
+        entry["signs"] * v_gap,
+        current,
+        complex(v_applied[port]) / current,
+        coeffs=entry["X"],
+    )
+    return entry["solver"].r_dense_fallback_due
+
+
+def _timed(solve):
+    """``(y, coeffs, fill_ms, factor_ms)`` of ``solve()``, which returns
+    ``(y, coeffs)``. FILL is the O(N^2) fill and FACTOR the O(N^3) LU, apart:
+    one clock over the port solution hid which a large deck spends its time
+    in."""
+    started = time.perf_counter()
+    factor_before = _lapack.factor_seconds()
+    y, coeffs = solve()
+    factor_s = _lapack.factor_seconds() - factor_before
+    fill_ms = int(round((time.perf_counter() - started - factor_s) * 1000.0))
+    return y, coeffs, fill_ms, int(round(factor_s * 1000.0))
+
+
 def _y_and_port_coeffs(solver):
     """``(Y, X)`` from ONE momwire fill: the short-circuit port admittance
     matrix and the per-port basis-coefficient columns behind it — momwire's
@@ -1897,7 +1932,7 @@ class GroupResult:
     need for a walk (:meth:`DeckSolver.current_elements`,
     :func:`_network_lines`, :func:`_pattern_lines`,
     :func:`_near_field_lines`); U3 removes the reach-through from
-    :func:`_run_block`'s own row building only — those still take
+    :func:`_render_run_block`'s own row building only — those still take
     ``solver`` directly, and splitting them is deliberately NOT this unit.
     """
 
@@ -2175,14 +2210,9 @@ class DeckSolver:
             # miss because the deck's first operating point is filled during
             # construction, and a fill is a fill wherever it is asked for.
             _cache_stats["fills"] += 1
-        # FILL is the O(N^2) fill and FACTOR the O(N^3) LU, apart: one clock
-        # over the port solution hid which a large deck spends its time in.
-        started = time.perf_counter()
-        factor_before = _lapack.factor_seconds()
-        y_solver, coeffs = _y_and_port_coeffs(built.solver)
-        factor_s = _lapack.factor_seconds() - factor_before
-        fill_ms = int(round((time.perf_counter() - started - factor_s) * 1000.0))
-        factor_ms = int(round(factor_s * 1000.0))
+        y_solver, coeffs, fill_ms, factor_ms = _timed(
+            lambda: _y_and_port_coeffs(built.solver)
+        )
         signs = _port_signs(built, self.model)
         if signs.shape[0] != y_solver.shape[0]:
             # The congruence below is `y * signs[:, None] * signs[None, :]`,
@@ -2208,6 +2238,26 @@ class DeckSolver:
             "fill_ms": fill_ms,
             "factor_ms": factor_ms,
         }
+
+    def _refill_dense(self, entry: dict) -> None:
+        """Replace ``entry``'s port solution, in place, with its solver's
+        dense one (momwire#1101: the H-matrix route's R-resolution estimate
+        fired and the dense matrix fits). In place, so every holder of the
+        cached entry, later groups at this operating point included, answers
+        from the dense solution; the clocks add, since both solves ran."""
+        if _cache_serving or _cache_stats_path is not None:
+            _cache_stats["fills"] += 1
+
+        def dense():
+            sol = entry["solver"].dense_port_solution()
+            return sol.y, sol.coeffs
+
+        sol_y, coeffs, fill_ms, factor_ms = _timed(dense)
+        signs = entry["signs"]
+        entry["Y"] = sol_y * signs[:, None] * signs[None, :]
+        entry["X"] = coeffs
+        entry["fill_ms"] += fill_ms
+        entry["factor_ms"] += factor_ms
 
     def segment_columns(self):
         """``(numbers, tags, centres, lengths)`` of every NEC segment, as
@@ -2643,6 +2693,15 @@ class DeckSolver:
             driven = [(port, segment, complex(v_applied[port]))]
 
         coeffs = entry["X"] @ (entry["signs"] * v_gap)
+        if (
+            not phased
+            and len(driven) == 1
+            and _advise_r_resolution(entry, driven[0][0], v_gap, v_applied, i_source)
+        ):
+            # momwire#1101: the whole group again, from the dense solution;
+            # judged once, since a dense solve leaves nothing to judge.
+            self._refill_dense(entry)
+            return self.solve_group(group, freq_mhz, group_index)
         seg_currents = self._segment_currents(entry["solver"], coeffs)
         # omega from the operator's own wavelength, not from the deck's MHz
         # field: the two agree, and this is the one the solve ran at.
@@ -2654,7 +2713,9 @@ class DeckSolver:
         p_in = 0.5 * float(
             sum((volts * np.conj(i_source[p])).real for p, _s, volts in driven)
         )
-        p_load = 0.5 * float(np.sum(np.real(z_load) * np.abs(i_port) ** 2))
+        # A port-stamped load's watts through the one shared definition
+        # (momwire#1340), the same readout razor's native loads use below.
+        p_load = lumped_load_power(z_load, i_port)[0]
         p_wire = 0.0
         if self._lossy:
             p_wire = float(entry["solver"].wire_loss_power(coeffs)[0])
@@ -2665,7 +2726,9 @@ class DeckSolver:
         # this the load's watts would land in ``p_rad`` by subtraction and the
         # printed EFFICIENCY would read a lossy antenna as a good one — and
         # disagree with every sibling basis on the same deck, which counts the
-        # same watts in ``p_load``.
+        # same watts in ``p_load``. Both terms read ``lumped_load_power``
+        # (momwire#1340); only the current each is handed differs, a port's
+        # here and a load knot's there.
         p_lumped = 0.0
         if self._native_loading and getattr(entry["solver"], "lumped_loads", ()):
             p_lumped = float(entry["solver"].lumped_load_power(coeffs)[0])
@@ -3768,8 +3831,16 @@ def _pattern_lines(
     raw2 = floor_scale * floor_scale
     # XNDA's A digit (momwire#1079, measured on the oracle: 0, 1, 2, 5, 11,
     # 101, 1002...): 0 prints no average, any other digit prints the AVERAGE
-    # POWER GAIN line, and 2 prints that line INSTEAD of the rows.
-    rows_printed = card.i(3) % 10 != 2
+    # POWER GAIN line, and 2 prints that line INSTEAD of the rows.  Only over
+    # a two-dimensional grid, though: a single theta or phi cut prints its
+    # rows and neither the line nor the two blanks above it, whatever the
+    # digit (oracle 1.17, 2026-12-19, invented dipole decks: 3x1, 1x3, 2x1
+    # and 1x1 grids under A = 1 and A = 2 print rows alone; 3x2 and 2x2
+    # average). momwire#1611 found it: momwire#1465's two-RP deck asks for a
+    # single cut.
+    plane = n_theta > 1 and n_phi > 1
+    averaged = plane and card.i(3) % 10 != 0
+    rows_printed = not (averaged and card.i(3) % 10 == 2)
     for j in range(n_phi if rows_printed else 0):
         for i in range(n_theta):
             et, ep = complex(e_theta[i, j]), complex(e_phi[i, j])
@@ -3799,8 +3870,9 @@ def _pattern_lines(
                     ep,
                 )
             )
-    out += ["", ""]
-    if card.i(3) % 10:  # XNDA's A digit: any nonzero value asks for the average
+    if plane:
+        out += ["", ""]
+    if averaged:
         out.append(_average_gain_line(g_v + g_h, thetas, d_theta, d_phi, n_phi))
     out.append(_PATTERN_TIME)
     return out
@@ -4322,27 +4394,71 @@ def _render_run_block(
         f"{pad}EFFICIENCY    ={result.efficiency:8.2f} Percent",
     ]
     if group.report is not None:
-        report = group.report
-        if report.mnemonic == "RP":
-            body = _pattern_lines(report, solver, result, freq_mhz)
-        else:
-            body = _near_field_lines(report, solver, result)
         # Two blanks before the report, and one MORE after it than a plain XQ
         # block carries — render_deck's own three make the four the oracle
         # prints between the compute-time line and the trailing XQ echo.
-        out += ["", "", *body, ""]
+        out += ["", "", *_report_lines(group.report, solver, result, freq_mhz), ""]
     return out
 
 
-def _run_block(
-    deck: PortalDeck,
-    solver: DeckSolver,
-    group: ExecuteGroup,
-    freq_mhz: float,
-    group_index: int = 0,
+def _report_lines(
+    card: Card, solver: DeckSolver, result: GroupResult, freq_mhz: float
 ) -> list[str]:
-    records = _run_records(solver, group, freq_mhz, group_index)
-    return _render_run_block(deck, solver, group, freq_mhz, records, group_index)
+    """The table one ``RP``/``NE``/``NH`` card asks of a solved run: the
+    run's own card's, and a further card's (:func:`_further_table`)."""
+    if card.mnemonic == "RP":
+        return _pattern_lines(card, solver, result, freq_mhz)
+    return _near_field_lines(card, solver, result)
+
+
+# A further cliff pattern (RP 2 / RP 3) after a GD card read since the run it
+# reports on. nec2c prints it over the NEW second medium (oracle 1.17,
+# 2026-12-19, an invented GN 2 deck with RP 0 / GD / RP 2); the run's solve
+# carries the medium in force when it ran, and the deck reader records none
+# for a card that runs nothing, so the table is refused where it would stand
+# rather than printed over the old medium. The NEC-4.2 slot refuses the same
+# shape (`_nec4._served_shape`).
+_FURTHER_CLIFF_AFTER_GD = (
+    "RP {mode} after a GD card read since the run it reports on is not "
+    "served: this engine answers a further pattern from the run already "
+    "solved, and that run did not read the GD card; put the RP card before "
+    "the GD card, or repeat an EX card after the GD card so the pattern runs "
+    "with it"
+)
+
+
+def _further_table(
+    card: Card,
+    solver: DeckSolver,
+    result: GroupResult,
+    freq_mhz: float,
+    gd_since_run: bool,
+) -> list[str]:
+    """A further ``RP``/``NE``/``NH`` card's answer, under its echo: one more
+    table of the run before it, read off that run's solve (momwire#1611,
+    the plan :func:`~momwire.dropin.nec5._nec4_printout.further_tables`
+    shares with the NEC-4.2 slot).
+
+    nec2c prints the card's table and nothing else: no FREQUENCY block, no
+    input parameters, currents or power budget (the four decks of
+    momwire#1465 in ``tests/fixtures/nec_portal/``). Its spacing is the run's
+    own report's, two blanks above the table and four under it; after a
+    sweep the table is the last frequency's, as nec2c prints it.
+    """
+    out = ["", ""]
+    try:
+        if card.mnemonic == "RP" and card.i(0) in _CLIFF_KIND and gd_since_run:
+            raise PortalError(_FURTHER_CLIFF_AFTER_GD.format(mode=card.i(0)))
+        out += [*_report_lines(card, solver, result, freq_mhz), ""]
+    except (
+        PortalError,
+        ValueError,
+        NotImplementedError,
+        np.linalg.LinAlgError,
+        _features.FeatureNotCertified,
+    ) as exc:
+        _append_error(out, exc)
+    return [*out, "", "", ""]
 
 
 @_features.in_context("dropin")
@@ -4405,6 +4521,31 @@ def _refuse_duplicate_wires(deck: PortalDeck) -> None:
         raise PortalError(sentence)
 
 
+def _further_cards(deck: PortalDeck) -> dict[int, int]:
+    """``{echo number: run}`` for every further ``RP``/``NE``/``NH`` card of
+    the deck, ``run`` the group index of the run it prints one more table of
+    (momwire#1611).
+
+    The plan is the NEC-4.2 printout's
+    (:func:`~momwire.dropin.nec5._nec4_printout.further_tables`), over this
+    printout's echo numbering, the ``DATA CARD No:`` ordinals.  It is asked
+    only of a deck with an execute card that runs nothing: the NEC-5 drop-in
+    package it lives in is not this launcher's to load for every deck.
+    """
+    if all(group is not None for group in deck.groups):
+        return {}
+    # Imported on use (see above).
+    from ..nec5._nec4_printout import further_tables
+
+    executes = [
+        (number, card)
+        for number, card in enumerate(deck.data_cards, start=1)
+        if card.mnemonic in _EXECUTE_CARDS
+    ]
+    _echo_at, further = further_tables(executes, deck.groups)
+    return {number: run for run, cards in further.items() for number, _c in cards}
+
+
 def _render_deck(body: str) -> tuple[list[str], list[str]]:
     """:func:`render_deck`'s body."""
     out: list[str] = ["", "", ""]
@@ -4461,25 +4602,45 @@ def _render_deck(body: str) -> tuple[list[str], list[str]]:
         out += ["", ""]
     out.append("")
 
+    reports = _further_cards(deck)
+    # The run each further card reads: group index -> (frequency, records) of
+    # its last frequency. A run that failed leaves no entry, and a further
+    # card of it prints its echo alone: there is no solve to read.
+    solved: dict[int, tuple[float, RunRecords]] = {}
+    gd_since_run = False
     group_index = 0
     number = 0
     for card in deck.data_cards:
         number += 1
         out.append(fmt_data_card(number, card))
+        if card.mnemonic == "GD":
+            gd_since_run = True
         if card.mnemonic not in _EXECUTE_CARDS:
             continue
         group = deck.groups[group_index]
         group_index += 1
         if group is None:
-            # A bare XQ trailing an RP/NE/NH: echoed, runs nothing, prints
-            # nothing — not even the blank lines a real run is wrapped in.
+            # An execute card with nothing new since the run before it. An
+            # XQ is echoed and prints nothing, not even the blank lines a
+            # real run is wrapped in; an RP/NE/NH prints its table of that
+            # run (momwire#1611).
+            run = reports.get(number)
+            if run in solved:
+                freq, records = solved[run]
+                out += _further_table(card, solver, records.result, freq, gd_since_run)
             continue
+        gd_since_run = False
         out += ["", ""]
         try:
             for i, freq in enumerate(group.freqs_mhz):
                 if i:
                     out += ["", ""]
-                out += _run_block(deck, solver, group, freq, group_index - 1)
+                records = _run_records(solver, group, freq, group_index - 1)
+                out += _render_run_block(
+                    deck, solver, group, freq, records, group_index - 1
+                )
+            if reports:
+                solved[group_index - 1] = (freq, records)
         except (
             PortalError,
             ValueError,

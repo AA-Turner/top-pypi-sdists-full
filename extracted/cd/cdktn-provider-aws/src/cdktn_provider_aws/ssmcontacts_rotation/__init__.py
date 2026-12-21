@@ -1,7 +1,7 @@
 r'''
 # `aws_ssmcontacts_rotation`
 
-Refer to the Terraform Registry for docs: [`aws_ssmcontacts_rotation`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation).
+Refer to the Terraform Registry for docs: [`aws_ssmcontacts_rotation`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SsmcontactsRotation(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.ssmcontactsRotation.SsmcontactsRotation",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation aws_ssmcontacts_rotation}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation aws_ssmcontacts_rotation}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class SsmcontactsRotation(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation aws_ssmcontacts_rotation} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation aws_ssmcontacts_rotation} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param contact_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#contact_ids SsmcontactsRotation#contact_ids}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#name SsmcontactsRotation#name}.
-        :param time_zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#time_zone_id SsmcontactsRotation#time_zone_id}.
-        :param recurrence: recurrence block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#recurrence SsmcontactsRotation#recurrence}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#region SsmcontactsRotation#region}
-        :param start_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#start_time SsmcontactsRotation#start_time}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#tags SsmcontactsRotation#tags}.
+        :param contact_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#contact_ids SsmcontactsRotation#contact_ids}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#name SsmcontactsRotation#name}.
+        :param time_zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#time_zone_id SsmcontactsRotation#time_zone_id}.
+        :param recurrence: recurrence block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#recurrence SsmcontactsRotation#recurrence}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#region SsmcontactsRotation#region}
+        :param start_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#start_time SsmcontactsRotation#start_time}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#tags SsmcontactsRotation#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class SsmcontactsRotation(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the SsmcontactsRotation to import.
-        :param import_from_id: The id of the existing SsmcontactsRotation that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing SsmcontactsRotation that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the SsmcontactsRotation to import is found.
         '''
         if __debug__:
@@ -356,13 +356,13 @@ class SsmcontactsRotationConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param contact_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#contact_ids SsmcontactsRotation#contact_ids}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#name SsmcontactsRotation#name}.
-        :param time_zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#time_zone_id SsmcontactsRotation#time_zone_id}.
-        :param recurrence: recurrence block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#recurrence SsmcontactsRotation#recurrence}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#region SsmcontactsRotation#region}
-        :param start_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#start_time SsmcontactsRotation#start_time}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#tags SsmcontactsRotation#tags}.
+        :param contact_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#contact_ids SsmcontactsRotation#contact_ids}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#name SsmcontactsRotation#name}.
+        :param time_zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#time_zone_id SsmcontactsRotation#time_zone_id}.
+        :param recurrence: recurrence block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#recurrence SsmcontactsRotation#recurrence}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#region SsmcontactsRotation#region}
+        :param start_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#start_time SsmcontactsRotation#start_time}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#tags SsmcontactsRotation#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -478,21 +478,21 @@ class SsmcontactsRotationConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def contact_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#contact_ids SsmcontactsRotation#contact_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#contact_ids SsmcontactsRotation#contact_ids}.'''
         result = self._values.get("contact_ids")
         assert result is not None, "Required property 'contact_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#name SsmcontactsRotation#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#name SsmcontactsRotation#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def time_zone_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#time_zone_id SsmcontactsRotation#time_zone_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#time_zone_id SsmcontactsRotation#time_zone_id}.'''
         result = self._values.get("time_zone_id")
         assert result is not None, "Required property 'time_zone_id' is missing"
         return typing.cast(builtins.str, result)
@@ -503,7 +503,7 @@ class SsmcontactsRotationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrence"]]]:
         '''recurrence block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#recurrence SsmcontactsRotation#recurrence}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#recurrence SsmcontactsRotation#recurrence}
         '''
         result = self._values.get("recurrence")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrence"]]], result)
@@ -512,20 +512,20 @@ class SsmcontactsRotationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#region SsmcontactsRotation#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#region SsmcontactsRotation#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def start_time(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#start_time SsmcontactsRotation#start_time}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#start_time SsmcontactsRotation#start_time}.'''
         result = self._values.get("start_time")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#tags SsmcontactsRotation#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#tags SsmcontactsRotation#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -565,12 +565,12 @@ class SsmcontactsRotationRecurrence:
         weekly_settings: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SsmcontactsRotationRecurrenceWeeklySettings", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param number_of_on_calls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#number_of_on_calls SsmcontactsRotation#number_of_on_calls}.
-        :param recurrence_multiplier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#recurrence_multiplier SsmcontactsRotation#recurrence_multiplier}.
-        :param daily_settings: daily_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#daily_settings SsmcontactsRotation#daily_settings}
-        :param monthly_settings: monthly_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#monthly_settings SsmcontactsRotation#monthly_settings}
-        :param shift_coverages: shift_coverages block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#shift_coverages SsmcontactsRotation#shift_coverages}
-        :param weekly_settings: weekly_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#weekly_settings SsmcontactsRotation#weekly_settings}
+        :param number_of_on_calls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#number_of_on_calls SsmcontactsRotation#number_of_on_calls}.
+        :param recurrence_multiplier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#recurrence_multiplier SsmcontactsRotation#recurrence_multiplier}.
+        :param daily_settings: daily_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#daily_settings SsmcontactsRotation#daily_settings}
+        :param monthly_settings: monthly_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#monthly_settings SsmcontactsRotation#monthly_settings}
+        :param shift_coverages: shift_coverages block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#shift_coverages SsmcontactsRotation#shift_coverages}
+        :param weekly_settings: weekly_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#weekly_settings SsmcontactsRotation#weekly_settings}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__70657ddcc8f49189015540937d1641e4d5c8dac76fef62565159a88340843f57)
@@ -595,14 +595,14 @@ class SsmcontactsRotationRecurrence:
 
     @builtins.property
     def number_of_on_calls(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#number_of_on_calls SsmcontactsRotation#number_of_on_calls}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#number_of_on_calls SsmcontactsRotation#number_of_on_calls}.'''
         result = self._values.get("number_of_on_calls")
         assert result is not None, "Required property 'number_of_on_calls' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def recurrence_multiplier(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#recurrence_multiplier SsmcontactsRotation#recurrence_multiplier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#recurrence_multiplier SsmcontactsRotation#recurrence_multiplier}.'''
         result = self._values.get("recurrence_multiplier")
         assert result is not None, "Required property 'recurrence_multiplier' is missing"
         return typing.cast(jsii.Number, result)
@@ -613,7 +613,7 @@ class SsmcontactsRotationRecurrence:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceDailySettings"]]]:
         '''daily_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#daily_settings SsmcontactsRotation#daily_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#daily_settings SsmcontactsRotation#daily_settings}
         '''
         result = self._values.get("daily_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceDailySettings"]]], result)
@@ -624,7 +624,7 @@ class SsmcontactsRotationRecurrence:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceMonthlySettings"]]]:
         '''monthly_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#monthly_settings SsmcontactsRotation#monthly_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#monthly_settings SsmcontactsRotation#monthly_settings}
         '''
         result = self._values.get("monthly_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceMonthlySettings"]]], result)
@@ -635,7 +635,7 @@ class SsmcontactsRotationRecurrence:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoverages"]]]:
         '''shift_coverages block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#shift_coverages SsmcontactsRotation#shift_coverages}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#shift_coverages SsmcontactsRotation#shift_coverages}
         '''
         result = self._values.get("shift_coverages")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoverages"]]], result)
@@ -646,7 +646,7 @@ class SsmcontactsRotationRecurrence:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceWeeklySettings"]]]:
         '''weekly_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#weekly_settings SsmcontactsRotation#weekly_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#weekly_settings SsmcontactsRotation#weekly_settings}
         '''
         result = self._values.get("weekly_settings")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceWeeklySettings"]]], result)
@@ -676,8 +676,8 @@ class SsmcontactsRotationRecurrenceDailySettings:
         minute_of_hour: jsii.Number,
     ) -> None:
         '''
-        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
-        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
+        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
+        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2b3097b14ef1edd9636edc91f0fa3ee23fb422b98c4762c8560f64f0c52b6632)
@@ -690,14 +690,14 @@ class SsmcontactsRotationRecurrenceDailySettings:
 
     @builtins.property
     def hour_of_day(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
         result = self._values.get("hour_of_day")
         assert result is not None, "Required property 'hour_of_day' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def minute_of_hour(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
         result = self._values.get("minute_of_hour")
         assert result is not None, "Required property 'minute_of_hour' is missing"
         return typing.cast(jsii.Number, result)
@@ -910,8 +910,8 @@ class SsmcontactsRotationRecurrenceMonthlySettings:
         hand_off_time: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param day_of_month: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#day_of_month SsmcontactsRotation#day_of_month}.
-        :param hand_off_time: hand_off_time block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hand_off_time SsmcontactsRotation#hand_off_time}
+        :param day_of_month: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#day_of_month SsmcontactsRotation#day_of_month}.
+        :param hand_off_time: hand_off_time block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hand_off_time SsmcontactsRotation#hand_off_time}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ac6c91fd8a85ab35bde2a6056e92dbe3ccc54c3581f3bf8c682f7ff4e610259f)
@@ -925,7 +925,7 @@ class SsmcontactsRotationRecurrenceMonthlySettings:
 
     @builtins.property
     def day_of_month(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#day_of_month SsmcontactsRotation#day_of_month}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#day_of_month SsmcontactsRotation#day_of_month}.'''
         result = self._values.get("day_of_month")
         assert result is not None, "Required property 'day_of_month' is missing"
         return typing.cast(jsii.Number, result)
@@ -936,7 +936,7 @@ class SsmcontactsRotationRecurrenceMonthlySettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime"]]]:
         '''hand_off_time block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hand_off_time SsmcontactsRotation#hand_off_time}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hand_off_time SsmcontactsRotation#hand_off_time}
         '''
         result = self._values.get("hand_off_time")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime"]]], result)
@@ -966,8 +966,8 @@ class SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime:
         minute_of_hour: jsii.Number,
     ) -> None:
         '''
-        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
-        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
+        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
+        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b4384597393f23777afca9b019f36fe30af55579dc3eaa06d808ba0a4bca92fa)
@@ -980,14 +980,14 @@ class SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime:
 
     @builtins.property
     def hour_of_day(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
         result = self._values.get("hour_of_day")
         assert result is not None, "Required property 'hour_of_day' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def minute_of_hour(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
         result = self._values.get("minute_of_hour")
         assert result is not None, "Required property 'minute_of_hour' is missing"
         return typing.cast(jsii.Number, result)
@@ -1002,138 +1002,6 @@ class SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime:
         return "SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.ssmcontactsRotation.SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__46b1c252dca022fa12c91b4ff0d557ca8951ae0320f8fbcab4abc916946fff78)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__296668a4470be6a322b121ca1eeb90abcb18ebc92b9c40d91f8f7c05c203941a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__443ce1f6cf489ec136697b68295ffd3ceaae6a48949fa3b1ea84fe53d9462d1a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.ssmcontactsRotation.SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5a4e348d927d087faa38027e67f6aea9f8a27e17c7f1ab0883a3de22fd7b2491)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="hourOfDayInput")
-    def hour_of_day_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "hourOfDayInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minuteOfHourInput")
-    def minute_of_hour_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "minuteOfHourInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hourOfDay")
-    def hour_of_day(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "hourOfDay"))
-
-    @hour_of_day.setter
-    def hour_of_day(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e8a2477e113f9f3b121f547b2ff8fed61c35cf6f91cb7302e6cf220b6d25d1d1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "hourOfDay", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minuteOfHour")
-    def minute_of_hour(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "minuteOfHour"))
-
-    @minute_of_hour.setter
-    def minute_of_hour(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1da9237980801719f78430c23a8655ba8b586a8b0d7b8101022dfe274e2d16a4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minuteOfHour", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aec35a67f0e12a617f40283dcec540c027ee0747cdc57d7d4410078e3226ba31)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class SsmcontactsRotationRecurrenceMonthlySettingsList(
@@ -1235,10 +1103,8 @@ class SsmcontactsRotationRecurrenceMonthlySettingsOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="handOffTime")
-    def hand_off_time(
-        self,
-    ) -> "SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeList":
-        return typing.cast("SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeList", jsii.get(self, "handOffTime"))
+    def hand_off_time(self) -> "SsmcontactsRotationRecurrenceDailySettingsList":
+        return typing.cast("SsmcontactsRotationRecurrenceDailySettingsList", jsii.get(self, "handOffTime"))
 
     @builtins.property
     @jsii.member(jsii_name="dayOfMonthInput")
@@ -1489,8 +1355,8 @@ class SsmcontactsRotationRecurrenceShiftCoverages:
         coverage_times: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimes", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param map_block_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#map_block_key SsmcontactsRotation#map_block_key}.
-        :param coverage_times: coverage_times block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#coverage_times SsmcontactsRotation#coverage_times}
+        :param map_block_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#map_block_key SsmcontactsRotation#map_block_key}.
+        :param coverage_times: coverage_times block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#coverage_times SsmcontactsRotation#coverage_times}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8cfbf479907fd8f797f72762770866d18903265efe804f0e3ae86e6060a78211)
@@ -1504,7 +1370,7 @@ class SsmcontactsRotationRecurrenceShiftCoverages:
 
     @builtins.property
     def map_block_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#map_block_key SsmcontactsRotation#map_block_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#map_block_key SsmcontactsRotation#map_block_key}.'''
         result = self._values.get("map_block_key")
         assert result is not None, "Required property 'map_block_key' is missing"
         return typing.cast(builtins.str, result)
@@ -1515,7 +1381,7 @@ class SsmcontactsRotationRecurrenceShiftCoverages:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimes"]]]:
         '''coverage_times block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#coverage_times SsmcontactsRotation#coverage_times}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#coverage_times SsmcontactsRotation#coverage_times}
         '''
         result = self._values.get("coverage_times")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimes"]]], result)
@@ -1545,8 +1411,8 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimes:
         start: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param end: end block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#end SsmcontactsRotation#end}
-        :param start: start block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#start SsmcontactsRotation#start}
+        :param end: end block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#end SsmcontactsRotation#end}
+        :param start: start block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#start SsmcontactsRotation#start}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__12ea4056f337c82e5874037e55c2d4b1980f360966429e3c1149367e14533688)
@@ -1564,7 +1430,7 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimes:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd"]]]:
         '''end block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#end SsmcontactsRotation#end}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#end SsmcontactsRotation#end}
         '''
         result = self._values.get("end")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd"]]], result)
@@ -1575,7 +1441,7 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimes:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart"]]]:
         '''start block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#start SsmcontactsRotation#start}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#start SsmcontactsRotation#start}
         '''
         result = self._values.get("start")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart"]]], result)
@@ -1605,8 +1471,8 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd:
         minute_of_hour: jsii.Number,
     ) -> None:
         '''
-        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
-        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
+        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
+        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cc2c7fb0ebe6374f8e246203e6b422fb6e2e018f97a9b454fcc02d8dee3ccce9)
@@ -1619,14 +1485,14 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd:
 
     @builtins.property
     def hour_of_day(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
         result = self._values.get("hour_of_day")
         assert result is not None, "Required property 'hour_of_day' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def minute_of_hour(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
         result = self._values.get("minute_of_hour")
         assert result is not None, "Required property 'minute_of_hour' is missing"
         return typing.cast(jsii.Number, result)
@@ -1641,138 +1507,6 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd:
         return "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.ssmcontactsRotation.SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1904cbc4a7d808795c3e15e293396044020aeed1a99bd150b49b9c49d57986ac)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f01c15b9292808604434600038280da86a52586fb9d703f873679b7d3c3bc439)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0ec4f621614f6a3875566d9d5cb35bafcb4d2932402745ee829e53744094a79a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.ssmcontactsRotation.SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ff8bf4cfea2684c8655abdc6314c6c913844e191ae58d3ad74307e6dbe04115)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="hourOfDayInput")
-    def hour_of_day_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "hourOfDayInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minuteOfHourInput")
-    def minute_of_hour_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "minuteOfHourInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hourOfDay")
-    def hour_of_day(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "hourOfDay"))
-
-    @hour_of_day.setter
-    def hour_of_day(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__01b9c037c8eff030634c2d868d389aaf0497ecd7f817cbe971f8e38d7f4dc329)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "hourOfDay", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minuteOfHour")
-    def minute_of_hour(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "minuteOfHour"))
-
-    @minute_of_hour.setter
-    def minute_of_hour(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ce30add72eea28a2f80e49a04c1da6b5ef49932dd7912b304e912923ff5c260)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minuteOfHour", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__488a2943b7ef441b6432a48af19d6b06a0c46f889e66bd9c7bc0c6e0a73a82d6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesList(
@@ -1891,15 +1625,13 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="end")
-    def end(self) -> "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndList":
-        return typing.cast("SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndList", jsii.get(self, "end"))
+    def end(self) -> "SsmcontactsRotationRecurrenceDailySettingsList":
+        return typing.cast("SsmcontactsRotationRecurrenceDailySettingsList", jsii.get(self, "end"))
 
     @builtins.property
     @jsii.member(jsii_name="start")
-    def start(
-        self,
-    ) -> "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartList":
-        return typing.cast("SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartList", jsii.get(self, "start"))
+    def start(self) -> "SsmcontactsRotationRecurrenceDailySettingsList":
+        return typing.cast("SsmcontactsRotationRecurrenceDailySettingsList", jsii.get(self, "start"))
 
     @builtins.property
     @jsii.member(jsii_name="endInput")
@@ -1946,8 +1678,8 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart:
         minute_of_hour: jsii.Number,
     ) -> None:
         '''
-        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
-        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
+        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
+        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a814e35b0d6d340d04eab9557323097c9172068b8f91dd289089c3a79020d58b)
@@ -1960,14 +1692,14 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart:
 
     @builtins.property
     def hour_of_day(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
         result = self._values.get("hour_of_day")
         assert result is not None, "Required property 'hour_of_day' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def minute_of_hour(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
         result = self._values.get("minute_of_hour")
         assert result is not None, "Required property 'minute_of_hour' is missing"
         return typing.cast(jsii.Number, result)
@@ -1982,138 +1714,6 @@ class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart:
         return "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.ssmcontactsRotation.SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f58609585afcf6743740a0c943dee1202bc72a8f63e8eb3b870e7ab1b07bf14)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3c86a1da65dd5fbc61aaee17f17b080abff75284a765ac38d20e31179c2f056c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d97c43abbf30ee65ccfa0d094820298cd33bb02f0b5e072ac99bc255fc0c9ec8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.ssmcontactsRotation.SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__990d7354b032d3b19dbf13f2b0ec9b4f99beb6a96ad24fc9b12e8e59cbf787fc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="hourOfDayInput")
-    def hour_of_day_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "hourOfDayInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minuteOfHourInput")
-    def minute_of_hour_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "minuteOfHourInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hourOfDay")
-    def hour_of_day(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "hourOfDay"))
-
-    @hour_of_day.setter
-    def hour_of_day(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e1ffa0deb75dc86f068c2c6b6634fc983a8963c9e73deefa6d0ce705e856df8a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "hourOfDay", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minuteOfHour")
-    def minute_of_hour(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "minuteOfHour"))
-
-    @minute_of_hour.setter
-    def minute_of_hour(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3da647da0e6595cc462c442dd7badbfbc7c10cafc6a91b21048d28eac5dd0968)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minuteOfHour", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__775bb434b86fa34cf6d1b1b1067998dbc11c345a93cec7f1036b03bead31791b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class SsmcontactsRotationRecurrenceShiftCoveragesList(
@@ -2275,8 +1875,8 @@ class SsmcontactsRotationRecurrenceWeeklySettings:
         hand_off_time: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param day_of_week: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#day_of_week SsmcontactsRotation#day_of_week}.
-        :param hand_off_time: hand_off_time block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hand_off_time SsmcontactsRotation#hand_off_time}
+        :param day_of_week: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#day_of_week SsmcontactsRotation#day_of_week}.
+        :param hand_off_time: hand_off_time block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hand_off_time SsmcontactsRotation#hand_off_time}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b360953dc9221b89138813cdcc8d9eb7297643be9d06523ff764bf5e0e803ce0)
@@ -2290,7 +1890,7 @@ class SsmcontactsRotationRecurrenceWeeklySettings:
 
     @builtins.property
     def day_of_week(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#day_of_week SsmcontactsRotation#day_of_week}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#day_of_week SsmcontactsRotation#day_of_week}.'''
         result = self._values.get("day_of_week")
         assert result is not None, "Required property 'day_of_week' is missing"
         return typing.cast(builtins.str, result)
@@ -2301,7 +1901,7 @@ class SsmcontactsRotationRecurrenceWeeklySettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime"]]]:
         '''hand_off_time block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hand_off_time SsmcontactsRotation#hand_off_time}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hand_off_time SsmcontactsRotation#hand_off_time}
         '''
         result = self._values.get("hand_off_time")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime"]]], result)
@@ -2331,8 +1931,8 @@ class SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime:
         minute_of_hour: jsii.Number,
     ) -> None:
         '''
-        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
-        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
+        :param hour_of_day: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.
+        :param minute_of_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__296a9cbe75caa96d399990965962ed0744f5eb3e5020613c58bacb3c89aee09e)
@@ -2345,14 +1945,14 @@ class SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime:
 
     @builtins.property
     def hour_of_day(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#hour_of_day SsmcontactsRotation#hour_of_day}.'''
         result = self._values.get("hour_of_day")
         assert result is not None, "Required property 'hour_of_day' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def minute_of_hour(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ssmcontacts_rotation#minute_of_hour SsmcontactsRotation#minute_of_hour}.'''
         result = self._values.get("minute_of_hour")
         assert result is not None, "Required property 'minute_of_hour' is missing"
         return typing.cast(jsii.Number, result)
@@ -2367,138 +1967,6 @@ class SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime:
         return "SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.ssmcontactsRotation.SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__257cee91d078ae2e5870286794dda8c610ac6a9b886f5a826f30cf321e5241af)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__56c36d30c760efc9b82659c7cd793fd38527db12f35aa98efb9b814e37d13c73)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab1a2fe5f487ad4e0bdcf667a90efe15c3bf5d129062432fcf7adc8ed0e2cb4a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.ssmcontactsRotation.SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8dfbbb7c0378a50f82c8904e4090f93b6600b7c1f8c71b40f67a9b88822d1e91)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="hourOfDayInput")
-    def hour_of_day_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "hourOfDayInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="minuteOfHourInput")
-    def minute_of_hour_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "minuteOfHourInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hourOfDay")
-    def hour_of_day(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "hourOfDay"))
-
-    @hour_of_day.setter
-    def hour_of_day(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b57d95c7513ff243478f476cc3ce5cc0b16ef639bc3227061eec5109f7747c2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "hourOfDay", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="minuteOfHour")
-    def minute_of_hour(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "minuteOfHour"))
-
-    @minute_of_hour.setter
-    def minute_of_hour(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2099cc62316fb5005d577a48b86f011ecc86dee5de43a5b0c2609d8ce088b408)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "minuteOfHour", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f36e5c3234aa39a97b91a304b04b4839ade52fcb2e7443b0a754db985f6af8c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class SsmcontactsRotationRecurrenceWeeklySettingsList(
@@ -2600,10 +2068,8 @@ class SsmcontactsRotationRecurrenceWeeklySettingsOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="handOffTime")
-    def hand_off_time(
-        self,
-    ) -> "SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeList":
-        return typing.cast("SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeList", jsii.get(self, "handOffTime"))
+    def hand_off_time(self) -> "SsmcontactsRotationRecurrenceDailySettingsList":
+        return typing.cast("SsmcontactsRotationRecurrenceDailySettingsList", jsii.get(self, "handOffTime"))
 
     @builtins.property
     @jsii.member(jsii_name="dayOfWeekInput")
@@ -2657,27 +2123,19 @@ __all__ = [
     "SsmcontactsRotationRecurrenceList",
     "SsmcontactsRotationRecurrenceMonthlySettings",
     "SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime",
-    "SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeList",
-    "SsmcontactsRotationRecurrenceMonthlySettingsHandOffTimeOutputReference",
     "SsmcontactsRotationRecurrenceMonthlySettingsList",
     "SsmcontactsRotationRecurrenceMonthlySettingsOutputReference",
     "SsmcontactsRotationRecurrenceOutputReference",
     "SsmcontactsRotationRecurrenceShiftCoverages",
     "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimes",
     "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd",
-    "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndList",
-    "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEndOutputReference",
     "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesList",
     "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesOutputReference",
     "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart",
-    "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartList",
-    "SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStartOutputReference",
     "SsmcontactsRotationRecurrenceShiftCoveragesList",
     "SsmcontactsRotationRecurrenceShiftCoveragesOutputReference",
     "SsmcontactsRotationRecurrenceWeeklySettings",
     "SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime",
-    "SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeList",
-    "SsmcontactsRotationRecurrenceWeeklySettingsHandOffTimeOutputReference",
     "SsmcontactsRotationRecurrenceWeeklySettingsList",
     "SsmcontactsRotationRecurrenceWeeklySettingsOutputReference",
 ]
@@ -2880,53 +2338,6 @@ def _typecheckingstub__b4384597393f23777afca9b019f36fe30af55579dc3eaa06d808ba0a4
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__46b1c252dca022fa12c91b4ff0d557ca8951ae0320f8fbcab4abc916946fff78(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__296668a4470be6a322b121ca1eeb90abcb18ebc92b9c40d91f8f7c05c203941a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__443ce1f6cf489ec136697b68295ffd3ceaae6a48949fa3b1ea84fe53d9462d1a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5a4e348d927d087faa38027e67f6aea9f8a27e17c7f1ab0883a3de22fd7b2491(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e8a2477e113f9f3b121f547b2ff8fed61c35cf6f91cb7302e6cf220b6d25d1d1(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1da9237980801719f78430c23a8655ba8b586a8b0d7b8101022dfe274e2d16a4(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aec35a67f0e12a617f40283dcec540c027ee0747cdc57d7d4410078e3226ba31(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SsmcontactsRotationRecurrenceMonthlySettingsHandOffTime]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__a8ba8b6345704cdbcbd4b8d65cb1b891f055a57aa5d6b4c30c3918f9f4e32d7b(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -3049,53 +2460,6 @@ def _typecheckingstub__cc2c7fb0ebe6374f8e246203e6b422fb6e2e018f97a9b454fcc02d8de
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__1904cbc4a7d808795c3e15e293396044020aeed1a99bd150b49b9c49d57986ac(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f01c15b9292808604434600038280da86a52586fb9d703f873679b7d3c3bc439(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0ec4f621614f6a3875566d9d5cb35bafcb4d2932402745ee829e53744094a79a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ff8bf4cfea2684c8655abdc6314c6c913844e191ae58d3ad74307e6dbe04115(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__01b9c037c8eff030634c2d868d389aaf0497ecd7f817cbe971f8e38d7f4dc329(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ce30add72eea28a2f80e49a04c1da6b5ef49932dd7912b304e912923ff5c260(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__488a2943b7ef441b6432a48af19d6b06a0c46f889e66bd9c7bc0c6e0a73a82d6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesEnd]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__67ecfd1c36100a6c1b7a9929cadc727680ac436094b9495068f34e818fe7353c(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -3147,53 +2511,6 @@ def _typecheckingstub__a814e35b0d6d340d04eab9557323097c9172068b8f91dd289089c3a79
     *,
     hour_of_day: jsii.Number,
     minute_of_hour: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3f58609585afcf6743740a0c943dee1202bc72a8f63e8eb3b870e7ab1b07bf14(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3c86a1da65dd5fbc61aaee17f17b080abff75284a765ac38d20e31179c2f056c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d97c43abbf30ee65ccfa0d094820298cd33bb02f0b5e072ac99bc255fc0c9ec8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__990d7354b032d3b19dbf13f2b0ec9b4f99beb6a96ad24fc9b12e8e59cbf787fc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e1ffa0deb75dc86f068c2c6b6634fc983a8963c9e73deefa6d0ce705e856df8a(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3da647da0e6595cc462c442dd7badbfbc7c10cafc6a91b21048d28eac5dd0968(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__775bb434b86fa34cf6d1b1b1067998dbc11c345a93cec7f1036b03bead31791b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SsmcontactsRotationRecurrenceShiftCoveragesCoverageTimesStart]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -3257,53 +2574,6 @@ def _typecheckingstub__296a9cbe75caa96d399990965962ed0744f5eb3e5020613c58bacb3c8
     *,
     hour_of_day: jsii.Number,
     minute_of_hour: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__257cee91d078ae2e5870286794dda8c610ac6a9b886f5a826f30cf321e5241af(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__56c36d30c760efc9b82659c7cd793fd38527db12f35aa98efb9b814e37d13c73(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ab1a2fe5f487ad4e0bdcf667a90efe15c3bf5d129062432fcf7adc8ed0e2cb4a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8dfbbb7c0378a50f82c8904e4090f93b6600b7c1f8c71b40f67a9b88822d1e91(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b57d95c7513ff243478f476cc3ce5cc0b16ef639bc3227061eec5109f7747c2(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2099cc62316fb5005d577a48b86f011ecc86dee5de43a5b0c2609d8ce088b408(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3f36e5c3234aa39a97b91a304b04b4839ade52fcb2e7443b0a754db985f6af8c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SsmcontactsRotationRecurrenceWeeklySettingsHandOffTime]],
 ) -> None:
     """Type checking stubs"""
     pass

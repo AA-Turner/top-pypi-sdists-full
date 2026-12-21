@@ -8,7 +8,7 @@ from pydantic import ConfigDict, Field, field_validator
 from ...session_values import EXPERIMENTAL, EncryptedValue, Termination, UnknownTermination
 from ..genai import GenAISpanParent
 from ..model import RuntimeModel
-from ..session.commands import SessionCommand, SessionCommandResult
+from ..session.commands import SessionCommand, SessionCommandResult, TurnLineage
 from .models import StartSessionRequest, StartSessionResult
 
 
@@ -38,6 +38,12 @@ class SendAgentMessageRequest(AgentMessageRouting):
     genai_trace_parent: GenAISpanParent | None = Field(
         default=None, exclude_if=lambda parent: parent is None
     )
+    # The lineage of the Turn this starts in the recipient, for telemetry.
+    turn_lineage: TurnLineage | None = Field(
+        default=None,
+        exclude_if=lambda lineage: lineage is None,
+        json_schema_extra=EXPERIMENTAL,
+    )
 
 
 class AgentTaskRouting(RuntimeModel):
@@ -61,6 +67,12 @@ class SendAgentTaskRequest(AgentTaskRouting):
     conversation: Literal["fresh", "inherited"] = "fresh"
     genai_trace_parent: GenAISpanParent | None = Field(
         default=None, exclude_if=lambda parent: parent is None
+    )
+    # The lineage of the Turn this starts in the recipient, for telemetry.
+    turn_lineage: TurnLineage | None = Field(
+        default=None,
+        exclude_if=lambda lineage: lineage is None,
+        json_schema_extra=EXPERIMENTAL,
     )
 
 
@@ -99,8 +111,9 @@ class EncryptedAgentRequest(RuntimeModel):
 
     The sender's worker sends an encrypted request instead of the plain request whose ``type`` is
     the same without ``_encrypted``. ``encrypted`` holds that whole plain request as JSON, its trace
-    parent included. Only the fields that the control plane routes and admits the request on stay in
-    plain text, and they repeat the sealed ones.
+    parent included, but not its Turn lineage. Only the fields that the control plane routes and
+    admits the request on stay in plain text, and they repeat the sealed ones. The Turn lineage, ids
+    only, stays in plain text too.
 
     This model is experimental: a minor release can change it without a compatibility path.
     """
@@ -114,6 +127,11 @@ class SendAgentMessageEncryptedRequest(EncryptedAgentRequest, AgentMessageRoutin
     """A ``SendAgentMessageRequest`` of an encrypted Session, with the message sealed."""
 
     type: Literal["agent_message_encrypted"] = "agent_message_encrypted"  # pyright: ignore[reportIncompatibleVariableOverride]
+    # In clear, not sealed: Turn ids are not content, and a recipient worker before the lineage
+    # would refuse it in the sealed request.
+    turn_lineage: TurnLineage | None = Field(
+        default=None, exclude_if=lambda lineage: lineage is None
+    )
 
 
 class SendAgentTaskEncryptedRequest(EncryptedAgentRequest, AgentTaskRouting):
@@ -121,6 +139,10 @@ class SendAgentTaskEncryptedRequest(EncryptedAgentRequest, AgentTaskRouting):
 
     type: Literal["agent_task_encrypted"] = "agent_task_encrypted"  # pyright: ignore[reportIncompatibleVariableOverride]
     conversation: Literal["fresh", "inherited"] = "fresh"
+    # In clear, as on `SendAgentMessageEncryptedRequest`.
+    turn_lineage: TurnLineage | None = Field(
+        default=None, exclude_if=lambda lineage: lineage is None
+    )
 
 
 class SendAgentResultEncryptedRequest(EncryptedAgentRequest, AgentResultRouting):

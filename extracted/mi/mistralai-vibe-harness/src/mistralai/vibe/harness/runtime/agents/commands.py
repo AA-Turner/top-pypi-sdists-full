@@ -98,7 +98,8 @@ def build_agent_command(
 
     An encrypted request gets the same Turn ids and task context as its plain form, from its plain
     fields. Its sealed value goes on unchanged in an ``EncryptedAgentInput``, which the recipient's
-    worker opens. Its trace parent is sealed, so the command carries none.
+    worker opens. Its trace parent is sealed, so the command carries none; its Turn lineage is in
+    clear, and the command carries it.
     """
     if isinstance(request, AgentTaskRouting):
         context: core_protocol.AgentTaskContext = (
@@ -114,6 +115,7 @@ def build_agent_command(
             task_context=context,
             message=_agent_input(request, "task", source=source, recipient=recipient),
             genai_trace_parent=_trace_parent(request),
+            turn_lineage=request.turn_lineage,
         )
     if isinstance(request, AgentResultRouting):
         result: AgentResultInput | EncryptedAgentInput
@@ -137,6 +139,7 @@ def build_agent_command(
             new_turn_id=str(uuid5(request.command_id, "turn")),
             message=_agent_input(request, "message", source=source, recipient=recipient),
             genai_trace_parent=_trace_parent(request),
+            turn_lineage=request.turn_lineage,
         )
     command = request.command
     if not isinstance(command, StartTurnCommand):

@@ -13,11 +13,10 @@ from arviz_stats.loo.loo_helper import (
     _get_weights_and_k_i,
     _log_lik_i,
     _prepare_loo_inputs,
-    _warn_pareto_k,
     _warn_pointwise_loo,
 )
 from arviz_stats.loo.loo_moment_match import loo_moment_match
-from arviz_stats.utils import ELPDDataLOO
+from arviz_stats.utils import ELPDDataLOO, _warn_pareto_k
 
 
 def loo(
@@ -247,7 +246,7 @@ def loo(
 
         elpd, elpd_se, p_loo, _ = elpd_i.azstats.loo_summary(p_loo_i)
 
-        _, mix_pareto_k = mix_log_weights.azstats.psislw(r_eff=reff, dim=sample_dims)
+        _, mix_pareto_k = (-mix_log_weights).azstats.psislw(r_eff=reff, dim=sample_dims)
         warn_mg, good_k = _warn_pareto_k(mix_pareto_k, n_samples)
 
         if pointwise:
@@ -266,6 +265,7 @@ def loo(
             pareto_k=mix_pareto_k if pointwise else None,
             approx_posterior=False,
             log_weights=mix_log_weights,
+            observed=loo_inputs.observed,
         )
 
     if moment_match:
@@ -279,6 +279,7 @@ def loo(
             log_weights=log_weights,
             pareto_k=pareto_k,
             approx_posterior=False,
+            observed=loo_inputs.observed,
         )
         return loo_moment_match(
             data,
@@ -300,6 +301,7 @@ def loo(
         pareto_k=pareto_k,
         approx_posterior=False,
         log_jacobian=jacobian_da,
+        observed=loo_inputs.observed,
     )
 
 

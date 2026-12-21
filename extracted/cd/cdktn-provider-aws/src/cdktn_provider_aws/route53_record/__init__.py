@@ -1,7 +1,7 @@
 r'''
 # `aws_route53_record`
 
-Refer to the Terraform Registry for docs: [`aws_route53_record`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record).
+Refer to the Terraform Registry for docs: [`aws_route53_record`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class Route53Record(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.route53Record.Route53Record",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record aws_route53_record}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record aws_route53_record}.'''
 
     def __init__(
         self,
@@ -81,28 +81,28 @@ class Route53Record(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record aws_route53_record} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record aws_route53_record} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#name Route53Record#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#type Route53Record#type}.
-        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.
-        :param alias: alias block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#alias Route53Record#alias}
-        :param allow_overwrite: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#allow_overwrite Route53Record#allow_overwrite}.
-        :param cidr_routing_policy: cidr_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#cidr_routing_policy Route53Record#cidr_routing_policy}
-        :param failover_routing_policy: failover_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#failover_routing_policy Route53Record#failover_routing_policy}
-        :param geolocation_routing_policy: geolocation_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#geolocation_routing_policy Route53Record#geolocation_routing_policy}
-        :param geoproximity_routing_policy: geoproximity_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#geoproximity_routing_policy Route53Record#geoproximity_routing_policy}
-        :param health_check_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#health_check_id Route53Record#health_check_id}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#id Route53Record#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param latency_routing_policy: latency_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#latency_routing_policy Route53Record#latency_routing_policy}
-        :param multivalue_answer_routing_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#multivalue_answer_routing_policy Route53Record#multivalue_answer_routing_policy}.
-        :param records: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#records Route53Record#records}.
-        :param set_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#set_identifier Route53Record#set_identifier}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#timeouts Route53Record#timeouts}
-        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#ttl Route53Record#ttl}.
-        :param weighted_routing_policy: weighted_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#weighted_routing_policy Route53Record#weighted_routing_policy}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#name Route53Record#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#type Route53Record#type}.
+        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.
+        :param alias: alias block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#alias Route53Record#alias}
+        :param allow_overwrite: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#allow_overwrite Route53Record#allow_overwrite}.
+        :param cidr_routing_policy: cidr_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#cidr_routing_policy Route53Record#cidr_routing_policy}
+        :param failover_routing_policy: failover_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#failover_routing_policy Route53Record#failover_routing_policy}
+        :param geolocation_routing_policy: geolocation_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#geolocation_routing_policy Route53Record#geolocation_routing_policy}
+        :param geoproximity_routing_policy: geoproximity_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#geoproximity_routing_policy Route53Record#geoproximity_routing_policy}
+        :param health_check_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#health_check_id Route53Record#health_check_id}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#id Route53Record#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param latency_routing_policy: latency_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#latency_routing_policy Route53Record#latency_routing_policy}
+        :param multivalue_answer_routing_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#multivalue_answer_routing_policy Route53Record#multivalue_answer_routing_policy}.
+        :param records: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#records Route53Record#records}.
+        :param set_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#set_identifier Route53Record#set_identifier}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#timeouts Route53Record#timeouts}
+        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#ttl Route53Record#ttl}.
+        :param weighted_routing_policy: weighted_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#weighted_routing_policy Route53Record#weighted_routing_policy}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -158,7 +158,7 @@ class Route53Record(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the Route53Record to import.
-        :param import_from_id: The id of the existing Route53Record that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing Route53Record that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the Route53Record to import is found.
         '''
         if __debug__:
@@ -178,9 +178,9 @@ class Route53Record(
         zone_id: builtins.str,
     ) -> None:
         '''
-        :param evaluate_target_health: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#evaluate_target_health Route53Record#evaluate_target_health}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#name Route53Record#name}.
-        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.
+        :param evaluate_target_health: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#evaluate_target_health Route53Record#evaluate_target_health}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#name Route53Record#name}.
+        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.
         '''
         value = Route53RecordAlias(
             evaluate_target_health=evaluate_target_health, name=name, zone_id=zone_id
@@ -196,8 +196,8 @@ class Route53Record(
         location_name: builtins.str,
     ) -> None:
         '''
-        :param collection_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#collection_id Route53Record#collection_id}.
-        :param location_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#location_name Route53Record#location_name}.
+        :param collection_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#collection_id Route53Record#collection_id}.
+        :param location_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#location_name Route53Record#location_name}.
         '''
         value = Route53RecordCidrRoutingPolicy(
             collection_id=collection_id, location_name=location_name
@@ -208,7 +208,7 @@ class Route53Record(
     @jsii.member(jsii_name="putFailoverRoutingPolicy")
     def put_failover_routing_policy(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#type Route53Record#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#type Route53Record#type}.
         '''
         value = Route53RecordFailoverRoutingPolicy(type=type)
 
@@ -223,9 +223,9 @@ class Route53Record(
         subdivision: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param continent: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#continent Route53Record#continent}.
-        :param country: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#country Route53Record#country}.
-        :param subdivision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#subdivision Route53Record#subdivision}.
+        :param continent: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#continent Route53Record#continent}.
+        :param country: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#country Route53Record#country}.
+        :param subdivision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#subdivision Route53Record#subdivision}.
         '''
         value = Route53RecordGeolocationRoutingPolicy(
             continent=continent, country=country, subdivision=subdivision
@@ -243,10 +243,10 @@ class Route53Record(
         local_zone_group: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param aws_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#aws_region Route53Record#aws_region}.
-        :param bias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#bias Route53Record#bias}.
-        :param coordinates: coordinates block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#coordinates Route53Record#coordinates}
-        :param local_zone_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#local_zone_group Route53Record#local_zone_group}.
+        :param aws_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#aws_region Route53Record#aws_region}.
+        :param bias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#bias Route53Record#bias}.
+        :param coordinates: coordinates block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#coordinates Route53Record#coordinates}
+        :param local_zone_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#local_zone_group Route53Record#local_zone_group}.
         '''
         value = Route53RecordGeoproximityRoutingPolicy(
             aws_region=aws_region,
@@ -260,7 +260,7 @@ class Route53Record(
     @jsii.member(jsii_name="putLatencyRoutingPolicy")
     def put_latency_routing_policy(self, *, region: builtins.str) -> None:
         '''
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#region Route53Record#region}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#region Route53Record#region}.
         '''
         value = Route53RecordLatencyRoutingPolicy(region=region)
 
@@ -275,9 +275,9 @@ class Route53Record(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#create Route53Record#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#delete Route53Record#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#update Route53Record#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#create Route53Record#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#delete Route53Record#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#update Route53Record#update}.
         '''
         value = Route53RecordTimeouts(create=create, delete=delete, update=update)
 
@@ -286,7 +286,7 @@ class Route53Record(
     @jsii.member(jsii_name="putWeightedRoutingPolicy")
     def put_weighted_routing_policy(self, *, weight: jsii.Number) -> None:
         '''
-        :param weight: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#weight Route53Record#weight}.
+        :param weight: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#weight Route53Record#weight}.
         '''
         value = Route53RecordWeightedRoutingPolicy(weight=weight)
 
@@ -678,9 +678,9 @@ class Route53RecordAlias:
         zone_id: builtins.str,
     ) -> None:
         '''
-        :param evaluate_target_health: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#evaluate_target_health Route53Record#evaluate_target_health}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#name Route53Record#name}.
-        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.
+        :param evaluate_target_health: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#evaluate_target_health Route53Record#evaluate_target_health}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#name Route53Record#name}.
+        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2d47db77249a5c6a95cbfd4697b5ddbd954d5e25d80cc7cb3408a9e1df5cdc76)
@@ -697,21 +697,21 @@ class Route53RecordAlias:
     def evaluate_target_health(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#evaluate_target_health Route53Record#evaluate_target_health}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#evaluate_target_health Route53Record#evaluate_target_health}.'''
         result = self._values.get("evaluate_target_health")
         assert result is not None, "Required property 'evaluate_target_health' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#name Route53Record#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#name Route53Record#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def zone_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.'''
         result = self._values.get("zone_id")
         assert result is not None, "Required property 'zone_id' is missing"
         return typing.cast(builtins.str, result)
@@ -832,8 +832,8 @@ class Route53RecordCidrRoutingPolicy:
         location_name: builtins.str,
     ) -> None:
         '''
-        :param collection_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#collection_id Route53Record#collection_id}.
-        :param location_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#location_name Route53Record#location_name}.
+        :param collection_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#collection_id Route53Record#collection_id}.
+        :param location_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#location_name Route53Record#location_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3ef683bfbabe6557ec767cef85d3926de71a65b47155a86791f5498dcaf9122f)
@@ -846,14 +846,14 @@ class Route53RecordCidrRoutingPolicy:
 
     @builtins.property
     def collection_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#collection_id Route53Record#collection_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#collection_id Route53Record#collection_id}.'''
         result = self._values.get("collection_id")
         assert result is not None, "Required property 'collection_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def location_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#location_name Route53Record#location_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#location_name Route53Record#location_name}.'''
         result = self._values.get("location_name")
         assert result is not None, "Required property 'location_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1009,24 +1009,24 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#name Route53Record#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#type Route53Record#type}.
-        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.
-        :param alias: alias block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#alias Route53Record#alias}
-        :param allow_overwrite: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#allow_overwrite Route53Record#allow_overwrite}.
-        :param cidr_routing_policy: cidr_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#cidr_routing_policy Route53Record#cidr_routing_policy}
-        :param failover_routing_policy: failover_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#failover_routing_policy Route53Record#failover_routing_policy}
-        :param geolocation_routing_policy: geolocation_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#geolocation_routing_policy Route53Record#geolocation_routing_policy}
-        :param geoproximity_routing_policy: geoproximity_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#geoproximity_routing_policy Route53Record#geoproximity_routing_policy}
-        :param health_check_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#health_check_id Route53Record#health_check_id}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#id Route53Record#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param latency_routing_policy: latency_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#latency_routing_policy Route53Record#latency_routing_policy}
-        :param multivalue_answer_routing_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#multivalue_answer_routing_policy Route53Record#multivalue_answer_routing_policy}.
-        :param records: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#records Route53Record#records}.
-        :param set_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#set_identifier Route53Record#set_identifier}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#timeouts Route53Record#timeouts}
-        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#ttl Route53Record#ttl}.
-        :param weighted_routing_policy: weighted_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#weighted_routing_policy Route53Record#weighted_routing_policy}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#name Route53Record#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#type Route53Record#type}.
+        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.
+        :param alias: alias block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#alias Route53Record#alias}
+        :param allow_overwrite: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#allow_overwrite Route53Record#allow_overwrite}.
+        :param cidr_routing_policy: cidr_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#cidr_routing_policy Route53Record#cidr_routing_policy}
+        :param failover_routing_policy: failover_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#failover_routing_policy Route53Record#failover_routing_policy}
+        :param geolocation_routing_policy: geolocation_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#geolocation_routing_policy Route53Record#geolocation_routing_policy}
+        :param geoproximity_routing_policy: geoproximity_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#geoproximity_routing_policy Route53Record#geoproximity_routing_policy}
+        :param health_check_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#health_check_id Route53Record#health_check_id}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#id Route53Record#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param latency_routing_policy: latency_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#latency_routing_policy Route53Record#latency_routing_policy}
+        :param multivalue_answer_routing_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#multivalue_answer_routing_policy Route53Record#multivalue_answer_routing_policy}.
+        :param records: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#records Route53Record#records}.
+        :param set_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#set_identifier Route53Record#set_identifier}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#timeouts Route53Record#timeouts}
+        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#ttl Route53Record#ttl}.
+        :param weighted_routing_policy: weighted_routing_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#weighted_routing_policy Route53Record#weighted_routing_policy}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1191,21 +1191,21 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#name Route53Record#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#name Route53Record#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#type Route53Record#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#type Route53Record#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def zone_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#zone_id Route53Record#zone_id}.'''
         result = self._values.get("zone_id")
         assert result is not None, "Required property 'zone_id' is missing"
         return typing.cast(builtins.str, result)
@@ -1214,7 +1214,7 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def alias(self) -> typing.Optional["Route53RecordAlias"]:
         '''alias block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#alias Route53Record#alias}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#alias Route53Record#alias}
         '''
         result = self._values.get("alias")
         return typing.cast(typing.Optional["Route53RecordAlias"], result)
@@ -1223,7 +1223,7 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def allow_overwrite(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#allow_overwrite Route53Record#allow_overwrite}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#allow_overwrite Route53Record#allow_overwrite}.'''
         result = self._values.get("allow_overwrite")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1231,7 +1231,7 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def cidr_routing_policy(self) -> typing.Optional["Route53RecordCidrRoutingPolicy"]:
         '''cidr_routing_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#cidr_routing_policy Route53Record#cidr_routing_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#cidr_routing_policy Route53Record#cidr_routing_policy}
         '''
         result = self._values.get("cidr_routing_policy")
         return typing.cast(typing.Optional["Route53RecordCidrRoutingPolicy"], result)
@@ -1242,7 +1242,7 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["Route53RecordFailoverRoutingPolicy"]:
         '''failover_routing_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#failover_routing_policy Route53Record#failover_routing_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#failover_routing_policy Route53Record#failover_routing_policy}
         '''
         result = self._values.get("failover_routing_policy")
         return typing.cast(typing.Optional["Route53RecordFailoverRoutingPolicy"], result)
@@ -1253,7 +1253,7 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["Route53RecordGeolocationRoutingPolicy"]:
         '''geolocation_routing_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#geolocation_routing_policy Route53Record#geolocation_routing_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#geolocation_routing_policy Route53Record#geolocation_routing_policy}
         '''
         result = self._values.get("geolocation_routing_policy")
         return typing.cast(typing.Optional["Route53RecordGeolocationRoutingPolicy"], result)
@@ -1264,20 +1264,20 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["Route53RecordGeoproximityRoutingPolicy"]:
         '''geoproximity_routing_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#geoproximity_routing_policy Route53Record#geoproximity_routing_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#geoproximity_routing_policy Route53Record#geoproximity_routing_policy}
         '''
         result = self._values.get("geoproximity_routing_policy")
         return typing.cast(typing.Optional["Route53RecordGeoproximityRoutingPolicy"], result)
 
     @builtins.property
     def health_check_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#health_check_id Route53Record#health_check_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#health_check_id Route53Record#health_check_id}.'''
         result = self._values.get("health_check_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#id Route53Record#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#id Route53Record#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1291,7 +1291,7 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["Route53RecordLatencyRoutingPolicy"]:
         '''latency_routing_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#latency_routing_policy Route53Record#latency_routing_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#latency_routing_policy Route53Record#latency_routing_policy}
         '''
         result = self._values.get("latency_routing_policy")
         return typing.cast(typing.Optional["Route53RecordLatencyRoutingPolicy"], result)
@@ -1300,19 +1300,19 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def multivalue_answer_routing_policy(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#multivalue_answer_routing_policy Route53Record#multivalue_answer_routing_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#multivalue_answer_routing_policy Route53Record#multivalue_answer_routing_policy}.'''
         result = self._values.get("multivalue_answer_routing_policy")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def records(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#records Route53Record#records}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#records Route53Record#records}.'''
         result = self._values.get("records")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def set_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#set_identifier Route53Record#set_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#set_identifier Route53Record#set_identifier}.'''
         result = self._values.get("set_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1320,14 +1320,14 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["Route53RecordTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#timeouts Route53Record#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#timeouts Route53Record#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["Route53RecordTimeouts"], result)
 
     @builtins.property
     def ttl(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#ttl Route53Record#ttl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#ttl Route53Record#ttl}.'''
         result = self._values.get("ttl")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1337,7 +1337,7 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["Route53RecordWeightedRoutingPolicy"]:
         '''weighted_routing_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#weighted_routing_policy Route53Record#weighted_routing_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#weighted_routing_policy Route53Record#weighted_routing_policy}
         '''
         result = self._values.get("weighted_routing_policy")
         return typing.cast(typing.Optional["Route53RecordWeightedRoutingPolicy"], result)
@@ -1362,7 +1362,7 @@ class Route53RecordConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class Route53RecordFailoverRoutingPolicy:
     def __init__(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#type Route53Record#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#type Route53Record#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0be8e30d1701af8c5a3f8f3e248d15e65a20e68f31f97c2c1e1982bebee114cd)
@@ -1373,7 +1373,7 @@ class Route53RecordFailoverRoutingPolicy:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#type Route53Record#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#type Route53Record#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -1461,9 +1461,9 @@ class Route53RecordGeolocationRoutingPolicy:
         subdivision: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param continent: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#continent Route53Record#continent}.
-        :param country: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#country Route53Record#country}.
-        :param subdivision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#subdivision Route53Record#subdivision}.
+        :param continent: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#continent Route53Record#continent}.
+        :param country: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#country Route53Record#country}.
+        :param subdivision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#subdivision Route53Record#subdivision}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8ddf00c68d329f75fac7c4cc6542bdc83aa5c2d825dc2e9dbef6e2d4fafcd33b)
@@ -1480,19 +1480,19 @@ class Route53RecordGeolocationRoutingPolicy:
 
     @builtins.property
     def continent(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#continent Route53Record#continent}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#continent Route53Record#continent}.'''
         result = self._values.get("continent")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def country(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#country Route53Record#country}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#country Route53Record#country}.'''
         result = self._values.get("country")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def subdivision(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#subdivision Route53Record#subdivision}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#subdivision Route53Record#subdivision}.'''
         result = self._values.get("subdivision")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1629,10 +1629,10 @@ class Route53RecordGeoproximityRoutingPolicy:
         local_zone_group: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param aws_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#aws_region Route53Record#aws_region}.
-        :param bias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#bias Route53Record#bias}.
-        :param coordinates: coordinates block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#coordinates Route53Record#coordinates}
-        :param local_zone_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#local_zone_group Route53Record#local_zone_group}.
+        :param aws_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#aws_region Route53Record#aws_region}.
+        :param bias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#bias Route53Record#bias}.
+        :param coordinates: coordinates block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#coordinates Route53Record#coordinates}
+        :param local_zone_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#local_zone_group Route53Record#local_zone_group}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9bcc5530ff4af126b5c0d53496284984b1a842ba80f231dbc262565e269a3785)
@@ -1652,13 +1652,13 @@ class Route53RecordGeoproximityRoutingPolicy:
 
     @builtins.property
     def aws_region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#aws_region Route53Record#aws_region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#aws_region Route53Record#aws_region}.'''
         result = self._values.get("aws_region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def bias(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#bias Route53Record#bias}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#bias Route53Record#bias}.'''
         result = self._values.get("bias")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1668,14 +1668,14 @@ class Route53RecordGeoproximityRoutingPolicy:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordGeoproximityRoutingPolicyCoordinates"]]]:
         '''coordinates block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#coordinates Route53Record#coordinates}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#coordinates Route53Record#coordinates}
         '''
         result = self._values.get("coordinates")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordGeoproximityRoutingPolicyCoordinates"]]], result)
 
     @builtins.property
     def local_zone_group(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#local_zone_group Route53Record#local_zone_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#local_zone_group Route53Record#local_zone_group}.'''
         result = self._values.get("local_zone_group")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1699,8 +1699,8 @@ class Route53RecordGeoproximityRoutingPolicy:
 class Route53RecordGeoproximityRoutingPolicyCoordinates:
     def __init__(self, *, latitude: builtins.str, longitude: builtins.str) -> None:
         '''
-        :param latitude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#latitude Route53Record#latitude}.
-        :param longitude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#longitude Route53Record#longitude}.
+        :param latitude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#latitude Route53Record#latitude}.
+        :param longitude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#longitude Route53Record#longitude}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4cec0837efc40ae9fa96af697fe64f2e600f5c02e14218fa5cbc68390dbd4610)
@@ -1713,14 +1713,14 @@ class Route53RecordGeoproximityRoutingPolicyCoordinates:
 
     @builtins.property
     def latitude(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#latitude Route53Record#latitude}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#latitude Route53Record#latitude}.'''
         result = self._values.get("latitude")
         assert result is not None, "Required property 'latitude' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def longitude(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#longitude Route53Record#longitude}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#longitude Route53Record#longitude}.'''
         result = self._values.get("longitude")
         assert result is not None, "Required property 'longitude' is missing"
         return typing.cast(builtins.str, result)
@@ -2007,7 +2007,7 @@ class Route53RecordGeoproximityRoutingPolicyOutputReference(
 class Route53RecordLatencyRoutingPolicy:
     def __init__(self, *, region: builtins.str) -> None:
         '''
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#region Route53Record#region}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#region Route53Record#region}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__029378f8fc116638019527f9cd9e5197687bcb1839ab3008c1749472148460fc)
@@ -2018,7 +2018,7 @@ class Route53RecordLatencyRoutingPolicy:
 
     @builtins.property
     def region(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#region Route53Record#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#region Route53Record#region}.'''
         result = self._values.get("region")
         assert result is not None, "Required property 'region' is missing"
         return typing.cast(builtins.str, result)
@@ -2102,9 +2102,9 @@ class Route53RecordTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#create Route53Record#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#delete Route53Record#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#update Route53Record#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#create Route53Record#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#delete Route53Record#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#update Route53Record#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3e6601685017b76fad35e8fac2316301df43652a2f8ddb21e0c551a675f56484)
@@ -2121,19 +2121,19 @@ class Route53RecordTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#create Route53Record#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#create Route53Record#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#delete Route53Record#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#delete Route53Record#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#update Route53Record#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#update Route53Record#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2258,7 +2258,7 @@ class Route53RecordTimeoutsOutputReference(
 class Route53RecordWeightedRoutingPolicy:
     def __init__(self, *, weight: jsii.Number) -> None:
         '''
-        :param weight: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#weight Route53Record#weight}.
+        :param weight: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#weight Route53Record#weight}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1f2ed7aee57cf33447f9430087ccc2294035460faf9d73eafab88f2b49449070)
@@ -2269,7 +2269,7 @@ class Route53RecordWeightedRoutingPolicy:
 
     @builtins.property
     def weight(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_record#weight Route53Record#weight}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_record#weight Route53Record#weight}.'''
         result = self._values.get("weight")
         assert result is not None, "Required property 'weight' is missing"
         return typing.cast(jsii.Number, result)

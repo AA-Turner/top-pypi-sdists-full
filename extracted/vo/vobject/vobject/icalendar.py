@@ -144,18 +144,13 @@ def getTzid(tzid, smart=True):
         _tz = __tzidMap.get(key)
     if smart and key and _tz is None:
         if zoneinfo is not None:
+            # Use the canonical spelling first: on a case-insensitive file
+            # system (macOS) ZoneInfo("america/chicago") would succeed and
+            # keep that key.
+            name = _zoneinfo_lower_map(zoneinfo.TZPATH).get(key.lower(), key)
             try:
-                _tz = zoneinfo.ZoneInfo(key)
-            except zoneinfo.ZoneInfoNotFoundError as e:
-                canonical = _zoneinfo_lower_map(zoneinfo.TZPATH).get(key.lower())
-                if canonical is not None:
-                    try:
-                        _tz = zoneinfo.ZoneInfo(canonical)
-                    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError) as err:
-                        logging.error("Unknown Timezone: %r (%s)", key, err)
-                else:
-                    logging.error("Unknown Timezone: %r (%s)", key, e)
-            except (ValueError, OSError) as e:
+                _tz = zoneinfo.ZoneInfo(name)
+            except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError) as e:
                 logging.error("Unknown Timezone: %r (%s)", key, e)
         else:
             # No zoneinfo (Python 2.7, or 3.6-3.8 without backports.zoneinfo):
@@ -537,6 +532,9 @@ class RecurringComponent(Component):
                         return None
 
                 if name in DATENAMES:
+                    if not line.value:
+                        # an empty RDATE or EXDATE adds nothing
+                        continue
                     if type(line.value[0]) == datetime.datetime:
                         for dt in line.value:
                             # Match DTSTART's time zone handling, as UNTIL
@@ -586,15 +584,24 @@ class RecurringComponent(Component):
                     # shouldn't get one, either:
                     ignoretz = (not isinstance(dtstart, datetime.datetime) or
                                 dtstart.tzinfo is None)
+                    # Only UNTIL is needed here, so leave out the BY* parts:
+                    # with no dtstart, dateutil checks BYHOUR, BYMINUTE and
+                    # BYSECOND against the current time, and would reject a
+                    # rule like FREQ=HOURLY;INTERVAL=2;BYHOUR=10 at odd hours.
+                    until_value = ';'.join(
+                        pair for pair in value.split(';')
+                        if pair.split('=')[0].upper() in ('FREQ', 'UNTIL'))
                     try:
-                        until = rrule.rrulestr(value, ignoretz=ignoretz)._until
+                        until = rrule.rrulestr(until_value,
+                                               ignoretz=ignoretz)._until
                     except ValueError:
                         # WORKAROUND: dateutil<=2.7.2 doesn't set the time zone
                         # of dtstart
                         if ignoretz:
                             raise
                         utc_now = datetime.datetime.now(datetime.timezone.utc)
-                        until = rrule.rrulestr(value, dtstart=utc_now)._until
+                        until = rrule.rrulestr(until_value,
+                                               dtstart=utc_now)._until
 
                     if until is not None and isinstance(dtstart,
                                                         datetime.datetime) and \
@@ -734,7 +741,7 @@ class RecurringComponent(Component):
                         days.extend(WEEKDAYS[n] for n in rule._byweekday)
 
                     if rule._bynweekday is not None:
-                        days.extend(n + WEEKDAYS[day] for day, n in rule._bynweekday)
+                        days.extend(str(n) + WEEKDAYS[day] for day, n in rule._bynweekday)
 
                     if len(days) > 0:
                         values['BYDAY'] = days
@@ -765,7 +772,18 @@ class RecurringComponent(Component):
                     if rule._byweekno is not None:
                         values['BYWEEKNO'] = [str(n) for n in rule._byweekno]
 
-                    # byhour, byminute, bysecond are always ignored for now
+                    # dateutil sets byhour, byminute and bysecond to dtstart's
+                    # when they're not given and freq is coarser; leave those out
+                    for key, byvalues, freq, default in (
+                            ('BYHOUR', rule._byhour, rrule.HOURLY,
+                             rule._dtstart.hour),
+                            ('BYMINUTE', rule._byminute, rrule.MINUTELY,
+                             rule._dtstart.minute),
+                            ('BYSECOND', rule._bysecond, rrule.SECONDLY,
+                             rule._dtstart.second)):
+                        if byvalues and not (rule._freq < freq and
+                                             set(byvalues) == set([default])):
+                            values[key] = [str(n) for n in sorted(byvalues)]
 
                     for key, paramvals in values.items():
                         buf.write(';')
@@ -2076,7 +2094,11 @@ def stringToTextValues(s, listSeparator=',', charList=None, strict=False):
                 current.append(char)
 
         elif state == "read escaped char":
-            if escapableChar(char):
+            if char == "eof":
+                # a lone backslash at the end of the value: keep it as it is
+                state = "end"
+                current.append('\\')
+            elif escapableChar(char):
                 state = "read normal"
                 if char in 'nN':
                     current.append('\n')

@@ -3,14 +3,17 @@ $XDG_CONFIG_HOME/muxtower/runtimes/. An owner's file naming a shipped runtime ov
 changes (`runtimes/overlay.py`), unless it says `replace = true` (then it replaces it, as before); a file with a
 new name adds a runtime."""
 
+import copy
 import hashlib
 import json
 import logging
 import re
 import time
 import tomllib
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import lru_cache
 from importlib import resources
 from pathlib import Path
@@ -28,10 +31,13 @@ from muxtower.runtimes.concierge_config import (
     within_own_host_tools,
 )
 from muxtower.runtimes.faint import is_faint
+from muxtower.runtimes.ghost import GhostConfig, ghost_only
 from muxtower.runtimes.icons import Icon, read_icon, read_marks
+from muxtower.runtimes.interaction import Interaction, InteractionConfig
 from muxtower.runtimes.kinds import ATOMIC, MERGE_ORDERED_KEYED, MERGE_SET, MERGE_TABLE
 from muxtower.runtimes.models import APPROVABLE_STATES, DIALOG, PANEL, AgentState, Option, Queue
 from muxtower.runtimes.patterns import DOTALL, MULTILINE, ScreenPattern
+from muxtower.runtimes.resets import reset_time, usable_formats
 from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS
 from muxtower.sources.linked import LINKED_PROTOCOLS, pins_loopback
 from muxtower.summaries.cli import SUMMARIZERS
@@ -89,6 +95,19 @@ class RuleConfig(BaseModel):
     deliver_after: StrictBool = False
     # This dialog (or panel) replaces the normal input box, so it cannot be one above it: not tried while the box shows.
     replaces_prompt: StrictBool = False
+    # This dialog shows under the input box, which stays drawn above it (Antigravity's quota dialog): tried only
+    # while the box shows, on the lines below the box's opening (the end of the `prompt` match), never the
+    # conversation above it. With `last_lines`, the dialog is that many of those lines.
+    below_prompt: StrictBool = False
+    # Each choice of its `choices` takes this many lines, all in one column: its label, then its description
+    # (a dialog that tells them apart only by colour). The description joins the label ("Switch model ·
+    # Continue with another model"); the cursor is only ever on a label.
+    choice_lines: int = Field(default=1, ge=1, le=4)
+    # When the limit it shows lifts (`Classification.resets_at`): a pattern searched in the text the rule
+    # matched, its group "at" (else its first) the time as the screen says it, read with the first of
+    # `resets_formats` (strptime) that fits (`runtimes/resets.py`).
+    resets: str | None = None
+    resets_formats: Annotated[list[str], ATOMIC] = Field(default_factory=list)
     # What kind of prompt it is, when the app shows it its own way (`peer_message`: a message from another
     # agent session, held for the owner to deliver or deny), and who it is from: group 1 of `sender`. `panel`
     # (with a state that asks nothing, `idle`): the agent's own screen the owner opened, e.g. its settings; the
@@ -136,6 +155,14 @@ class RuleConfig(BaseModel):
             )
         if (self.trust_option or self.scope_repository) and not self.team_trust:
             raise ValueError("trust_option and scope_repository are for a team_trust rule")
+        if self.below_prompt and (self.state not in APPROVABLE_STATES or self.replaces_prompt or self.above_prompt):
+            raise ValueError("below_prompt is for a dialog under the input box: a dialog state, not replaces_prompt")
+        # A reset time is a detail of the rule: what cannot read one drops (logged), never the rule or its file.
+        self.resets_formats = usable_formats(self.resets_formats, f"rule {self.name}")
+        if bool(self.resets) != bool(self.resets_formats):
+            said = "no reset format it can use" if self.resets else "no resets pattern"
+            logger.error("ignoring resets of rule %s: %s", self.name, said)
+            self.resets, self.resets_formats = None, []
         return self
 
     @field_validator("pattern")
@@ -147,6 +174,11 @@ class RuleConfig(BaseModel):
     @classmethod
     def anchored_detail(cls, patterns: list[str] | None) -> list[str] | None:
         return [_anchored(p) for p in patterns] if patterns is not None else None
+
+    @field_validator("resets")
+    @classmethod
+    def anchored_resets(cls, pattern: str | None) -> str | None:
+        return _anchored(pattern) if pattern is not None else None
 
 
 class MenuConfig(BaseModel):
@@ -171,9 +203,16 @@ class MenuConfig(BaseModel):
         ]
     )
 
-    @field_validator("not_choices")
+    # The checkbox a choice of a list to tick starts with ("[ ] ", "[✔] ", "◯ "), matched at the choice's text,
+    # its whole match the checkbox: the label starts where it ends. In such a list a line indented deeper than
+    # the choices continues the one above only from that column on (a wrapped label lines up with the label);
+    # one less deep without a checkbox of its own is a row of its own, the list's action (a multi-select's
+    # submit row, "    Submit" under "  [✔] docs"). Without any, every deeper line continues the choice above.
+    checkboxes: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+
+    @field_validator("not_choices", "checkboxes")
     @classmethod
-    def anchored_not_choices(cls, patterns: list[str]) -> list[str]:
+    def anchored_patterns(cls, patterns: list[str]) -> list[str]:
         return [_anchored(p) for p in patterns]
 
 
@@ -186,6 +225,10 @@ class ApproveConfig(BaseModel):
     up_key: str = "Up"
     down_key: str = "Down"
     confirm_key: str = "Enter"
+    # Its dialogs pick an option by its number: a digit typed while one shows answers it (the app then sends the
+    # digits 1-9 as keys from the terminal view's empty message box, `Capabilities.digits_pick`). Off unless a
+    # runtime's dialogs were seen to work so: a digit that does something else there would answer wrongly.
+    digits_pick: bool = False
 
 
 class DenyConfig(BaseModel):
@@ -251,6 +294,9 @@ class SubmitConfig(BaseModel):
     # typed text. A message is typed only into an empty box: one holding text (a draft, an unsent message)
     # refuses it (409), as what is typed would join it. Without it, any text there counts as typed.
     placeholder: str | None = None
+    # Ghost text (a placeholder, a suggested prompt) by how it is drawn and where the cursor is, for an agent
+    # that draws it in more than one style (`runtimes/ghost.py`); a box holding only that is empty too.
+    ghost: Annotated[GhostConfig | None, MERGE_TABLE] = None
     hook_events: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
     retry_key: str = "Enter"
     retry_after: float = Field(default=1.5, ge=0.2, le=10)
@@ -533,11 +579,17 @@ class RuntimeConfig(BaseModel):
     # which go on a conversation. Empty: none is known, and Fresh start is not offered.
     cleared_sources: Annotated[list[str], SHIPPED, MERGE_SET] = Field(default_factory=list)
     # Only for a runtime with `[server]`: while its pane is linked, its slash commands are its terminal's, not its
-    # server's. A slash command (`/compact`, one word after the slash, never a path: `slash/service.parse`) is
+    # server's. A slash command (`/compact`, one word after the slash, never a path: `slash/syntax.py`) is
     # typed into its terminal, not sent over the link (OpenCode's /compact, /new, /sessions are its TUI's), held
     # while it works as any message; the messages after it are typed too until its server shows activity (a
     # /new switches the TUI's session unseen). Unlinked, every message is typed anyway.
     slash_via_terminal: Annotated[StrictBool, SHIPPED] = False
+    # Its prompt takes a message of several lines, pasted (`terminal/service.py`: tmux `paste-buffer -p`, which
+    # turns each line feed into a carriage return), as one prompt: it turns on bracketed paste (mode 2004), so tmux
+    # wraps the paste and its line breaks are no Enter. Only then is text from anyone but the owner checked for a
+    # slash command by its start alone; otherwise every line's start (`sessions/shell_prefix.py`), as a later line
+    # of a paste it does not take whole runs as a prompt of its own. Set where the agent was seen to turn it on.
+    paste_is_one_prompt: Annotated[StrictBool, SHIPPED] = False
     # Its prompt runs a line that starts with `!` as a shell command (Claude Code): the app offers to put code in so.
     bang_commands: Annotated[StrictBool, SHIPPED] = False
     # What its prompt runs as a shell command when input starts with it ("!" in Claude Code, Codex and OpenCode,
@@ -554,10 +606,11 @@ class RuntimeConfig(BaseModel):
         return value
 
     # The slash commands anyone but the owner may send its sessions (an agent's message, task or first prompt, a
-    # trigger's, the Inbox's), each without its "/": any other at a line's start is refused
-    # (`sessions/shell_prefix.py`). Only those that change nothing outside the conversation: a skill or custom
-    # command can run shell commands as it loads, and others change settings, permissions or sign-in. Merged as a
-    # set: an owner's file adds commands (theirs to allow), never takes the shipped ones away.
+    # trigger's, the Inbox's), each without its "/": text that starts with any other is refused
+    # (`sessions/shell_prefix.py`; with `paste_is_one_prompt`, a later line that starts with "/" is prose). Only
+    # those that change nothing outside the conversation: a skill or custom command can run shell commands as it
+    # loads, and others change settings, permissions or sign-in. Merged as a set: an owner's file adds commands
+    # (theirs to allow), never takes the shipped ones away.
     agent_slash_commands: Annotated[list[str], SHIPPED, MERGE_SET] = Field(default_factory=list)
 
     @field_validator("agent_slash_commands")
@@ -613,6 +666,9 @@ class RuntimeConfig(BaseModel):
     approve: Annotated[ApproveConfig, MERGE_TABLE] = Field(default_factory=ApproveConfig)
     deny: Annotated[DenyConfig, MERGE_TABLE] = Field(default_factory=DenyConfig)
     panel: Annotated[PanelConfig, MERGE_TABLE] = Field(default_factory=PanelConfig)
+    # A live interaction area at the bottom (`runtimes/interaction.py`): a footer of key hints, or a cursor on a list
+    # of choices, is the agent waiting on the owner even where no rule knows the dialog. Its own table, not `[menu]`.
+    interaction: Annotated[InteractionConfig, MERGE_TABLE] = Field(default_factory=InteractionConfig)
     # The permission modes it can be started in, least to most permissive (`sessions/launch.py`).
     permission_modes: Annotated[list[PermissionMode], MERGE_ORDERED_KEYED("id")] = Field(default_factory=list)
 
@@ -621,6 +677,7 @@ class RuntimeConfig(BaseModel):
 class Menu:
     options: list[Option]
     cursor: int  # index of the highlighted option
+    end: int = -1  # the block's last line, in the lines it was read from (-1: not said)
 
 
 @dataclass
@@ -641,6 +698,11 @@ class Classification:
     # The runtime names an input box (`prompt`) and it does not show at the bottom: the agent may be in a view of
     # its own (Claude Code's transcript, ctrl+o) that hides its work, so an idle screen is no sign it stopped.
     box_missing: bool = False
+    # When the limit it shows lifts, read off the screen by the rule's `resets`: None when not said.
+    resets_at: datetime | None = None
+    # The input box shows at the bottom (True), does not (False), or the runtime names none (None): what tells the
+    # merge with hooks that a prompt they reported is over (`sessions/live.py`).
+    box_shown: bool | None = None
 
     @property
     def options(self) -> list[Option]:
@@ -648,6 +710,22 @@ class Classification:
 
 
 _NUMBERED = re.compile(r"^(\d+)\.\s+(.*)$")
+_NUMBER_HEAD = re.compile(r"\d+\.[ \t]+")
+
+
+_RULE_LINE = re.compile(r"^[ \t]*─{8,}[ \t]*$")
+
+
+def _cells(text: str) -> int:
+    """How many terminal cells `text` takes: a wide (East Asian) character two."""
+    return sum(2 if _wide(c) else 1 for c in text)
+
+
+def _wide(*chars: str) -> bool:
+    """Every one of `chars` is a wide (East Asian) character."""
+    return all(len(c) == 1 and unicodedata.east_asian_width(c) in ("W", "F") for c in chars)
+
+
 _BOX_TOP = re.compile(r"(?:^|(?<!\s)\s{2,})[┌╭]─")
 _BOX_BOTTOM = re.compile(r"(?:^|(?<!\s)\s{2,})[└╰]─")
 _BOX_EDGE = re.compile(r"(?:^|(?<!\s)\s{2,})[┌╭│└╰├]")
@@ -702,6 +780,7 @@ def _notes(lines: list[str], block: range, cursor: int, column: int, is_choice: 
     return {i for i, c in values.items() if c is None and i != cursor}
 
 
+INTERACTION_RULE = "interaction"  # `matched_rule` of a dialog told by its live interaction area (`[interaction]`)
 CHOSEN = "✔"  # marks the choice in effect (Claude Code's theme), next to the cursor or on its own
 
 
@@ -733,6 +812,7 @@ class Runtime:
         self.rules = [(r, one(f"rule {r.name}", r.pattern, DOTALL)) for r in config.rules]
         self.senders = {r.name: one(f"rule {r.name} sender", r.sender, MULTILINE) for r in config.rules if r.sender}
         self.details = {r.name: each(f"rule {r.name} detail", r.detail) for r in config.rules if r.detail is not None}
+        self.resets = {r.name: one(f"rule {r.name} resets", r.resets, MULTILINE) for r in config.rules if r.resets}
         self.deliver_after = frozenset(r.name for r, _ in self.rules if r.deliver_after)
         self.trust_options = {
             r.name: one(f"rule {r.name} trust_option", r.trust_option) for r in config.rules if r.trust_option
@@ -763,6 +843,16 @@ class Runtime:
         self.context_stop = maybe("context.tool_stop", context.tool_stop)
         self.context_detail = each("context.detail", context.detail)
         self.not_choices = each("menu.not_choices", config.menu.not_choices)
+        self.checkboxes = each("menu.checkboxes", config.menu.checkboxes)
+        self.interaction = Interaction(config.name, config.interaction)
+        # Kept here too, so whatever walks a runtime's patterns (their timing test) finds them.
+        self.interaction_patterns = [*self.interaction.hints, *self.interaction.not_footer, *self.interaction.chrome]
+        # Tried right after the last rule that asks something, before the rules for work and errors.
+        asking = [i for i, (r, _) in enumerate(self.rules) if r.state in APPROVABLE_STATES]
+        self.interaction_at = asking[-1] + 1 if asking else 0
+        # A footer under the box is a dialog's, so that is no box; not for a runtime whose dialogs show under it.
+        self.footer_guard = self.interaction.declared and not any(r.below_prompt for r in config.rules)
+        self._footer_guard_logged = False
 
     @property
     def name(self) -> str:
@@ -789,11 +879,20 @@ class Runtime:
 
     def box_at(self, lines: list[str]) -> int | None | Unfinished:
         """The line the input box starts on, while it shows at the bottom; TIMED_OUT when that is not known."""
+        span = self._box_span(lines)
+        return span if span is None or span is TIMED_OUT else span[0]
+
+    def _box_span(self, lines: list[str]) -> tuple[int, int] | None | Unfinished:
+        """The first and the last line of the `prompt` match, while the box shows at the bottom."""
         shown = max(len(lines) - self.config.prompt_last_lines, 0)
         found = self.prompt.search("\n".join(lines[shown:])) if self.prompt else None
         if found is None or found is TIMED_OUT:
             return found
-        return shown + found.string.count("\n", 0, found.start())
+        first = shown + found.string.count("\n", 0, found.start())
+        last = first + found.group().count("\n")
+        if self.footer_guard and self._footer_under_box(lines[last + 1 :]):
+            return None  # a cursor row between two rules of a dialog, with the dialog's footer under it
+        return first, last
 
     def dialog_lines(
         self, lines: list[str], box: int | None | Unfinished, with_frame: bool = False
@@ -827,6 +926,10 @@ class Runtime:
             return lines
         if prompt is TIMED_OUT:
             return None
+        if self.footer_guard:
+            end = prompt.string.count("\n", 0, prompt.end())
+            if self._footer_under_box(lines[end + 1 :]):
+                return lines  # a cursor row between two rules of a dialog, the dialog's footer under it
         # Only consider a new block after separate flush-left output. A footer
         # below a draft must never make its quoted choices eligible again.
         menu = self.config.menu
@@ -851,16 +954,30 @@ class Runtime:
             (i for i in range(box - 1, max(box - self.config.panel_lines, 0) - 1, -1) if rule.match(lines[i])), None
         )
 
-    def classify(self, screen: str) -> Classification:
+    def classify(self, screen: str, now: datetime | None = None) -> Classification:
+        """What the screen shows; `now` (aware; None: the clock) places a reset time the screen gives."""
+        classification = self._classified(screen, now)
+        classification.box_shown = None if self.prompt is None else not classification.box_missing
+        return classification
+
+    def _classified(self, screen: str, now: datetime | None) -> Classification:
         lines = screen.rstrip().splitlines()
-        box = self.box_at(lines)
-        dialog = self.dialog_lines(lines, box)
+        span = self._box_span(lines)
+        box = span if span is None or span is TIMED_OUT else span[0]
+        under = lines[span[1] + 1 :] if isinstance(span, tuple) else None  # what shows below the box's opening
+        framed_dialog = self.dialog_lines(lines, box)
         above = lines[:box] if isinstance(box, int) else lines
         missing = self.prompt is not None and not isinstance(box, int)
         slowest: tuple[str, float] | None = None
-        for rule, pattern in self.rules:
+        for index, (rule, pattern) in enumerate(self.rules):
+            if index == self.interaction_at and (live := self._interaction(screen, framed_dialog, missing)):
+                return live
             if rule.replaces_prompt and box is not None:
                 continue
+            if rule.below_prompt:
+                dialog = under[-rule.last_lines :] if under is not None and rule.last_lines else under
+            else:
+                dialog = framed_dialog
             seen = dialog if rule.state in APPROVABLE_STATES else above if rule.above_prompt else lines
             if seen is None:
                 continue
@@ -877,11 +994,14 @@ class Runtime:
                     if self.config.menu.rule_only:
                         rows = found.groupdict().get("choices")
                         if rows and dialog is not None:
-                            menu = self._captured_menu(dialog, rows.splitlines())
+                            menu = self._captured_menu(dialog, rows.splitlines(), rule.choice_lines)
                             if menu is None:
                                 continue
                     else:
-                        menu = self.parse_menu(screen, rule.menu_notes)
+                        menu = self.parse_menu(screen, rule.menu_notes, rule.choice_lines)
+                        if menu is None and rule.choice_lines > 1:
+                            continue  # its choices, as it says they look, are not all there
+                resets_at = self._resets_at(rule, found.group(), now)
                 if rule.state in APPROVABLE_STATES and dialog is not None:
                     if rule.takes_text or rule.login:
                         # A text field can echo credentials. Its contents are never dialog detail.
@@ -893,9 +1013,10 @@ class Runtime:
                             kind=rule.kind or (DIALOG if rule.takes_text else None),
                             takes_text=rule.takes_text,
                             login=rule.login,
+                            box_missing=missing,
                         )
                     # A panel is read with the rule that frames it, as a dialog that took the whole screen is.
-                    top = self._panel_top(lines, box)
+                    top = None if rule.below_prompt else self._panel_top(lines, box)
                     framed = lines[top:box] if top is not None and isinstance(box, int) else dialog
                     if self.config.menu.rule_only and menu is not None:
                         framed = found.group().splitlines()
@@ -914,9 +1035,98 @@ class Runtime:
                         sender,
                         deliver_after=rule.deliver_after,
                         box_missing=missing,
+                        resets_at=resets_at,
                     )
-                return Classification(rule.state, rule.name, menu, slowest, kind=rule.kind, box_missing=missing)
+                detail = None
+                if rule.state == AgentState.ERROR and rule.name in self.details:  # what the error says, its own way
+                    detail = self.context_of(found.group().splitlines(), self.details[rule.name])[1]
+                return Classification(
+                    rule.state,
+                    rule.name,
+                    menu,
+                    slowest,
+                    detail=detail,
+                    kind=rule.kind,
+                    box_missing=missing,
+                    resets_at=resets_at,
+                )
+        if self.interaction_at >= len(self.rules) and (live := self._interaction(screen, framed_dialog, missing)):
+            return live
         return Classification(self.config.default_state, None, None, slowest, box_missing=missing)
+
+    def _interaction(self, screen: str, dialog: list[str] | None, missing: bool) -> Classification | None:
+        """A live interaction area where a dialog can be (`[interaction]`), tried after every rule that asks
+        something: a footer of key hints at the bottom, or the lowest cursor on a list of choices that ends at the
+        bottom. The agent waits on the owner then, whether or not its choices can all be read (`options` may be
+        empty: the app says so and offers the terminal)."""
+        if not self.interaction.declared or not dialog:
+            return None
+        shown = left_of_preview(dialog)
+        menu = self._live_menu(shown)
+        # Choices come only from the live block: with a footer alone, a list above it may be an older one, and
+        # approving would press keys for it. Then none are read and the owner answers in the terminal.
+        if menu is None and self.interaction.footer_line(shown) is None:
+            return None
+        return Classification(
+            AgentState.NEEDS_ANSWER,
+            INTERACTION_RULE,
+            menu,
+            detail=self._title(dialog),
+            kind=DIALOG,
+            box_missing=missing,
+        )
+
+    def _live_menu(self, lines: list[str]) -> Menu | None:
+        """The list under the lowest cursor, when its cursor line is a choice (numbered, or with a checkbox), it
+        has another choice in its column, and it ends at the bottom (`Interaction.ends_at_bottom`): a list quoted
+        in a reply or in tool output, with more output under it, is none."""
+        for cursor in (self.config.menu.cursor, *self.config.menu.other_cursors):
+            at = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].lstrip().startswith(cursor)), None)
+            if at is None:
+                continue
+            text = lines[at].lstrip()[len(cursor) :].strip()
+            if not (_NUMBERED.match(text) or self._checkbox(text) is not None):
+                return None
+            menu = self._menu_at(lines, at, cursor)
+            if menu is None or len(menu.options) < 2 or not self.interaction.ends_at_bottom(lines, menu.end):
+                return None
+            return menu
+        return None
+
+    def _footer_under_box(self, after: list[str]) -> bool:
+        """A footer among the lines after an input box's match: a dialog's cursor row, not the box. Logged once per
+        runtime with the footer's keys alone (no screen text), so a status-bar hint not yet in `not_footer` or
+        `chrome` shows in the log, not as a prompt that never ends."""
+        footer = self.interaction.held_footer(after)
+        if footer is None:
+            return False
+        if not self._footer_guard_logged:
+            self._footer_guard_logged = True
+            keys = ", ".join(self.interaction.keys_of(footer))
+            logger.info("runtime %s: footer under the box, read as a dialog: %s", self.name, keys)
+        return True
+
+    def _title(self, dialog: list[str]) -> str | None:
+        """A dialog's first line under its top rule (`panel_rule`), as the dialog rules say it."""
+        if self.panel_rule is None:
+            return None
+        for i, line in enumerate(dialog[:-1]):
+            found = self.panel_rule.match(line)
+            if found is not None and found is not TIMED_OUT:
+                title = next((rest.strip() for rest in dialog[i + 1 :] if rest.strip()), None)
+                return title[:200] if title else None
+        return None
+
+    def _resets_at(self, rule: RuleConfig, text: str, now: datetime | None) -> datetime | None:
+        """When the limit the rule's screen shows lifts (`resets`), from the text it matched."""
+        pattern = self.resets.get(rule.name)
+        found = pattern.search(text) if pattern is not None else None
+        if found is None or found is TIMED_OUT:
+            return None
+        said = found.groupdict().get("at") or (found.group(1) if found.re.groups else found.group())
+        if now is None:  # this machine's local time, its daylight saving time included
+            return reset_time(said or "", rule.resets_formats, datetime.now().astimezone())
+        return reset_time(said or "", rule.resets_formats, now, now.tzinfo)
 
     def suggestion_line_of(self, screen: str) -> str | None:
         """The text in the input box's line, when it could be a suggestion (to be checked in colour, by
@@ -983,12 +1193,20 @@ class Runtime:
     def _submit_match(self, lines: list[str]) -> Found:
         if self.config.submit is None or self.submit_box is None:
             return None
-        return self.submit_box.search("\n".join(lines[-self.config.submit.last_lines :]))
+        found = self.submit_box.search("\n".join(lines[-self.config.submit.last_lines :]))
+        if found is None or found is TIMED_OUT or not self.footer_guard:
+            return found
+        # What follows the box's closing rule: a dialog's footer there makes it a cursor row of the dialog.
+        after = found.string[found.end(1) :].split("\n")[2:] if found.re.groups else []
+        return None if self._footer_under_box(after) else found
 
     def _typed_match(self, lines: list[str]) -> tuple[str, int] | None:
         """What is typed in the input box (`SubmitConfig.box`, group 1) and the index of its first line in `lines`;
         None when the box does not show, or that is not known."""
-        found = self._submit_match(lines)
+        return self._typed_of(lines, self._submit_match(lines))
+
+    def _typed_of(self, lines: list[str], found: Found) -> tuple[str, int] | None:
+        """`_typed_match` from the box's match on `lines`."""
         if found is None or found is TIMED_OUT or self.config.submit is None:
             return None
         offset = max(0, len(lines) - self.config.submit.last_lines)
@@ -1002,14 +1220,16 @@ class Runtime:
         matched = self._typed_match(screen.rstrip().splitlines())
         return None if matched is None else matched[0]
 
-    def typed_text(self, ansi: str) -> str | None:
+    def typed_text(self, ansi: str, cursor: tuple[int, int] | None = None) -> str | None:
         """What is typed in the input box, read on a capture with colours: "" when it holds nothing, or only a
-        placeholder or a suggestion (`SubmitConfig.placeholder`); None when no box shows."""
+        placeholder or a suggestion (`SubmitConfig.placeholder`, or `ghost` with tmux's `cursor` (x, y) on the
+        capture); None when no box shows."""
         raw = ansi.rstrip().splitlines()
         plain = [ANSI.sub("", line) for line in raw]
         while plain and not plain[-1].strip():
             plain.pop()
-        matched = self._typed_match(plain)
+        found = self._submit_match(plain)
+        matched = self._typed_of(plain, found)
         if matched is None:
             return None
         typed, at = matched
@@ -1018,7 +1238,25 @@ class Runtime:
         if self.submit_placeholder and (style := self.submit_placeholder.search(raw[at])):
             if "faint" not in style.groupdict() or self._hint(style, typed):
                 return ""
+        ghost = self.config.submit.ghost if self.config.submit else None
+        if ghost is not None and found is not None and found is not TIMED_OUT:
+            if self.submit_image and self.submit_image.search(typed) is not None:
+                return typed  # a picture pasted in is never a ghost
+            span = self._box_text_span(plain, found)
+            if ghost_only(ghost, raw, *span, cursor):
+                return ""
         return typed
+
+    def _box_text_span(self, lines: list[str], found: re.Match[str]) -> tuple[int, int, int]:
+        """Where `SubmitConfig.box`'s group 1 lies in `lines`: its first line, its first character in that line,
+        its last line."""
+        offset = max(0, len(lines) - self.config.submit.last_lines) if self.config.submit else 0
+        begin = found.start(1) if found.start(1) >= 0 else found.start()
+        end = found.end(1) if found.end(1) >= 0 else begin
+        first = offset + found.string.count("\n", 0, begin)
+        start = begin - (found.string.rfind("\n", 0, begin) + 1)
+        last = offset + found.string.count("\n", 0, max(begin, end - 1)) if end > begin else first
+        return first, start, last
 
     def context_of(
         self, dialog: list[str], details: list[ScreenPattern] | None = None
@@ -1051,26 +1289,32 @@ class Runtime:
                 return tool, cut
         return tool, None
 
-    def _captured_menu(self, dialog: list[str], rows: list[str]) -> Menu | None:
-        """A complete, single-line-per-choice list from the matched dialog. A redraw can leave
-        two highlights, duplicate numbers or a missing row. Never navigate a partial list."""
+    def _captured_menu(self, dialog: list[str], rows: list[str], choice_lines: int = 1) -> Menu | None:
+        """A complete list from the matched dialog, each choice `choice_lines` lines (its label, then its
+        description). A redraw can leave two highlights, duplicate numbers or a missing row. Never navigate a
+        partial list."""
         cursor = self.config.menu.cursor
         # A second cursor above the list can be the start of a draft quoting the entire dialog.
         if sum(line.lstrip().startswith(cursor) for line in dialog) != 1:
             return None
-        highlighted = [i for i, row in enumerate(rows) if row.lstrip().startswith(cursor)]
-        if len(highlighted) != 1 or len(rows) < 2:
+        if len(rows) % choice_lines:
             return None
-        menu = self._menu_at(rows, highlighted[0], cursor)
-        if menu is None or len(menu.options) != len(rows):
+        labels = rows[::choice_lines]
+        highlighted = [i for i, row in enumerate(labels) if row.lstrip().startswith(cursor)]
+        if len(highlighted) != 1 or len(labels) < 2:
+            return None
+        menu = self._menu_at(labels, highlighted[0], cursor)
+        if menu is None or len(menu.options) != len(labels):
             return None
         if any(o.key != str(i) or not o.label for i, o in enumerate(menu.options, 1)):
             return None
-        return menu
+        return _described(menu, rows, choice_lines)
 
-    def parse_menu(self, screen: str, notes: bool = False) -> Menu | None:
+    def parse_menu(self, screen: str, notes: bool = False, choice_lines: int = 1) -> Menu | None:
         """The lowest block of 2+ choices around a cursor line. A lone cursor line is the prompt input. With
-        `notes` (a rule's `menu_notes`: a list of settings), a line without a value is a note, not a choice."""
+        `notes` (a rule's `menu_notes`: a list of settings), a line without a value is a note, not a choice. With
+        `choice_lines` (a rule's), every so many lines of the block are one choice: its label, then its
+        description, all in one column; None unless the block is whole such choices, the cursor on a label."""
         if self.config.menu.rule_only:
             return None
         shown = screen.rstrip().splitlines()
@@ -1080,6 +1324,8 @@ class Runtime:
             for at in range(len(lines) - 1, -1, -1):
                 if lines[at].lstrip().startswith(cursor):
                     menu = self._menu_at(lines, at, cursor, notes)
+                    if menu is not None and choice_lines > 1:
+                        return _paired(menu, choice_lines)
                     if menu is not None and len(menu.options) >= 2:
                         return menu
         return None
@@ -1095,6 +1341,17 @@ class Runtime:
             column += len(CHOSEN) + len(rest) - len(rest.lstrip())
 
         numbered_menu = bool(_NUMBERED.match(cursor_line.lstrip()[len(cursor) :].strip()))
+        # The cursor on a list's action row ("  ❯ Submit" under "  [✔] docs") sits in the checkboxes' column:
+        # the list's column is the cursor's, and that row one of its choices.
+        action_at = None
+        indent = len(cursor_line) - len(cursor_line.lstrip())
+        above = lines[at - 1] if at > 0 else ""
+        if (
+            self._checkbox(cursor_line[column:]) is None
+            and not above[:indent].strip()
+            and self._checkbox(above[indent:]) is not None
+        ):
+            action_at, column = at, indent
 
         def kind(line: str) -> str | None:
             """ "choice" (text starts exactly at `column`), "more" (a wrapped label or a choice's description,
@@ -1102,6 +1359,8 @@ class Runtime:
             head, body = line[:column], line[column:]
             if not line.strip():
                 return "gap" if numbered_menu else None
+            if numbered_menu and _RULE_LINE.match(line):
+                return "rule"  # a rule between numbered choices ("Chat about this" under its own)
             if not body.strip() or head.replace(cursor, "").replace(CHOSEN, "").strip():
                 return None
             if self._not_a_choice(body.strip()):  # a scroll hint, a search field: the list ends there
@@ -1115,12 +1374,12 @@ class Runtime:
         first = at
         while first > 0 and kind(lines[first - 1]) is not None:
             first -= 1
-        while kind(lines[first]) in ("more", "gap"):  # a block cannot start with a continuation
+        while kind(lines[first]) in ("more", "gap", "rule"):  # a block cannot start with a continuation
             first += 1
         last = at
         while last + 1 < len(lines) and kind(lines[last + 1]) is not None:
             last += 1
-        while kind(lines[last]) == "gap":
+        while kind(lines[last]) in ("gap", "rule"):
             last -= 1
         spaced = any(kind(lines[i]) == "gap" for i in range(first, last + 1))
         block = range(first, last + 1)
@@ -1130,29 +1389,72 @@ class Runtime:
         # continuation joins without a space only after a full-width line that is one unbroken token. The
         # width comes from lines outside the menu: real screens have a full-width separator above it. In a
         # menu spaced by blank lines the deeper lines are each choice's description.
-        outside = [len(line.rstrip()) for j, line in enumerate(lines) if not first <= j <= last]
-        width = max(outside, default=0)
+        outside = [line.rstrip() for j, line in enumerate(lines) if not first <= j <= last]
+        width = max((len(line) for line in outside), default=0)
+        # A menu wraps its text short of the screen's edge (its indent, its frame): a line wrapped there is about as
+        # wide as the widest line of the block, and most of the screen.
+        cells = max((_cells(lines[j].rstrip()) for j in range(first, last + 1)), default=0)
+        screen_cells = max((_cells(line) for line in outside), default=0)
         labels: list[str] = []
         cursor_index = 0
+        label_at: int | None = None  # where the label of the last choice starts, after its checkbox
+        # A list's action row comes after all its checkbox rows: a shallower line above one is a wrapped label.
+        boxed = [i for i in range(first, last + 1) if i != action_at and self._boxed(lines[i][column:]) is not None]
+        last_box = max(boxed, default=last + 1)
         for i in range(first, last + 1):
-            if kind(lines[i]) == "gap" or i in dropped:
+            if kind(lines[i]) in ("gap", "rule") or i in dropped:
                 continue
             text = lines[i][column:].strip()
+            if i == action_at:
+                text = text[len(cursor) :].strip()
+            deeper = len(lines[i]) - len(lines[i].lstrip())
+            if (
+                kind(lines[i]) == "more"
+                and label_at is not None
+                and i > last_box
+                and deeper < label_at
+                and self._checkbox(text) is None
+            ):
+                labels.append(text)  # the list's action row, not a wrapped label
+                label_at = None
+                continue
             if kind(lines[i]) == "more" and labels:
                 previous = lines[i - 1]
                 one_token = " " not in previous.strip()
-                cut = one_token and abs(len(previous.rstrip()) - width) <= 1
+                # Wide (CJK) text wraps between any two characters, with no space to put back.
+                cut = (one_token and abs(len(previous.rstrip()) - width) <= 1) or (
+                    _wide(labels[-1][-1:], text[:1])
+                    and _cells(previous.rstrip()) >= max(cells - 2, screen_cells * 3 // 5)
+                )
                 labels[-1] += " · " + text if spaced and labels[-1].count(" · ") == 0 else ("" if cut else " ") + text
                 continue
             if i == at:
                 cursor_index = len(labels)
+            box = self._boxed(lines[i][column:]) if i != action_at else None
+            label_at = None if box is None else column + box
             labels.append(text)
         options = []
         for position, label in enumerate(labels, 1):
             numbered = _NUMBERED.match(label)
             key, text = (numbered.group(1), numbered.group(2)) if numbered else (str(position), label)
             options.append(Option(key=key, label=text.strip()))
-        return Menu(options=options, cursor=cursor_index)
+        return Menu(options=options, cursor=cursor_index, end=last)
+
+    def _boxed(self, text: str) -> int | None:
+        """Where the label of a choice with a checkbox starts in `text` (after its number, "4. [ ] …"); None
+        without a checkbox. A deeper line under such a list that starts before that is the list's own row."""
+        numbered = _NUMBER_HEAD.match(text)
+        head = numbered.end() if numbered else 0
+        box = self._checkbox(text[head:])
+        return None if box is None else head + box
+
+    def _checkbox(self, text: str) -> int | None:
+        """The length of the checkbox `text` starts with (`MenuConfig.checkboxes`); None without one."""
+        for pattern in self.checkboxes:
+            found = pattern.match(text)
+            if found is not None and found is not TIMED_OUT and found.end() > 0:
+                return found.end()
+        return None
 
     def _not_a_choice(self, text: str) -> bool:
         for pattern in self.not_choices:
@@ -1208,6 +1510,27 @@ class Runtime:
         return [Step(key=move)] * abs(target - menu.cursor) + [Step(key=self.config.approve.confirm_key)]
 
 
+def _described(menu: Menu, rows: list[str], choice_lines: int) -> Menu:
+    """`menu`, read off every `choice_lines`-th of `rows`, each option's label with the rows under it joined."""
+    options = []
+    for n, option in enumerate(menu.options):
+        said = [r.strip() for r in rows[n * choice_lines + 1 : (n + 1) * choice_lines] if r.strip()]
+        options.append(Option(key=option.key, label=" · ".join([option.label, *said])))
+    return Menu(options=options, cursor=menu.cursor)
+
+
+def _paired(menu: Menu, choice_lines: int) -> Menu | None:
+    """A menu whose every `choice_lines` options are one choice (its label, then its description, read as
+    options of their own because they share its column): None unless they come whole and the cursor is on a label."""
+    if len(menu.options) % choice_lines or menu.cursor % choice_lines or len(menu.options) < 2 * choice_lines:
+        return None
+    options: list[Option] = []
+    for start in range(0, len(menu.options), choice_lines):
+        group = menu.options[start : start + choice_lines]
+        options.append(Option(key=str(len(options) + 1), label=" · ".join(o.label for o in group)))
+    return Menu(options=options, cursor=menu.cursor // choice_lines)
+
+
 def inherited_fields() -> list[str]:
     """The RuntimeConfig fields an override leaving them out takes from the shipped file (`Shipped`)."""
     return [name for name, info in RuntimeConfig.model_fields.items() if SHIPPED in info.metadata]
@@ -1245,7 +1568,25 @@ def checked_rule(rule: object) -> RuleConfig:
         ScreenPattern(parsed.name, parsed.sender, MULTILINE)
     for pattern in parsed.detail or []:
         ScreenPattern(parsed.name, pattern)
+    if parsed.resets:
+        ScreenPattern(parsed.name, parsed.resets, MULTILINE)
     return parsed
+
+
+def without_bad_ghost(submit: dict[str, Any], file: str, shipped: object = None) -> None:
+    """A `[submit.ghost]` that fails its checks goes alone, logged: the box is still checked, with the `shipped`
+    ghost (an overlay's), else ghost text counting as typed (as with no `ghost`)."""
+    ghost = submit.get("ghost")
+    if ghost is None:
+        return
+    try:
+        GhostConfig.model_validate(ghost)
+    except ValueError:
+        logger.error("ignoring [submit.ghost] in runtime file %s: it does not pass its checks", file)
+        if shipped is None:
+            del submit["ghost"]
+        else:
+            submit["ghost"] = copy.deepcopy(shipped)
 
 
 def check_submit(table: object) -> None:
@@ -1291,6 +1632,7 @@ def replaced_runtime(
                 logger.error("ignoring invalid rule %d in runtime file %s", i, file)
         data["rules"] = kept
     if isinstance(submit := data.get("submit"), dict):
+        without_bad_ghost(submit, file)
         try:
             check_submit(submit)
         except ValueError:
@@ -1330,7 +1672,7 @@ def replaced_runtime(
             data["concierge"] = pinned_concierge(data["concierge"], data.get("hooks"), default.config, file)
         for name in inherited_fields():
             data.setdefault(name, getattr(default.config, name))
-    config = _checked_launch(RuntimeConfig.model_validate(data), file)
+    config = _checked_launch(_checked_choice_lines(RuntimeConfig.model_validate(data), file), file)
     if (
         default is None
         and source == "user"
@@ -1413,6 +1755,25 @@ def _load_dir(
 def merge_path(path: str) -> list[str]:
     """The keys of an `mcp_env_merge` path ("mcp", "a.b")."""
     return [part for part in path.split(".") if part]
+
+
+def _checked_choice_lines(config: RuntimeConfig, file: str) -> RuntimeConfig:
+    """`config` without a rule whose choices take several lines (`choice_lines`) where its menu names checkboxes:
+    there a deeper line is a wrapped label and a shallower one the list's action row, which pairing a label with
+    the line under it would read as its description. Each such rule is dropped, logged."""
+    if not config.menu.checkboxes:
+        return config
+    kept = [r for r in config.rules if r.choice_lines == 1]
+    if len(kept) == len(config.rules):
+        return config
+    for rule in config.rules:
+        if rule.choice_lines != 1:
+            said = (
+                "choice_lines cannot be used with [menu] checkboxes "
+                "(remove choice_lines from the rule or checkboxes from [menu])"
+            )
+            logger.error("ignoring rules %s in runtime file %s: %s", rule.name, file, said)
+    return config.model_copy(update={"rules": kept})
 
 
 def _checked_launch(config: RuntimeConfig, file: str) -> RuntimeConfig:

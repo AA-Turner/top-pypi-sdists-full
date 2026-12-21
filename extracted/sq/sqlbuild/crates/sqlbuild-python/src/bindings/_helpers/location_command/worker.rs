@@ -117,7 +117,12 @@ fn command_request<'py>(
         job_build,
     } = frozen_run_flags(&frozen, &arguments.value("project_dir")?)?;
     let command: RunCommand = frozen.command;
-    let pinned = frozen_pins(&arguments.value("project_dir")?, &frozen, &settings)?;
+    let pinned = frozen_pins(
+        &arguments.value("project_dir")?,
+        &frozen,
+        &settings,
+        upstream,
+    )?;
     let mut argv: Vec<Bound<'py, PyString>> = std::iter::once(command.as_str().to_owned())
         .chain(flags)
         .chain(pinned.iter().flat_map(|pinned| pinned.flags.clone()))
@@ -325,7 +330,7 @@ pub(super) fn execute_worker<'py>(
         )
         .map_err(|error| PyValueError::new_err(error.to_string()))?,
     )?;
-    let upstream: BTreeMap<String, Vec<String>> = published_upstream(snapshot);
+    let upstream: BTreeMap<String, Vec<String>> = published_upstream(&snapshot.input.nodes);
     let worker = WorkerBuild::new(&owner, (attached_nodes(&snapshot.input.nodes), blocked))?;
     if let Some(recall) = recall {
         *recall

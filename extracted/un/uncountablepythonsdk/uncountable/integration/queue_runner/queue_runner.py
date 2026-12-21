@@ -39,12 +39,14 @@ async def _queue_runner_loop(*, scheduler: JobScheduler) -> None:
     datastore = create_datastore(engine)
 
     scheduler_stopped = asyncio.Event()
+    scheduler_ready = asyncio.Event()
     job_processes_exited = asyncio.Event()
     command_server = asyncio.create_task(
         serve(
             command_queue=command_queue,
             datastore=datastore,
             scheduler_stopped=scheduler_stopped,
+            scheduler_ready=scheduler_ready,
             job_processes_exited=job_processes_exited,
         )
     )
@@ -61,6 +63,7 @@ async def _queue_runner_loop(*, scheduler: JobScheduler) -> None:
                 shutdown_event=shutdown_event,
                 scheduler_stopped=scheduler_stopped,
                 job_locks=job_locks,
+                scheduler_ready=scheduler_ready,
             )
         )
 

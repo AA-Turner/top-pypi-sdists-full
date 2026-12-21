@@ -297,17 +297,24 @@ pub(super) fn runtime_needing_compaction(request: &str) -> SynchronousRuntime {
     )
 }
 
-/// Queues the turn "continue" and returns the in-context compaction Action
-/// that the check sends before it.
-pub(super) fn start_continued_turn(runtime: &mut SynchronousRuntime, turn_id: &str) -> Value {
-    let compaction = runtime
+pub(super) fn start_preflight_compaction(
+    runtime: &mut SynchronousRuntime,
+    turn_id: &str,
+    request: &str,
+) -> Value {
+    runtime
         .apply(
-            user_message(turn_id, "continue", "queue"),
+            user_message(turn_id, request, "queue"),
             running(turn_id)
                 .dispatch(compaction_call("automatic", 0, 1))
-                .observe(turn_started(turn_id, "continue")),
+                .observe(turn_started(turn_id, request)),
         )
-        .only_action();
+        .only_action()
+}
+
+/// Continued-turn scenarios require an in-context request without a standalone fallback.
+pub(super) fn start_continued_turn(runtime: &mut SynchronousRuntime, turn_id: &str) -> Value {
+    let compaction = start_preflight_compaction(runtime, turn_id, "continue");
     assert!(compaction.get("request").is_none(), "{compaction}");
     compaction
 }

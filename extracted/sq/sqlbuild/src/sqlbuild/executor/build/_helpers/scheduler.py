@@ -11,19 +11,13 @@ from collections.abc import Callable, Iterable, Mapping, Set
 from itertools import chain, repeat
 from typing import Any
 
-from dagnet.diagnostics.main.diagnostics_context import diagnostics_context
-from dagnet.diagnostics.main.log_debug_event import log_debug_event
 from dagnet.engine.constants import CANCEL_GRACE_SECONDS
 from dagnet.engine.models import NodeCompletion
 from dagnet.runtime.execution_limits.classes.cancel_scope import CancelScope
-from dagnet.runtime.execution_limits.main.cancel_running_statements import (
-    cancel_running_statements,
-)
 from dagnet.runtime.execution_limits.main.current_build_deadline import current_build_deadline
 from dagnet.runtime.execution_limits.main.running_step import running_step
 from dagnet.runtime.execution_limits.models import ExecutionDeadline, RunItemTimeouts
-from dagnet.runtime.observability.classes.statement_lifecycle import StatementLifecycle
-from dagnet.runtime.observability.constants import MODEL_BUILD_PURPOSE
+
 from sqlbuild._native import (
     MICROBATCH_END_SENTINEL,
     MICROBATCH_START_SENTINEL,
@@ -35,8 +29,10 @@ from sqlbuild._native import (
     MaterializationType,
     ModelPlanEntry,
     PlanAction,
+    PlanOutput,
     PlanReason,
     SnapshotsConfig,
+    SourceEntry,
     SqlTestPlanEntry,
     assert_no_unresolved_sql_markers,
     replaces_incremental_relation,
@@ -51,6 +47,8 @@ from sqlbuild.adapter.relations.main.resolve_relation_location_qualified_name im
     resolve_relation_location_qualified_name,
 )
 from sqlbuild.compiler.python_nodes.types import PythonNodeStatus
+from sqlbuild.diagnostics.main.diagnostics_context import diagnostics_context
+from sqlbuild.diagnostics.main.log_debug_event import log_debug_event
 from sqlbuild.errors.contracts.exceptions import ExecutorInputError
 from sqlbuild.executor.build.constants import (
     BUILD_CUSTOM_MATERIALIZATION_MISSING_CODE,
@@ -60,11 +58,12 @@ from sqlbuild.executor.build.constants import (
     DYNAMIC_ACTIONS,
     INCREMENTAL_ACTIONS,
 )
-from sqlbuild.executor.build.models import FunctionExecutionResult
+from sqlbuild.executor.build.models import BuildIndexes, FunctionExecutionResult
 from sqlbuild.executor.build.types import ScheduledPythonNodes, ScheduledResult
 from sqlbuild.executor.custom.models import MaterializationResult
 from sqlbuild.executor.functions.constants import FUNCTION_ENTRY_MISSING_CODE
 from sqlbuild.executor.functions.main._execute import execute_function
+from sqlbuild.executor.load.main._resource_kind import load_resource_kind
 from sqlbuild.executor.python_nodes.constants import (
     ABANDONED_STEPS_NOTICE,
     CANCEL_REPEAT_SECONDS,
@@ -89,6 +88,11 @@ from sqlbuild.executor.testing.constants import SQL_TEST_ENTRY_MISSING_CODE
 from sqlbuild.executor.testing.main._execute import execute_sql_test
 from sqlbuild.executor.testing.models import SqlTestExecutionResult
 from sqlbuild.runtime.contracts.types import ExecutionResourceKind, NodeStartCallback
+from sqlbuild.runtime.execution_limits.main.cancel_running_statements import (
+    cancel_running_statements,
+)
+from sqlbuild.runtime.observability.classes.statement_lifecycle import StatementLifecycle
+from sqlbuild.runtime.observability.constants import MODEL_BUILD_PURPOSE
 
 _DEBUG_LOGGER: logging.Logger = logging.getLogger("sqlbuild.execution")
 
@@ -283,6 +287,24 @@ def _plan_skip_error_code(entry: ModelPlanEntry) -> str | None:
     if entry.reason == PlanReason.SOURCE_FRESHNESS_ERROR:
         return BUILD_SOURCE_FRESHNESS_BLOCKED_CODE
     return None
+
+
+def canonical_resource_kind(
+    *, indexes: BuildIndexes, plan: PlanOutput, key: CompiledObjectKey
+) -> str:
+    """The kind the lifecycle records `key` as: a model's materialization, a source's load."""
+
+    if key.resource_type == CompiledResourceType.MODEL:
+        entry: ModelPlanEntry | None = indexes.model_entries_by_key.get(key)
+        if entry is not None:
+            return _model_execution_resource_kind(entry.materialization_type).value
+    if key.resource_type == CompiledResourceType.SQL_TEST:
+        return "test"
+    if key.resource_type == CompiledResourceType.SOURCE:
+        source: SourceEntry | None = plan.source_map.get(key.name)
+        if source is not None:
+            return load_resource_kind(source).value
+    return str(key.resource_type)
 
 
 def _model_execution_resource_kind(materialization_type: str) -> ExecutionResourceKind:

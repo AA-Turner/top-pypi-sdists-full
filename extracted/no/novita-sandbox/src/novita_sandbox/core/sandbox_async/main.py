@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import json
 import logging
@@ -168,6 +169,7 @@ class AsyncSandbox(SandboxApi):
         super().__init__(**opts)
 
         self._transport = get_transport(self.connection_config)
+        self._token_lock = asyncio.Lock()
         self._envd_api = httpx.AsyncClient(
             base_url=self.connection_config.get_sandbox_url(
                 self.sandbox_id, self.sandbox_domain
@@ -258,16 +260,16 @@ class AsyncSandbox(SandboxApi):
         By default, the sandbox is created from the default `base` sandbox template.
 
         :param template: Sandbox template name or ID
-        :param timeout: Timeout for the sandbox in **seconds**, default to 300 seconds. The maximum time a sandbox can be kept alive is 24 hours (86_400 seconds) for Pro users and 1 hour (3_600 seconds) for Hobby users.
+        :param timeout: Timeout for the sandbox in **seconds**, omit to run without a duration limit. The maximum time a sandbox can be kept alive is 24 hours (86_400 seconds) for Pro users and 1 hour (3_600 seconds) for Hobby users.
         :param metadata: Custom metadata for the sandbox
         :param envs: Custom environment variables for the sandbox
         :param secure: Envd is secured with access token and cannot be used without it, defaults to `True`.
         :param allow_internet_access: Allow sandbox to access the internet, defaults to `True`. If set to `False`, it works the same as setting network `deny_out` to `[0.0.0.0/0]`.
-        :param auto_pause: Automatically pause the sandbox after the timeout expires. Defaults to `False`. Use `lifecycle` for new code.
+        :param auto_pause: Automatically pause the sandbox after the timeout expires. When omitted, lifecycle defaults apply (including the positive-idle pause default); when supplied, it takes precedence over those defaults. Deprecated: use `lifecycle["on_timeout"]` for new code.
         :param mcp: MCP server to enable in the sandbox
         :param network: Sandbox network configuration
         :param secret_envs: Map sandbox environment variable names to stored secret names
-        :param lifecycle: Sandbox lifecycle configuration — ``on_timeout``: ``"kill"`` (default) or ``"pause"``; ``auto_resume``: ``False`` (default) or ``True`` (only when ``on_timeout="pause"``). Example: ``{"on_timeout": "pause", "auto_resume": True}``
+        :param lifecycle: Sandbox lifecycle configuration — ``on_timeout``: ``"kill"`` (default without ``idle_timeout``) or ``"pause"`` (default with a positive ``idle_timeout``); ``auto_resume``: ``False`` (default without ``idle_timeout``) or ``True`` (default with a positive ``idle_timeout`` and a ``pause`` action; only valid with ``on_timeout="pause"``). Example: ``{"on_timeout": "pause", "auto_resume": True}``
         :param volume_mounts: Dictionary mapping mount paths to AsyncVolume instances or volume names
         :param node_id: Optional node ID to schedule the sandbox on
 
@@ -288,7 +290,8 @@ class AsyncSandbox(SandboxApi):
                     "registry username and password must be provided together"
                 )
             on_build_logs = build_opts.pop("on_build_logs", None)
-            if on_build_logs is None and build_opts.pop("build_logs", True):
+            build_logs = build_opts.pop("build_logs", True)
+            if on_build_logs is None and build_logs:
                 on_build_logs = default_build_logger()
             digest = oci_fingerprint(normalized, build_opts)
             slug = oci_slug(normalized)
@@ -298,8 +301,8 @@ class AsyncSandbox(SandboxApi):
                 image = None
             else:
                 builder = AsyncTemplate().from_image(normalized, **(registry or {}))
-                if build_opts.get("cmd") and build_opts.get("ready_cmd"):
-                    builder.set_start_cmd(build_opts["cmd"], build_opts["ready_cmd"])
+                if build_opts.get("cmd"):
+                    builder.set_start_cmd(build_opts["cmd"], build_opts.get("ready_cmd") or "true")
                 elif build_opts.get("ready_cmd"):
                     builder.set_ready_cmd(build_opts["ready_cmd"])
                 if build_opts.get("patch_cmd"):
@@ -333,7 +336,7 @@ class AsyncSandbox(SandboxApi):
         sandbox = await cls._create(
             template=template,
             timeout=timeout,
-            auto_pause=auto_pause or False,
+            auto_pause=auto_pause,
             metadata=metadata,
             envs=envs,
             secure=secure,
@@ -341,13 +344,7 @@ class AsyncSandbox(SandboxApi):
             mcp=mcp,
             network=network,
             secret_envs=secret_envs,
-            lifecycle=(
-                lifecycle
-                if lifecycle is not None
-                else {"on_timeout": "pause", "auto_resume": False}
-                if auto_pause
-                else None
-            ),
+            lifecycle=lifecycle,
             volume_mounts=transformed_mounts,
             node_id=node_id,
             resources=resources,
@@ -465,21 +462,45 @@ class AsyncSandbox(SandboxApi):
         same_sandbox = await sandbox.connect()
         ```
         """
-        sandbox = await SandboxApi._cls_connect(
-            sandbox_id=self.sandbox_id,
-            timeout=timeout,
-            secure=secure,
-            network=network,
-            allow_public_traffic=allow_public_traffic,
-            **self.connection_config.get_api_params(**opts),
-        )
-        self._set_traffic_access_token(sandbox.traffic_access_token)
-        envd_access_token = sandbox.envd_access_token
-        if isinstance(envd_access_token, str) and envd_access_token:
-            self._set_envd_access_token(envd_access_token)
-            self._envd_api.headers["X-Access-Token"] = envd_access_token
+        async with self._token_lock:
+            sandbox = await SandboxApi._cls_connect(
+                sandbox_id=self.sandbox_id,
+                timeout=timeout,
+                secure=secure,
+                network=network,
+                allow_public_traffic=allow_public_traffic,
+                **self.connection_config.get_api_params(**opts),
+            )
+            self._set_traffic_access_token(sandbox.traffic_access_token)
+            self._set_envd_access_token(sandbox.envd_access_token)
 
         return self
+
+    async def rotate_access_token(
+        self, *, request_timeout: Optional[float] = None
+    ) -> str:
+        """Rotate the envd token and return its replacement. Timeout is in seconds."""
+        async with self._token_lock:
+            token = await SandboxApi._cls_rotate_token(
+                sandbox_id=self.sandbox_id,
+                scope="envd",
+                **self.connection_config.get_api_params(request_timeout=request_timeout),
+            )
+            self._set_envd_access_token(token)
+            return token
+
+    async def rotate_traffic_access_token(
+        self, *, request_timeout: Optional[float] = None
+    ) -> str:
+        """Rotate the traffic token and return its replacement. Timeout is in seconds."""
+        async with self._token_lock:
+            token = await SandboxApi._cls_rotate_token(
+                sandbox_id=self.sandbox_id,
+                scope="traffic",
+                **self.connection_config.get_api_params(request_timeout=request_timeout),
+            )
+            self._set_traffic_access_token(token)
+            return token
 
     async def __aenter__(self):
         return self
@@ -698,7 +719,7 @@ class AsyncSandbox(SandboxApi):
         cls,
         template: Optional[str] = None,
         timeout: Optional[int] = None,
-        auto_pause: bool = False,
+        auto_pause: Optional[bool] = None,
         metadata: Optional[Dict[str, str]] = None,
         envs: Optional[Dict[str, str]] = None,
         secure: Optional[bool] = None,
@@ -715,8 +736,8 @@ class AsyncSandbox(SandboxApi):
         By default, the sandbox is created from the default `base` sandbox template.
 
         :param template: Sandbox template name or ID
-        :param timeout: Timeout for the sandbox in **seconds**, default to 300 seconds. The maximum time a sandbox can be kept alive is 24 hours (86_400 seconds) for Pro users and 1 hour (3_600 seconds) for Hobby users.
-        :param auto_pause: Automatically pause the sandbox after the timeout expires. Defaults to `False`.
+        :param timeout: Timeout for the sandbox in **seconds**, omit to run without a duration limit. The maximum time a sandbox can be kept alive is 24 hours (86_400 seconds) for Pro users and 1 hour (3_600 seconds) for Hobby users.
+        :param auto_pause: Automatically pause the sandbox after the timeout expires. When omitted, a positive idle timeout defaults to pause with auto-resume; an explicit value overrides that default, including `False`.
         :param metadata: Custom metadata for the sandbox
         :param envs: Custom environment variables for the sandbox
         :param secure: Envd is secured with access token and cannot be used without it, defaults to `True`.
@@ -754,9 +775,7 @@ class AsyncSandbox(SandboxApi):
             secure=secure,
             allow_internet_access=allow_internet_access,
             mcp=mcp,
-            lifecycle=(
-                {"on_timeout": "pause", "auto_resume": False} if auto_pause else None
-            ),
+            lifecycle=None,
             volume_mounts=transformed_mounts,
             **opts,
         )
@@ -950,20 +969,18 @@ class AsyncSandbox(SandboxApi):
         allow_public_traffic: Optional[bool] = None,
         **opts: Unpack[ApiParams],
     ) -> bool:
-        success, traffic_access_token, envd_access_token = await SandboxApi._cls_reset_with_tokens(
-            sandbox_id=self.sandbox_id,
-            resume=resume,
-            secure=secure,
-            network=network,
-            allow_public_traffic=allow_public_traffic,
-            timeout=timeout,
-            **self.connection_config.get_api_params(**opts),
-        )
-        if traffic_access_token is not None:
+        async with self._token_lock:
+            success, traffic_access_token, envd_access_token = await SandboxApi._cls_reset_with_tokens(
+                sandbox_id=self.sandbox_id,
+                resume=resume,
+                secure=secure,
+                network=network,
+                allow_public_traffic=allow_public_traffic,
+                timeout=timeout,
+                **self.connection_config.get_api_params(**opts),
+            )
             self._set_traffic_access_token(traffic_access_token)
-        if envd_access_token:
             self._set_envd_access_token(envd_access_token)
-            self._envd_api.headers["X-Access-Token"] = envd_access_token
         return success
 
     async def resize(
@@ -1371,14 +1388,13 @@ class AsyncSandbox(SandboxApi):
             envd_access_token = None
             traffic_access_token = None
         else:
-            resolved_secure = True if secure is None else bool(secure)
             response = await SandboxApi._create_sandbox(
                 template=template or cls.default_template,
-                timeout=timeout or cls.default_sandbox_timeout,
+                timeout=timeout,
                 auto_pause=auto_pause,
                 metadata=metadata,
                 env_vars=envs,
-                secure=resolved_secure,
+                secure=secure,
                 allow_internet_access=allow_internet_access,
                 mcp=mcp,
                 network=network,

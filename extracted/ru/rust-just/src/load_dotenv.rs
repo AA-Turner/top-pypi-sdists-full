@@ -4,7 +4,7 @@ pub(crate) fn load_dotenv(
   config: &Config,
   justfile: &Justfile,
   working_directory: &Utf8Path,
-) -> RunResult<'static, BTreeMap<String, String>> {
+) -> RunResult<BTreeMap<String, String>> {
   let settings = &justfile.settings;
 
   let commands = if config.dotenv_command.is_empty() || justfile.is_submodule() {
@@ -16,7 +16,7 @@ pub(crate) fn load_dotenv(
   if !commands.is_empty() {
     let mut dotenv = BTreeMap::new();
 
-    if !config.dry_run {
+    if !settings.skip_commands(config) {
       for command in commands {
         dotenv.extend(load_from_command(
           command,
@@ -101,7 +101,7 @@ fn load_from_command(
   config: &Config,
   settings: &Settings,
   working_directory: &Utf8Path,
-) -> RunResult<'static, BTreeMap<String, String>> {
+) -> RunResult<BTreeMap<String, String>> {
   let mut cmd = settings.shell_command(config);
 
   cmd
@@ -141,22 +141,13 @@ fn load_from_command(
 fn load_from_file(
   path: &Utf8Path,
   settings: &Settings,
-) -> RunResult<'static, Option<BTreeMap<String, String>>> {
+) -> RunResult<Option<BTreeMap<String, String>>> {
   if path.is_dir() {
     return Ok(None);
   }
 
-  let file = match File::open(path) {
-    Ok(file) => file,
-    Err(source) => {
-      if source.kind() == io::ErrorKind::NotFound {
-        return Ok(None);
-      }
-      return Err(Error::FilesystemIo {
-        path: path.into(),
-        source,
-      });
-    }
+  let Some(file) = filesystem::open_opt(path)? else {
+    return Ok(None);
   };
 
   let mut dotenv = BTreeMap::new();

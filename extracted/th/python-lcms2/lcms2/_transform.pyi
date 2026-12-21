@@ -1,32 +1,31 @@
+import os
 import numpy as np
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 from numpy.typing import DTypeLike
 from ._constants import Intent
 from ._profile import Profile
+from ._types import FlagLike, IntentLike, ProfileLike
 
 __all__ = ["Transform"]
-
-def is_ink(obj: Any) -> bool: ...
-def scale_ink_in(data: Any, ink: bool) -> Any: ...
-def scale_ink_out(result: np.ndarray, ink: bool) -> np.ndarray: ...
 
 class Transform:
     normalized: bool
     profiles: tuple[Profile, ...]
     intent: Any
+    flags: Any
     proof: Any
     proof_intent: Any
-    flags: Any
 
     def __init__(
         self,
-        src: Any,
-        *args: Any,
-        intent: Any = Intent.RELATIVE_COLORIMETRIC,
-        flags: Any = None,
-        proof: Any = None,
-        proof_intent: Any = Intent.RELATIVE_COLORIMETRIC,
+        src: ProfileLike,
+        *args: ProfileLike,
+        intent: IntentLike | Sequence[IntentLike] = Intent.RELATIVE_COLORIMETRIC,
+        flags: FlagLike | None = None,
+        proof: ProfileLike = None,
+        proof_intent: IntentLike = Intent.RELATIVE_COLORIMETRIC,
         gamut_check: bool = False,
         bpc: bool | Sequence[bool] = False,
         optimize: bool = True,
@@ -52,6 +51,13 @@ class Transform:
         out_dtype: DTypeLike | None = None,
     ) -> np.ndarray: ...
     def to_device_link(self, version: float = 4.3, flags: Any = None) -> Profile: ...
+    def to_cube(
+        self,
+        path: str | os.PathLike[str] | None = None,
+        size: int = 33,
+        *,
+        title: str | None = None,
+    ) -> Path | str: ...
     def __repr__(self) -> str: ...
     def __call__(
         self,

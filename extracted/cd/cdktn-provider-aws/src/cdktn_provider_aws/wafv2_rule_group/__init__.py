@@ -1,7 +1,7 @@
 r'''
 # `aws_wafv2_rule_group`
 
-Refer to the Terraform Registry for docs: [`aws_wafv2_rule_group`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group).
+Refer to the Terraform Registry for docs: [`aws_wafv2_rule_group`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class Wafv2RuleGroup(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroup",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group aws_wafv2_rule_group}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group aws_wafv2_rule_group}.'''
 
     def __init__(
         self,
@@ -77,24 +77,24 @@ class Wafv2RuleGroup(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group aws_wafv2_rule_group} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group aws_wafv2_rule_group} Resource.
 
         :param scope_: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#capacity Wafv2RuleGroup#capacity}.
-        :param scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#scope Wafv2RuleGroup#scope}.
-        :param visibility_config: visibility_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
-        :param custom_response_body: custom_response_body block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_response_body Wafv2RuleGroup#custom_response_body}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#description Wafv2RuleGroup#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#id Wafv2RuleGroup#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param monetization_config: monetization_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#monetization_config Wafv2RuleGroup#monetization_config}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
-        :param name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name_prefix Wafv2RuleGroup#name_prefix}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#region Wafv2RuleGroup#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#rule Wafv2RuleGroup#rule}
-        :param rules_json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#rules_json Wafv2RuleGroup#rules_json}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#tags Wafv2RuleGroup#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#tags_all Wafv2RuleGroup#tags_all}.
+        :param capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#capacity Wafv2RuleGroup#capacity}.
+        :param scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#scope Wafv2RuleGroup#scope}.
+        :param visibility_config: visibility_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
+        :param custom_response_body: custom_response_body block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_response_body Wafv2RuleGroup#custom_response_body}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#description Wafv2RuleGroup#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#id Wafv2RuleGroup#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param monetization_config: monetization_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#monetization_config Wafv2RuleGroup#monetization_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
+        :param name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name_prefix Wafv2RuleGroup#name_prefix}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#region Wafv2RuleGroup#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#rule Wafv2RuleGroup#rule}
+        :param rules_json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#rules_json Wafv2RuleGroup#rules_json}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#tags Wafv2RuleGroup#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#tags_all Wafv2RuleGroup#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -146,7 +146,7 @@ class Wafv2RuleGroup(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the Wafv2RuleGroup to import.
-        :param import_from_id: The id of the existing Wafv2RuleGroup that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing Wafv2RuleGroup that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the Wafv2RuleGroup to import is found.
         '''
         if __debug__:
@@ -178,8 +178,8 @@ class Wafv2RuleGroup(
         currency_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param crypto_config: crypto_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#crypto_config Wafv2RuleGroup#crypto_config}
-        :param currency_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#currency_mode Wafv2RuleGroup#currency_mode}.
+        :param crypto_config: crypto_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#crypto_config Wafv2RuleGroup#crypto_config}
+        :param currency_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#currency_mode Wafv2RuleGroup#currency_mode}.
         '''
         value = Wafv2RuleGroupMonetizationConfig(
             crypto_config=crypto_config, currency_mode=currency_mode
@@ -209,9 +209,9 @@ class Wafv2RuleGroup(
         sampled_requests_enabled: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.
-        :param sampled_requests_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.
+        :param cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.
+        :param sampled_requests_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.
         '''
         value = Wafv2RuleGroupVisibilityConfig(
             cloudwatch_metrics_enabled=cloudwatch_metrics_enabled,
@@ -571,20 +571,20 @@ class Wafv2RuleGroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#capacity Wafv2RuleGroup#capacity}.
-        :param scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#scope Wafv2RuleGroup#scope}.
-        :param visibility_config: visibility_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
-        :param custom_response_body: custom_response_body block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_response_body Wafv2RuleGroup#custom_response_body}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#description Wafv2RuleGroup#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#id Wafv2RuleGroup#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param monetization_config: monetization_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#monetization_config Wafv2RuleGroup#monetization_config}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
-        :param name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name_prefix Wafv2RuleGroup#name_prefix}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#region Wafv2RuleGroup#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#rule Wafv2RuleGroup#rule}
-        :param rules_json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#rules_json Wafv2RuleGroup#rules_json}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#tags Wafv2RuleGroup#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#tags_all Wafv2RuleGroup#tags_all}.
+        :param capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#capacity Wafv2RuleGroup#capacity}.
+        :param scope: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#scope Wafv2RuleGroup#scope}.
+        :param visibility_config: visibility_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
+        :param custom_response_body: custom_response_body block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_response_body Wafv2RuleGroup#custom_response_body}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#description Wafv2RuleGroup#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#id Wafv2RuleGroup#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param monetization_config: monetization_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#monetization_config Wafv2RuleGroup#monetization_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
+        :param name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name_prefix Wafv2RuleGroup#name_prefix}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#region Wafv2RuleGroup#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#rule Wafv2RuleGroup#rule}
+        :param rules_json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#rules_json Wafv2RuleGroup#rules_json}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#tags Wafv2RuleGroup#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#tags_all Wafv2RuleGroup#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -725,14 +725,14 @@ class Wafv2RuleGroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def capacity(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#capacity Wafv2RuleGroup#capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#capacity Wafv2RuleGroup#capacity}.'''
         result = self._values.get("capacity")
         assert result is not None, "Required property 'capacity' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def scope(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#scope Wafv2RuleGroup#scope}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#scope Wafv2RuleGroup#scope}.'''
         result = self._values.get("scope")
         assert result is not None, "Required property 'scope' is missing"
         return typing.cast(builtins.str, result)
@@ -741,7 +741,7 @@ class Wafv2RuleGroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def visibility_config(self) -> "Wafv2RuleGroupVisibilityConfig":
         '''visibility_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
         '''
         result = self._values.get("visibility_config")
         assert result is not None, "Required property 'visibility_config' is missing"
@@ -753,20 +753,20 @@ class Wafv2RuleGroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupCustomResponseBody"]]]:
         '''custom_response_body block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_response_body Wafv2RuleGroup#custom_response_body}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_response_body Wafv2RuleGroup#custom_response_body}
         '''
         result = self._values.get("custom_response_body")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupCustomResponseBody"]]], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#description Wafv2RuleGroup#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#description Wafv2RuleGroup#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#id Wafv2RuleGroup#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#id Wafv2RuleGroup#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -780,20 +780,20 @@ class Wafv2RuleGroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["Wafv2RuleGroupMonetizationConfig"]:
         '''monetization_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#monetization_config Wafv2RuleGroup#monetization_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#monetization_config Wafv2RuleGroup#monetization_config}
         '''
         result = self._values.get("monetization_config")
         return typing.cast(typing.Optional["Wafv2RuleGroupMonetizationConfig"], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def name_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name_prefix Wafv2RuleGroup#name_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name_prefix Wafv2RuleGroup#name_prefix}.'''
         result = self._values.get("name_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -801,7 +801,7 @@ class Wafv2RuleGroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#region Wafv2RuleGroup#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#region Wafv2RuleGroup#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -812,26 +812,26 @@ class Wafv2RuleGroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRule"]]]:
         '''rule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#rule Wafv2RuleGroup#rule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#rule Wafv2RuleGroup#rule}
         '''
         result = self._values.get("rule")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRule"]]], result)
 
     @builtins.property
     def rules_json(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#rules_json Wafv2RuleGroup#rules_json}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#rules_json Wafv2RuleGroup#rules_json}.'''
         result = self._values.get("rules_json")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#tags Wafv2RuleGroup#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#tags Wafv2RuleGroup#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#tags_all Wafv2RuleGroup#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#tags_all Wafv2RuleGroup#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -861,9 +861,9 @@ class Wafv2RuleGroupCustomResponseBody:
         key: builtins.str,
     ) -> None:
         '''
-        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#content Wafv2RuleGroup#content}.
-        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#content_type Wafv2RuleGroup#content_type}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#key Wafv2RuleGroup#key}.
+        :param content: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#content Wafv2RuleGroup#content}.
+        :param content_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#content_type Wafv2RuleGroup#content_type}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#key Wafv2RuleGroup#key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__39d58201748952a0e8a4cf1f84e9cdf70e16a5dd57b5b8a6cdf96c16f41d5eee)
@@ -878,21 +878,21 @@ class Wafv2RuleGroupCustomResponseBody:
 
     @builtins.property
     def content(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#content Wafv2RuleGroup#content}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#content Wafv2RuleGroup#content}.'''
         result = self._values.get("content")
         assert result is not None, "Required property 'content' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def content_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#content_type Wafv2RuleGroup#content_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#content_type Wafv2RuleGroup#content_type}.'''
         result = self._values.get("content_type")
         assert result is not None, "Required property 'content_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#key Wafv2RuleGroup#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#key Wafv2RuleGroup#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
@@ -1071,8 +1071,8 @@ class Wafv2RuleGroupMonetizationConfig:
         currency_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param crypto_config: crypto_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#crypto_config Wafv2RuleGroup#crypto_config}
-        :param currency_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#currency_mode Wafv2RuleGroup#currency_mode}.
+        :param crypto_config: crypto_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#crypto_config Wafv2RuleGroup#crypto_config}
+        :param currency_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#currency_mode Wafv2RuleGroup#currency_mode}.
         '''
         if isinstance(crypto_config, dict):
             crypto_config = Wafv2RuleGroupMonetizationConfigCryptoConfig(**crypto_config)
@@ -1092,14 +1092,14 @@ class Wafv2RuleGroupMonetizationConfig:
     ) -> typing.Optional["Wafv2RuleGroupMonetizationConfigCryptoConfig"]:
         '''crypto_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#crypto_config Wafv2RuleGroup#crypto_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#crypto_config Wafv2RuleGroup#crypto_config}
         '''
         result = self._values.get("crypto_config")
         return typing.cast(typing.Optional["Wafv2RuleGroupMonetizationConfigCryptoConfig"], result)
 
     @builtins.property
     def currency_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#currency_mode Wafv2RuleGroup#currency_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#currency_mode Wafv2RuleGroup#currency_mode}.'''
         result = self._values.get("currency_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1127,7 +1127,7 @@ class Wafv2RuleGroupMonetizationConfigCryptoConfig:
         payment_network: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetwork", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param payment_network: payment_network block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#payment_network Wafv2RuleGroup#payment_network}
+        :param payment_network: payment_network block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#payment_network Wafv2RuleGroup#payment_network}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__51160d41a4f76d425b4c33e397bdec75a52870bd2ceabeed31552f4f180894f9)
@@ -1142,7 +1142,7 @@ class Wafv2RuleGroupMonetizationConfigCryptoConfig:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetwork"]]:
         '''payment_network block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#payment_network Wafv2RuleGroup#payment_network}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#payment_network Wafv2RuleGroup#payment_network}
         '''
         result = self._values.get("payment_network")
         assert result is not None, "Required property 'payment_network' is missing"
@@ -1243,9 +1243,9 @@ class Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetwork:
         wallet_address: builtins.str,
     ) -> None:
         '''
-        :param chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#chain Wafv2RuleGroup#chain}.
-        :param prices: prices block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#prices Wafv2RuleGroup#prices}
-        :param wallet_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#wallet_address Wafv2RuleGroup#wallet_address}.
+        :param chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#chain Wafv2RuleGroup#chain}.
+        :param prices: prices block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#prices Wafv2RuleGroup#prices}
+        :param wallet_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#wallet_address Wafv2RuleGroup#wallet_address}.
         '''
         if isinstance(prices, dict):
             prices = Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetworkPrices(**prices)
@@ -1262,7 +1262,7 @@ class Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetwork:
 
     @builtins.property
     def chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#chain Wafv2RuleGroup#chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#chain Wafv2RuleGroup#chain}.'''
         result = self._values.get("chain")
         assert result is not None, "Required property 'chain' is missing"
         return typing.cast(builtins.str, result)
@@ -1273,7 +1273,7 @@ class Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetwork:
     ) -> "Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetworkPrices":
         '''prices block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#prices Wafv2RuleGroup#prices}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#prices Wafv2RuleGroup#prices}
         '''
         result = self._values.get("prices")
         assert result is not None, "Required property 'prices' is missing"
@@ -1281,7 +1281,7 @@ class Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetwork:
 
     @builtins.property
     def wallet_address(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#wallet_address Wafv2RuleGroup#wallet_address}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#wallet_address Wafv2RuleGroup#wallet_address}.'''
         result = self._values.get("wallet_address")
         assert result is not None, "Required property 'wallet_address' is missing"
         return typing.cast(builtins.str, result)
@@ -1381,8 +1381,8 @@ class Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetworkOutputReference(
     @jsii.member(jsii_name="putPrices")
     def put_prices(self, *, amount: builtins.str, currency: builtins.str) -> None:
         '''
-        :param amount: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#amount Wafv2RuleGroup#amount}.
-        :param currency: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#currency Wafv2RuleGroup#currency}.
+        :param amount: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#amount Wafv2RuleGroup#amount}.
+        :param currency: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#currency Wafv2RuleGroup#currency}.
         '''
         value = Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetworkPrices(
             amount=amount, currency=currency
@@ -1464,8 +1464,8 @@ class Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetworkOutputReference(
 class Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetworkPrices:
     def __init__(self, *, amount: builtins.str, currency: builtins.str) -> None:
         '''
-        :param amount: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#amount Wafv2RuleGroup#amount}.
-        :param currency: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#currency Wafv2RuleGroup#currency}.
+        :param amount: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#amount Wafv2RuleGroup#amount}.
+        :param currency: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#currency Wafv2RuleGroup#currency}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c7efa0766725ed5f5a35c5a9a6547515be882b55d091bdc11cfe88afc0baf441)
@@ -1478,14 +1478,14 @@ class Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetworkPrices:
 
     @builtins.property
     def amount(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#amount Wafv2RuleGroup#amount}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#amount Wafv2RuleGroup#amount}.'''
         result = self._values.get("amount")
         assert result is not None, "Required property 'amount' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def currency(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#currency Wafv2RuleGroup#currency}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#currency Wafv2RuleGroup#currency}.'''
         result = self._values.get("currency")
         assert result is not None, "Required property 'currency' is missing"
         return typing.cast(builtins.str, result)
@@ -1601,7 +1601,7 @@ class Wafv2RuleGroupMonetizationConfigOutputReference(
         payment_network: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupMonetizationConfigCryptoConfigPaymentNetwork", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param payment_network: payment_network block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#payment_network Wafv2RuleGroup#payment_network}
+        :param payment_network: payment_network block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#payment_network Wafv2RuleGroup#payment_network}
         '''
         value = Wafv2RuleGroupMonetizationConfigCryptoConfig(
             payment_network=payment_network
@@ -1690,13 +1690,13 @@ class Wafv2RuleGroupRule:
         statement: typing.Any = None,
     ) -> None:
         '''
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#action Wafv2RuleGroup#action}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
-        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#priority Wafv2RuleGroup#priority}.
-        :param visibility_config: visibility_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
-        :param captcha_config: captcha_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#captcha_config Wafv2RuleGroup#captcha_config}
-        :param rule_label: rule_label block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#rule_label Wafv2RuleGroup#rule_label}
-        :param statement: statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#statement Wafv2RuleGroup#statement}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#action Wafv2RuleGroup#action}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
+        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#priority Wafv2RuleGroup#priority}.
+        :param visibility_config: visibility_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
+        :param captcha_config: captcha_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#captcha_config Wafv2RuleGroup#captcha_config}
+        :param rule_label: rule_label block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#rule_label Wafv2RuleGroup#rule_label}
+        :param statement: statement block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#statement Wafv2RuleGroup#statement}
         '''
         if isinstance(action, dict):
             action = Wafv2RuleGroupRuleAction(**action)
@@ -1730,7 +1730,7 @@ class Wafv2RuleGroupRule:
     def action(self) -> "Wafv2RuleGroupRuleAction":
         '''action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#action Wafv2RuleGroup#action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#action Wafv2RuleGroup#action}
         '''
         result = self._values.get("action")
         assert result is not None, "Required property 'action' is missing"
@@ -1738,14 +1738,14 @@ class Wafv2RuleGroupRule:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def priority(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#priority Wafv2RuleGroup#priority}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#priority Wafv2RuleGroup#priority}.'''
         result = self._values.get("priority")
         assert result is not None, "Required property 'priority' is missing"
         return typing.cast(jsii.Number, result)
@@ -1754,7 +1754,7 @@ class Wafv2RuleGroupRule:
     def visibility_config(self) -> "Wafv2RuleGroupRuleVisibilityConfig":
         '''visibility_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#visibility_config Wafv2RuleGroup#visibility_config}
         '''
         result = self._values.get("visibility_config")
         assert result is not None, "Required property 'visibility_config' is missing"
@@ -1764,7 +1764,7 @@ class Wafv2RuleGroupRule:
     def captcha_config(self) -> typing.Optional["Wafv2RuleGroupRuleCaptchaConfig"]:
         '''captcha_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#captcha_config Wafv2RuleGroup#captcha_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#captcha_config Wafv2RuleGroup#captcha_config}
         '''
         result = self._values.get("captcha_config")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleCaptchaConfig"], result)
@@ -1775,7 +1775,7 @@ class Wafv2RuleGroupRule:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleRuleLabel"]]]:
         '''rule_label block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#rule_label Wafv2RuleGroup#rule_label}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#rule_label Wafv2RuleGroup#rule_label}
         '''
         result = self._values.get("rule_label")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleRuleLabel"]]], result)
@@ -1784,7 +1784,7 @@ class Wafv2RuleGroupRule:
     def statement(self) -> typing.Any:
         '''statement block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#statement Wafv2RuleGroup#statement}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#statement Wafv2RuleGroup#statement}
         '''
         result = self._values.get("statement")
         return typing.cast(typing.Any, result)
@@ -1825,12 +1825,12 @@ class Wafv2RuleGroupRuleAction:
         monetize: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionMonetize", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param allow: allow block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#allow Wafv2RuleGroup#allow}
-        :param block: block block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#block Wafv2RuleGroup#block}
-        :param captcha: captcha block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#captcha Wafv2RuleGroup#captcha}
-        :param challenge: challenge block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#challenge Wafv2RuleGroup#challenge}
-        :param count: count block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#count Wafv2RuleGroup#count}
-        :param monetize: monetize block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#monetize Wafv2RuleGroup#monetize}
+        :param allow: allow block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#allow Wafv2RuleGroup#allow}
+        :param block: block block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#block Wafv2RuleGroup#block}
+        :param captcha: captcha block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#captcha Wafv2RuleGroup#captcha}
+        :param challenge: challenge block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#challenge Wafv2RuleGroup#challenge}
+        :param count: count block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#count Wafv2RuleGroup#count}
+        :param monetize: monetize block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#monetize Wafv2RuleGroup#monetize}
         '''
         if isinstance(allow, dict):
             allow = Wafv2RuleGroupRuleActionAllow(**allow)
@@ -1870,7 +1870,7 @@ class Wafv2RuleGroupRuleAction:
     def allow(self) -> typing.Optional["Wafv2RuleGroupRuleActionAllow"]:
         '''allow block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#allow Wafv2RuleGroup#allow}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#allow Wafv2RuleGroup#allow}
         '''
         result = self._values.get("allow")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionAllow"], result)
@@ -1879,7 +1879,7 @@ class Wafv2RuleGroupRuleAction:
     def block(self) -> typing.Optional["Wafv2RuleGroupRuleActionBlock"]:
         '''block block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#block Wafv2RuleGroup#block}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#block Wafv2RuleGroup#block}
         '''
         result = self._values.get("block")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionBlock"], result)
@@ -1888,7 +1888,7 @@ class Wafv2RuleGroupRuleAction:
     def captcha(self) -> typing.Optional["Wafv2RuleGroupRuleActionCaptcha"]:
         '''captcha block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#captcha Wafv2RuleGroup#captcha}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#captcha Wafv2RuleGroup#captcha}
         '''
         result = self._values.get("captcha")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCaptcha"], result)
@@ -1897,7 +1897,7 @@ class Wafv2RuleGroupRuleAction:
     def challenge(self) -> typing.Optional["Wafv2RuleGroupRuleActionChallenge"]:
         '''challenge block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#challenge Wafv2RuleGroup#challenge}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#challenge Wafv2RuleGroup#challenge}
         '''
         result = self._values.get("challenge")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionChallenge"], result)
@@ -1906,7 +1906,7 @@ class Wafv2RuleGroupRuleAction:
     def count(self) -> typing.Optional["Wafv2RuleGroupRuleActionCount"]:
         '''count block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#count Wafv2RuleGroup#count}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#count Wafv2RuleGroup#count}
         '''
         result = self._values.get("count")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCount"], result)
@@ -1915,7 +1915,7 @@ class Wafv2RuleGroupRuleAction:
     def monetize(self) -> typing.Optional["Wafv2RuleGroupRuleActionMonetize"]:
         '''monetize block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#monetize Wafv2RuleGroup#monetize}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#monetize Wafv2RuleGroup#monetize}
         '''
         result = self._values.get("monetize")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionMonetize"], result)
@@ -1944,7 +1944,7 @@ class Wafv2RuleGroupRuleActionAllow:
         custom_request_handling: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionAllowCustomRequestHandling", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         if isinstance(custom_request_handling, dict):
             custom_request_handling = Wafv2RuleGroupRuleActionAllowCustomRequestHandling(**custom_request_handling)
@@ -1961,7 +1961,7 @@ class Wafv2RuleGroupRuleActionAllow:
     ) -> typing.Optional["Wafv2RuleGroupRuleActionAllowCustomRequestHandling"]:
         '''custom_request_handling block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         result = self._values.get("custom_request_handling")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionAllowCustomRequestHandling"], result)
@@ -1990,7 +1990,7 @@ class Wafv2RuleGroupRuleActionAllowCustomRequestHandling:
         insert_header: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
+        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a78a8ca6a3f0c05b21be79991d5a65f772ec8327a44288073ce211c50e23b00e)
@@ -2005,7 +2005,7 @@ class Wafv2RuleGroupRuleActionAllowCustomRequestHandling:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader"]]:
         '''insert_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
         '''
         result = self._values.get("insert_header")
         assert result is not None, "Required property 'insert_header' is missing"
@@ -2031,8 +2031,8 @@ class Wafv2RuleGroupRuleActionAllowCustomRequestHandling:
 class Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2e84cdfa1178209eebe608bc96484d29680c85580fd50aaa3fa0c5c64af2ab68)
@@ -2045,14 +2045,14 @@ class Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2067,138 +2067,6 @@ class Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader:
         return "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__85e23ad6f00413f2a801dbf89e2c4d299cc540d174eac800aafc870dffb80ae0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0940e9f49b4021683aaf79a61dbd402c76b3a879835b7162acbf7fa270ff7cce)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__06b6b0433056d596cbf0988a0736f6cde183edf0eddf381724efc328147c35e1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1fa8c05eb7866376c1d8955e4d2f62ac64c2fe1634ebb4ab5c5d3fdfa79e4e04)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ebbb93bb89995fdeca3b367de144b4224b3238f13f1de5d7306f7f1696faeeb0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3644c6bbd3f1d56bdd0df89f6546226e86da864cebb3994265f23bafa3e8d0c2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4602dc54db3391825f7e89b6dae883c5deecececaac6f472f1de46503b72bbc4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class Wafv2RuleGroupRuleActionAllowCustomRequestHandlingOutputReference(
@@ -2238,8 +2106,8 @@ class Wafv2RuleGroupRuleActionAllowCustomRequestHandlingOutputReference(
     @jsii.member(jsii_name="insertHeader")
     def insert_header(
         self,
-    ) -> "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderList":
-        return typing.cast("Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderList", jsii.get(self, "insertHeader"))
+    ) -> "Wafv2RuleGroupRuleActionBlockCustomResponseResponseHeaderList":
+        return typing.cast("Wafv2RuleGroupRuleActionBlockCustomResponseResponseHeaderList", jsii.get(self, "insertHeader"))
 
     @builtins.property
     @jsii.member(jsii_name="insertHeaderInput")
@@ -2293,7 +2161,7 @@ class Wafv2RuleGroupRuleActionAllowOutputReference(
         insert_header: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
+        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
         '''
         value = Wafv2RuleGroupRuleActionAllowCustomRequestHandling(
             insert_header=insert_header
@@ -2347,7 +2215,7 @@ class Wafv2RuleGroupRuleActionBlock:
         custom_response: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionBlockCustomResponse", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_response: custom_response block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_response Wafv2RuleGroup#custom_response}
+        :param custom_response: custom_response block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_response Wafv2RuleGroup#custom_response}
         '''
         if isinstance(custom_response, dict):
             custom_response = Wafv2RuleGroupRuleActionBlockCustomResponse(**custom_response)
@@ -2364,7 +2232,7 @@ class Wafv2RuleGroupRuleActionBlock:
     ) -> typing.Optional["Wafv2RuleGroupRuleActionBlockCustomResponse"]:
         '''custom_response block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_response Wafv2RuleGroup#custom_response}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_response Wafv2RuleGroup#custom_response}
         '''
         result = self._values.get("custom_response")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionBlockCustomResponse"], result)
@@ -2399,9 +2267,9 @@ class Wafv2RuleGroupRuleActionBlockCustomResponse:
         response_header: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionBlockCustomResponseResponseHeader", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param response_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#response_code Wafv2RuleGroup#response_code}.
-        :param custom_response_body_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_response_body_key Wafv2RuleGroup#custom_response_body_key}.
-        :param response_header: response_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#response_header Wafv2RuleGroup#response_header}
+        :param response_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#response_code Wafv2RuleGroup#response_code}.
+        :param custom_response_body_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_response_body_key Wafv2RuleGroup#custom_response_body_key}.
+        :param response_header: response_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#response_header Wafv2RuleGroup#response_header}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e230c411f067e32762db59d974a70f5ff8ea7858f9dbf8e30e4da4ad0114f9b4)
@@ -2418,14 +2286,14 @@ class Wafv2RuleGroupRuleActionBlockCustomResponse:
 
     @builtins.property
     def response_code(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#response_code Wafv2RuleGroup#response_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#response_code Wafv2RuleGroup#response_code}.'''
         result = self._values.get("response_code")
         assert result is not None, "Required property 'response_code' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def custom_response_body_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_response_body_key Wafv2RuleGroup#custom_response_body_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_response_body_key Wafv2RuleGroup#custom_response_body_key}.'''
         result = self._values.get("custom_response_body_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2435,7 +2303,7 @@ class Wafv2RuleGroupRuleActionBlockCustomResponse:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionBlockCustomResponseResponseHeader"]]]:
         '''response_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#response_header Wafv2RuleGroup#response_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#response_header Wafv2RuleGroup#response_header}
         '''
         result = self._values.get("response_header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionBlockCustomResponseResponseHeader"]]], result)
@@ -2567,8 +2435,8 @@ class Wafv2RuleGroupRuleActionBlockCustomResponseOutputReference(
 class Wafv2RuleGroupRuleActionBlockCustomResponseResponseHeader:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__24ef5e9686bb45d24caf601e06200c9791a0ca10b5bb2c82269f7e073baeca97)
@@ -2581,14 +2449,14 @@ class Wafv2RuleGroupRuleActionBlockCustomResponseResponseHeader:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2766,9 +2634,9 @@ class Wafv2RuleGroupRuleActionBlockOutputReference(
         response_header: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionBlockCustomResponseResponseHeader", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param response_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#response_code Wafv2RuleGroup#response_code}.
-        :param custom_response_body_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_response_body_key Wafv2RuleGroup#custom_response_body_key}.
-        :param response_header: response_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#response_header Wafv2RuleGroup#response_header}
+        :param response_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#response_code Wafv2RuleGroup#response_code}.
+        :param custom_response_body_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_response_body_key Wafv2RuleGroup#custom_response_body_key}.
+        :param response_header: response_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#response_header Wafv2RuleGroup#response_header}
         '''
         value = Wafv2RuleGroupRuleActionBlockCustomResponse(
             response_code=response_code,
@@ -2824,7 +2692,7 @@ class Wafv2RuleGroupRuleActionCaptcha:
         custom_request_handling: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         if isinstance(custom_request_handling, dict):
             custom_request_handling = Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling(**custom_request_handling)
@@ -2841,7 +2709,7 @@ class Wafv2RuleGroupRuleActionCaptcha:
     ) -> typing.Optional["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling"]:
         '''custom_request_handling block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         result = self._values.get("custom_request_handling")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling"], result)
@@ -2870,7 +2738,7 @@ class Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling:
         insert_header: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
+        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__07786f2dd4d3a4e947db735e57977d31fed67dfd19fddaa509472dcac5175240)
@@ -2885,7 +2753,7 @@ class Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader"]]:
         '''insert_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
         '''
         result = self._values.get("insert_header")
         assert result is not None, "Required property 'insert_header' is missing"
@@ -2911,8 +2779,8 @@ class Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling:
 class Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1e98bdc9640999784b1fdf9f46e2797a488a4d70ac6b01100923900c48c83e5e)
@@ -2925,14 +2793,14 @@ class Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2949,272 +2817,6 @@ class Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader:
         )
 
 
-class Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f4832c82a7bbccff425e3d27a1f9cd23f8e3476b61b9a2c71c011ce318777129)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__67b8e421f1bfa5996715bc9e14048c5d0396977c46ecb7937c7a821504e6b61f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2a71813424365d074f15c0d710495231abcbd300dfb91eea25d03f62dff76c88)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__92864484388d1fa206a2fa6fd7ebefd47f20f3df38202f8f5e16f8c38f0f2754)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f281ed76bb68acb396df9f7ed38d5f909d87c52b27692010f3bc738c95309905)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2c38ceed84ddc19919eafd3a47ab923957fabd2c752c0c298df033c07dba18df)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__037677e22dc9379063d414b0d60555ff38ffdf8ed6a7e8c34396970edce3b5fe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e317b7094f8b56c3225f52d7db5047b8a603a759405f0a8ad30ecab16f18f44)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putInsertHeader")
-    def put_insert_header(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4ab2151ab58eb6540a69a92c9def6c240ba36bf12757690b45ebf1876e3d1ac4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putInsertHeader", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="insertHeader")
-    def insert_header(
-        self,
-    ) -> "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderList":
-        return typing.cast("Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderList", jsii.get(self, "insertHeader"))
-
-    @builtins.property
-    @jsii.member(jsii_name="insertHeaderInput")
-    def insert_header_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader"]]], jsii.get(self, "insertHeaderInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1147df219c8babd350ce2bb3c62bc76872cbd708564efee60a379d320c68cb1d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionCaptchaOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionCaptchaOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__024eb64a051df460672ce023d8e3605915e292ec6dbbadf8af3b26076fd3a0cd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putCustomRequestHandling")
-    def put_custom_request_handling(
-        self,
-        *,
-        insert_header: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
-        '''
-        value = Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling(
-            insert_header=insert_header
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putCustomRequestHandling", [value]))
-
-    @jsii.member(jsii_name="resetCustomRequestHandling")
-    def reset_custom_request_handling(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCustomRequestHandling", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="customRequestHandling")
-    def custom_request_handling(
-        self,
-    ) -> "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingOutputReference":
-        return typing.cast("Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingOutputReference", jsii.get(self, "customRequestHandling"))
-
-    @builtins.property
-    @jsii.member(jsii_name="customRequestHandlingInput")
-    def custom_request_handling_input(
-        self,
-    ) -> typing.Optional["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling"], jsii.get(self, "customRequestHandlingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["Wafv2RuleGroupRuleActionCaptcha"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCaptcha"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["Wafv2RuleGroupRuleActionCaptcha"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__134aefe11723a0655741dfa4f5e3ebf65331be8f1a9f3b4e60f44fba207bac1d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionChallenge",
     jsii_struct_bases=[],
@@ -3227,7 +2829,7 @@ class Wafv2RuleGroupRuleActionChallenge:
         custom_request_handling: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionChallengeCustomRequestHandling", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         if isinstance(custom_request_handling, dict):
             custom_request_handling = Wafv2RuleGroupRuleActionChallengeCustomRequestHandling(**custom_request_handling)
@@ -3244,7 +2846,7 @@ class Wafv2RuleGroupRuleActionChallenge:
     ) -> typing.Optional["Wafv2RuleGroupRuleActionChallengeCustomRequestHandling"]:
         '''custom_request_handling block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         result = self._values.get("custom_request_handling")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionChallengeCustomRequestHandling"], result)
@@ -3273,7 +2875,7 @@ class Wafv2RuleGroupRuleActionChallengeCustomRequestHandling:
         insert_header: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
+        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9b3925f18ef7a0b88a460c4888da9d56e75bfa36decd7c1f3112317fa4230661)
@@ -3288,7 +2890,7 @@ class Wafv2RuleGroupRuleActionChallengeCustomRequestHandling:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader"]]:
         '''insert_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
         '''
         result = self._values.get("insert_header")
         assert result is not None, "Required property 'insert_header' is missing"
@@ -3314,8 +2916,8 @@ class Wafv2RuleGroupRuleActionChallengeCustomRequestHandling:
 class Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0f46e392fbb159b6d689a67877cbeb87a1412b507af34e84727c49438a12ecba)
@@ -3328,14 +2930,14 @@ class Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -3352,272 +2954,6 @@ class Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader:
         )
 
 
-class Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5699185739a0fe3460b55243ddea7d4295def8065d184b42ca08d23db2e5f9e9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8abf82ac480ce2817b687f7b0caa5c5858debdbc42158c7aa98172c74ce1cd82)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1fb04c2c706cabe71a323be108758977061f451e8cdb1f63af162344bba606bd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b4696be8d3bbb818da5fd844c9bea71cf96bddbd198ecc29b4dfc09005053028)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f37e9380c887e18dea89480e623dab27d19a554c629b315403a0ff5373cbc5c9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__11a8de146e95ada22ebdb06e560205c37645d79fb9ea7026c6aafe26c050bd8e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90b5e58feb5c4867ac682bedd2f3a602bdd2da0164f30c48f4d6a92977a70975)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7dff4893f59430603be243f699d08abfecda18dc19023399d5865b11cbb848f3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putInsertHeader")
-    def put_insert_header(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c86fc4164d7aec40b7db4dddbb6a295c7c5f6cdbe5c6f18c59daf19cde2ed7e9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putInsertHeader", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="insertHeader")
-    def insert_header(
-        self,
-    ) -> "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderList":
-        return typing.cast("Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderList", jsii.get(self, "insertHeader"))
-
-    @builtins.property
-    @jsii.member(jsii_name="insertHeaderInput")
-    def insert_header_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader"]]], jsii.get(self, "insertHeaderInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["Wafv2RuleGroupRuleActionChallengeCustomRequestHandling"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionChallengeCustomRequestHandling"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["Wafv2RuleGroupRuleActionChallengeCustomRequestHandling"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__611ecded249125b389156b03c41089f34b3cdeb5b0a92de91c6d6d51a5b476ea)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionChallengeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionChallengeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__65e9c0174c5c553e36f3bed37dfab2e29810252329da4206e5b144c2d353318d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putCustomRequestHandling")
-    def put_custom_request_handling(
-        self,
-        *,
-        insert_header: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
-        '''
-        value = Wafv2RuleGroupRuleActionChallengeCustomRequestHandling(
-            insert_header=insert_header
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putCustomRequestHandling", [value]))
-
-    @jsii.member(jsii_name="resetCustomRequestHandling")
-    def reset_custom_request_handling(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCustomRequestHandling", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="customRequestHandling")
-    def custom_request_handling(
-        self,
-    ) -> "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingOutputReference":
-        return typing.cast("Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingOutputReference", jsii.get(self, "customRequestHandling"))
-
-    @builtins.property
-    @jsii.member(jsii_name="customRequestHandlingInput")
-    def custom_request_handling_input(
-        self,
-    ) -> typing.Optional["Wafv2RuleGroupRuleActionChallengeCustomRequestHandling"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionChallengeCustomRequestHandling"], jsii.get(self, "customRequestHandlingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["Wafv2RuleGroupRuleActionChallenge"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionChallenge"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["Wafv2RuleGroupRuleActionChallenge"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__020db4991330bbae6d9caae748e73d77438082d6d7091f65d996ce336f9a403c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionCount",
     jsii_struct_bases=[],
@@ -3630,7 +2966,7 @@ class Wafv2RuleGroupRuleActionCount:
         custom_request_handling: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionCountCustomRequestHandling", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         if isinstance(custom_request_handling, dict):
             custom_request_handling = Wafv2RuleGroupRuleActionCountCustomRequestHandling(**custom_request_handling)
@@ -3647,7 +2983,7 @@ class Wafv2RuleGroupRuleActionCount:
     ) -> typing.Optional["Wafv2RuleGroupRuleActionCountCustomRequestHandling"]:
         '''custom_request_handling block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         result = self._values.get("custom_request_handling")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCountCustomRequestHandling"], result)
@@ -3676,7 +3012,7 @@ class Wafv2RuleGroupRuleActionCountCustomRequestHandling:
         insert_header: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
+        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__277cc9607e5227474bebad0724ddd20e7becf9454f471d4af38ee2af5276a57c)
@@ -3691,7 +3027,7 @@ class Wafv2RuleGroupRuleActionCountCustomRequestHandling:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader"]]:
         '''insert_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
         '''
         result = self._values.get("insert_header")
         assert result is not None, "Required property 'insert_header' is missing"
@@ -3717,8 +3053,8 @@ class Wafv2RuleGroupRuleActionCountCustomRequestHandling:
 class Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2f5ef3d77e1e82b74454c8234c537608022777ff1ab6539f59fd29ddc88b3877)
@@ -3731,14 +3067,14 @@ class Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#value Wafv2RuleGroup#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -3755,272 +3091,6 @@ class Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader:
         )
 
 
-class Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d18a0729317364c04c526f0385ef49f3d0ad7c12b077259e4baee62bcbc22b2e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eb3af6a7c41aa9fceca0cb40d099467517e4b6d041dc3db3cea8040a61f5f456)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d34888bf09b2e310d04b10faf7e6337caf894b5e6d469156762776cb39d561b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ee91d5ccaff1158cd4a718068edc662b1254cac0d5d803b169daa7a1721ae70)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3545c129ee753729e3d3f7c1807fa869a0ab9d7ab9ef7ec8063c1071c225c2d5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b8aa576362ad3b4e8dda528bbe580913027082bd1f9b51ea6870c425f63ffc66)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cfb7acd32d0dee1358fc7a5d3afebf4852210a0e910b664736d8e1287726bb35)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionCountCustomRequestHandlingOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionCountCustomRequestHandlingOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7e2c7c72038122a4df6d13a04ed06df15f1d48e8d70824ba818bbd7032dbe439)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putInsertHeader")
-    def put_insert_header(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__223625d488e50049fc59f2f8919a621c1af2c51e3388b20857cf7efddf15329b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putInsertHeader", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="insertHeader")
-    def insert_header(
-        self,
-    ) -> "Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderList":
-        return typing.cast("Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderList", jsii.get(self, "insertHeader"))
-
-    @builtins.property
-    @jsii.member(jsii_name="insertHeaderInput")
-    def insert_header_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader"]]], jsii.get(self, "insertHeaderInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["Wafv2RuleGroupRuleActionCountCustomRequestHandling"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCountCustomRequestHandling"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["Wafv2RuleGroupRuleActionCountCustomRequestHandling"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee094fb4e63de507c1c81989925f6e163e2eba754507a7e71da62cb44796b64d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Wafv2RuleGroupRuleActionCountOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionCountOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b00b1bee099997977b093d6152a9fbc754831a4f1fe446d67d111fac417e010)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putCustomRequestHandling")
-    def put_custom_request_handling(
-        self,
-        *,
-        insert_header: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param insert_header: insert_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#insert_header Wafv2RuleGroup#insert_header}
-        '''
-        value = Wafv2RuleGroupRuleActionCountCustomRequestHandling(
-            insert_header=insert_header
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putCustomRequestHandling", [value]))
-
-    @jsii.member(jsii_name="resetCustomRequestHandling")
-    def reset_custom_request_handling(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCustomRequestHandling", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="customRequestHandling")
-    def custom_request_handling(
-        self,
-    ) -> "Wafv2RuleGroupRuleActionCountCustomRequestHandlingOutputReference":
-        return typing.cast("Wafv2RuleGroupRuleActionCountCustomRequestHandlingOutputReference", jsii.get(self, "customRequestHandling"))
-
-    @builtins.property
-    @jsii.member(jsii_name="customRequestHandlingInput")
-    def custom_request_handling_input(
-        self,
-    ) -> typing.Optional["Wafv2RuleGroupRuleActionCountCustomRequestHandling"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCountCustomRequestHandling"], jsii.get(self, "customRequestHandlingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["Wafv2RuleGroupRuleActionCount"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleActionCount"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["Wafv2RuleGroupRuleActionCount"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1ab54884a90d02b0ce5b291d5d279bd36593c85aaf56185979fe364ef692a305)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleActionMonetize",
     jsii_struct_bases=[],
@@ -4033,7 +3103,7 @@ class Wafv2RuleGroupRuleActionMonetize:
         price_multiplier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param price_multiplier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#price_multiplier Wafv2RuleGroup#price_multiplier}.
+        :param price_multiplier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#price_multiplier Wafv2RuleGroup#price_multiplier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4c00d6f1b306ddb52a050c147362c633f33740225852b74e11f4fc68d46173a1)
@@ -4044,7 +3114,7 @@ class Wafv2RuleGroupRuleActionMonetize:
 
     @builtins.property
     def price_multiplier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#price_multiplier Wafv2RuleGroup#price_multiplier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#price_multiplier Wafv2RuleGroup#price_multiplier}.'''
         result = self._values.get("price_multiplier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4144,7 +3214,7 @@ class Wafv2RuleGroupRuleActionOutputReference(
         custom_request_handling: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionAllowCustomRequestHandling", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         value = Wafv2RuleGroupRuleActionAllow(
             custom_request_handling=custom_request_handling
@@ -4159,7 +3229,7 @@ class Wafv2RuleGroupRuleActionOutputReference(
         custom_response: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionBlockCustomResponse", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_response: custom_response block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_response Wafv2RuleGroup#custom_response}
+        :param custom_response: custom_response block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_response Wafv2RuleGroup#custom_response}
         '''
         value = Wafv2RuleGroupRuleActionBlock(custom_response=custom_response)
 
@@ -4172,7 +3242,7 @@ class Wafv2RuleGroupRuleActionOutputReference(
         custom_request_handling: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         value = Wafv2RuleGroupRuleActionCaptcha(
             custom_request_handling=custom_request_handling
@@ -4187,7 +3257,7 @@ class Wafv2RuleGroupRuleActionOutputReference(
         custom_request_handling: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionChallengeCustomRequestHandling", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         value = Wafv2RuleGroupRuleActionChallenge(
             custom_request_handling=custom_request_handling
@@ -4202,7 +3272,7 @@ class Wafv2RuleGroupRuleActionOutputReference(
         custom_request_handling: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionCountCustomRequestHandling", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
+        :param custom_request_handling: custom_request_handling block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#custom_request_handling Wafv2RuleGroup#custom_request_handling}
         '''
         value = Wafv2RuleGroupRuleActionCount(
             custom_request_handling=custom_request_handling
@@ -4217,7 +3287,7 @@ class Wafv2RuleGroupRuleActionOutputReference(
         price_multiplier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param price_multiplier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#price_multiplier Wafv2RuleGroup#price_multiplier}.
+        :param price_multiplier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#price_multiplier Wafv2RuleGroup#price_multiplier}.
         '''
         value = Wafv2RuleGroupRuleActionMonetize(price_multiplier=price_multiplier)
 
@@ -4259,18 +3329,18 @@ class Wafv2RuleGroupRuleActionOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="captcha")
-    def captcha(self) -> "Wafv2RuleGroupRuleActionCaptchaOutputReference":
-        return typing.cast("Wafv2RuleGroupRuleActionCaptchaOutputReference", jsii.get(self, "captcha"))
+    def captcha(self) -> "Wafv2RuleGroupRuleActionAllowOutputReference":
+        return typing.cast("Wafv2RuleGroupRuleActionAllowOutputReference", jsii.get(self, "captcha"))
 
     @builtins.property
     @jsii.member(jsii_name="challenge")
-    def challenge(self) -> "Wafv2RuleGroupRuleActionChallengeOutputReference":
-        return typing.cast("Wafv2RuleGroupRuleActionChallengeOutputReference", jsii.get(self, "challenge"))
+    def challenge(self) -> "Wafv2RuleGroupRuleActionAllowOutputReference":
+        return typing.cast("Wafv2RuleGroupRuleActionAllowOutputReference", jsii.get(self, "challenge"))
 
     @builtins.property
     @jsii.member(jsii_name="count")
-    def count(self) -> "Wafv2RuleGroupRuleActionCountOutputReference":
-        return typing.cast("Wafv2RuleGroupRuleActionCountOutputReference", jsii.get(self, "count"))
+    def count(self) -> "Wafv2RuleGroupRuleActionAllowOutputReference":
+        return typing.cast("Wafv2RuleGroupRuleActionAllowOutputReference", jsii.get(self, "count"))
 
     @builtins.property
     @jsii.member(jsii_name="monetize")
@@ -4335,7 +3405,7 @@ class Wafv2RuleGroupRuleCaptchaConfig:
         immunity_time_property: typing.Optional[typing.Union["Wafv2RuleGroupRuleCaptchaConfigImmunityTimeProperty", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param immunity_time_property: immunity_time_property block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#immunity_time_property Wafv2RuleGroup#immunity_time_property}
+        :param immunity_time_property: immunity_time_property block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#immunity_time_property Wafv2RuleGroup#immunity_time_property}
         '''
         if isinstance(immunity_time_property, dict):
             immunity_time_property = Wafv2RuleGroupRuleCaptchaConfigImmunityTimeProperty(**immunity_time_property)
@@ -4352,7 +3422,7 @@ class Wafv2RuleGroupRuleCaptchaConfig:
     ) -> typing.Optional["Wafv2RuleGroupRuleCaptchaConfigImmunityTimeProperty"]:
         '''immunity_time_property block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#immunity_time_property Wafv2RuleGroup#immunity_time_property}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#immunity_time_property Wafv2RuleGroup#immunity_time_property}
         '''
         result = self._values.get("immunity_time_property")
         return typing.cast(typing.Optional["Wafv2RuleGroupRuleCaptchaConfigImmunityTimeProperty"], result)
@@ -4377,7 +3447,7 @@ class Wafv2RuleGroupRuleCaptchaConfig:
 class Wafv2RuleGroupRuleCaptchaConfigImmunityTimeProperty:
     def __init__(self, *, immunity_time: typing.Optional[jsii.Number] = None) -> None:
         '''
-        :param immunity_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#immunity_time Wafv2RuleGroup#immunity_time}.
+        :param immunity_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#immunity_time Wafv2RuleGroup#immunity_time}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__76d5a15afe76b80b7d0fe7d05b7f5cee4cd1699c7e5f8f3f59e4b6373dc94eb7)
@@ -4388,7 +3458,7 @@ class Wafv2RuleGroupRuleCaptchaConfigImmunityTimeProperty:
 
     @builtins.property
     def immunity_time(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#immunity_time Wafv2RuleGroup#immunity_time}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#immunity_time Wafv2RuleGroup#immunity_time}.'''
         result = self._values.get("immunity_time")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4490,7 +3560,7 @@ class Wafv2RuleGroupRuleCaptchaConfigOutputReference(
         immunity_time: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param immunity_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#immunity_time Wafv2RuleGroup#immunity_time}.
+        :param immunity_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#immunity_time Wafv2RuleGroup#immunity_time}.
         '''
         value = Wafv2RuleGroupRuleCaptchaConfigImmunityTimeProperty(
             immunity_time=immunity_time
@@ -4621,12 +3691,12 @@ class Wafv2RuleGroupRuleOutputReference(
         monetize: typing.Optional[typing.Union["Wafv2RuleGroupRuleActionMonetize", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param allow: allow block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#allow Wafv2RuleGroup#allow}
-        :param block: block block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#block Wafv2RuleGroup#block}
-        :param captcha: captcha block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#captcha Wafv2RuleGroup#captcha}
-        :param challenge: challenge block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#challenge Wafv2RuleGroup#challenge}
-        :param count: count block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#count Wafv2RuleGroup#count}
-        :param monetize: monetize block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#monetize Wafv2RuleGroup#monetize}
+        :param allow: allow block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#allow Wafv2RuleGroup#allow}
+        :param block: block block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#block Wafv2RuleGroup#block}
+        :param captcha: captcha block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#captcha Wafv2RuleGroup#captcha}
+        :param challenge: challenge block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#challenge Wafv2RuleGroup#challenge}
+        :param count: count block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#count Wafv2RuleGroup#count}
+        :param monetize: monetize block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#monetize Wafv2RuleGroup#monetize}
         '''
         value = Wafv2RuleGroupRuleAction(
             allow=allow,
@@ -4646,7 +3716,7 @@ class Wafv2RuleGroupRuleOutputReference(
         immunity_time_property: typing.Optional[typing.Union["Wafv2RuleGroupRuleCaptchaConfigImmunityTimeProperty", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param immunity_time_property: immunity_time_property block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#immunity_time_property Wafv2RuleGroup#immunity_time_property}
+        :param immunity_time_property: immunity_time_property block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#immunity_time_property Wafv2RuleGroup#immunity_time_property}
         '''
         value = Wafv2RuleGroupRuleCaptchaConfig(
             immunity_time_property=immunity_time_property
@@ -4676,9 +3746,9 @@ class Wafv2RuleGroupRuleOutputReference(
         sampled_requests_enabled: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.
-        :param sampled_requests_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.
+        :param cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.
+        :param sampled_requests_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.
         '''
         value = Wafv2RuleGroupRuleVisibilityConfig(
             cloudwatch_metrics_enabled=cloudwatch_metrics_enabled,
@@ -4722,8 +3792,8 @@ class Wafv2RuleGroupRuleOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="visibilityConfig")
-    def visibility_config(self) -> "Wafv2RuleGroupRuleVisibilityConfigOutputReference":
-        return typing.cast("Wafv2RuleGroupRuleVisibilityConfigOutputReference", jsii.get(self, "visibilityConfig"))
+    def visibility_config(self) -> "Wafv2RuleGroupVisibilityConfigOutputReference":
+        return typing.cast("Wafv2RuleGroupVisibilityConfigOutputReference", jsii.get(self, "visibilityConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="actionInput")
@@ -4823,7 +3893,7 @@ class Wafv2RuleGroupRuleOutputReference(
 class Wafv2RuleGroupRuleRuleLabel:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__331061bb0666066a505dd0dcf5d7d308585287dd0effd85a71ffbcb86b46911e)
@@ -4834,7 +3904,7 @@ class Wafv2RuleGroupRuleRuleLabel:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#name Wafv2RuleGroup#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -4981,9 +4051,9 @@ class Wafv2RuleGroupRuleVisibilityConfig:
         sampled_requests_enabled: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.
-        :param sampled_requests_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.
+        :param cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.
+        :param sampled_requests_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a1ec2af25f052ffad53378b7ed803c0281901f3244d8cb4ee4846904daf9ef33)
@@ -5000,14 +4070,14 @@ class Wafv2RuleGroupRuleVisibilityConfig:
     def cloudwatch_metrics_enabled(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.'''
         result = self._values.get("cloudwatch_metrics_enabled")
         assert result is not None, "Required property 'cloudwatch_metrics_enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def metric_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.'''
         result = self._values.get("metric_name")
         assert result is not None, "Required property 'metric_name' is missing"
         return typing.cast(builtins.str, result)
@@ -5016,7 +4086,7 @@ class Wafv2RuleGroupRuleVisibilityConfig:
     def sampled_requests_enabled(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.'''
         result = self._values.get("sampled_requests_enabled")
         assert result is not None, "Required property 'sampled_requests_enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -5031,107 +4101,6 @@ class Wafv2RuleGroupRuleVisibilityConfig:
         return "Wafv2RuleGroupRuleVisibilityConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Wafv2RuleGroupRuleVisibilityConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafv2RuleGroup.Wafv2RuleGroupRuleVisibilityConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__22ddf27e01e61200ea749589d97941f2ec827964a6af1d59eb7bb370348d1909)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="cloudwatchMetricsEnabledInput")
-    def cloudwatch_metrics_enabled_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "cloudwatchMetricsEnabledInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="metricNameInput")
-    def metric_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "metricNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sampledRequestsEnabledInput")
-    def sampled_requests_enabled_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "sampledRequestsEnabledInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="cloudwatchMetricsEnabled")
-    def cloudwatch_metrics_enabled(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "cloudwatchMetricsEnabled"))
-
-    @cloudwatch_metrics_enabled.setter
-    def cloudwatch_metrics_enabled(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2ef05845e12e23ed72325a8ad2b84d22690904b09ffc0c8a69693f42a5eb7be3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "cloudwatchMetricsEnabled", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="metricName")
-    def metric_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "metricName"))
-
-    @metric_name.setter
-    def metric_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__06dd63ff50c5f8e69782d60deafeaba4e53dafbc608ca828e4044e74d4969596)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "metricName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sampledRequestsEnabled")
-    def sampled_requests_enabled(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "sampledRequestsEnabled"))
-
-    @sampled_requests_enabled.setter
-    def sampled_requests_enabled(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d2de71412aa1f9b23e40de48cbfbeadee79fe5bfecbbb3d8448dfe9872f3cecb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sampledRequestsEnabled", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["Wafv2RuleGroupRuleVisibilityConfig"]:
-        return typing.cast(typing.Optional["Wafv2RuleGroupRuleVisibilityConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["Wafv2RuleGroupRuleVisibilityConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__240cf77621f1da43438f219aa9012669d5a896e2815f500b26e17a58b737ff77)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -5152,9 +4121,9 @@ class Wafv2RuleGroupVisibilityConfig:
         sampled_requests_enabled: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.
-        :param sampled_requests_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.
+        :param cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.
+        :param sampled_requests_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f51bb25bc37ef1e74f83f0eb345554bff2de9c1b1595b46fefc310b5cabb2c87)
@@ -5171,14 +4140,14 @@ class Wafv2RuleGroupVisibilityConfig:
     def cloudwatch_metrics_enabled(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#cloudwatch_metrics_enabled Wafv2RuleGroup#cloudwatch_metrics_enabled}.'''
         result = self._values.get("cloudwatch_metrics_enabled")
         assert result is not None, "Required property 'cloudwatch_metrics_enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def metric_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#metric_name Wafv2RuleGroup#metric_name}.'''
         result = self._values.get("metric_name")
         assert result is not None, "Required property 'metric_name' is missing"
         return typing.cast(builtins.str, result)
@@ -5187,7 +4156,7 @@ class Wafv2RuleGroupVisibilityConfig:
     def sampled_requests_enabled(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafv2_rule_group#sampled_requests_enabled Wafv2RuleGroup#sampled_requests_enabled}.'''
         result = self._values.get("sampled_requests_enabled")
         assert result is not None, "Required property 'sampled_requests_enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -5325,8 +4294,6 @@ __all__ = [
     "Wafv2RuleGroupRuleActionAllow",
     "Wafv2RuleGroupRuleActionAllowCustomRequestHandling",
     "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader",
-    "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderList",
-    "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeaderOutputReference",
     "Wafv2RuleGroupRuleActionAllowCustomRequestHandlingOutputReference",
     "Wafv2RuleGroupRuleActionAllowOutputReference",
     "Wafv2RuleGroupRuleActionBlock",
@@ -5339,24 +4306,12 @@ __all__ = [
     "Wafv2RuleGroupRuleActionCaptcha",
     "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling",
     "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader",
-    "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderList",
-    "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeaderOutputReference",
-    "Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingOutputReference",
-    "Wafv2RuleGroupRuleActionCaptchaOutputReference",
     "Wafv2RuleGroupRuleActionChallenge",
     "Wafv2RuleGroupRuleActionChallengeCustomRequestHandling",
     "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader",
-    "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderList",
-    "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeaderOutputReference",
-    "Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingOutputReference",
-    "Wafv2RuleGroupRuleActionChallengeOutputReference",
     "Wafv2RuleGroupRuleActionCount",
     "Wafv2RuleGroupRuleActionCountCustomRequestHandling",
     "Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader",
-    "Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderList",
-    "Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeaderOutputReference",
-    "Wafv2RuleGroupRuleActionCountCustomRequestHandlingOutputReference",
-    "Wafv2RuleGroupRuleActionCountOutputReference",
     "Wafv2RuleGroupRuleActionMonetize",
     "Wafv2RuleGroupRuleActionMonetizeOutputReference",
     "Wafv2RuleGroupRuleActionOutputReference",
@@ -5370,7 +4325,6 @@ __all__ = [
     "Wafv2RuleGroupRuleRuleLabelList",
     "Wafv2RuleGroupRuleRuleLabelOutputReference",
     "Wafv2RuleGroupRuleVisibilityConfig",
-    "Wafv2RuleGroupRuleVisibilityConfigOutputReference",
     "Wafv2RuleGroupVisibilityConfig",
     "Wafv2RuleGroupVisibilityConfigOutputReference",
 ]
@@ -5765,53 +4719,6 @@ def _typecheckingstub__2e84cdfa1178209eebe608bc96484d29680c85580fd50aaa3fa0c5c64
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__85e23ad6f00413f2a801dbf89e2c4d299cc540d174eac800aafc870dffb80ae0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0940e9f49b4021683aaf79a61dbd402c76b3a879835b7162acbf7fa270ff7cce(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__06b6b0433056d596cbf0988a0736f6cde183edf0eddf381724efc328147c35e1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1fa8c05eb7866376c1d8955e4d2f62ac64c2fe1634ebb4ab5c5d3fdfa79e4e04(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ebbb93bb89995fdeca3b367de144b4224b3238f13f1de5d7306f7f1696faeeb0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3644c6bbd3f1d56bdd0df89f6546226e86da864cebb3994265f23bafa3e8d0c2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4602dc54db3391825f7e89b6dae883c5deecececaac6f472f1de46503b72bbc4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Wafv2RuleGroupRuleActionAllowCustomRequestHandlingInsertHeader]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2ea0c95bf5b7e2b186343163a11cf0e44d02f2622ed1aea7b047cc20928d6f8d(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -5981,85 +4888,6 @@ def _typecheckingstub__1e98bdc9640999784b1fdf9f46e2797a488a4d70ac6b01100923900c4
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__f4832c82a7bbccff425e3d27a1f9cd23f8e3476b61b9a2c71c011ce318777129(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__67b8e421f1bfa5996715bc9e14048c5d0396977c46ecb7937c7a821504e6b61f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2a71813424365d074f15c0d710495231abcbd300dfb91eea25d03f62dff76c88(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__92864484388d1fa206a2fa6fd7ebefd47f20f3df38202f8f5e16f8c38f0f2754(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f281ed76bb68acb396df9f7ed38d5f909d87c52b27692010f3bc738c95309905(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2c38ceed84ddc19919eafd3a47ab923957fabd2c752c0c298df033c07dba18df(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__037677e22dc9379063d414b0d60555ff38ffdf8ed6a7e8c34396970edce3b5fe(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e317b7094f8b56c3225f52d7db5047b8a603a759405f0a8ad30ecab16f18f44(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4ab2151ab58eb6540a69a92c9def6c240ba36bf12757690b45ebf1876e3d1ac4(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[Wafv2RuleGroupRuleActionCaptchaCustomRequestHandlingInsertHeader, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1147df219c8babd350ce2bb3c62bc76872cbd708564efee60a379d320c68cb1d(
-    value: typing.Optional[Wafv2RuleGroupRuleActionCaptchaCustomRequestHandling],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__024eb64a051df460672ce023d8e3605915e292ec6dbbadf8af3b26076fd3a0cd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__134aefe11723a0655741dfa4f5e3ebf65331be8f1a9f3b4e60f44fba207bac1d(
-    value: typing.Optional[Wafv2RuleGroupRuleActionCaptcha],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__ff5bedf6f9f5c404165d5939b9df443bdab5b30c22a6ab8272f17ab6eff282b7(
     *,
     custom_request_handling: typing.Optional[typing.Union[Wafv2RuleGroupRuleActionChallengeCustomRequestHandling, typing.Dict[builtins.str, typing.Any]]] = None,
@@ -6082,85 +4910,6 @@ def _typecheckingstub__0f46e392fbb159b6d689a67877cbeb87a1412b507af34e84727c49438
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__5699185739a0fe3460b55243ddea7d4295def8065d184b42ca08d23db2e5f9e9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8abf82ac480ce2817b687f7b0caa5c5858debdbc42158c7aa98172c74ce1cd82(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1fb04c2c706cabe71a323be108758977061f451e8cdb1f63af162344bba606bd(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b4696be8d3bbb818da5fd844c9bea71cf96bddbd198ecc29b4dfc09005053028(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f37e9380c887e18dea89480e623dab27d19a554c629b315403a0ff5373cbc5c9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__11a8de146e95ada22ebdb06e560205c37645d79fb9ea7026c6aafe26c050bd8e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90b5e58feb5c4867ac682bedd2f3a602bdd2da0164f30c48f4d6a92977a70975(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7dff4893f59430603be243f699d08abfecda18dc19023399d5865b11cbb848f3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c86fc4164d7aec40b7db4dddbb6a295c7c5f6cdbe5c6f18c59daf19cde2ed7e9(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[Wafv2RuleGroupRuleActionChallengeCustomRequestHandlingInsertHeader, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__611ecded249125b389156b03c41089f34b3cdeb5b0a92de91c6d6d51a5b476ea(
-    value: typing.Optional[Wafv2RuleGroupRuleActionChallengeCustomRequestHandling],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__65e9c0174c5c553e36f3bed37dfab2e29810252329da4206e5b144c2d353318d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__020db4991330bbae6d9caae748e73d77438082d6d7091f65d996ce336f9a403c(
-    value: typing.Optional[Wafv2RuleGroupRuleActionChallenge],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__8f659afd2139ed042125feef8c7c6a582e54225347b03bef8b27d7dbab84f96b(
     *,
     custom_request_handling: typing.Optional[typing.Union[Wafv2RuleGroupRuleActionCountCustomRequestHandling, typing.Dict[builtins.str, typing.Any]]] = None,
@@ -6179,85 +4928,6 @@ def _typecheckingstub__2f5ef3d77e1e82b74454c8234c537608022777ff1ab6539f59fd29ddc
     *,
     name: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d18a0729317364c04c526f0385ef49f3d0ad7c12b077259e4baee62bcbc22b2e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eb3af6a7c41aa9fceca0cb40d099467517e4b6d041dc3db3cea8040a61f5f456(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4d34888bf09b2e310d04b10faf7e6337caf894b5e6d469156762776cb39d561b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ee91d5ccaff1158cd4a718068edc662b1254cac0d5d803b169daa7a1721ae70(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3545c129ee753729e3d3f7c1807fa869a0ab9d7ab9ef7ec8063c1071c225c2d5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b8aa576362ad3b4e8dda528bbe580913027082bd1f9b51ea6870c425f63ffc66(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cfb7acd32d0dee1358fc7a5d3afebf4852210a0e910b664736d8e1287726bb35(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7e2c7c72038122a4df6d13a04ed06df15f1d48e8d70824ba818bbd7032dbe439(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__223625d488e50049fc59f2f8919a621c1af2c51e3388b20857cf7efddf15329b(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[Wafv2RuleGroupRuleActionCountCustomRequestHandlingInsertHeader, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ee094fb4e63de507c1c81989925f6e163e2eba754507a7e71da62cb44796b64d(
-    value: typing.Optional[Wafv2RuleGroupRuleActionCountCustomRequestHandling],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b00b1bee099997977b093d6152a9fbc754831a4f1fe446d67d111fac417e010(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1ab54884a90d02b0ce5b291d5d279bd36593c85aaf56185979fe364ef692a305(
-    value: typing.Optional[Wafv2RuleGroupRuleActionCount],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6459,37 +5129,6 @@ def _typecheckingstub__a1ec2af25f052ffad53378b7ed803c0281901f3244d8cb4ee4846904d
     cloudwatch_metrics_enabled: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
     metric_name: builtins.str,
     sampled_requests_enabled: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__22ddf27e01e61200ea749589d97941f2ec827964a6af1d59eb7bb370348d1909(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2ef05845e12e23ed72325a8ad2b84d22690904b09ffc0c8a69693f42a5eb7be3(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__06dd63ff50c5f8e69782d60deafeaba4e53dafbc608ca828e4044e74d4969596(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d2de71412aa1f9b23e40de48cbfbeadee79fe5bfecbbb3d8448dfe9872f3cecb(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__240cf77621f1da43438f219aa9012669d5a896e2815f500b26e17a58b737ff77(
-    value: typing.Optional[Wafv2RuleGroupRuleVisibilityConfig],
 ) -> None:
     """Type checking stubs"""
     pass

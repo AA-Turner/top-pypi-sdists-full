@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: arviz-plots
-Version: 1.3.2
+Version: 1.4.0
 Summary: ArviZ-plots provides ready to use and composable plots for Bayesian Workflow.
 Author-email: ArviZ team <arvizdevs@gmail.com>
 Requires-Python: >=3.12
@@ -18,16 +18,16 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 License-File: LICENSE
-Requires-Dist: arviz-base >=1.3.1,<1.4.0
-Requires-Dist: arviz-stats[xarray] >=1.3.3,<1.4.0
-Requires-Dist: bokeh>=3.4 ; extra == "bokeh"
+Requires-Dist: arviz-base >=1.4.0
+Requires-Dist: arviz-stats[xarray] >=1.4.0
+Requires-Dist: bokeh>=3.4,<4 ; extra == "bokeh"
 Requires-Dist: sphinx-book-theme ; extra == "doc"
 Requires-Dist: myst-parser[linkify] ; extra == "doc"
 Requires-Dist: myst-nb ; extra == "doc"
 Requires-Dist: sphinx-copybutton ; extra == "doc"
 Requires-Dist: numpydoc ; extra == "doc"
 Requires-Dist: sphinx>=6 ; extra == "doc"
-Requires-Dist: sphinx-design ; extra == "doc"
+Requires-Dist: sphinx-design>=0.8 ; extra == "doc"
 Requires-Dist: jupyter-sphinx ; extra == "doc"
 Requires-Dist: h5netcdf[h5py] ; extra == "doc"
 Requires-Dist: plotly<6 ; extra == "doc"
@@ -145,4 +145,7 @@ ArviZ is a non-profit project under NumFOCUS umbrella. If you want to support Ar
 [![NumFOCUS](https://raw.githubusercontent.com/arviz-devs/arviz-project/refs/heads/main/sphinx/NumFocus.png)](https://numfocus.org)
 
 [The ArviZ project website](https://www.arviz.org/en/latest/sponsors_partners.html) has more information about each sponsor and the support they provide.
+
+## Google Summer of Code
+ArviZ is not participating in GSoC 2027
 

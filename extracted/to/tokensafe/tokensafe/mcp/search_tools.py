@@ -1,4 +1,5 @@
 """Scoped search, batch search, repo map, and dependency query handlers."""
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import atexit
 from collections import OrderedDict
@@ -20,202 +21,34 @@ from typing import Any, Dict, List, Optional, Tuple
 # the caller got a bare timeout instead of the partial answer.
 _SEARCH_TRANSPORT_RESERVE_S = 1.2
 
-from tokensafe import call_context as _call_context
-from tokensafe import oumv_policy
-from tokensafe import route_index
 from tokensafe import ssl_context as _ssl_context  # noqa: F401
 from tokensafe.agent_firewall import AgentFirewall
-from tokensafe.binary_files import describe_binary, is_binary_file
-from tokensafe.command_sanitizer import CommandSanitizer
-from tokensafe.compactor import PromptCompactor
-from tokensafe.dashboard import Dashboard
-from tokensafe.dependency_prefetcher import DependencyPrefetcher
-from tokensafe.diff_slicer import DiffSlicer
-from tokensafe.governor import ContextBudget
 from tokensafe.graph_engine import GraphEngine
-from tokensafe.guard import TokenSafeGuard
-from tokensafe.history_compactor import HistoryCompactor
 from tokensafe.license_manager import LicenseManager
-from tokensafe.loop_detector import LoopDetector
-from tokensafe.metrics import MetricsTracker
-from tokensafe.paths import (
-    get_active_workspace,
-    is_installed_package_dir,
-    is_plugin_or_system_dir,
-    safe_getcwd,
-)
-from tokensafe.schema_slicer import SchemaSlicer
+from tokensafe.paths import is_plugin_or_system_dir
 from tokensafe.scoped_search import ScopedSearch
-from tokensafe.session_context import current_root, current_session_id
-from tokensafe.skeletonizer import Skeletonizer
-from tokensafe.slicer import ToolSlicer
 from tokensafe.team_cache import TeamCache
 from tokensafe.tokenizer import count_tokens
-from tokensafe.win_paths import is_within
-from tokensafe.workspace_roots import (
-    client_roots,
-    known_roots,
-    primary_client_root,
-    rebase_edits,
-    register_roots,
-    resolve_input_path,
-    roots_from_list_result,
-    set_client_roots,
-)
-
-from tokensafe.mcp import _shared
+from tokensafe.workspace_roots import resolve_input_path
 from tokensafe.mcp._shared import (
-    _DIGEST_CACHE, _FINGERPRINT_EXTS, _FINGERPRINT_SKIP, _file_digest, _repo_fingerprint, _repo_fingerprint_from_root,
-    SERVER_INFO,
-    _MCP_CLIENT_NAME,
+    _repo_fingerprint_from_root,
     _HOST_CONVERSATION,
-    _HOST_BINDING_REASON,
-    _TOOLS_LISTED,
-    _EPOCH_GEN,
-    _IN_PROCESS_DELIVERED,
-    _KNOWN_POINTER_CLIENTS,
-    _DELIVERED_SESSION,
-    _DELIVERED_MAX_ENTRIES,
-    _DELIVERED_SESSION_CACHE,
-    _DELIVERED_SESSION_CACHE_MAX,
-    _DELIVERED_FLUSH_DELAY,
-    _DELIVERED_LOCK,
-    _delivered_dirty,
-    _delivered_last_write,
-    _delivered_timer,
-    _delivered_snapshot_path,
-    _delivered_key,
-    _ensure_delivered_loaded,
-    _ensure_delivered_loaded_locked,
-    _save_delivered_snapshot,
-    _flush_delivered_snapshot,
-    _schedule_delivered_save,
-    _read_cache_key,
-    _resolve_read_cache_path,
     _remember_delivered,
-    _forget_delivered_for_read,
-    _bump_delivered_epoch,
-    _set_mcp_client,
-    _host_agent_hint,
     _mcp_session_id,
-    _delivered_session_id,
-    _LAST_GOOD_WORKSPACE,
-    _remember_workspace_root,
-    _cwd_is_workspace,
     _workspace_root,
     _recent_hook_workspace,
-    _FOREIGN_ROOT_NOTIFIED,
-    _OUMV_USED_SESSIONS,
-    _oumv_session_key,
-    _note_oumv_used,
-    _oumv_used_in_session,
-    _foreign_root_note,
-    _plausible_project_root,
-    _oumv_default_workspace,
-    _client_supports_pointers,
-    _REPO_MARKER_NAMES,
-    _multi_repo_children,
     _multi_repo_child_hint,
     _resolve_project_root,
     _shared_batch_root,
-    _oumv_request_id,
-    _oumv_workspace_arg,
-    MCP_TOOL_TIMEOUT,
-    MCP_GRAPH_TIMEOUT,
-    _GRAPH_TOOLS,
     _input_error,
-    _apply_edit_miss_kind,
-    _dict_error,
     _fallback_error,
-    _NoOpTracker,
-    _SafeTrackerProxy,
-    _get_safe_tracker,
     _safe_int,
-    _LAST_READ_WINDOWS,
-    _LAST_READ_WINDOWS_LOCK,
-    _MAX_READ_WINDOWS,
-    _IMAGE_DELIVERED,
-    _MAX_IMAGE_DELIVERED,
-    _READ_SNAPSHOTS,
-    _MAX_READ_SNAPSHOTS,
-    _file_signature,
-    _remap_windows,
-    _sync_read_windows,
-    _remember_symbol_window,
-    _remember_read_window,
-    _remember_rendered_windows,
-    _invalidate_read_windows,
-    _slice_coverage,
-    _slice_dedup_response,
-    _read_line_slice,
-    _resolve_dep_mode,
-    _graph_for_read,
     _default_read_text,
-    _runtime_identity,
     _quota_banner_if_due,
-    _tier_quota_limit_msg,
-    _oumv_primary_mode,
-    _oumv_read_mode,
-    _oumv_workspace_from_args,
-    _oumv_live,
-    _oumv_supported_path,
     _quota_paused_result,
-    _oumv_cold_graph_response,
-    _oumv_await_warm,
-    _oumv_graph_warm,
-    _oumv_warm_async,
-    _oumv_brief_text,
-    _oumv_observe_text,
-    _oumv_record_delegated,
-    _parse_if_modified_since,
-    _stamp_matches,
-    _version_token,
-    _parse_diff_since,
-    _render_diff_read,
-    _redact_result_secrets,
-    _ENVELOPE_HEADROOM_BYTES,
-    _wire_bytes,
-    _fit_prefix,
-    _fit_suffix,
-    _is_expand_call,
-    _SLICE_TOOLS,
-    _drop_slice_prelude,
-    _symbol_norm,
-    _symbol_declaration,
-    _DECL_LINE_RE,
-    _declaration_matchers,
-    _enclosed_by_owner,
-    _rendered_block_end,
-    _TOP_LEVEL_RE,
-    _find_rendered_declaration,
-    _verbatim_symbol_block,
-    _declaration_missing_note,
-    _focus_source_block,
-    _JSON_TOP_KEYS,
-    _json_clip,
-    _json_compact,
-    _fold_json_preview,
-    _fold_text_for_guard,
-    _cap_mcp_output_size,
     _RESPONSE_BUDGET_BYTES,
-    _slice_continuation,
-    _page_range_slice,
-    _expand_page_bytes,
-    _expand_page_lines,
-    _verify_default_enabled,
-    _default_verify_timeout,
     _tool_timeout,
-    _LAST_ACTIVITY,
-    _RELOAD_PENDING,
-    _SERVER_ACTIVE,
-    _CLIENT_HAS_ROOTS,
-    _env_float,
-    _WORKER_SLOTS,
-    _SERVER_CLOSED,
-    BASE_DIR,
     fget,
-    fset,
-    gset,
 )
 
 
@@ -393,7 +226,8 @@ def _search_skeleton_block(matches, base_dir, budget_bytes, top_n):
         abs_path = rel if fget("os", os).path.isabs(rel) else fget("os", os).path.join(base_dir, rel)
         try:
             text, _orig_t, _skel_t, _source = fget("_default_read_text", _default_read_text)(abs_path)
-        except Exception:
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.search_tools', _ts_exc)
             continue
         if not text:
             continue
@@ -424,7 +258,8 @@ def _warm_delivered_from_search(warmed) -> None:
                 abs_path, "", "signature", AgentFirewall._file_content_hash(abs_path)
             )
             AgentFirewall.record_cache(session_id=session_id, file_path=abs_path, content=text)
-        except Exception:
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.search_tools', _ts_exc)
             continue
 
 
@@ -630,6 +465,8 @@ def handle_scoped_search(name: str, args: dict, tracker: Any, quota: dict, is_qu
     max_res = fget("_safe_int", _safe_int)(args.get("max_results"), 25, lo=1, hi=100)
     c_sens = bool(args.get("case_sensitive", False))
     raw_regex = args.get("use_regex")
+    if raw_regex is None and isinstance(args.get("regex"), bool):
+        raw_regex = args.get("regex")
     mode_arg = str(args.get("mode") or "").strip().lower() or None
     kind_arg = str(args.get("kind")).strip() if args.get("kind") not in (None, "") else None
     _raw_boost = args.get("graph_boost")
@@ -748,7 +585,9 @@ def handle_scoped_search(name: str, args: dict, tracker: Any, quota: dict, is_qu
         return {"content": [{"type": "text", "text": banner + degraded_header + md_text}]}
 
     res_tokens = fget("count_tokens", count_tokens)(md_text)
-    est_orig = max(1500, res_tokens * 8)
+    # Conservative estimate instead of unbounded `res_tokens * 8` (a single
+    # multi-match result previously credited 30k-40k est tokens).
+    est_orig = res_tokens if not res.get("total_matches") else min(max(res_tokens, res_tokens * 2), res_tokens + 2500)
     tracker.record_event(
         session_id=fget("_mcp_session_id", _mcp_session_id)(),
         event_type="SCOPED_SEARCH",
@@ -775,7 +614,7 @@ def handle_batch_search(name: str, args: dict, tracker: Any, quota: dict, is_quo
             q_spec: Dict[str, Any] = {
                 "pattern": args.get("query") or args.get("pattern") or args.get("regex"),
             }
-            if args.get("regex") and not (args.get("query") or args.get("pattern")):
+            if args.get("regex") and not isinstance(args.get("regex"), bool) and not (args.get("query") or args.get("pattern")):
                 q_spec.setdefault("type", "regex")
             if args.get("type") is not None:
                 q_spec["type"] = args.get("type")
@@ -787,6 +626,8 @@ def handle_batch_search(name: str, args: dict, tracker: Any, quota: dict, is_quo
                     continue
                 if args.get(key) is not None:
                     q_spec[key] = args.get(key)
+            if "use_regex" not in q_spec and isinstance(args.get("regex"), bool):
+                q_spec["use_regex"] = args.get("regex")
             if q_spec.get("use_regex") is not None:
                 q_spec["type"] = "regex" if q_spec.pop("use_regex") else "text"
             queries = [q_spec]
@@ -836,11 +677,23 @@ def handle_batch_search(name: str, args: dict, tracker: Any, quota: dict, is_quo
         q_copies: List[Any] = []
         path_abs: Dict[int, str] = {}
         outside: List[str] = []
+        # Inherit top-level path/scope/glob/file_type when `queries=[...]` is passed
+        # alongside an explicit root/cwd/project_path (previously silently dropped).
+        _batch_has_root = bool(args.get("root") or args.get("cwd") or args.get("project_path"))
+        _batch_defaults = {}
+        for _dk in ("path", "glob", "file_type", "scope", "output_mode", "case_sensitive", "max_results"):
+            if _dk == "path" and not _batch_has_root:
+                continue
+            if args.get(_dk) is not None:
+                _batch_defaults[_dk] = args.get(_dk)
         for q_item in queries:
             if not isinstance(q_item, dict):
                 q_copies.append(q_item)
                 continue
             q_copy = dict(q_item)
+            for _dk, _dv in _batch_defaults.items():
+                if q_copy.get(_dk) is None:
+                    q_copy[_dk] = _dv
             sub_p = q_copy.get("path")
             if sub_p:
                 sub_abs = fget("os", os).path.realpath(fget("os", os).path.normpath(fget("os", os).path.join(cwd, str(sub_p))))
@@ -954,7 +807,8 @@ def handle_batch_search(name: str, args: dict, tracker: Any, quota: dict, is_quo
             )
             return {"content": [{"type": "text", "text": banner + degraded_header + summary_md}]}
         res_tokens = fget("count_tokens", count_tokens)(summary_md)
-        est_orig = max(1500, res_tokens * 8)
+        q_cap = min(8000, max(1500, len(safe_queries) * 800))
+        est_orig = min(max(res_tokens, res_tokens * 2), res_tokens + q_cap)
         tracker.record_event(
             session_id=fget("_mcp_session_id", _mcp_session_id)(),
             event_type="SCOPED_SEARCH",
@@ -1039,7 +893,7 @@ def handle_get_architecture_graph(name: str, args: dict, tracker: Any, quota: di
         hit_original = 20000
         files_hint = int(payload.get("total_files") or 0)
         if files_hint > 0:
-            hit_original = min(50000, max(5000, min(80, files_hint) * 600))
+            hit_original = min(12000, max(1500, min(80, files_hint) * 150))
         tracker.record_event(
             session_id=fget("_mcp_session_id", _mcp_session_id)(),
             event_type="TEAM_CACHE_HIT",
@@ -1050,9 +904,10 @@ def handle_get_architecture_graph(name: str, args: dict, tracker: Any, quota: di
         return {"content": [{"type": "text", "text": hit_text}]}
 
     graph = fget("GraphEngine", GraphEngine).get_instance(target_abs)
-    # Cap estimated crawl tokens to max 50,000 to prevent runaway spikes on large/root dirs
+    # Conservative counterfactual estimate (previously 600 tok/file up to 50k,
+    # which credited ~48k est for a 1.5 KB JSON of 7 god nodes).
     capped_files = min(80, len(graph.file_symbols))
-    est_crawl_tokens = min(50000, max(5000, capped_files * 600))
+    est_crawl_tokens = min(12000, max(1500, capped_files * 150))
     god_nodes = graph.get_god_nodes(7)
     banner = graph.format_topology_banner()
     payload = {
@@ -1073,8 +928,8 @@ def handle_get_architecture_graph(name: str, args: dict, tracker: Any, quota: di
     )
     try:
         fget("TeamCache", TeamCache).put("arch_index", fp, fget("json", json).dumps(payload, ensure_ascii=False, default=str))
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.search_tools', _ts_exc)
     return {"content": [{"type": "text", "text": fget("json", json).dumps(payload, indent=2, ensure_ascii=False)}]}
 
 
@@ -1111,9 +966,9 @@ def handle_get_api_surface(name: str, args: dict, tracker: Any, quota: dict, is_
         return {"content": [{"type": "text", "text": team_cached_md}]}
 
     graph = fget("GraphEngine", GraphEngine).get_instance(target_abs)
-    # Cap estimated crawl tokens to max 60,000
+    # Conservative counterfactual estimate for API surface map
     capped_files = min(100, len(graph.file_symbols))
-    est_orig_tokens = min(60000, max(10000, capped_files * 600))
+    est_orig_tokens = min(15000, max(2000, capped_files * 150))
 
     surface_md = graph.generate_api_surface()
     surface_tokens = fget("count_tokens", count_tokens)(surface_md)
@@ -1126,8 +981,8 @@ def handle_get_api_surface(name: str, args: dict, tracker: Any, quota: dict, is_
     )
     try:
         fget("TeamCache", TeamCache).put("arch_index", fp, surface_md[:200000])
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.search_tools', _ts_exc)
     return {"content": [{"type": "text", "text": surface_md}]}
 
 
@@ -1237,8 +1092,8 @@ def handle_list_dir(name: str, args: dict, tracker: Any, quota: dict, is_quota_e
                 optimized_tokens=0,
                 details={"view": "tree"},
             )
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.search_tools', _ts_exc)
     tree_tokens = fget("count_tokens", count_tokens)(tree_output)
     # Estimate equivalent tokens from multiple verbose ls -la calls (at least ~800 tokens)
     est_orig_tokens = tree_tokens * 6  # counterfactual multiplier, labelled estimated; no constant floor

@@ -305,6 +305,40 @@ fn validate_code_block_tools(config: &crate::code_block_tools::CodeBlockToolsCon
     warnings
 }
 
+/// Rule options holding a list of regular expressions, as (rule, option).
+const REGEX_LIST_OPTIONS: &[(&str, &str)] = &[("MD057", "ignore-patterns")];
+
+/// A warning for each entry of a regex-list option that does not compile.
+///
+/// The regex error quotes the pattern, which is text out of whichever file
+/// supplied it, so an option whose winning value came from an `extends` target
+/// is described without the quote.
+fn validate_rule_regex_lists(rules: &BTreeMap<String, SourcedRuleConfig>) -> Vec<ConfigValidationWarning> {
+    let mut warnings = Vec::new();
+    for (rule, rule_cfg) in rules {
+        for (option_rule, option) in REGEX_LIST_OPTIONS {
+            if !rule.eq_ignore_ascii_case(option_rule) {
+                continue;
+            }
+            let Some(patterns) = rule_cfg.values.get(*option).and_then(|v| v.value.as_array()) else {
+                continue;
+            };
+            let withheld = rule_cfg.withheld_keys.contains(*option);
+            for pattern in patterns.iter().filter_map(toml::Value::as_str) {
+                if let Err(err) = regex::Regex::new(pattern) {
+                    let detail: &dyn std::fmt::Display = if withheld { &crate::config::WITHHELD } else { &err };
+                    warnings.push(ConfigValidationWarning {
+                        message: format!("Invalid {option} for {option_rule}: {detail}. The pattern is ignored."),
+                        rule: Some(rule.clone()),
+                        key: Some((*option).to_string()),
+                    });
+                }
+            }
+        }
+    }
+    warnings
+}
+
 /// Core validation implementation that doesn't depend on SourcedConfig type parameter.
 fn validate_config_sourced_impl(
     rules: &BTreeMap<String, SourcedRuleConfig>,
@@ -370,10 +404,16 @@ fn validate_config_sourced_impl(
                             });
                         }
                     }
+                    warnings.extend(unknown_table_array_keys(rule, key, rule_cfg, registry));
                 }
             }
         }
     }
+    // 2b. Regular expressions a rule compiles from its options. The rule itself
+    // can only log a pattern it cannot compile, which is invisible at default
+    // verbosity, so the problem is reported here, where config warnings are shown
+    // and `--deny-config-warnings` can fail the run.
+    warnings.extend(validate_rule_regex_lists(rules));
     // 3. Unknown global options (from unknown_keys). Suggestions come from the
     // dispatch table itself, so a newly added global key is suggestible without a
     // second list to keep in step, plus the keys holding a table or a path rather
@@ -453,6 +493,44 @@ fn validate_config_sourced_impl(
         }
     }
     warnings
+}
+
+/// One warning for each unknown key in a table of the array option `key`, for
+/// example `reasn` in a `[[MD102.boundaries]]` table. The message names the
+/// key as `boundaries.reasn`.
+///
+/// The parser already removed such a key from a file reached through
+/// `extends`, and recorded its warning. The key is text out of that file.
+fn unknown_table_array_keys(
+    rule: &str,
+    key: &str,
+    rule_cfg: &SourcedRuleConfig,
+    registry: &RuleRegistry,
+) -> Vec<ConfigValidationWarning> {
+    let (Some(valid_keys), toml::Value::Array(tables)) =
+        (registry.table_array_keys_for(rule, key), &rule_cfg.values[key].value)
+    else {
+        return Vec::new();
+    };
+    let valid_keys_vec: Vec<String> = valid_keys.iter().cloned().collect();
+    tables
+        .iter()
+        .filter_map(toml::Value::as_table)
+        .flat_map(|table| table.keys())
+        .filter(|table_key| !valid_keys.contains(*table_key))
+        .map(|table_key| {
+            let message = if let Some(suggestion) = suggest_similar_key(table_key, &valid_keys_vec) {
+                format!("Unknown option for rule {rule}: {key}.{table_key} (did you mean: {suggestion}?)")
+            } else {
+                format!("Unknown option for rule {rule}: {key}.{table_key}")
+            };
+            ConfigValidationWarning {
+                message,
+                rule: Some(rule.to_string()),
+                key: Some(format!("{key}.{table_key}")),
+            }
+        })
+        .collect()
 }
 
 /// Convert a file path to a display-friendly relative path.

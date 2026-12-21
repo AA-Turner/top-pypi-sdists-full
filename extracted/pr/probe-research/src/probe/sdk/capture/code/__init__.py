@@ -8,6 +8,7 @@ from ....foundation.front_door.front_door import serve_pieces
 #: The old module's pieces, in the split's load order: a write through the door reaches these only.
 _PIECES = (
     "probe.sdk.capture.code.code",
+    "probe.sdk.capture.code.allow_list",
     "probe.sdk.capture.code.sources.directory",
     "probe.sdk.capture.code.archive",
     "probe.sdk.capture.code.content_gate",
@@ -15,6 +16,7 @@ _PIECES = (
     "probe.sdk.capture.code.git",
     "probe.sdk.capture.code.git_remote",
     "probe.sdk.capture.code.scanners.source_code",
+    "probe.sdk.capture.code.scanners.rule_words",
     "probe.sdk.capture.code.snapshot_refs",
     "probe.sdk.capture.code.sources.git",
 )
@@ -68,6 +70,14 @@ _HOMES = {
     "tree_digest": "probe.sdk.capture.code.code",
     "unicodedata": "probe.sdk.capture.code.code",
     "wire_name": "probe.sdk.capture.code.code",
+    # probe.sdk.capture.code.allow_list
+    "ALLOW_FILE": "probe.sdk.capture.code.allow_list",
+    "AllowList": "probe.sdk.capture.code.allow_list",
+    "AllowListFull": "probe.sdk.capture.code.allow_list",
+    # probe.sdk.capture.code.scanners.rule_words
+    "RULE_WORDS": "probe.sdk.capture.code.scanners.rule_words",
+    "describe_hold": "probe.sdk.capture.code.scanners.rule_words",
+    "is_known_key_shape": "probe.sdk.capture.code.scanners.rule_words",
     # probe.sdk.capture.code.sources.directory
     "DEFAULT_MAX_DIRECTORY_ENTRIES": "probe.sdk.capture.code.sources.directory",
     "DEFAULT_MAX_UPLOAD_BYTES": "probe.sdk.capture.code.sources.directory",
@@ -95,6 +105,7 @@ _HOMES = {
     "pending_entries": "probe.sdk.capture.code.archive",
     "stat": "probe.sdk.capture.code.archive",
     # probe.sdk.capture.code.content_gate
+    "ALLOWED_BY_FILE": "probe.sdk.capture.code.content_gate",
     "ARCHIVE_EXPAND_MAX_BYTES": "probe.sdk.capture.code.content_gate",
     "CONTENT_SCAN_MAX_BYTES": "probe.sdk.capture.code.content_gate",
     "FILE_SCAN_BUDGET_ENV": "probe.sdk.capture.code.content_gate",
@@ -152,6 +163,7 @@ _HOMES = {
     "capture_git_snapshot": "probe.sdk.capture.code.git",
     "git_provenance": "probe.sdk.capture.code.git",
     "is_git_repo": "probe.sdk.capture.code.git",
+    "is_same_as_head": "probe.sdk.capture.code.git",
     # probe.sdk.capture.code.git_remote
     "_COMMIT_RE": "probe.sdk.capture.code.git_remote",
     "_CREDENTIAL_URI": "probe.sdk.capture.code.git_remote",

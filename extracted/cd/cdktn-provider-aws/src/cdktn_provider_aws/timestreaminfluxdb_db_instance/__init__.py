@@ -1,7 +1,7 @@
 r'''
 # `aws_timestreaminfluxdb_db_instance`
 
-Refer to the Terraform Registry for docs: [`aws_timestreaminfluxdb_db_instance`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance).
+Refer to the Terraform Registry for docs: [`aws_timestreaminfluxdb_db_instance`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance).
 '''
 from __future__ import annotations
 
@@ -48,33 +48,35 @@ class TimestreaminfluxdbDbInstance(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.timestreaminfluxdbDbInstance.TimestreaminfluxdbDbInstance",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance aws_timestreaminfluxdb_db_instance}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance aws_timestreaminfluxdb_db_instance}.'''
 
     def __init__(
         self,
         scope: "_constructs_77d1e7e8.Construct",
         id: builtins.str,
         *,
-        allocated_storage: jsii.Number,
-        bucket: builtins.str,
-        db_instance_type: builtins.str,
         name: builtins.str,
-        organization: builtins.str,
-        password: builtins.str,
-        username: builtins.str,
-        vpc_security_group_ids: typing.Sequence[builtins.str],
-        vpc_subnet_ids: typing.Sequence[builtins.str],
+        allocated_storage: typing.Optional[jsii.Number] = None,
+        bucket: typing.Optional[builtins.str] = None,
+        db_backup_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceDbBackupConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
+        db_instance_type: typing.Optional[builtins.str] = None,
         db_parameter_group_identifier: typing.Optional[builtins.str] = None,
         db_storage_type: typing.Optional[builtins.str] = None,
         deployment_type: typing.Optional[builtins.str] = None,
         log_delivery_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceLogDeliveryConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
         maintenance_schedule: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceMaintenanceSchedule", typing.Dict[builtins.str, typing.Any]]]]] = None,
         network_type: typing.Optional[builtins.str] = None,
+        organization: typing.Optional[builtins.str] = None,
+        password: typing.Optional[builtins.str] = None,
         port: typing.Optional[jsii.Number] = None,
         publicly_accessible: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
         region: typing.Optional[builtins.str] = None,
+        restore: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceRestore", typing.Dict[builtins.str, typing.Any]]]]] = None,
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
         timeouts: typing.Optional[typing.Union["TimestreaminfluxdbDbInstanceTimeouts", typing.Dict[builtins.str, typing.Any]]] = None,
+        username: typing.Optional[builtins.str] = None,
+        vpc_security_group_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+        vpc_subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
         connection: typing.Optional[typing.Union[typing.Union["_cdktn_78ede62e.SSHProvisionerConnection", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.WinrmProvisionerConnection", typing.Dict[builtins.str, typing.Any]]]] = None,
         count: typing.Optional[typing.Union[jsii.Number, "_cdktn_78ede62e.TerraformCount"]] = None,
         depends_on: typing.Optional[typing.Sequence["_cdktn_78ede62e.ITerraformDependable"]] = None,
@@ -83,30 +85,32 @@ class TimestreaminfluxdbDbInstance(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance aws_timestreaminfluxdb_db_instance} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance aws_timestreaminfluxdb_db_instance} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param allocated_storage: The amount of storage to allocate for your DB storage type in GiB (gibibytes). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#allocated_storage TimestreaminfluxdbDbInstance#allocated_storage}
-        :param bucket: The name of the initial InfluxDB bucket. All InfluxDB data is stored in a bucket. A bucket combines the concept of a database and a retention period (the duration of time that each data point persists). A bucket belongs to an organization. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#bucket TimestreaminfluxdbDbInstance#bucket}
-        :param db_instance_type: The Timestream for InfluxDB DB instance type to run InfluxDB on. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#db_instance_type TimestreaminfluxdbDbInstance#db_instance_type}
-        :param name: The name that uniquely identifies the DB instance when interacting with the Amazon Timestream for InfluxDB API and CLI commands. This name will also be a prefix included in the endpoint. DB instance names must be unique per customer and per region. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#name TimestreaminfluxdbDbInstance#name}
-        :param organization: The name of the initial organization for the initial admin user in InfluxDB. An InfluxDB organization is a workspace for a group of users. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#organization TimestreaminfluxdbDbInstance#organization}
-        :param password: The password of the initial admin user created in InfluxDB. This password will allow you to access the InfluxDB UI to perform various administrative tasks and also use the InfluxDB CLI to create an operator token. These attributes will be stored in a Secret created in AWS SecretManager in your account. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#password TimestreaminfluxdbDbInstance#password}
-        :param username: The username of the initial admin user created in InfluxDB. Must start with a letter and can't end with a hyphen or contain two consecutive hyphens. For example, my-user1. This username will allow you to access the InfluxDB UI to perform various administrative tasks and also use the InfluxDB CLI to create an operator token. These attributes will be stored in a Secret created in Amazon Secrets Manager in your account Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#username TimestreaminfluxdbDbInstance#username}
-        :param vpc_security_group_ids: A list of VPC security group IDs to associate with the DB instance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#vpc_security_group_ids TimestreaminfluxdbDbInstance#vpc_security_group_ids}
-        :param vpc_subnet_ids: A list of VPC subnet IDs to associate with the DB instance. Provide at least two VPC subnet IDs in different availability zones when deploying with a Multi-AZ standby. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#vpc_subnet_ids TimestreaminfluxdbDbInstance#vpc_subnet_ids}
-        :param db_parameter_group_identifier: The id of the DB parameter group assigned to your DB instance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#db_parameter_group_identifier TimestreaminfluxdbDbInstance#db_parameter_group_identifier}
-        :param db_storage_type: The Timestream for InfluxDB DB storage type to read and write InfluxDB data. You can choose between 3 different types of provisioned Influx IOPS included storage according to your workloads requirements: Influx IO Included 3000 IOPS, Influx IO Included 12000 IOPS, Influx IO Included 16000 IOPS. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#db_storage_type TimestreaminfluxdbDbInstance#db_storage_type}
-        :param deployment_type: Specifies whether the DB instance will be deployed as a standalone instance or with a Multi-AZ standby for high availability. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#deployment_type TimestreaminfluxdbDbInstance#deployment_type}
-        :param log_delivery_configuration: log_delivery_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#log_delivery_configuration TimestreaminfluxdbDbInstance#log_delivery_configuration}
-        :param maintenance_schedule: maintenance_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#maintenance_schedule TimestreaminfluxdbDbInstance#maintenance_schedule}
-        :param network_type: Specifies whether the networkType of the Timestream for InfluxDB instance is IPV4, which can communicate over IPv4 protocol only, or DUAL, which can communicate over both IPv4 and IPv6 protocols. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#network_type TimestreaminfluxdbDbInstance#network_type}
-        :param port: The port number on which InfluxDB accepts connections. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#port TimestreaminfluxdbDbInstance#port}
-        :param publicly_accessible: Configures the DB instance with a public IP to facilitate access. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#publicly_accessible TimestreaminfluxdbDbInstance#publicly_accessible}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#region TimestreaminfluxdbDbInstance#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#tags TimestreaminfluxdbDbInstance#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#timeouts TimestreaminfluxdbDbInstance#timeouts}
+        :param name: The name that uniquely identifies the DB instance when interacting with the Amazon Timestream for InfluxDB API and CLI commands. This name will also be a prefix included in the endpoint. DB instance names must be unique per customer and per region. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#name TimestreaminfluxdbDbInstance#name}
+        :param allocated_storage: The amount of storage to allocate for your DB storage type in GiB (gibibytes). Required unless the restore block is configured, in which case it is inherited from the backup. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#allocated_storage TimestreaminfluxdbDbInstance#allocated_storage}
+        :param bucket: The name of the initial InfluxDB bucket. All InfluxDB data is stored in a bucket. A bucket combines the concept of a database and a retention period (the duration of time that each data point persists). A bucket belongs to an organization. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#bucket TimestreaminfluxdbDbInstance#bucket}
+        :param db_backup_configuration: db_backup_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_backup_configuration TimestreaminfluxdbDbInstance#db_backup_configuration}
+        :param db_instance_type: The Timestream for InfluxDB DB instance type to run InfluxDB on. Required unless the restore block is configured, in which case it is inherited from the backup. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_instance_type TimestreaminfluxdbDbInstance#db_instance_type}
+        :param db_parameter_group_identifier: The id of the DB parameter group assigned to your DB instance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_parameter_group_identifier TimestreaminfluxdbDbInstance#db_parameter_group_identifier}
+        :param db_storage_type: The Timestream for InfluxDB DB storage type to read and write InfluxDB data. You can choose between 3 different types of provisioned Influx IOPS included storage according to your workloads requirements: Influx IO Included 3000 IOPS, Influx IO Included 12000 IOPS, Influx IO Included 16000 IOPS. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_storage_type TimestreaminfluxdbDbInstance#db_storage_type}
+        :param deployment_type: Specifies whether the DB instance will be deployed as a standalone instance or with a Multi-AZ standby for high availability. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#deployment_type TimestreaminfluxdbDbInstance#deployment_type}
+        :param log_delivery_configuration: log_delivery_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#log_delivery_configuration TimestreaminfluxdbDbInstance#log_delivery_configuration}
+        :param maintenance_schedule: maintenance_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#maintenance_schedule TimestreaminfluxdbDbInstance#maintenance_schedule}
+        :param network_type: Specifies whether the networkType of the Timestream for InfluxDB instance is IPV4, which can communicate over IPv4 protocol only, or DUAL, which can communicate over both IPv4 and IPv6 protocols. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#network_type TimestreaminfluxdbDbInstance#network_type}
+        :param organization: The name of the initial organization for the initial admin user in InfluxDB. An InfluxDB organization is a workspace for a group of users. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#organization TimestreaminfluxdbDbInstance#organization}
+        :param password: The password of the initial admin user created in InfluxDB. This password will allow you to access the InfluxDB UI to perform various administrative tasks and also use the InfluxDB CLI to create an operator token. These attributes will be stored in a Secret created in AWS SecretManager in your account. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#password TimestreaminfluxdbDbInstance#password}
+        :param port: The port number on which InfluxDB accepts connections. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#port TimestreaminfluxdbDbInstance#port}
+        :param publicly_accessible: Configures the DB instance with a public IP to facilitate access. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#publicly_accessible TimestreaminfluxdbDbInstance#publicly_accessible}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#region TimestreaminfluxdbDbInstance#region}
+        :param restore: restore block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#restore TimestreaminfluxdbDbInstance#restore}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#tags TimestreaminfluxdbDbInstance#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#timeouts TimestreaminfluxdbDbInstance#timeouts}
+        :param username: The username of the initial admin user created in InfluxDB. Must start with a letter and can't end with a hyphen or contain two consecutive hyphens. For example, my-user1. This username will allow you to access the InfluxDB UI to perform various administrative tasks and also use the InfluxDB CLI to create an operator token. These attributes will be stored in a Secret created in Amazon Secrets Manager in your account Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#username TimestreaminfluxdbDbInstance#username}
+        :param vpc_security_group_ids: A list of VPC security group IDs to associate with the DB instance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#vpc_security_group_ids TimestreaminfluxdbDbInstance#vpc_security_group_ids}
+        :param vpc_subnet_ids: A list of VPC subnet IDs to associate with the DB instance. Provide at least two VPC subnet IDs in different availability zones when deploying with a Multi-AZ standby. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#vpc_subnet_ids TimestreaminfluxdbDbInstance#vpc_subnet_ids}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -120,26 +124,28 @@ class TimestreaminfluxdbDbInstance(
             check_type(argname="argument scope", value=scope, expected_type=type_hints["scope"])
             check_type(argname="argument id", value=id, expected_type=type_hints["id"])
         config = TimestreaminfluxdbDbInstanceConfig(
+            name=name,
             allocated_storage=allocated_storage,
             bucket=bucket,
+            db_backup_configuration=db_backup_configuration,
             db_instance_type=db_instance_type,
-            name=name,
-            organization=organization,
-            password=password,
-            username=username,
-            vpc_security_group_ids=vpc_security_group_ids,
-            vpc_subnet_ids=vpc_subnet_ids,
             db_parameter_group_identifier=db_parameter_group_identifier,
             db_storage_type=db_storage_type,
             deployment_type=deployment_type,
             log_delivery_configuration=log_delivery_configuration,
             maintenance_schedule=maintenance_schedule,
             network_type=network_type,
+            organization=organization,
+            password=password,
             port=port,
             publicly_accessible=publicly_accessible,
             region=region,
+            restore=restore,
             tags=tags,
             timeouts=timeouts,
+            username=username,
+            vpc_security_group_ids=vpc_security_group_ids,
+            vpc_subnet_ids=vpc_subnet_ids,
             connection=connection,
             count=count,
             depends_on=depends_on,
@@ -164,7 +170,7 @@ class TimestreaminfluxdbDbInstance(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the TimestreaminfluxdbDbInstance to import.
-        :param import_from_id: The id of the existing TimestreaminfluxdbDbInstance that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing TimestreaminfluxdbDbInstance that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the TimestreaminfluxdbDbInstance to import is found.
         '''
         if __debug__:
@@ -174,6 +180,19 @@ class TimestreaminfluxdbDbInstance(
             check_type(argname="argument import_from_id", value=import_from_id, expected_type=type_hints["import_from_id"])
             check_type(argname="argument provider", value=provider, expected_type=type_hints["provider"])
         return typing.cast("_cdktn_78ede62e.ImportableResource", jsii.sinvoke(cls, "generateConfigForImport", [scope, import_to_id, import_from_id, provider]))
+
+    @jsii.member(jsii_name="putDbBackupConfiguration")
+    def put_db_backup_configuration(
+        self,
+        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceDbBackupConfiguration", typing.Dict[builtins.str, typing.Any]]]],
+    ) -> None:
+        '''
+        :param value: -
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__4eb36bb38cad802b69a6c6ebad90351b5917c3282dc3181860253ba967858cdd)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        return typing.cast(None, jsii.invoke(self, "putDbBackupConfiguration", [value]))
 
     @jsii.member(jsii_name="putLogDeliveryConfiguration")
     def put_log_delivery_configuration(
@@ -201,6 +220,19 @@ class TimestreaminfluxdbDbInstance(
             check_type(argname="argument value", value=value, expected_type=type_hints["value"])
         return typing.cast(None, jsii.invoke(self, "putMaintenanceSchedule", [value]))
 
+    @jsii.member(jsii_name="putRestore")
+    def put_restore(
+        self,
+        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceRestore", typing.Dict[builtins.str, typing.Any]]]],
+    ) -> None:
+        '''
+        :param value: -
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__ce44fdbc39d352d8c6eb27b169b055256e84294303584dd2140a01614f81af83)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        return typing.cast(None, jsii.invoke(self, "putRestore", [value]))
+
     @jsii.member(jsii_name="putTimeouts")
     def put_timeouts(
         self,
@@ -210,15 +242,31 @@ class TimestreaminfluxdbDbInstance(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#create TimestreaminfluxdbDbInstance#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#delete TimestreaminfluxdbDbInstance#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#update TimestreaminfluxdbDbInstance#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#create TimestreaminfluxdbDbInstance#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#delete TimestreaminfluxdbDbInstance#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#update TimestreaminfluxdbDbInstance#update}
         '''
         value = TimestreaminfluxdbDbInstanceTimeouts(
             create=create, delete=delete, update=update
         )
 
         return typing.cast(None, jsii.invoke(self, "putTimeouts", [value]))
+
+    @jsii.member(jsii_name="resetAllocatedStorage")
+    def reset_allocated_storage(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetAllocatedStorage", []))
+
+    @jsii.member(jsii_name="resetBucket")
+    def reset_bucket(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetBucket", []))
+
+    @jsii.member(jsii_name="resetDbBackupConfiguration")
+    def reset_db_backup_configuration(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetDbBackupConfiguration", []))
+
+    @jsii.member(jsii_name="resetDbInstanceType")
+    def reset_db_instance_type(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetDbInstanceType", []))
 
     @jsii.member(jsii_name="resetDbParameterGroupIdentifier")
     def reset_db_parameter_group_identifier(self) -> None:
@@ -244,6 +292,14 @@ class TimestreaminfluxdbDbInstance(
     def reset_network_type(self) -> None:
         return typing.cast(None, jsii.invoke(self, "resetNetworkType", []))
 
+    @jsii.member(jsii_name="resetOrganization")
+    def reset_organization(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetOrganization", []))
+
+    @jsii.member(jsii_name="resetPassword")
+    def reset_password(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetPassword", []))
+
     @jsii.member(jsii_name="resetPort")
     def reset_port(self) -> None:
         return typing.cast(None, jsii.invoke(self, "resetPort", []))
@@ -256,6 +312,10 @@ class TimestreaminfluxdbDbInstance(
     def reset_region(self) -> None:
         return typing.cast(None, jsii.invoke(self, "resetRegion", []))
 
+    @jsii.member(jsii_name="resetRestore")
+    def reset_restore(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetRestore", []))
+
     @jsii.member(jsii_name="resetTags")
     def reset_tags(self) -> None:
         return typing.cast(None, jsii.invoke(self, "resetTags", []))
@@ -263,6 +323,18 @@ class TimestreaminfluxdbDbInstance(
     @jsii.member(jsii_name="resetTimeouts")
     def reset_timeouts(self) -> None:
         return typing.cast(None, jsii.invoke(self, "resetTimeouts", []))
+
+    @jsii.member(jsii_name="resetUsername")
+    def reset_username(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetUsername", []))
+
+    @jsii.member(jsii_name="resetVpcSecurityGroupIds")
+    def reset_vpc_security_group_ids(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetVpcSecurityGroupIds", []))
+
+    @jsii.member(jsii_name="resetVpcSubnetIds")
+    def reset_vpc_subnet_ids(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetVpcSubnetIds", []))
 
     @jsii.member(jsii_name="synthesizeAttributes")
     def _synthesize_attributes(self) -> typing.Mapping[builtins.str, typing.Any]:
@@ -287,6 +359,13 @@ class TimestreaminfluxdbDbInstance(
     @jsii.member(jsii_name="availabilityZone")
     def availability_zone(self) -> builtins.str:
         return typing.cast(builtins.str, jsii.get(self, "availabilityZone"))
+
+    @builtins.property
+    @jsii.member(jsii_name="dbBackupConfiguration")
+    def db_backup_configuration(
+        self,
+    ) -> "TimestreaminfluxdbDbInstanceDbBackupConfigurationList":
+        return typing.cast("TimestreaminfluxdbDbInstanceDbBackupConfigurationList", jsii.get(self, "dbBackupConfiguration"))
 
     @builtins.property
     @jsii.member(jsii_name="endpoint")
@@ -318,6 +397,16 @@ class TimestreaminfluxdbDbInstance(
         return typing.cast("TimestreaminfluxdbDbInstanceMaintenanceScheduleList", jsii.get(self, "maintenanceSchedule"))
 
     @builtins.property
+    @jsii.member(jsii_name="restore")
+    def restore(self) -> "TimestreaminfluxdbDbInstanceRestoreList":
+        return typing.cast("TimestreaminfluxdbDbInstanceRestoreList", jsii.get(self, "restore"))
+
+    @builtins.property
+    @jsii.member(jsii_name="restoredFromDbBackupId")
+    def restored_from_db_backup_id(self) -> builtins.str:
+        return typing.cast(builtins.str, jsii.get(self, "restoredFromDbBackupId"))
+
+    @builtins.property
     @jsii.member(jsii_name="secondaryAvailabilityZone")
     def secondary_availability_zone(self) -> builtins.str:
         return typing.cast(builtins.str, jsii.get(self, "secondaryAvailabilityZone"))
@@ -341,6 +430,13 @@ class TimestreaminfluxdbDbInstance(
     @jsii.member(jsii_name="bucketInput")
     def bucket_input(self) -> typing.Optional[builtins.str]:
         return typing.cast(typing.Optional[builtins.str], jsii.get(self, "bucketInput"))
+
+    @builtins.property
+    @jsii.member(jsii_name="dbBackupConfigurationInput")
+    def db_backup_configuration_input(
+        self,
+    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceDbBackupConfiguration"]]]:
+        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceDbBackupConfiguration"]]], jsii.get(self, "dbBackupConfigurationInput"))
 
     @builtins.property
     @jsii.member(jsii_name="dbInstanceTypeInput")
@@ -412,6 +508,13 @@ class TimestreaminfluxdbDbInstance(
     @jsii.member(jsii_name="regionInput")
     def region_input(self) -> typing.Optional[builtins.str]:
         return typing.cast(typing.Optional[builtins.str], jsii.get(self, "regionInput"))
+
+    @builtins.property
+    @jsii.member(jsii_name="restoreInput")
+    def restore_input(
+        self,
+    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceRestore"]]]:
+        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceRestore"]]], jsii.get(self, "restoreInput"))
 
     @builtins.property
     @jsii.member(jsii_name="tagsInput")
@@ -663,26 +766,28 @@ class TimestreaminfluxdbDbInstance(
         "lifecycle": "lifecycle",
         "provider": "provider",
         "provisioners": "provisioners",
+        "name": "name",
         "allocated_storage": "allocatedStorage",
         "bucket": "bucket",
+        "db_backup_configuration": "dbBackupConfiguration",
         "db_instance_type": "dbInstanceType",
-        "name": "name",
-        "organization": "organization",
-        "password": "password",
-        "username": "username",
-        "vpc_security_group_ids": "vpcSecurityGroupIds",
-        "vpc_subnet_ids": "vpcSubnetIds",
         "db_parameter_group_identifier": "dbParameterGroupIdentifier",
         "db_storage_type": "dbStorageType",
         "deployment_type": "deploymentType",
         "log_delivery_configuration": "logDeliveryConfiguration",
         "maintenance_schedule": "maintenanceSchedule",
         "network_type": "networkType",
+        "organization": "organization",
+        "password": "password",
         "port": "port",
         "publicly_accessible": "publiclyAccessible",
         "region": "region",
+        "restore": "restore",
         "tags": "tags",
         "timeouts": "timeouts",
+        "username": "username",
+        "vpc_security_group_ids": "vpcSecurityGroupIds",
+        "vpc_subnet_ids": "vpcSubnetIds",
     },
 )
 class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments):
@@ -696,26 +801,28 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
         lifecycle: typing.Optional[typing.Union["_cdktn_78ede62e.TerraformResourceLifecycle", typing.Dict[builtins.str, typing.Any]]] = None,
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
-        allocated_storage: jsii.Number,
-        bucket: builtins.str,
-        db_instance_type: builtins.str,
         name: builtins.str,
-        organization: builtins.str,
-        password: builtins.str,
-        username: builtins.str,
-        vpc_security_group_ids: typing.Sequence[builtins.str],
-        vpc_subnet_ids: typing.Sequence[builtins.str],
+        allocated_storage: typing.Optional[jsii.Number] = None,
+        bucket: typing.Optional[builtins.str] = None,
+        db_backup_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceDbBackupConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
+        db_instance_type: typing.Optional[builtins.str] = None,
         db_parameter_group_identifier: typing.Optional[builtins.str] = None,
         db_storage_type: typing.Optional[builtins.str] = None,
         deployment_type: typing.Optional[builtins.str] = None,
         log_delivery_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceLogDeliveryConfiguration", typing.Dict[builtins.str, typing.Any]]]]] = None,
         maintenance_schedule: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceMaintenanceSchedule", typing.Dict[builtins.str, typing.Any]]]]] = None,
         network_type: typing.Optional[builtins.str] = None,
+        organization: typing.Optional[builtins.str] = None,
+        password: typing.Optional[builtins.str] = None,
         port: typing.Optional[jsii.Number] = None,
         publicly_accessible: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
         region: typing.Optional[builtins.str] = None,
+        restore: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceRestore", typing.Dict[builtins.str, typing.Any]]]]] = None,
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
         timeouts: typing.Optional[typing.Union["TimestreaminfluxdbDbInstanceTimeouts", typing.Dict[builtins.str, typing.Any]]] = None,
+        username: typing.Optional[builtins.str] = None,
+        vpc_security_group_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+        vpc_subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
         :param connection: 
@@ -725,26 +832,28 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param allocated_storage: The amount of storage to allocate for your DB storage type in GiB (gibibytes). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#allocated_storage TimestreaminfluxdbDbInstance#allocated_storage}
-        :param bucket: The name of the initial InfluxDB bucket. All InfluxDB data is stored in a bucket. A bucket combines the concept of a database and a retention period (the duration of time that each data point persists). A bucket belongs to an organization. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#bucket TimestreaminfluxdbDbInstance#bucket}
-        :param db_instance_type: The Timestream for InfluxDB DB instance type to run InfluxDB on. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#db_instance_type TimestreaminfluxdbDbInstance#db_instance_type}
-        :param name: The name that uniquely identifies the DB instance when interacting with the Amazon Timestream for InfluxDB API and CLI commands. This name will also be a prefix included in the endpoint. DB instance names must be unique per customer and per region. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#name TimestreaminfluxdbDbInstance#name}
-        :param organization: The name of the initial organization for the initial admin user in InfluxDB. An InfluxDB organization is a workspace for a group of users. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#organization TimestreaminfluxdbDbInstance#organization}
-        :param password: The password of the initial admin user created in InfluxDB. This password will allow you to access the InfluxDB UI to perform various administrative tasks and also use the InfluxDB CLI to create an operator token. These attributes will be stored in a Secret created in AWS SecretManager in your account. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#password TimestreaminfluxdbDbInstance#password}
-        :param username: The username of the initial admin user created in InfluxDB. Must start with a letter and can't end with a hyphen or contain two consecutive hyphens. For example, my-user1. This username will allow you to access the InfluxDB UI to perform various administrative tasks and also use the InfluxDB CLI to create an operator token. These attributes will be stored in a Secret created in Amazon Secrets Manager in your account Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#username TimestreaminfluxdbDbInstance#username}
-        :param vpc_security_group_ids: A list of VPC security group IDs to associate with the DB instance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#vpc_security_group_ids TimestreaminfluxdbDbInstance#vpc_security_group_ids}
-        :param vpc_subnet_ids: A list of VPC subnet IDs to associate with the DB instance. Provide at least two VPC subnet IDs in different availability zones when deploying with a Multi-AZ standby. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#vpc_subnet_ids TimestreaminfluxdbDbInstance#vpc_subnet_ids}
-        :param db_parameter_group_identifier: The id of the DB parameter group assigned to your DB instance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#db_parameter_group_identifier TimestreaminfluxdbDbInstance#db_parameter_group_identifier}
-        :param db_storage_type: The Timestream for InfluxDB DB storage type to read and write InfluxDB data. You can choose between 3 different types of provisioned Influx IOPS included storage according to your workloads requirements: Influx IO Included 3000 IOPS, Influx IO Included 12000 IOPS, Influx IO Included 16000 IOPS. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#db_storage_type TimestreaminfluxdbDbInstance#db_storage_type}
-        :param deployment_type: Specifies whether the DB instance will be deployed as a standalone instance or with a Multi-AZ standby for high availability. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#deployment_type TimestreaminfluxdbDbInstance#deployment_type}
-        :param log_delivery_configuration: log_delivery_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#log_delivery_configuration TimestreaminfluxdbDbInstance#log_delivery_configuration}
-        :param maintenance_schedule: maintenance_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#maintenance_schedule TimestreaminfluxdbDbInstance#maintenance_schedule}
-        :param network_type: Specifies whether the networkType of the Timestream for InfluxDB instance is IPV4, which can communicate over IPv4 protocol only, or DUAL, which can communicate over both IPv4 and IPv6 protocols. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#network_type TimestreaminfluxdbDbInstance#network_type}
-        :param port: The port number on which InfluxDB accepts connections. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#port TimestreaminfluxdbDbInstance#port}
-        :param publicly_accessible: Configures the DB instance with a public IP to facilitate access. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#publicly_accessible TimestreaminfluxdbDbInstance#publicly_accessible}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#region TimestreaminfluxdbDbInstance#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#tags TimestreaminfluxdbDbInstance#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#timeouts TimestreaminfluxdbDbInstance#timeouts}
+        :param name: The name that uniquely identifies the DB instance when interacting with the Amazon Timestream for InfluxDB API and CLI commands. This name will also be a prefix included in the endpoint. DB instance names must be unique per customer and per region. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#name TimestreaminfluxdbDbInstance#name}
+        :param allocated_storage: The amount of storage to allocate for your DB storage type in GiB (gibibytes). Required unless the restore block is configured, in which case it is inherited from the backup. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#allocated_storage TimestreaminfluxdbDbInstance#allocated_storage}
+        :param bucket: The name of the initial InfluxDB bucket. All InfluxDB data is stored in a bucket. A bucket combines the concept of a database and a retention period (the duration of time that each data point persists). A bucket belongs to an organization. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#bucket TimestreaminfluxdbDbInstance#bucket}
+        :param db_backup_configuration: db_backup_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_backup_configuration TimestreaminfluxdbDbInstance#db_backup_configuration}
+        :param db_instance_type: The Timestream for InfluxDB DB instance type to run InfluxDB on. Required unless the restore block is configured, in which case it is inherited from the backup. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_instance_type TimestreaminfluxdbDbInstance#db_instance_type}
+        :param db_parameter_group_identifier: The id of the DB parameter group assigned to your DB instance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_parameter_group_identifier TimestreaminfluxdbDbInstance#db_parameter_group_identifier}
+        :param db_storage_type: The Timestream for InfluxDB DB storage type to read and write InfluxDB data. You can choose between 3 different types of provisioned Influx IOPS included storage according to your workloads requirements: Influx IO Included 3000 IOPS, Influx IO Included 12000 IOPS, Influx IO Included 16000 IOPS. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_storage_type TimestreaminfluxdbDbInstance#db_storage_type}
+        :param deployment_type: Specifies whether the DB instance will be deployed as a standalone instance or with a Multi-AZ standby for high availability. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#deployment_type TimestreaminfluxdbDbInstance#deployment_type}
+        :param log_delivery_configuration: log_delivery_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#log_delivery_configuration TimestreaminfluxdbDbInstance#log_delivery_configuration}
+        :param maintenance_schedule: maintenance_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#maintenance_schedule TimestreaminfluxdbDbInstance#maintenance_schedule}
+        :param network_type: Specifies whether the networkType of the Timestream for InfluxDB instance is IPV4, which can communicate over IPv4 protocol only, or DUAL, which can communicate over both IPv4 and IPv6 protocols. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#network_type TimestreaminfluxdbDbInstance#network_type}
+        :param organization: The name of the initial organization for the initial admin user in InfluxDB. An InfluxDB organization is a workspace for a group of users. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#organization TimestreaminfluxdbDbInstance#organization}
+        :param password: The password of the initial admin user created in InfluxDB. This password will allow you to access the InfluxDB UI to perform various administrative tasks and also use the InfluxDB CLI to create an operator token. These attributes will be stored in a Secret created in AWS SecretManager in your account. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#password TimestreaminfluxdbDbInstance#password}
+        :param port: The port number on which InfluxDB accepts connections. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#port TimestreaminfluxdbDbInstance#port}
+        :param publicly_accessible: Configures the DB instance with a public IP to facilitate access. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#publicly_accessible TimestreaminfluxdbDbInstance#publicly_accessible}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#region TimestreaminfluxdbDbInstance#region}
+        :param restore: restore block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#restore TimestreaminfluxdbDbInstance#restore}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#tags TimestreaminfluxdbDbInstance#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#timeouts TimestreaminfluxdbDbInstance#timeouts}
+        :param username: The username of the initial admin user created in InfluxDB. Must start with a letter and can't end with a hyphen or contain two consecutive hyphens. For example, my-user1. This username will allow you to access the InfluxDB UI to perform various administrative tasks and also use the InfluxDB CLI to create an operator token. These attributes will be stored in a Secret created in Amazon Secrets Manager in your account Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#username TimestreaminfluxdbDbInstance#username}
+        :param vpc_security_group_ids: A list of VPC security group IDs to associate with the DB instance. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#vpc_security_group_ids TimestreaminfluxdbDbInstance#vpc_security_group_ids}
+        :param vpc_subnet_ids: A list of VPC subnet IDs to associate with the DB instance. Provide at least two VPC subnet IDs in different availability zones when deploying with a Multi-AZ standby. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#vpc_subnet_ids TimestreaminfluxdbDbInstance#vpc_subnet_ids}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -759,36 +868,30 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
             check_type(argname="argument lifecycle", value=lifecycle, expected_type=type_hints["lifecycle"])
             check_type(argname="argument provider", value=provider, expected_type=type_hints["provider"])
             check_type(argname="argument provisioners", value=provisioners, expected_type=type_hints["provisioners"])
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
             check_type(argname="argument allocated_storage", value=allocated_storage, expected_type=type_hints["allocated_storage"])
             check_type(argname="argument bucket", value=bucket, expected_type=type_hints["bucket"])
+            check_type(argname="argument db_backup_configuration", value=db_backup_configuration, expected_type=type_hints["db_backup_configuration"])
             check_type(argname="argument db_instance_type", value=db_instance_type, expected_type=type_hints["db_instance_type"])
-            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
-            check_type(argname="argument organization", value=organization, expected_type=type_hints["organization"])
-            check_type(argname="argument password", value=password, expected_type=type_hints["password"])
-            check_type(argname="argument username", value=username, expected_type=type_hints["username"])
-            check_type(argname="argument vpc_security_group_ids", value=vpc_security_group_ids, expected_type=type_hints["vpc_security_group_ids"])
-            check_type(argname="argument vpc_subnet_ids", value=vpc_subnet_ids, expected_type=type_hints["vpc_subnet_ids"])
             check_type(argname="argument db_parameter_group_identifier", value=db_parameter_group_identifier, expected_type=type_hints["db_parameter_group_identifier"])
             check_type(argname="argument db_storage_type", value=db_storage_type, expected_type=type_hints["db_storage_type"])
             check_type(argname="argument deployment_type", value=deployment_type, expected_type=type_hints["deployment_type"])
             check_type(argname="argument log_delivery_configuration", value=log_delivery_configuration, expected_type=type_hints["log_delivery_configuration"])
             check_type(argname="argument maintenance_schedule", value=maintenance_schedule, expected_type=type_hints["maintenance_schedule"])
             check_type(argname="argument network_type", value=network_type, expected_type=type_hints["network_type"])
+            check_type(argname="argument organization", value=organization, expected_type=type_hints["organization"])
+            check_type(argname="argument password", value=password, expected_type=type_hints["password"])
             check_type(argname="argument port", value=port, expected_type=type_hints["port"])
             check_type(argname="argument publicly_accessible", value=publicly_accessible, expected_type=type_hints["publicly_accessible"])
             check_type(argname="argument region", value=region, expected_type=type_hints["region"])
+            check_type(argname="argument restore", value=restore, expected_type=type_hints["restore"])
             check_type(argname="argument tags", value=tags, expected_type=type_hints["tags"])
             check_type(argname="argument timeouts", value=timeouts, expected_type=type_hints["timeouts"])
+            check_type(argname="argument username", value=username, expected_type=type_hints["username"])
+            check_type(argname="argument vpc_security_group_ids", value=vpc_security_group_ids, expected_type=type_hints["vpc_security_group_ids"])
+            check_type(argname="argument vpc_subnet_ids", value=vpc_subnet_ids, expected_type=type_hints["vpc_subnet_ids"])
         self._values: typing.Dict[builtins.str, typing.Any] = {
-            "allocated_storage": allocated_storage,
-            "bucket": bucket,
-            "db_instance_type": db_instance_type,
             "name": name,
-            "organization": organization,
-            "password": password,
-            "username": username,
-            "vpc_security_group_ids": vpc_security_group_ids,
-            "vpc_subnet_ids": vpc_subnet_ids,
         }
         if connection is not None:
             self._values["connection"] = connection
@@ -804,6 +907,14 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
             self._values["provider"] = provider
         if provisioners is not None:
             self._values["provisioners"] = provisioners
+        if allocated_storage is not None:
+            self._values["allocated_storage"] = allocated_storage
+        if bucket is not None:
+            self._values["bucket"] = bucket
+        if db_backup_configuration is not None:
+            self._values["db_backup_configuration"] = db_backup_configuration
+        if db_instance_type is not None:
+            self._values["db_instance_type"] = db_instance_type
         if db_parameter_group_identifier is not None:
             self._values["db_parameter_group_identifier"] = db_parameter_group_identifier
         if db_storage_type is not None:
@@ -816,16 +927,28 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
             self._values["maintenance_schedule"] = maintenance_schedule
         if network_type is not None:
             self._values["network_type"] = network_type
+        if organization is not None:
+            self._values["organization"] = organization
+        if password is not None:
+            self._values["password"] = password
         if port is not None:
             self._values["port"] = port
         if publicly_accessible is not None:
             self._values["publicly_accessible"] = publicly_accessible
         if region is not None:
             self._values["region"] = region
+        if restore is not None:
+            self._values["restore"] = restore
         if tags is not None:
             self._values["tags"] = tags
         if timeouts is not None:
             self._values["timeouts"] = timeouts
+        if username is not None:
+            self._values["username"] = username
+        if vpc_security_group_ids is not None:
+            self._values["vpc_security_group_ids"] = vpc_security_group_ids
+        if vpc_subnet_ids is not None:
+            self._values["vpc_subnet_ids"] = vpc_subnet_ids
 
     @builtins.property
     def connection(
@@ -894,40 +1017,6 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
         return typing.cast(typing.Optional[typing.List[typing.Union["_cdktn_78ede62e.FileProvisioner", "_cdktn_78ede62e.LocalExecProvisioner", "_cdktn_78ede62e.RemoteExecProvisioner"]]], result)
 
     @builtins.property
-    def allocated_storage(self) -> jsii.Number:
-        '''The amount of storage to allocate for your DB storage type in GiB (gibibytes).
-
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#allocated_storage TimestreaminfluxdbDbInstance#allocated_storage}
-        '''
-        result = self._values.get("allocated_storage")
-        assert result is not None, "Required property 'allocated_storage' is missing"
-        return typing.cast(jsii.Number, result)
-
-    @builtins.property
-    def bucket(self) -> builtins.str:
-        '''The name of the initial InfluxDB bucket.
-
-        All InfluxDB data is stored in a bucket.
-        A bucket combines the concept of a database and a retention period (the duration of time
-        that each data point persists). A bucket belongs to an organization.
-
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#bucket TimestreaminfluxdbDbInstance#bucket}
-        '''
-        result = self._values.get("bucket")
-        assert result is not None, "Required property 'bucket' is missing"
-        return typing.cast(builtins.str, result)
-
-    @builtins.property
-    def db_instance_type(self) -> builtins.str:
-        '''The Timestream for InfluxDB DB instance type to run InfluxDB on.
-
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#db_instance_type TimestreaminfluxdbDbInstance#db_instance_type}
-        '''
-        result = self._values.get("db_instance_type")
-        assert result is not None, "Required property 'db_instance_type' is missing"
-        return typing.cast(builtins.str, result)
-
-    @builtins.property
     def name(self) -> builtins.str:
         '''The name that uniquely identifies the DB instance when interacting with the  					Amazon Timestream for InfluxDB API and CLI commands.
 
@@ -935,85 +1024,63 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
         prefix included in the endpoint. DB instance names must be unique per customer
         and per region.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#name TimestreaminfluxdbDbInstance#name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#name TimestreaminfluxdbDbInstance#name}
         '''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
-    def organization(self) -> builtins.str:
-        '''The name of the initial organization for the initial admin user in InfluxDB.
+    def allocated_storage(self) -> typing.Optional[jsii.Number]:
+        '''The amount of storage to allocate for your DB storage type in GiB (gibibytes).
 
-        An
-        InfluxDB organization is a workspace for a group of users.
+        Required unless the restore block is configured, in which case it is inherited from the backup.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#organization TimestreaminfluxdbDbInstance#organization}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#allocated_storage TimestreaminfluxdbDbInstance#allocated_storage}
         '''
-        result = self._values.get("organization")
-        assert result is not None, "Required property 'organization' is missing"
-        return typing.cast(builtins.str, result)
+        result = self._values.get("allocated_storage")
+        return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
-    def password(self) -> builtins.str:
-        '''The password of the initial admin user created in InfluxDB.
+    def bucket(self) -> typing.Optional[builtins.str]:
+        '''The name of the initial InfluxDB bucket.
 
-        This password will
-        allow you to access the InfluxDB UI to perform various administrative tasks and
-        also use the InfluxDB CLI to create an operator token. These attributes will be
-        stored in a Secret created in AWS SecretManager in your account.
+        All InfluxDB data is stored in a bucket.
+        A bucket combines the concept of a database and a retention period (the duration of time
+        that each data point persists). A bucket belongs to an organization.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#password TimestreaminfluxdbDbInstance#password}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#bucket TimestreaminfluxdbDbInstance#bucket}
         '''
-        result = self._values.get("password")
-        assert result is not None, "Required property 'password' is missing"
-        return typing.cast(builtins.str, result)
+        result = self._values.get("bucket")
+        return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
-    def username(self) -> builtins.str:
-        '''The username of the initial admin user created in InfluxDB.
+    def db_backup_configuration(
+        self,
+    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceDbBackupConfiguration"]]]:
+        '''db_backup_configuration block.
 
-        Must start with a letter and can't end with a hyphen or contain two
-        consecutive hyphens. For example, my-user1. This username will allow
-        you to access the InfluxDB UI to perform various administrative tasks
-        and also use the InfluxDB CLI to create an operator token. These
-        attributes will be stored in a Secret created in Amazon Secrets
-        Manager in your account
-
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#username TimestreaminfluxdbDbInstance#username}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_backup_configuration TimestreaminfluxdbDbInstance#db_backup_configuration}
         '''
-        result = self._values.get("username")
-        assert result is not None, "Required property 'username' is missing"
-        return typing.cast(builtins.str, result)
+        result = self._values.get("db_backup_configuration")
+        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceDbBackupConfiguration"]]], result)
 
     @builtins.property
-    def vpc_security_group_ids(self) -> typing.List[builtins.str]:
-        '''A list of VPC security group IDs to associate with the DB instance.
+    def db_instance_type(self) -> typing.Optional[builtins.str]:
+        '''The Timestream for InfluxDB DB instance type to run InfluxDB on.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#vpc_security_group_ids TimestreaminfluxdbDbInstance#vpc_security_group_ids}
+        Required unless the restore block is configured, in which case it is inherited from the backup.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_instance_type TimestreaminfluxdbDbInstance#db_instance_type}
         '''
-        result = self._values.get("vpc_security_group_ids")
-        assert result is not None, "Required property 'vpc_security_group_ids' is missing"
-        return typing.cast(typing.List[builtins.str], result)
-
-    @builtins.property
-    def vpc_subnet_ids(self) -> typing.List[builtins.str]:
-        '''A list of VPC subnet IDs to associate with the DB instance.
-
-        Provide at least
-        two VPC subnet IDs in different availability zones when deploying with a Multi-AZ standby.
-
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#vpc_subnet_ids TimestreaminfluxdbDbInstance#vpc_subnet_ids}
-        '''
-        result = self._values.get("vpc_subnet_ids")
-        assert result is not None, "Required property 'vpc_subnet_ids' is missing"
-        return typing.cast(typing.List[builtins.str], result)
+        result = self._values.get("db_instance_type")
+        return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def db_parameter_group_identifier(self) -> typing.Optional[builtins.str]:
         '''The id of the DB parameter group assigned to your DB instance.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#db_parameter_group_identifier TimestreaminfluxdbDbInstance#db_parameter_group_identifier}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_parameter_group_identifier TimestreaminfluxdbDbInstance#db_parameter_group_identifier}
         '''
         result = self._values.get("db_parameter_group_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1026,7 +1093,7 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
         to your workloads requirements: Influx IO Included 3000 IOPS, Influx IO Included 12000 IOPS,
         Influx IO Included 16000 IOPS.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#db_storage_type TimestreaminfluxdbDbInstance#db_storage_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#db_storage_type TimestreaminfluxdbDbInstance#db_storage_type}
         '''
         result = self._values.get("db_storage_type")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1035,7 +1102,7 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
     def deployment_type(self) -> typing.Optional[builtins.str]:
         '''Specifies whether the DB instance will be deployed as a standalone instance or  					with a Multi-AZ standby for high availability.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#deployment_type TimestreaminfluxdbDbInstance#deployment_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#deployment_type TimestreaminfluxdbDbInstance#deployment_type}
         '''
         result = self._values.get("deployment_type")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1046,7 +1113,7 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceLogDeliveryConfiguration"]]]:
         '''log_delivery_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#log_delivery_configuration TimestreaminfluxdbDbInstance#log_delivery_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#log_delivery_configuration TimestreaminfluxdbDbInstance#log_delivery_configuration}
         '''
         result = self._values.get("log_delivery_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceLogDeliveryConfiguration"]]], result)
@@ -1057,7 +1124,7 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceMaintenanceSchedule"]]]:
         '''maintenance_schedule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#maintenance_schedule TimestreaminfluxdbDbInstance#maintenance_schedule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#maintenance_schedule TimestreaminfluxdbDbInstance#maintenance_schedule}
         '''
         result = self._values.get("maintenance_schedule")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceMaintenanceSchedule"]]], result)
@@ -1066,16 +1133,42 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
     def network_type(self) -> typing.Optional[builtins.str]:
         '''Specifies whether the networkType of the Timestream for InfluxDB instance is  					IPV4, which can communicate over IPv4 protocol only, or DUAL, which can communicate  					over both IPv4 and IPv6 protocols.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#network_type TimestreaminfluxdbDbInstance#network_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#network_type TimestreaminfluxdbDbInstance#network_type}
         '''
         result = self._values.get("network_type")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def organization(self) -> typing.Optional[builtins.str]:
+        '''The name of the initial organization for the initial admin user in InfluxDB.
+
+        An
+        InfluxDB organization is a workspace for a group of users.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#organization TimestreaminfluxdbDbInstance#organization}
+        '''
+        result = self._values.get("organization")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def password(self) -> typing.Optional[builtins.str]:
+        '''The password of the initial admin user created in InfluxDB.
+
+        This password will
+        allow you to access the InfluxDB UI to perform various administrative tasks and
+        also use the InfluxDB CLI to create an operator token. These attributes will be
+        stored in a Secret created in AWS SecretManager in your account.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#password TimestreaminfluxdbDbInstance#password}
+        '''
+        result = self._values.get("password")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
         '''The port number on which InfluxDB accepts connections.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#port TimestreaminfluxdbDbInstance#port}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#port TimestreaminfluxdbDbInstance#port}
         '''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -1086,7 +1179,7 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Configures the DB instance with a public IP to facilitate access.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#publicly_accessible TimestreaminfluxdbDbInstance#publicly_accessible}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#publicly_accessible TimestreaminfluxdbDbInstance#publicly_accessible}
         '''
         result = self._values.get("publicly_accessible")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -1095,14 +1188,25 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#region TimestreaminfluxdbDbInstance#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#region TimestreaminfluxdbDbInstance#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
+    def restore(
+        self,
+    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceRestore"]]]:
+        '''restore block.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#restore TimestreaminfluxdbDbInstance#restore}
+        '''
+        result = self._values.get("restore")
+        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceRestore"]]], result)
+
+    @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#tags TimestreaminfluxdbDbInstance#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#tags TimestreaminfluxdbDbInstance#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1110,10 +1214,47 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
     def timeouts(self) -> typing.Optional["TimestreaminfluxdbDbInstanceTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#timeouts TimestreaminfluxdbDbInstance#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#timeouts TimestreaminfluxdbDbInstance#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["TimestreaminfluxdbDbInstanceTimeouts"], result)
+
+    @builtins.property
+    def username(self) -> typing.Optional[builtins.str]:
+        '''The username of the initial admin user created in InfluxDB.
+
+        Must start with a letter and can't end with a hyphen or contain two
+        consecutive hyphens. For example, my-user1. This username will allow
+        you to access the InfluxDB UI to perform various administrative tasks
+        and also use the InfluxDB CLI to create an operator token. These
+        attributes will be stored in a Secret created in Amazon Secrets
+        Manager in your account
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#username TimestreaminfluxdbDbInstance#username}
+        '''
+        result = self._values.get("username")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def vpc_security_group_ids(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''A list of VPC security group IDs to associate with the DB instance.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#vpc_security_group_ids TimestreaminfluxdbDbInstance#vpc_security_group_ids}
+        '''
+        result = self._values.get("vpc_security_group_ids")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def vpc_subnet_ids(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''A list of VPC subnet IDs to associate with the DB instance.
+
+        Provide at least
+        two VPC subnet IDs in different availability zones when deploying with a Multi-AZ standby.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#vpc_subnet_ids TimestreaminfluxdbDbInstance#vpc_subnet_ids}
+        '''
+        result = self._values.get("vpc_subnet_ids")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     def __eq__(self, rhs: typing.Any) -> builtins.bool:
         return isinstance(rhs, self.__class__) and rhs._values == self._values
@@ -1128,6 +1269,271 @@ class TimestreaminfluxdbDbInstanceConfig(_cdktn_78ede62e.TerraformMetaArguments)
 
 
 @jsii.data_type(
+    jsii_type="@cdktn/provider-aws.timestreaminfluxdbDbInstance.TimestreaminfluxdbDbInstanceDbBackupConfiguration",
+    jsii_struct_bases=[],
+    name_mapping={
+        "enabled": "enabled",
+        "retention_days": "retentionDays",
+        "type": "type",
+        "custom_schedule": "customSchedule",
+    },
+)
+class TimestreaminfluxdbDbInstanceDbBackupConfiguration:
+    def __init__(
+        self,
+        *,
+        enabled: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
+        retention_days: jsii.Number,
+        type: builtins.str,
+        custom_schedule: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param enabled: Whether this automated backup configuration is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#enabled TimestreaminfluxdbDbInstance#enabled}
+        :param retention_days: The number of days to retain automated backups. Valid values are 1 to 365. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#retention_days TimestreaminfluxdbDbInstance#retention_days}
+        :param type: The automated backup schedule type. Valid values are HOURLY, DAILY, WEEKLY, MONTHLY, CUSTOM_SCHEDULE, and CONTINUOUS. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#type TimestreaminfluxdbDbInstance#type}
+        :param custom_schedule: A cron expression defining the backup schedule. Required when type is CUSTOM_SCHEDULE. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#custom_schedule TimestreaminfluxdbDbInstance#custom_schedule}
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__7bf3ad7ca1bbe44b602a314aa978352b21aae409ef6121299a2372212265f5f2)
+            check_type(argname="argument enabled", value=enabled, expected_type=type_hints["enabled"])
+            check_type(argname="argument retention_days", value=retention_days, expected_type=type_hints["retention_days"])
+            check_type(argname="argument type", value=type, expected_type=type_hints["type"])
+            check_type(argname="argument custom_schedule", value=custom_schedule, expected_type=type_hints["custom_schedule"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "enabled": enabled,
+            "retention_days": retention_days,
+            "type": type,
+        }
+        if custom_schedule is not None:
+            self._values["custom_schedule"] = custom_schedule
+
+    @builtins.property
+    def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
+        '''Whether this automated backup configuration is enabled.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#enabled TimestreaminfluxdbDbInstance#enabled}
+        '''
+        result = self._values.get("enabled")
+        assert result is not None, "Required property 'enabled' is missing"
+        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
+
+    @builtins.property
+    def retention_days(self) -> jsii.Number:
+        '''The number of days to retain automated backups. Valid values are 1 to 365.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#retention_days TimestreaminfluxdbDbInstance#retention_days}
+        '''
+        result = self._values.get("retention_days")
+        assert result is not None, "Required property 'retention_days' is missing"
+        return typing.cast(jsii.Number, result)
+
+    @builtins.property
+    def type(self) -> builtins.str:
+        '''The automated backup schedule type. Valid values are HOURLY, DAILY, WEEKLY, MONTHLY, CUSTOM_SCHEDULE, and CONTINUOUS.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#type TimestreaminfluxdbDbInstance#type}
+        '''
+        result = self._values.get("type")
+        assert result is not None, "Required property 'type' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def custom_schedule(self) -> typing.Optional[builtins.str]:
+        '''A cron expression defining the backup schedule. Required when type is CUSTOM_SCHEDULE.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#custom_schedule TimestreaminfluxdbDbInstance#custom_schedule}
+        '''
+        result = self._values.get("custom_schedule")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "TimestreaminfluxdbDbInstanceDbBackupConfiguration(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class TimestreaminfluxdbDbInstanceDbBackupConfigurationList(
+    _cdktn_78ede62e.ComplexList,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="@cdktn/provider-aws.timestreaminfluxdbDbInstance.TimestreaminfluxdbDbInstanceDbBackupConfigurationList",
+):
+    def __init__(
+        self,
+        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
+        terraform_attribute: builtins.str,
+        wraps_set: builtins.bool,
+    ) -> None:
+        '''
+        :param terraform_resource: The parent resource.
+        :param terraform_attribute: The attribute on the parent resource this class is referencing.
+        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__c9ccfaad424fd2cb62dc60bedfa80a7f500499c6e101e216a7c9ad5230b569ab)
+            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
+            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
+            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
+        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
+
+    @jsii.member(jsii_name="get")
+    def get(
+        self,
+        index: jsii.Number,
+    ) -> "TimestreaminfluxdbDbInstanceDbBackupConfigurationOutputReference":
+        '''
+        :param index: the index of the item to return.
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__05d86a2f7c2246a13471a763a0e54b2349c86ef1c697a01ee6e89dd0369dbcf8)
+            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
+        return typing.cast("TimestreaminfluxdbDbInstanceDbBackupConfigurationOutputReference", jsii.invoke(self, "get", [index]))
+
+    @builtins.property
+    @jsii.member(jsii_name="internalValue")
+    def internal_value(
+        self,
+    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceDbBackupConfiguration"]]]:
+        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceDbBackupConfiguration"]]], jsii.get(self, "internalValue"))
+
+    @internal_value.setter
+    def internal_value(
+        self,
+        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceDbBackupConfiguration"]]],
+    ) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__c65d9206d23fdd0139e41d9a6bc8bb0c64f0fb30bd8f7affe13e4c78cd369511)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "internalValue", value)
+
+
+class TimestreaminfluxdbDbInstanceDbBackupConfigurationOutputReference(
+    _cdktn_78ede62e.ComplexObject,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="@cdktn/provider-aws.timestreaminfluxdbDbInstance.TimestreaminfluxdbDbInstanceDbBackupConfigurationOutputReference",
+):
+    def __init__(
+        self,
+        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
+        terraform_attribute: builtins.str,
+        complex_object_index: jsii.Number,
+        complex_object_is_from_set: builtins.bool,
+    ) -> None:
+        '''
+        :param terraform_resource: The parent resource.
+        :param terraform_attribute: The attribute on the parent resource this class is referencing.
+        :param complex_object_index: the index of this item in the list.
+        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__9f65749a113a1f9a858c39488d1147786901c3fc5734931ddaf19a7103650caf)
+            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
+            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
+            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
+            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
+        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
+
+    @jsii.member(jsii_name="resetCustomSchedule")
+    def reset_custom_schedule(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetCustomSchedule", []))
+
+    @builtins.property
+    @jsii.member(jsii_name="customScheduleInput")
+    def custom_schedule_input(self) -> typing.Optional[builtins.str]:
+        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "customScheduleInput"))
+
+    @builtins.property
+    @jsii.member(jsii_name="enabledInput")
+    def enabled_input(
+        self,
+    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
+        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enabledInput"))
+
+    @builtins.property
+    @jsii.member(jsii_name="retentionDaysInput")
+    def retention_days_input(self) -> typing.Optional[jsii.Number]:
+        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "retentionDaysInput"))
+
+    @builtins.property
+    @jsii.member(jsii_name="typeInput")
+    def type_input(self) -> typing.Optional[builtins.str]:
+        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
+
+    @builtins.property
+    @jsii.member(jsii_name="customSchedule")
+    def custom_schedule(self) -> builtins.str:
+        return typing.cast(builtins.str, jsii.get(self, "customSchedule"))
+
+    @custom_schedule.setter
+    def custom_schedule(self, value: builtins.str) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__9de466b394035b62b3e72e77364149867d9f2fde8789d1b94db39f5e4f66e3b4)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "customSchedule", value)
+
+    @builtins.property
+    @jsii.member(jsii_name="enabled")
+    def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
+        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enabled"))
+
+    @enabled.setter
+    def enabled(
+        self,
+        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
+    ) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__c5cc77e0c29f8263592b0ba61c436b2d19b247ba683245a8b4209d66b534e3f1)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "enabled", value)
+
+    @builtins.property
+    @jsii.member(jsii_name="retentionDays")
+    def retention_days(self) -> jsii.Number:
+        return typing.cast(jsii.Number, jsii.get(self, "retentionDays"))
+
+    @retention_days.setter
+    def retention_days(self, value: jsii.Number) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__6a4cb37689b31c73ae87b745b2a80e17dbdf10d1b1c6072a895be76d5c2730ee)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "retentionDays", value)
+
+    @builtins.property
+    @jsii.member(jsii_name="type")
+    def type(self) -> builtins.str:
+        return typing.cast(builtins.str, jsii.get(self, "type"))
+
+    @type.setter
+    def type(self, value: builtins.str) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__c8fcc22db549d6f1f751d5ef6923c5230af337e5e42455f5b5ca5bcda4712ee5)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "type", value)
+
+    @builtins.property
+    @jsii.member(jsii_name="internalValue")
+    def internal_value(
+        self,
+    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TimestreaminfluxdbDbInstanceDbBackupConfiguration"]]:
+        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TimestreaminfluxdbDbInstanceDbBackupConfiguration"]], jsii.get(self, "internalValue"))
+
+    @internal_value.setter
+    def internal_value(
+        self,
+        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TimestreaminfluxdbDbInstanceDbBackupConfiguration"]],
+    ) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__131a8c7b6648d790a431fffd04e90566b7d48907bb5696978b1313b5befc34ca)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "internalValue", value)
+
+
+@jsii.data_type(
     jsii_type="@cdktn/provider-aws.timestreaminfluxdbDbInstance.TimestreaminfluxdbDbInstanceLogDeliveryConfiguration",
     jsii_struct_bases=[],
     name_mapping={"s3_configuration": "s3Configuration"},
@@ -1139,7 +1545,7 @@ class TimestreaminfluxdbDbInstanceLogDeliveryConfiguration:
         s3_configuration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TimestreaminfluxdbDbInstanceLogDeliveryConfigurationS3Configuration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param s3_configuration: s3_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#s3_configuration TimestreaminfluxdbDbInstance#s3_configuration}
+        :param s3_configuration: s3_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#s3_configuration TimestreaminfluxdbDbInstance#s3_configuration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c0cfbdbe8d60859cebf6a3dc7f27c4d4cb126eee8ff5830ca13eb6550de82319)
@@ -1154,7 +1560,7 @@ class TimestreaminfluxdbDbInstanceLogDeliveryConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceLogDeliveryConfigurationS3Configuration"]]]:
         '''s3_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#s3_configuration TimestreaminfluxdbDbInstance#s3_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#s3_configuration TimestreaminfluxdbDbInstance#s3_configuration}
         '''
         result = self._values.get("s3_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceLogDeliveryConfigurationS3Configuration"]]], result)
@@ -1313,8 +1719,8 @@ class TimestreaminfluxdbDbInstanceLogDeliveryConfigurationS3Configuration:
         enabled: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param bucket_name: The name of the S3 bucket to deliver logs to. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#bucket_name TimestreaminfluxdbDbInstance#bucket_name}
-        :param enabled: Indicates whether log delivery to the S3 bucket is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#enabled TimestreaminfluxdbDbInstance#enabled}
+        :param bucket_name: The name of the S3 bucket to deliver logs to. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#bucket_name TimestreaminfluxdbDbInstance#bucket_name}
+        :param enabled: Indicates whether log delivery to the S3 bucket is enabled. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#enabled TimestreaminfluxdbDbInstance#enabled}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__08cc08bfb79d8a17bbf57732aeec2224a48853536268b9a3d9f6318b14c4647a)
@@ -1329,7 +1735,7 @@ class TimestreaminfluxdbDbInstanceLogDeliveryConfigurationS3Configuration:
     def bucket_name(self) -> builtins.str:
         '''The name of the S3 bucket to deliver logs to.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#bucket_name TimestreaminfluxdbDbInstance#bucket_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#bucket_name TimestreaminfluxdbDbInstance#bucket_name}
         '''
         result = self._values.get("bucket_name")
         assert result is not None, "Required property 'bucket_name' is missing"
@@ -1339,7 +1745,7 @@ class TimestreaminfluxdbDbInstanceLogDeliveryConfigurationS3Configuration:
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
         '''Indicates whether log delivery to the S3 bucket is enabled.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#enabled TimestreaminfluxdbDbInstance#enabled}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#enabled TimestreaminfluxdbDbInstance#enabled}
         '''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
@@ -1510,8 +1916,8 @@ class TimestreaminfluxdbDbInstanceMaintenanceSchedule:
         timezone: builtins.str,
     ) -> None:
         '''
-        :param preferred_maintenance_window: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#preferred_maintenance_window TimestreaminfluxdbDbInstance#preferred_maintenance_window}.
-        :param timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#timezone TimestreaminfluxdbDbInstance#timezone}.
+        :param preferred_maintenance_window: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#preferred_maintenance_window TimestreaminfluxdbDbInstance#preferred_maintenance_window}.
+        :param timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#timezone TimestreaminfluxdbDbInstance#timezone}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__bdefe49993bcfc5a1908c9f8efba579f0e6bdf6b629e5d9d52fef1b334ba0ad6)
@@ -1524,14 +1930,14 @@ class TimestreaminfluxdbDbInstanceMaintenanceSchedule:
 
     @builtins.property
     def preferred_maintenance_window(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#preferred_maintenance_window TimestreaminfluxdbDbInstance#preferred_maintenance_window}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#preferred_maintenance_window TimestreaminfluxdbDbInstance#preferred_maintenance_window}.'''
         result = self._values.get("preferred_maintenance_window")
         assert result is not None, "Required property 'preferred_maintenance_window' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def timezone(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#timezone TimestreaminfluxdbDbInstance#timezone}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#timezone TimestreaminfluxdbDbInstance#timezone}.'''
         result = self._values.get("timezone")
         assert result is not None, "Required property 'timezone' is missing"
         return typing.cast(builtins.str, result)
@@ -1681,6 +2087,238 @@ class TimestreaminfluxdbDbInstanceMaintenanceScheduleOutputReference(
 
 
 @jsii.data_type(
+    jsii_type="@cdktn/provider-aws.timestreaminfluxdbDbInstance.TimestreaminfluxdbDbInstanceRestore",
+    jsii_struct_bases=[],
+    name_mapping={
+        "source_db_backup_id": "sourceDbBackupId",
+        "restore_mode": "restoreMode",
+        "restore_to_time": "restoreToTime",
+    },
+)
+class TimestreaminfluxdbDbInstanceRestore:
+    def __init__(
+        self,
+        *,
+        source_db_backup_id: builtins.str,
+        restore_mode: typing.Optional[builtins.str] = None,
+        restore_to_time: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param source_db_backup_id: The identifier of the backup to restore from. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#source_db_backup_id TimestreaminfluxdbDbInstance#source_db_backup_id}
+        :param restore_mode: Whether to restore to a new resource (NEW_RESOURCE, the default) or replace an existing resource (REPLACE_EXISTING). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#restore_mode TimestreaminfluxdbDbInstance#restore_mode}
+        :param restore_to_time: The point in time to restore to, in RFC3339 format. Only applies to CONTINUOUS backups. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#restore_to_time TimestreaminfluxdbDbInstance#restore_to_time}
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__82444dea36f57f877e84e52bbf2feeb8c29e9d68f29573816ec8164c85e2bec0)
+            check_type(argname="argument source_db_backup_id", value=source_db_backup_id, expected_type=type_hints["source_db_backup_id"])
+            check_type(argname="argument restore_mode", value=restore_mode, expected_type=type_hints["restore_mode"])
+            check_type(argname="argument restore_to_time", value=restore_to_time, expected_type=type_hints["restore_to_time"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "source_db_backup_id": source_db_backup_id,
+        }
+        if restore_mode is not None:
+            self._values["restore_mode"] = restore_mode
+        if restore_to_time is not None:
+            self._values["restore_to_time"] = restore_to_time
+
+    @builtins.property
+    def source_db_backup_id(self) -> builtins.str:
+        '''The identifier of the backup to restore from.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#source_db_backup_id TimestreaminfluxdbDbInstance#source_db_backup_id}
+        '''
+        result = self._values.get("source_db_backup_id")
+        assert result is not None, "Required property 'source_db_backup_id' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def restore_mode(self) -> typing.Optional[builtins.str]:
+        '''Whether to restore to a new resource (NEW_RESOURCE, the default) or replace an existing resource (REPLACE_EXISTING).
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#restore_mode TimestreaminfluxdbDbInstance#restore_mode}
+        '''
+        result = self._values.get("restore_mode")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def restore_to_time(self) -> typing.Optional[builtins.str]:
+        '''The point in time to restore to, in RFC3339 format. Only applies to CONTINUOUS backups.
+
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#restore_to_time TimestreaminfluxdbDbInstance#restore_to_time}
+        '''
+        result = self._values.get("restore_to_time")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "TimestreaminfluxdbDbInstanceRestore(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class TimestreaminfluxdbDbInstanceRestoreList(
+    _cdktn_78ede62e.ComplexList,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="@cdktn/provider-aws.timestreaminfluxdbDbInstance.TimestreaminfluxdbDbInstanceRestoreList",
+):
+    def __init__(
+        self,
+        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
+        terraform_attribute: builtins.str,
+        wraps_set: builtins.bool,
+    ) -> None:
+        '''
+        :param terraform_resource: The parent resource.
+        :param terraform_attribute: The attribute on the parent resource this class is referencing.
+        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__6145b54ff1d0cd01e8f4a3849fdd2a787fbc59b16bb888d13636bf082615097f)
+            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
+            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
+            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
+        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
+
+    @jsii.member(jsii_name="get")
+    def get(
+        self,
+        index: jsii.Number,
+    ) -> "TimestreaminfluxdbDbInstanceRestoreOutputReference":
+        '''
+        :param index: the index of the item to return.
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__64c3fc1ffe7a69d8f962bd79e02208940bec9131aa8e325c587738baf5d8c4c4)
+            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
+        return typing.cast("TimestreaminfluxdbDbInstanceRestoreOutputReference", jsii.invoke(self, "get", [index]))
+
+    @builtins.property
+    @jsii.member(jsii_name="internalValue")
+    def internal_value(
+        self,
+    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceRestore"]]]:
+        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceRestore"]]], jsii.get(self, "internalValue"))
+
+    @internal_value.setter
+    def internal_value(
+        self,
+        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TimestreaminfluxdbDbInstanceRestore"]]],
+    ) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__39a56f1e230b923c66fef79ba0bf312193236c09732d9ddfbe622f32aad6bd5d)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "internalValue", value)
+
+
+class TimestreaminfluxdbDbInstanceRestoreOutputReference(
+    _cdktn_78ede62e.ComplexObject,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="@cdktn/provider-aws.timestreaminfluxdbDbInstance.TimestreaminfluxdbDbInstanceRestoreOutputReference",
+):
+    def __init__(
+        self,
+        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
+        terraform_attribute: builtins.str,
+        complex_object_index: jsii.Number,
+        complex_object_is_from_set: builtins.bool,
+    ) -> None:
+        '''
+        :param terraform_resource: The parent resource.
+        :param terraform_attribute: The attribute on the parent resource this class is referencing.
+        :param complex_object_index: the index of this item in the list.
+        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__3f2f9907ed763348de39eba1100d9a62446460f7e77ff677f8bba942dc9484c4)
+            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
+            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
+            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
+            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
+        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
+
+    @jsii.member(jsii_name="resetRestoreMode")
+    def reset_restore_mode(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetRestoreMode", []))
+
+    @jsii.member(jsii_name="resetRestoreToTime")
+    def reset_restore_to_time(self) -> None:
+        return typing.cast(None, jsii.invoke(self, "resetRestoreToTime", []))
+
+    @builtins.property
+    @jsii.member(jsii_name="restoreModeInput")
+    def restore_mode_input(self) -> typing.Optional[builtins.str]:
+        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "restoreModeInput"))
+
+    @builtins.property
+    @jsii.member(jsii_name="restoreToTimeInput")
+    def restore_to_time_input(self) -> typing.Optional[builtins.str]:
+        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "restoreToTimeInput"))
+
+    @builtins.property
+    @jsii.member(jsii_name="sourceDbBackupIdInput")
+    def source_db_backup_id_input(self) -> typing.Optional[builtins.str]:
+        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceDbBackupIdInput"))
+
+    @builtins.property
+    @jsii.member(jsii_name="restoreMode")
+    def restore_mode(self) -> builtins.str:
+        return typing.cast(builtins.str, jsii.get(self, "restoreMode"))
+
+    @restore_mode.setter
+    def restore_mode(self, value: builtins.str) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__9b2274517fe69da516b3eaabcd55edc5975db7ec6394061da0e315aee3908a22)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "restoreMode", value)
+
+    @builtins.property
+    @jsii.member(jsii_name="restoreToTime")
+    def restore_to_time(self) -> builtins.str:
+        return typing.cast(builtins.str, jsii.get(self, "restoreToTime"))
+
+    @restore_to_time.setter
+    def restore_to_time(self, value: builtins.str) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__8518e3e9b04cea8d4bd8615121bd107f8c8fab6ee681d7f1ab8a4187efde0d25)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "restoreToTime", value)
+
+    @builtins.property
+    @jsii.member(jsii_name="sourceDbBackupId")
+    def source_db_backup_id(self) -> builtins.str:
+        return typing.cast(builtins.str, jsii.get(self, "sourceDbBackupId"))
+
+    @source_db_backup_id.setter
+    def source_db_backup_id(self, value: builtins.str) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__345dfa741c9a6203292625793955fe2dcc18abfdd5160635c739ccc61c4fa004)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "sourceDbBackupId", value)
+
+    @builtins.property
+    @jsii.member(jsii_name="internalValue")
+    def internal_value(
+        self,
+    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TimestreaminfluxdbDbInstanceRestore"]]:
+        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TimestreaminfluxdbDbInstanceRestore"]], jsii.get(self, "internalValue"))
+
+    @internal_value.setter
+    def internal_value(
+        self,
+        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "TimestreaminfluxdbDbInstanceRestore"]],
+    ) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__f41806e68ca4d8fc810a89cbc8fa632aa3b550fbd498a421d4717f9b8b95ba4f)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "internalValue", value)
+
+
+@jsii.data_type(
     jsii_type="@cdktn/provider-aws.timestreaminfluxdbDbInstance.TimestreaminfluxdbDbInstanceTimeouts",
     jsii_struct_bases=[],
     name_mapping={"create": "create", "delete": "delete", "update": "update"},
@@ -1694,9 +2332,9 @@ class TimestreaminfluxdbDbInstanceTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#create TimestreaminfluxdbDbInstance#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#delete TimestreaminfluxdbDbInstance#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#update TimestreaminfluxdbDbInstance#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#create TimestreaminfluxdbDbInstance#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#delete TimestreaminfluxdbDbInstance#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#update TimestreaminfluxdbDbInstance#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8f1fcd57c7d032e4543b4efe58c0c52c20a93bc3379aabc7f58bd13c3f1622df)
@@ -1715,7 +2353,7 @@ class TimestreaminfluxdbDbInstanceTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#create TimestreaminfluxdbDbInstance#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#create TimestreaminfluxdbDbInstance#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1724,7 +2362,7 @@ class TimestreaminfluxdbDbInstanceTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#delete TimestreaminfluxdbDbInstance#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#delete TimestreaminfluxdbDbInstance#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1733,7 +2371,7 @@ class TimestreaminfluxdbDbInstanceTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/timestreaminfluxdb_db_instance#update TimestreaminfluxdbDbInstance#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/timestreaminfluxdb_db_instance#update TimestreaminfluxdbDbInstance#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1854,6 +2492,9 @@ class TimestreaminfluxdbDbInstanceTimeoutsOutputReference(
 __all__ = [
     "TimestreaminfluxdbDbInstance",
     "TimestreaminfluxdbDbInstanceConfig",
+    "TimestreaminfluxdbDbInstanceDbBackupConfiguration",
+    "TimestreaminfluxdbDbInstanceDbBackupConfigurationList",
+    "TimestreaminfluxdbDbInstanceDbBackupConfigurationOutputReference",
     "TimestreaminfluxdbDbInstanceLogDeliveryConfiguration",
     "TimestreaminfluxdbDbInstanceLogDeliveryConfigurationList",
     "TimestreaminfluxdbDbInstanceLogDeliveryConfigurationOutputReference",
@@ -1863,6 +2504,9 @@ __all__ = [
     "TimestreaminfluxdbDbInstanceMaintenanceSchedule",
     "TimestreaminfluxdbDbInstanceMaintenanceScheduleList",
     "TimestreaminfluxdbDbInstanceMaintenanceScheduleOutputReference",
+    "TimestreaminfluxdbDbInstanceRestore",
+    "TimestreaminfluxdbDbInstanceRestoreList",
+    "TimestreaminfluxdbDbInstanceRestoreOutputReference",
     "TimestreaminfluxdbDbInstanceTimeouts",
     "TimestreaminfluxdbDbInstanceTimeoutsOutputReference",
 ]
@@ -1873,26 +2517,28 @@ def _typecheckingstub__93d801f2fccd79801d63857bd481fbd91cf9d19f896bc6e1f03f5de72
     scope: _constructs_77d1e7e8.Construct,
     id: builtins.str,
     *,
-    allocated_storage: jsii.Number,
-    bucket: builtins.str,
-    db_instance_type: builtins.str,
     name: builtins.str,
-    organization: builtins.str,
-    password: builtins.str,
-    username: builtins.str,
-    vpc_security_group_ids: typing.Sequence[builtins.str],
-    vpc_subnet_ids: typing.Sequence[builtins.str],
+    allocated_storage: typing.Optional[jsii.Number] = None,
+    bucket: typing.Optional[builtins.str] = None,
+    db_backup_configuration: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceDbBackupConfiguration, typing.Dict[builtins.str, typing.Any]]]]] = None,
+    db_instance_type: typing.Optional[builtins.str] = None,
     db_parameter_group_identifier: typing.Optional[builtins.str] = None,
     db_storage_type: typing.Optional[builtins.str] = None,
     deployment_type: typing.Optional[builtins.str] = None,
     log_delivery_configuration: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceLogDeliveryConfiguration, typing.Dict[builtins.str, typing.Any]]]]] = None,
     maintenance_schedule: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceMaintenanceSchedule, typing.Dict[builtins.str, typing.Any]]]]] = None,
     network_type: typing.Optional[builtins.str] = None,
+    organization: typing.Optional[builtins.str] = None,
+    password: typing.Optional[builtins.str] = None,
     port: typing.Optional[jsii.Number] = None,
     publicly_accessible: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
     region: typing.Optional[builtins.str] = None,
+    restore: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceRestore, typing.Dict[builtins.str, typing.Any]]]]] = None,
     tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     timeouts: typing.Optional[typing.Union[TimestreaminfluxdbDbInstanceTimeouts, typing.Dict[builtins.str, typing.Any]]] = None,
+    username: typing.Optional[builtins.str] = None,
+    vpc_security_group_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+    vpc_subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     connection: typing.Optional[typing.Union[typing.Union[_cdktn_78ede62e.SSHProvisionerConnection, typing.Dict[builtins.str, typing.Any]], typing.Union[_cdktn_78ede62e.WinrmProvisionerConnection, typing.Dict[builtins.str, typing.Any]]]] = None,
     count: typing.Optional[typing.Union[jsii.Number, _cdktn_78ede62e.TerraformCount]] = None,
     depends_on: typing.Optional[typing.Sequence[_cdktn_78ede62e.ITerraformDependable]] = None,
@@ -1913,6 +2559,12 @@ def _typecheckingstub__f431d7484e0314370123657fb0944ba59afac1d1d6963ca247d6d6de8
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__4eb36bb38cad802b69a6c6ebad90351b5917c3282dc3181860253ba967858cdd(
+    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceDbBackupConfiguration, typing.Dict[builtins.str, typing.Any]]]],
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__0dedcf96acecf5abc59dad005ef94329fe7ab7a3b5f143f3f7a15529bd3df60c(
     value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceLogDeliveryConfiguration, typing.Dict[builtins.str, typing.Any]]]],
 ) -> None:
@@ -1921,6 +2573,12 @@ def _typecheckingstub__0dedcf96acecf5abc59dad005ef94329fe7ab7a3b5f143f3f7a15529b
 
 def _typecheckingstub__e807cd8a96cd6a74ce985c6012dcd8b9ee303022f8a51db84e152b4eb2612dac(
     value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceMaintenanceSchedule, typing.Dict[builtins.str, typing.Any]]]],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__ce44fdbc39d352d8c6eb27b169b055256e84294303584dd2140a01614f81af83(
+    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceRestore, typing.Dict[builtins.str, typing.Any]]]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -2036,26 +2694,97 @@ def _typecheckingstub__3d358ed0bf0c907c19d6c12fbc06fe5375cfed20d2fe21271ce7527a9
     lifecycle: typing.Optional[typing.Union[_cdktn_78ede62e.TerraformResourceLifecycle, typing.Dict[builtins.str, typing.Any]]] = None,
     provider: typing.Optional[_cdktn_78ede62e.TerraformProvider] = None,
     provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union[_cdktn_78ede62e.FileProvisioner, typing.Dict[builtins.str, typing.Any]], typing.Union[_cdktn_78ede62e.LocalExecProvisioner, typing.Dict[builtins.str, typing.Any]], typing.Union[_cdktn_78ede62e.RemoteExecProvisioner, typing.Dict[builtins.str, typing.Any]]]]] = None,
-    allocated_storage: jsii.Number,
-    bucket: builtins.str,
-    db_instance_type: builtins.str,
     name: builtins.str,
-    organization: builtins.str,
-    password: builtins.str,
-    username: builtins.str,
-    vpc_security_group_ids: typing.Sequence[builtins.str],
-    vpc_subnet_ids: typing.Sequence[builtins.str],
+    allocated_storage: typing.Optional[jsii.Number] = None,
+    bucket: typing.Optional[builtins.str] = None,
+    db_backup_configuration: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceDbBackupConfiguration, typing.Dict[builtins.str, typing.Any]]]]] = None,
+    db_instance_type: typing.Optional[builtins.str] = None,
     db_parameter_group_identifier: typing.Optional[builtins.str] = None,
     db_storage_type: typing.Optional[builtins.str] = None,
     deployment_type: typing.Optional[builtins.str] = None,
     log_delivery_configuration: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceLogDeliveryConfiguration, typing.Dict[builtins.str, typing.Any]]]]] = None,
     maintenance_schedule: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceMaintenanceSchedule, typing.Dict[builtins.str, typing.Any]]]]] = None,
     network_type: typing.Optional[builtins.str] = None,
+    organization: typing.Optional[builtins.str] = None,
+    password: typing.Optional[builtins.str] = None,
     port: typing.Optional[jsii.Number] = None,
     publicly_accessible: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
     region: typing.Optional[builtins.str] = None,
+    restore: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[TimestreaminfluxdbDbInstanceRestore, typing.Dict[builtins.str, typing.Any]]]]] = None,
     tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     timeouts: typing.Optional[typing.Union[TimestreaminfluxdbDbInstanceTimeouts, typing.Dict[builtins.str, typing.Any]]] = None,
+    username: typing.Optional[builtins.str] = None,
+    vpc_security_group_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+    vpc_subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__7bf3ad7ca1bbe44b602a314aa978352b21aae409ef6121299a2372212265f5f2(
+    *,
+    enabled: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
+    retention_days: jsii.Number,
+    type: builtins.str,
+    custom_schedule: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__c9ccfaad424fd2cb62dc60bedfa80a7f500499c6e101e216a7c9ad5230b569ab(
+    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
+    terraform_attribute: builtins.str,
+    wraps_set: builtins.bool,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__05d86a2f7c2246a13471a763a0e54b2349c86ef1c697a01ee6e89dd0369dbcf8(
+    index: jsii.Number,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__c65d9206d23fdd0139e41d9a6bc8bb0c64f0fb30bd8f7affe13e4c78cd369511(
+    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[TimestreaminfluxdbDbInstanceDbBackupConfiguration]]],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__9f65749a113a1f9a858c39488d1147786901c3fc5734931ddaf19a7103650caf(
+    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
+    terraform_attribute: builtins.str,
+    complex_object_index: jsii.Number,
+    complex_object_is_from_set: builtins.bool,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__9de466b394035b62b3e72e77364149867d9f2fde8789d1b94db39f5e4f66e3b4(
+    value: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__c5cc77e0c29f8263592b0ba61c436b2d19b247ba683245a8b4209d66b534e3f1(
+    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__6a4cb37689b31c73ae87b745b2a80e17dbdf10d1b1c6072a895be76d5c2730ee(
+    value: jsii.Number,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__c8fcc22db549d6f1f751d5ef6923c5230af337e5e42455f5b5ca5bcda4712ee5(
+    value: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__131a8c7b6648d790a431fffd04e90566b7d48907bb5696978b1313b5befc34ca(
+    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, TimestreaminfluxdbDbInstanceDbBackupConfiguration]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -2214,6 +2943,68 @@ def _typecheckingstub__a974ffa2fdd796e51603437be2bb8757ff1997eb4450b2c5e37b5b9aa
 
 def _typecheckingstub__923041846b3a86490c1faa3e62df39d3afa2d4b1d52e5b2483f9f3d2e4665820(
     value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, TimestreaminfluxdbDbInstanceMaintenanceSchedule]],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__82444dea36f57f877e84e52bbf2feeb8c29e9d68f29573816ec8164c85e2bec0(
+    *,
+    source_db_backup_id: builtins.str,
+    restore_mode: typing.Optional[builtins.str] = None,
+    restore_to_time: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__6145b54ff1d0cd01e8f4a3849fdd2a787fbc59b16bb888d13636bf082615097f(
+    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
+    terraform_attribute: builtins.str,
+    wraps_set: builtins.bool,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__64c3fc1ffe7a69d8f962bd79e02208940bec9131aa8e325c587738baf5d8c4c4(
+    index: jsii.Number,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__39a56f1e230b923c66fef79ba0bf312193236c09732d9ddfbe622f32aad6bd5d(
+    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[TimestreaminfluxdbDbInstanceRestore]]],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__3f2f9907ed763348de39eba1100d9a62446460f7e77ff677f8bba942dc9484c4(
+    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
+    terraform_attribute: builtins.str,
+    complex_object_index: jsii.Number,
+    complex_object_is_from_set: builtins.bool,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__9b2274517fe69da516b3eaabcd55edc5975db7ec6394061da0e315aee3908a22(
+    value: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__8518e3e9b04cea8d4bd8615121bd107f8c8fab6ee681d7f1ab8a4187efde0d25(
+    value: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__345dfa741c9a6203292625793955fe2dcc18abfdd5160635c739ccc61c4fa004(
+    value: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__f41806e68ca4d8fc810a89cbc8fa632aa3b550fbd498a421d4717f9b8b95ba4f(
+    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, TimestreaminfluxdbDbInstanceRestore]],
 ) -> None:
     """Type checking stubs"""
     pass

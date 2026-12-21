@@ -81,6 +81,9 @@ TURN_FAILURES: Mapping[str, TurnFailure] = {
     # to the other model codes (`publish_completion_failure`), so a published Turn never carries
     # them.
     "completion_unavailable": TurnFailure(TurnFailureKind.MODEL, "failure", "model_unavailable"),
+    "completion_repeated_provider_error": TurnFailure(
+        TurnFailureKind.MODEL, "failure", "model_unavailable"
+    ),
     "completion_failed": TurnFailure(TurnFailureKind.MODEL, "failure", "model_unavailable"),
     "completion_failed_permanently": TurnFailure(
         TurnFailureKind.MODEL, "failure", "model_unavailable"

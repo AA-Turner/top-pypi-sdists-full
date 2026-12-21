@@ -25,7 +25,14 @@ import json
 import os
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -92,6 +99,7 @@ _MOCKED_TOOL_TYPES = frozenset(
 )
 _EXECUTION_MESSAGE_ARGUMENT = "execution_message"
 _TRANSFER_TOOL_TYPES = frozenset({"transfer_call", "bridge_transfer"})
+_OUTCOME_TOOL_TYPES = _TRANSFER_TOOL_TYPES | {"send_sms", "escalate_chat"}
 MOCKED_WITH_OTHER_ARGUMENTS_KEY = "retell.mocked_with_other_arguments"
 CALL_ENDED_KEY = "retell.call_ended"
 KNOWLEDGE_BASE_SPAN = "knowledge_base"
@@ -367,7 +375,13 @@ def unchosen_arguments_by_tool(prompt: Any) -> dict[str, list[str]]:
         declares = isinstance(properties, Mapping)
         tool_type = value.get("type")
         if isinstance(name, str) and (
-            declares or (isinstance(tool_type, str) and tool_type in _MOCKED_TOOL_TYPES)
+            declares
+            or (
+                isinstance(tool_type, str)
+                and (
+                    tool_type in _MOCKED_TOOL_TYPES or tool_type in _OUTCOME_TOOL_TYPES
+                )
+            )
         ):
             tools.add(name)
             if declares and _EXECUTION_MESSAGE_ARGUMENT in properties:
@@ -1379,18 +1393,72 @@ def whole_call_state(call: Any) -> dict[str, Any]:
     return state
 
 
+def _same_json(a: Any, b: Any) -> bool:
+    return json.dumps(a, sort_keys=True, default=str) == json.dumps(
+        b, sort_keys=True, default=str
+    )
+
+
+def _stopped_for_looping(run: Mapping[str, Any]) -> bool:
+    explanation = run.get("result_explanation")
+    return (
+        run.get("status") == "error"
+        and isinstance(explanation, str)
+        and "loop" in explanation.lower()
+    )
+
+
+def _outcome_tool_names(prompt: Any) -> list[str]:
+    names: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, list):
+            for item in value:
+                walk(item)
+            return
+        if not isinstance(value, Mapping):
+            return
+        name = value.get("name")
+        tool_type = value.get("type")
+        if (
+            isinstance(name, str)
+            and isinstance(tool_type, str)
+            and tool_type in _OUTCOME_TOOL_TYPES
+        ):
+            names.add(name)
+        for item in value.values():
+            walk(item)
+
+    walk(prompt)
+    return sorted(names)
+
+
+def _outcome(
+    result: Mapping[str, Any], outcome_tools: Sequence[str]
+) -> dict[str, bool]:
+    if result.get("name") not in outcome_tools:
+        return {}
+    return {"result": result.get("successful") is not False}
+
+
 def tool_mocks_for(
     tool_results: list[dict[str, Any]],
     mock_tools: MockToolsOnReplay = True,
     unchosen_arguments: Mapping[str, list[str]] | None = None,
+    outcome_tools: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """Playground tool mocks that answer tool calls from the recording.
 
     For each mocked tool: one mock per recorded call matching its arguments,
     leaving out ``unchosen_arguments`` (argument names by tool name) and put
     from most to fewest arguments, since Retell uses the first mock that
-    matches, then one answering any arguments with that tool's first recorded
-    result, or with :data:`UNRECORDED_TOOL_OUTPUT` when the call never used it.
+    matches. Calls whose arguments match an earlier call's, or that have no
+    arguments left, get no mock of their own. Then one answering any arguments
+    with that tool's first recorded result, or with
+    :data:`UNRECORDED_TOOL_OUTPUT` when the call never used it. Mocks for the
+    tools named in ``outcome_tools`` (transfers, text messages, escalations)
+    also say whether the recorded call succeeded, which Retell needs to use
+    them.
     ``mock_tools=True`` mocks every tool and ends with a catch-all for tools
     the call never used; ``"recorded-or-placeholder"`` does the same, but the
     catch-all answers with :data:`PLACEHOLDER_TOOL_RESULT`; ``False`` returns
@@ -1408,7 +1476,15 @@ def tool_mocks_for(
             continue
         first_result_by_tool.setdefault(name, result)
         arguments = _chosen_arguments(result, unchosen_arguments)
-        if isinstance(arguments, Mapping):
+        if (
+            isinstance(arguments, Mapping)
+            and arguments
+            and not any(
+                mock["tool_name"] == name
+                and _same_json(mock["input_match_rule"]["args"], arguments)
+                for mock in matched
+            )
+        ):
             matched.append(
                 {
                     "tool_name": name,
@@ -1417,6 +1493,7 @@ def tool_mocks_for(
                         "args": arguments,
                     },
                     "output": result.get("output", ""),
+                    **_outcome(result, outcome_tools),
                 }
             )
     mocks = sorted(
@@ -1428,6 +1505,7 @@ def tool_mocks_for(
                 "tool_name": name,
                 "input_match_rule": {"type": "any"},
                 "output": result.get("output", ""),
+                **_outcome(result, outcome_tools),
             }
         )
     if named is None:
@@ -1719,6 +1797,7 @@ class _AgentSettings(NamedTuple):
     unchosen_arguments: dict[str, list[str]]
     response_engine: dict[str, Any] | None = None
     uses_mcp: bool = False
+    outcome_tools: Sequence[str] = ()
 
 
 _UNREAD_AGENT = _AgentSettings(DEFAULT_TIME_ZONE, [], {}, {}, {})
@@ -2176,6 +2255,7 @@ class BitfabRetellIntegration:
                 unchosen_arguments_by_tool(readable),
                 _simulated_engine(engine),
                 _uses_mcp(readable),
+                _outcome_tool_names(readable),
             )
         except Exception as error:
             warn_once(
@@ -2290,7 +2370,7 @@ class BitfabRetellIntegration:
         messages: list[dict[str, Any]],
         position: Mapping[str, Any],
         tool_results: list[dict[str, Any]],
-        unchosen_arguments: Mapping[str, list[str]],
+        settings: _AgentSettings,
         agent_version: int | str | None,
         dynamic_variables: dict[str, str],
     ) -> dict[str, Any]:
@@ -2298,7 +2378,12 @@ class BitfabRetellIntegration:
             "messages": messages,
             "dynamic_variables": dynamic_variables,
         }
-        mocks = tool_mocks_for(tool_results, self._mock_tools(), unchosen_arguments)
+        mocks = tool_mocks_for(
+            tool_results,
+            self._mock_tools(),
+            settings.unchosen_arguments,
+            settings.outcome_tools,
+        )
         if mocks:
             request["tool_mocks"] = mocks
         if agent_version is not None:
@@ -2315,7 +2400,14 @@ class BitfabRetellIntegration:
             self._retell().playground.completion(agent_id, **request)
         )
         answer = _as_dict(response)
-        return [_as_dict(m) for m in answer.get("messages") or []], answer
+        messages = answer.get("messages")
+        if not isinstance(messages, list):
+            raise RuntimeError(
+                f"Retell's playground answered agent {agent_id} without a messages "
+                "list, so there is no reply to record. Rerunning the replay usually "
+                "works."
+            )
+        return [_as_dict(m) for m in messages], answer
 
     def _record_replayed_reply(
         self,
@@ -2429,7 +2521,7 @@ class BitfabRetellIntegration:
                 [*(state.get("messages") or []), caller],
                 state,
                 _mocked_results(state, settings),
-                settings.unchosen_arguments,
+                settings,
                 version,
                 integration._replayed_variables(state, settings),
             )
@@ -2818,7 +2910,7 @@ class BitfabRetellIntegration:
             list(conversation),
             _where_the_agent_was(conversation),
             _mocked_results(state, settings, _results_before(start, recorded_tools)),
-            settings.unchosen_arguments,
+            settings,
             version,
             self._replayed_variables(turn_state, settings),
         )
@@ -2883,13 +2975,13 @@ class BitfabRetellIntegration:
     ) -> dict[str, Any]:
         trace = get_current_trace()
         trace.set_metadata({SIMULATED_CALLER_KEY: True})
-        run, unchosen_arguments = await self._simulated_run(
+        run, tests, unchosen_arguments = await self._simulated_run(
             state, target, version, caller_model
         )
-        snapshot = _as_dict(run.get("transcript_snapshot") or {})
+        snapshot = await self._transcript_snapshot(tests, run)
         explanation = str(run.get("result_explanation") or "no reason given")
         failed = run.get("status") == "error"
-        stopped_in_a_loop = failed and "loop" in explanation.lower()
+        stopped_in_a_loop = _stopped_for_looping(run)
         entries, messages = _call_messages(
             {"transcript_with_tool_calls": snapshot.get("transcript")}
         )
@@ -2932,13 +3024,38 @@ class BitfabRetellIntegration:
             )
         return _replayed_call_output(messages, call_ended)
 
+    async def _transcript_snapshot(
+        self, tests: Any, run: dict[str, Any]
+    ) -> dict[str, Any]:
+        def with_transcript(value: Any) -> dict[str, Any] | None:
+            snapshot = _as_dict(value or {})
+            transcript = snapshot.get("transcript")
+            return snapshot if isinstance(transcript, list) and transcript else None
+
+        snapshot = with_transcript(run.get("transcript_snapshot"))
+        if snapshot is not None:
+            return snapshot
+        job_id = run.get("test_case_job_id")
+        if job_id and callable(getattr(tests, "get_test_run", None)):
+            fetched = _as_dict(await _settled(tests.get_test_run(job_id)))
+            snapshot = with_transcript(fetched.get("transcript_snapshot"))
+            if snapshot is not None:
+                return snapshot
+        if run.get("status") == "error" and not _stopped_for_looping(run):
+            return {}
+        raise RuntimeError(
+            f"Retell finished simulation run {job_id or '(no id)'} (status "
+            f"{run.get('status')}) but returned no transcript, so there is "
+            "nothing to replay. Rerunning the replay usually works."
+        )
+
     async def _simulated_run(
         self,
         state: dict[str, Any],
         target: str,
         version: int | str | None,
         caller_model: str | None,
-    ) -> tuple[dict[str, Any], dict[str, list[str]]]:
+    ) -> tuple[dict[str, Any], Any, dict[str, list[str]]]:
         caller_turns = state.get("caller_turns") or []
         if not any(_spoken_by("user", t["messages"]) for t in caller_turns):
             raise ValueError(
@@ -2974,6 +3091,7 @@ class BitfabRetellIntegration:
                 _mocked_results(state, settings),
                 mock_tools,
                 settings.unchosen_arguments,
+                settings.outcome_tools,
             ),
         }
         if caller_model is not None:
@@ -2997,7 +3115,7 @@ class BitfabRetellIntegration:
                 )
             )
             run = await self._finished_run(tests, batch["test_case_batch_job_id"])
-            return run, settings.unchosen_arguments
+            return run, tests, settings.unchosen_arguments
         finally:
             await self._delete_test_case(tests, test_case_id)
 

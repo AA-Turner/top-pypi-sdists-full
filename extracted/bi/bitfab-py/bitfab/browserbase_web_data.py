@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import hmac
 import json
 import re
 from collections.abc import Callable, Iterable
@@ -20,6 +21,7 @@ MAX_BODY_BYTES = 8_000_000
 MAX_PAGE_TEXT_CHARS = 20_000
 MAX_LISTED_REQUESTS = 20
 UNRECORDED_PASSWORD = "password-not-recorded"
+KEYED_HASH_PREFIX = "hmac-sha256:"
 SAME_PAGE_WORD_SHARE = 0.9
 RECORDED_TYPES = frozenset({"Document", "Stylesheet", "Script", "XHR", "Fetch"})
 _DROPPED_HEADERS = frozenset(
@@ -37,6 +39,7 @@ _DROPPED_HEADERS = frozenset(
 )
 _PAGE_PRIORITY = {"Document": 1, "Stylesheet": 2, "XHR": 3, "Fetch": 3, "Script": 4}
 Redact = Callable[[str], str]
+KeepsBody = Callable[[str], bool]
 
 PAGE_SCRIPT = r"""(() => {
   const root = document.documentElement
@@ -167,12 +170,37 @@ def is_web_address(url: str) -> bool:
     return url.startswith(("http://", "https://"))
 
 
-def body_hash(body: str | None, redact: Redact | None = None) -> str | None:
+def body_key(secret: str | bytes) -> bytes:
+    given = secret.encode("utf-8") if isinstance(secret, str) else secret
+    return hmac.new(given, b"bitfab-browserbase-request-body", hashlib.sha256).digest()
+
+
+def body_key_id(key: bytes) -> str:
+    return hmac.new(key, b"key-id", hashlib.sha256).hexdigest()[:16]
+
+
+def body_hash(body: str | None, redact: Redact | None, key: bytes | None) -> str | None:
+    if not body or key is None:
+        return None
+    if redact is not None:
+        body = redact(body)
+    digest = hmac.new(key, body.encode("utf-8", "surrogatepass"), hashlib.sha256)
+    return KEYED_HASH_PREFIX + digest.hexdigest()
+
+
+def unkeyed_body_hash(body: str | None, redact: Redact | None) -> str | None:
     if not body:
         return None
     if redact is not None:
         body = redact(body)
     return hashlib.sha256(body.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def hashed_without_key(web_data: dict[str, Any]) -> bool:
+    return any(
+        isinstance(found, str) and not found.startswith(KEYED_HASH_PREFIX)
+        for found in (r.get("requestHash") for r in web_data.get("responses") or [])
+    )
 
 
 def pack(body: bytes) -> str:
@@ -189,12 +217,13 @@ class Exchange:
     method: str
     url: str
     type: str
-    request_hash: str | None = None
+    request_body: str | None = None
     status: int | None = None
     headers: dict[str, str] = field(default_factory=dict)
     body: bytes | None = None
     failure: str | None = None
     finished: bool = False
+    body_skipped: bool = False
 
     @property
     def replayable(self) -> bool:
@@ -257,7 +286,10 @@ def _redacted_body(body: bytes, redact: Redact | None) -> bytes:
 
 
 def _recorded(
-    exchange: Exchange, during_step: bool, redact: Redact | None
+    exchange: Exchange,
+    during_step: bool,
+    redact: Redact | None,
+    key: bytes | None,
 ) -> dict[str, Any]:
     recorded: dict[str, Any] = {
         "method": exchange.method,
@@ -268,11 +300,18 @@ def _recorded(
             name: redact(value) if redact else value
             for name, value in exchange.headers.items()
         },
-        "body": pack(_redacted_body(exchange.body or b"", redact)),
+        "body": (
+            ""
+            if exchange.body_skipped
+            else pack(_redacted_body(exchange.body or b"", redact))
+        ),
         "duringStep": during_step,
     }
-    if exchange.request_hash is not None:
-        recorded["requestHash"] = exchange.request_hash
+    if exchange.body_skipped:
+        recorded["bodySkipped"] = True
+    request_hash = body_hash(exchange.request_body, redact, key)
+    if request_hash is not None:
+        recorded["requestHash"] = request_hash
     return recorded
 
 
@@ -285,6 +324,7 @@ def build_web_data(
     page_untouched: bool,
     session_id: str | None,
     redact: Redact | None = None,
+    key: bytes | None = None,
     budget: int,
 ) -> dict[str, Any]:
     loading = list(loading)
@@ -313,14 +353,15 @@ def build_web_data(
         for e in loading
     )
     if any(
-        e.type in RECORDED_TYPES and not e.replayable and e.failure is None
+        (e.type in RECORDED_TYPES and not e.replayable and e.failure is None)
+        or e.body_skipped
         for e in loading
     ):
         load_complete = False
 
     kept: list[tuple[int, dict[str, Any]]] = []
     for _, exchange, during_step in sorted(wanted, key=lambda w: (w[0], w[1].order)):
-        recorded = _recorded(exchange, during_step, redact)
+        recorded = _recorded(exchange, during_step, redact, key)
         size = len(recorded["body"]) + len(json.dumps({**recorded, "body": ""}))
         if used + size > budget:
             dropped.append(recorded["url"])
@@ -344,6 +385,8 @@ def build_web_data(
     }
     if session_id is not None:
         data["sessionId"] = session_id
+    if key is not None and any("requestHash" in r for r in data["responses"]):
+        data["requestHashKey"] = body_key_id(key)
     if page is not None:
         data["page"] = {
             "url": redact(page.url) if redact else page.url,
@@ -361,6 +404,41 @@ def build_web_data(
     return data
 
 
+def _within(host: str, domain: str) -> bool:
+    return host == domain or host.endswith(f".{domain}")
+
+
+def domain_names(domains: Iterable[str], argument: str) -> tuple[str, ...]:
+    if isinstance(domains, str):
+        raise TypeError(f"{argument} takes a list of domains, not one string.")
+    names = []
+    for domain in domains:
+        name = domain.strip().lower().removeprefix("*.").strip(".")
+        if not name or "/" in name:
+            raise ValueError(
+                f"{argument} takes domains such as 'example.com', got {domain!r}."
+            )
+        names.append(name)
+    return tuple(names)
+
+
+def body_filter(
+    capture_from: tuple[str, ...] | None, skip_from: tuple[str, ...]
+) -> KeepsBody | None:
+    if capture_from is None and not skip_from:
+        return None
+
+    def keeps(url: str) -> bool:
+        host = (urlsplit(url).hostname or "").lower()
+        if any(_within(host, domain) for domain in skip_from):
+            return False
+        return capture_from is None or any(
+            _within(host, domain) for domain in capture_from
+        )
+
+    return keeps
+
+
 def _same_address_shape(url: str) -> tuple[str, str, tuple[str, ...]]:
     parts = urlsplit(url)
     names = sorted({name for name, _ in parse_qsl(parts.query, keep_blank_values=True)})
@@ -368,8 +446,11 @@ def _same_address_shape(url: str) -> tuple[str, str, tuple[str, ...]]:
 
 
 class RecordedResponses:
-    def __init__(self, responses: list[dict[str, Any]]) -> None:
+    def __init__(
+        self, responses: list[dict[str, Any]], ignores_hashes: bool = False
+    ) -> None:
         self._responses = responses
+        self._ignores_hashes = ignores_hashes
         self._used: set[int] = set()
         self.step_running = False
 
@@ -383,6 +464,8 @@ class RecordedResponses:
             if r["method"] == method
         ]
         same_url = [m for m in same_method if without_fragment(m[1]["url"]) == url]
+        if same_url and self._ignores_hashes:
+            return self._next(same_url)
         exact = [m for m in same_url if m[1].get("requestHash") == request_hash]
         if exact:
             return self._next(exact)

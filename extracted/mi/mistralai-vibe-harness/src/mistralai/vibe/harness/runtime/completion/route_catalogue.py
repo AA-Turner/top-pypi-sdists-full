@@ -13,17 +13,26 @@ from dataclasses import dataclass
 import httpx
 
 from ..http_pool import HttpTransportPool
+from ..logging import get_logger
 from .config import (
     DEFAULT_MISTRAL_SERVER_URL,
     AnthropicCompletionConfig,
     CompletionConfig,
     MistralCompletionConfig,
+    _credential_for,
     _host_names_the_caller,
     first_set_env_value,
     mistral_api_key_env_vars,
     parse_completion_config,
 )
+from .credentials import (
+    PerProviderCredentials,
+    ProviderAuthRequired,
+    ProviderCredentialProvider,
+)
+from .models import CompletionError
 from .profile import (
+    CATALOGUE_TIMEOUT_SECONDS,
     PROCESS_CATALOGUE_CACHE,
     AnthropicCatalogueFetcher,
     CatalogueEntry,
@@ -35,7 +44,10 @@ from .profile import (
     credential_fingerprint,
     lookup_catalogue,
 )
+from .providers.host_credential import credential_headers
 from .state import CompletionCatalogueSnapshot
+
+logger = get_logger(__name__)
 
 DEFAULT_ANTHROPIC_SERVER_URL = "https://api.anthropic.com"
 
@@ -44,28 +56,41 @@ type CatalogueFetcherFactory = Callable[
 ]
 
 
+def _env_catalogue_auth(
+    config: CompletionConfig, http_headers: Mapping[str, str] | None
+) -> tuple[str | None, dict[str, str]]:
+    if isinstance(config, MistralCompletionConfig):
+        headers = dict(http_headers or {})
+        identified = _host_names_the_caller(headers)
+        key = None if identified else first_set_env_value(*mistral_api_key_env_vars(config))
+        return key, headers
+    if isinstance(config, AnthropicCompletionConfig):
+        return first_set_env_value(config.api_key_env_var), {}
+    return None, {}
+
+
+def _build_catalogue_fetcher(
+    config: CompletionConfig,
+    client: httpx.AsyncClient,
+    api_key: str | None,
+    headers: Mapping[str, str],
+) -> CatalogueFetcher:
+    if isinstance(config, MistralCompletionConfig):
+        url = config.base_url or DEFAULT_MISTRAL_SERVER_URL
+        return MistralCatalogueFetcher(client, url, api_key=api_key, headers=headers)
+    if isinstance(config, AnthropicCompletionConfig):
+        url = config.base_url or DEFAULT_ANTHROPIC_SERVER_URL
+        return AnthropicCatalogueFetcher(client, url, api_key=api_key, headers=headers)
+    return NoCatalogueFetcher()
+
+
 def completion_catalogue_fetcher(
     config: CompletionConfig,
     client: httpx.AsyncClient,
     http_headers: Mapping[str, str] | None = None,
 ) -> CatalogueFetcher:
     """The catalogue fetcher for a route, with the same credential as its completions."""
-    if isinstance(config, MistralCompletionConfig):
-        headers = dict(http_headers or {})
-        identified = _host_names_the_caller(headers)
-        return MistralCatalogueFetcher(
-            client,
-            config.base_url or DEFAULT_MISTRAL_SERVER_URL,
-            api_key=None if identified else first_set_env_value(*mistral_api_key_env_vars(config)),
-            headers=headers,
-        )
-    if isinstance(config, AnthropicCompletionConfig):
-        return AnthropicCatalogueFetcher(
-            client,
-            config.base_url or DEFAULT_ANTHROPIC_SERVER_URL,
-            api_key=first_set_env_value(config.api_key_env_var),
-        )
-    return NoCatalogueFetcher()
+    return _build_catalogue_fetcher(config, client, *_env_catalogue_auth(config, http_headers))
 
 
 def no_completion_catalogue(
@@ -144,17 +169,35 @@ def reusable_snapshot(
     return saved
 
 
-def _catalogue_credential_fingerprint(
-    config: CompletionConfig, http_headers: Mapping[str, str] | None
-) -> str:
-    if isinstance(config, MistralCompletionConfig):
-        headers = dict(http_headers or {})
-        identified = _host_names_the_caller(headers)
-        api_key = None if identified else first_set_env_value(*mistral_api_key_env_vars(config))
-        return credential_fingerprint(api_key, headers)
-    if isinstance(config, AnthropicCompletionConfig):
-        return credential_fingerprint(first_set_env_value(config.api_key_env_var), {})
-    return ""
+async def _resolve_catalogue_auth(
+    config: CompletionConfig,
+    http_headers: Mapping[str, str] | None,
+    credentials: ProviderCredentialProvider | PerProviderCredentials | None,
+    *,
+    credential_timeout_seconds: float = CATALOGUE_TIMEOUT_SECONDS,
+) -> tuple[str | None, dict[str, str]] | None:
+    if not isinstance(config, (MistralCompletionConfig, AnthropicCompletionConfig)):
+        return None
+    try:
+        provider = _credential_for(config, credentials)
+    except CompletionError:
+        return None
+    if provider is None:
+        return _env_catalogue_auth(config, http_headers)
+    try:
+        async with asyncio.timeout(credential_timeout_seconds):
+            resolved = await provider.resolve()
+    except Exception as error:
+        # Host code: its error can carry a secret, so only its type is logged.
+        logger.warning("catalogue_credential_resolution_failed", error_type=type(error).__name__)
+        return None
+    if isinstance(resolved, ProviderAuthRequired):
+        return None
+    is_mistral = isinstance(config, MistralCompletionConfig)
+    return None, credential_headers(
+        resolved,
+        lambda token: {"Authorization": f"Bearer {token}"} if is_mistral else {"x-api-key": token},
+    )
 
 
 async def lookup_completion_catalogue(
@@ -163,33 +206,46 @@ async def lookup_completion_catalogue(
     http_headers: Mapping[str, str] | None = None,
     fetcher_factory: CatalogueFetcherFactory | None = None,
     http_transport_pool: HttpTransportPool | None = None,
+    credentials: ProviderCredentialProvider | PerProviderCredentials | None = None,
+    credential_timeout_seconds: float = CATALOGUE_TIMEOUT_SECONDS,
 ) -> CompletionCatalogueResult:
     """Ask the route's catalogue once per process; never raises for the catalogue."""
     factory = fetcher_factory if fetcher_factory is not None else default_catalogue_fetcher_factory
     if factory is no_completion_catalogue:
         return CompletionCatalogueResult(None)
+    auth: tuple[str | None, Mapping[str, str]] | None = None
     if factory is completion_catalogue_fetcher:
         endpoint = completion_catalogue_endpoint(config)
         if not endpoint:
             return CompletionCatalogueResult(None)
-        credential = _catalogue_credential_fingerprint(config, http_headers)
-        if (cached := PROCESS_CATALOGUE_CACHE.peek(endpoint, config.model, credential)) is not None:
+        if (
+            auth := await _resolve_catalogue_auth(
+                config,
+                http_headers,
+                credentials,
+                credential_timeout_seconds=credential_timeout_seconds,
+            )
+        ) is None:
+            return CompletionCatalogueResult(None)
+        if (
+            cached := PROCESS_CATALOGUE_CACHE.peek(
+                endpoint, config.model, credential_fingerprint(*auth)
+            )
+        ) is not None:
             return CompletionCatalogueResult(
                 CompletionCatalogueSnapshot.of(cached.endpoint, cached.model, cached.entry),
-                (),
             )
-        if http_transport_pool is not None:
-            async with http_transport_pool.borrow_client(pool_class="catalogue") as pooled_client:
-                fetcher = factory(config, pooled_client, http_headers)  # type: ignore[arg-type]
-                if not fetcher.endpoint:
-                    return CompletionCatalogueResult(None)
-                lookup = await lookup_catalogue(fetcher, config.model)
-            return CompletionCatalogueResult(
-                CompletionCatalogueSnapshot.of(lookup.endpoint, lookup.model, lookup.entry),
-                lookup.warnings,
-            )
-    async with httpx.AsyncClient() as client:
-        fetcher = factory(config, client, http_headers)
+    client_cm = (
+        http_transport_pool.borrow_client(pool_class="catalogue")
+        if http_transport_pool is not None
+        else httpx.AsyncClient()
+    )
+    async with client_cm as client:
+        fetcher = (
+            _build_catalogue_fetcher(config, client, *auth)  # type: ignore[arg-type]
+            if auth is not None
+            else factory(config, client, http_headers)  # type: ignore[arg-type]
+        )
         if not fetcher.endpoint:
             return CompletionCatalogueResult(None)
         lookup = await lookup_catalogue(fetcher, config.model)
@@ -211,6 +267,10 @@ class CompactionRoute:
         return self.catalogue.entry() if self.catalogue is not None else None
 
 
+# The agent route's catalogue snapshot, and the compaction route with its own.
+type RouteCatalogues = tuple[CompletionCatalogueSnapshot | None, CompactionRoute | None]
+
+
 type CatalogueSnapshotLookup = Callable[
     [CompletionConfig], Awaitable[CompletionCatalogueSnapshot | None]
 ]
@@ -221,7 +281,7 @@ async def resolve_completion_catalogues(
     saved_catalogue: CompletionCatalogueSnapshot | None,
     compaction_completion: Mapping[str, object] | None,
     catalogue_snapshot: CatalogueSnapshotLookup,
-) -> tuple[CompletionCatalogueSnapshot | None, CompactionRoute | None]:
+) -> RouteCatalogues:
     """The agent route's catalogue snapshot, and the separate compaction route, if any.
 
     ``catalogue_snapshot`` is the Host's catalogue lookup. ``saved_catalogue``, when it
@@ -271,6 +331,7 @@ __all__ = [
     "CatalogueFetcherFactory",
     "CompactionRoute",
     "CompletionCatalogueResult",
+    "RouteCatalogues",
     "catalogue_lookups_enabled",
     "completion_catalogue_endpoint",
     "completion_catalogue_fetcher",

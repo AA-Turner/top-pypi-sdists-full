@@ -41,6 +41,100 @@ __all__ = [
     "MAX_ZIP_SMALL_PART_BYTES",
 ]
 
+#: ODF package manifest. A protected HWPX declares its encrypted parts here.
+_ODF_MANIFEST_PATH = "META-INF/manifest.xml"
+_DEFAULT_PACKAGE_DOCUMENT_PATH = "Contents/content.hpf"
+
+
+def _xml_local_name(tag: object) -> str:
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _encrypted_part_names(manifest: bytes | None) -> frozenset[str]:
+    """Part names that ``META-INF/manifest.xml`` declares encrypted, as written there.
+
+    Hancom saves a protected HWPX with ODF package encryption: each encrypted part gets an
+    ``odf:file-entry`` with an ``odf:encryption-data`` child and its bytes are ciphertext. A plain
+    document has an empty ``odf:manifest`` or no such part at all. Detection only: an absent or
+    unreadable manifest declares nothing, so the ordinary path reports what is wrong."""
+
+    if not manifest:
+        return frozenset()
+    try:
+        root = parse_xml_stdlib(manifest, part_name=_ODF_MANIFEST_PATH)
+    except ValueError:  # unreadable, or over a guard
+        return frozenset()
+    declared: set[str] = set()
+    for entry in root.iter():
+        if _xml_local_name(entry.tag) != "file-entry":
+            continue
+        if not any(_xml_local_name(child.tag) == "encryption-data" for child in entry):
+            continue
+        for key, value in entry.attrib.items():
+            if _xml_local_name(key) == "full-path" and value.strip():
+                declared.add(value.strip().replace("\\", "/").lstrip("/"))
+    return frozenset(declared)
+
+
+def _declares_distribution(package_document: bytes | None) -> bool:
+    """Whether the package document (``Contents/content.hpf``) marks a distribution document.
+
+    A distribution (배포용) HWPX uses the same ODF encryption as a password document, but its key is
+    not a password the reader types: Hancom opens it without asking. The mark is
+    ``hpf:distribution="1"`` on the root element, which stays plain text."""
+
+    if not package_document:
+        return False
+    try:
+        root = parse_xml_stdlib(package_document, part_name=_DEFAULT_PACKAGE_DOCUMENT_PATH)
+    except ValueError:  # unreadable, or over a guard: no mark
+        return False
+    return any(
+        _xml_local_name(key) == "distribution" and value.strip().lower() in {"1", "true"}
+        for key, value in root.attrib.items()
+    )
+
+
+def _protection_kind(manifest: bytes | None, package_document: bytes | None) -> str | None:
+    """``"password"``, ``"distribution"`` or ``None`` for a package that declares no encryption."""
+
+    if not _encrypted_part_names(manifest):
+        return None
+    return "distribution" if _declares_distribution(package_document) else "password"
+
+
+def _encrypted_part_notice(kind: str, part_name: str) -> tuple[str, str]:
+    """``(message, suggestion)`` for an encrypted part of a *kind* document; one wording everywhere."""
+
+    if kind == "distribution":
+        return (
+            "배포용 HWPX 문서는 지원하지 않습니다"
+            f"('{part_name}' 파트가 암호화돼 있습니다). "
+            "문서 암호가 아니라 배포용 보호로 암호화된 문서라, 한컴오피스에서 배포용 문서 "
+            "보호를 해제한 뒤 다시 저장해 사용하세요.",
+            "한컴오피스에서 배포용 문서 보호를 해제(만든 사람이 정한 배포용 암호 필요)하고 다시 저장한 뒤 여세요.",
+        )
+    return (
+        "암호가 걸린 HWPX 문서입니다"
+        f"('{part_name}' 파트가 암호화돼 있습니다). "
+        "HwpxDocument.open(..., password=...)로 암호를 주어 열거나, 한컴오피스에서 문서 암호를 "
+        "해제한 뒤 다시 저장해 사용하세요.",
+        'HwpxDocument.open(path, password="...")로 여세요(pip install "python-hwpx[crypto]" 필요). '
+        "또는 한컴오피스에서 문서 암호를 해제하고 다시 저장한 뒤 여세요.",
+    )
+
+
+def _encrypted_part_error(kind: str, part_name: str) -> ValueError:
+    """The ``ValueError`` a stdlib reader raises for an encrypted part (code ``open-encrypted``)."""
+
+    message, suggestion = _encrypted_part_notice(kind, part_name)
+    error = ValueError(message)
+    error.code = "open-encrypted"  # type: ignore[attr-defined]
+    error.suggestion = suggestion  # type: ignore[attr-defined]
+    error.context = {"part": part_name, "protection": kind}  # type: ignore[attr-defined]
+    return error
+
+
 def _duplicate_entry_notice(names: Iterable[str]) -> str | None:
     """A sentence saying which names an archive holds more than once and what is read, or ``None``.
 
@@ -133,6 +227,62 @@ def _guard_zip_name(name: str) -> None:
         raise HwpxSecurityError(f"unsafe ZIP member path: {name!r}")
 
 
+# The longest deflate stream that says "nothing" which a packer is known to write: one final block,
+# fixed (``03 00``, zlib at every level) or stored (``01 00 00 ff ff``). The allowance is a little above.
+_MAX_EMPTY_DEFLATE_BYTES = 16
+_LOCAL_HEADER_BYTES = 30
+
+
+def _is_empty_deflated_directory(zf: ZipFile, info: ZipInfo) -> bool:
+    """Whether a directory entry that declares compressed bytes holds only an empty deflate stream.
+
+    Packers that write every entry with ``ZIP_DEFLATED`` store an empty directory as a zero-length
+    payload deflated to a few bytes (``Contents/`` = 0/2, #1006). That is the one directory entry with
+    data that is let in, and not on the header's word: the stored bytes themselves are read, at most
+    ``_MAX_EMPTY_DEFLATE_BYTES`` of them, and must be one complete deflate stream that inflates to
+    nothing. Anything that cannot be shown to be that is refused as before.
+    """
+
+    if info.file_size != 0 or info.CRC != 0 or info.flag_bits & 0x1:
+        return False
+    if info.compress_type != _ZIP_DEFLATED:
+        return False
+    if not 0 < info.compress_size <= _MAX_EMPTY_DEFLATE_BYTES:
+        return False
+    handle = zf.fp
+    if handle is None:
+        return False
+    lock = getattr(zf, "_lock", None)
+    try:
+        if lock is not None:
+            lock.acquire()
+        try:
+            position = handle.tell()
+            try:
+                handle.seek(info.header_offset)
+                header = handle.read(_LOCAL_HEADER_BYTES)
+                if len(header) != _LOCAL_HEADER_BYTES or header[:4] != b"PK\x03\x04":
+                    return False
+                skip = int.from_bytes(header[26:28], "little") + int.from_bytes(header[28:30], "little")
+                handle.seek(skip, 1)
+                stored = handle.read(info.compress_size)
+            finally:
+                handle.seek(position)
+        finally:
+            if lock is not None:
+                lock.release()
+    except (OSError, ValueError):
+        return False
+    if len(stored) != info.compress_size:
+        return False
+    inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+    try:
+        produced = inflater.decompress(stored, 1)
+    except zlib.error:
+        return False
+    return not produced and inflater.eof and not inflater.unused_data and not inflater.unconsumed_tail
+
+
 def guard_zip_file(
     zf: ZipFile,
     *,
@@ -154,7 +304,11 @@ def guard_zip_file(
     # name of every entry, and require the ones excluded here to be empty.
     for info in all_infos:
         _guard_zip_name(info.filename)
-        if info.is_dir() and (info.file_size or info.compress_size):
+        if (
+            info.is_dir()
+            and (info.file_size or info.compress_size)
+            and not _is_empty_deflated_directory(zf, info)
+        ):
             raise HwpxSecurityError(
                 "ZIP directory entry carries data: "
                 f"{info.filename}={info.file_size}/{info.compress_size}"
@@ -344,6 +498,8 @@ class ArchiveReader:
 
     @property
     def limits(self) -> ZipGuardLimits:
+        """The size and count limits this reader enforces."""
+
         return self._limits
 
     @property
@@ -363,6 +519,9 @@ class ArchiveReader:
         return list(self._infos.values())
 
     def info(self, name: str) -> ZipInfo:
+        """The ``ZipInfo`` of the member *name*; a name that is not in the archive raises ``HwpxLookupError`` (a
+        ``KeyError``)."""
+
         try:
             return self._infos[name]
         except KeyError:
@@ -455,6 +614,8 @@ class ArchiveReader:
 
     # -- lifetime ------------------------------------------------------
     def close(self) -> None:
+        """Close the ZIP file if this reader opened it; a file handed in open is left open."""
+
         zf = getattr(self, "_zip", None)
         if zf is not None and getattr(self, "_owns", False):
             zf.close()

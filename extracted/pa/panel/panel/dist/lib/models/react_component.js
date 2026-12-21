@@ -4,6 +4,7 @@ import { ClassList, InlineStyleSheet, ImportedStyleSheet } from "@bokehjs/core/d
 import { difference } from "@bokehjs/core/util/array";
 import { assert } from "@bokehjs/core/util/assert";
 import { isArray, isString } from "@bokehjs/core/util/types";
+import { discard_if_removed } from "./layout";
 import { ReactiveESM, ReactiveESMView, model_getter, model_setter, } from "./reactive_esm";
 export class HostedStyleSheet extends InlineStyleSheet {
     persistent;
@@ -49,10 +50,11 @@ async function build_views_no_remove(view_storage, models, options = { parent: n
     for (const model of new_models) {
         const view = await _build_view(cls(model), model, options);
         view_storage.set(model, view);
-        created_views.push(view);
-    }
-    for (const view of created_views) {
+        // Connected before the next child is built, which may take a while,
+        // e.g. to import its module: a change the server sends in the meantime
+        // would otherwise reach a view that does not listen yet and be lost.
         view.connect_signals();
+        created_views.push(view);
     }
     return {
         created: created_views,
@@ -294,6 +296,11 @@ export class ReactComponentView extends ReactiveESMView {
     }
     async _update_children_pass() {
         const created_children = new Set(await this.build_child_views());
+        if (discard_if_removed(this, created_children)) {
+            // The views this build replaced were queued after remove() flushed.
+            this.flush_scheduled_removals();
+            return;
+        }
         const new_views = this._group_new_views(created_children);
         for (const child of this.model.children) {
             const callbacks = this._child_callbacks.get(child) || [];
@@ -788,11 +795,26 @@ function uses_emotion(libs) {
 // repaints the whole page for every one of those frames. Mounts are instead
 // queued and flushed synchronously in batches, yielding once a batch has run
 // for MOUNT_BUDGET ms.
+//
+// Nested roots are queued from their parent's mount, so each nesting level
+// starts another microtask flush within the same task. The budget is therefore
+// shared by every flush in a task, otherwise the levels of a deep layout would
+// run back to back without ever yielding to the browser.
 const MOUNT_BUDGET = 50;
 let pending_mounts = [];
 let mount_channel = null;
+let task_start = null;
+let task_frame = null;
 function flush_mounts() {
-    const start = performance.now();
+    // A frame callback can run between the task that spent the budget and the
+    // timer that clears it, so a new frame also starts a new budget.
+    const frame = document.timeline.currentTime;
+    if (task_start == null || frame !== task_frame) {
+        task_start = performance.now();
+        task_frame = frame;
+        setTimeout(() => { task_start = null; }, 0);
+    }
+    const start = task_start;
     let i = 0;
     while (i < pending_mounts.length && performance.now() - start < MOUNT_BUDGET) {
         try {
@@ -812,11 +834,17 @@ function flush_mounts() {
 function queue_mount(mount) {
     if (mount_channel == null) {
         mount_channel = new MessageChannel();
-        mount_channel.port1.onmessage = flush_mounts;
+        mount_channel.port1.onmessage = () => {
+            task_start = null;
+            flush_mounts();
+        };
     }
     pending_mounts.push(mount);
     if (pending_mounts.length === 1) {
-        mount_channel.port2.postMessage(null);
+        // The first batch runs in a microtask rather than in a task of its own,
+        // so a root mounted in response to a commit, e.g. a child replacing
+        // another, renders before the browser paints its still empty container.
+        queueMicrotask(flush_mounts);
     }
 }
 function mount_root(view, root, rendered, flushSync) {

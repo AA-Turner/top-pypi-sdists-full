@@ -250,34 +250,124 @@ class BackgroundProcessSupervisor:
         records: dict[str, ProcessRecord],
     ) -> list[core_protocol.HarnessNotification]:
         return [
-            _build_terminal_notification(record)
+            build_terminal_notification(record)
             for record in records.values()
             if record.is_terminal and not record.notification_submitted
         ]
 
 
-def _build_terminal_notification(
-    record: ProcessRecord,
+type TerminalProcessStatus = Literal["completed", "failed", "stopped", "orphaned"]
+
+
+def _terminal_notification_level(
+    status: TerminalProcessStatus,
+) -> Literal["info", "warning", "error"]:
+    if status in {"completed", "stopped"}:
+        return "info"
+    if status == "failed":
+        return "error"
+    return "warning"
+
+
+def _build_process_notification(
+    process_id: str,
+    *,
+    notification_id: str,
+    status: TerminalProcessStatus,
+    exit_code: int | None,
+    message: str,
 ) -> core_protocol.HarnessNotification:
-    assert record.status != "running"
-    level: Literal["info", "warning", "error"]
-    if record.status in {"completed", "stopped"}:
-        level = "info"
-    elif record.status == "failed":
-        level = "error"
-    else:
-        level = "warning"
     return core_protocol.HarnessNotification(
-        id=f"background-process:{record.process_id}:terminal",
+        id=notification_id,
         source=core_protocol.BackgroundProcessNotificationSource(
-            process_id=record.process_id,
-            status=record.status,
-            exit_code=record.exit_code,
+            process_id=process_id,
+            status=status,
+            exit_code=exit_code,
         ),
-        level=level,
-        message=f"Background process {record.process_id} {record.status}",
+        level=_terminal_notification_level(status),
+        message=message,
         content=[],
     )
 
 
-__all__ = ["BackgroundProcessSupervisor"]
+def build_terminal_notification(
+    record: ProcessRecord,
+) -> core_protocol.HarnessNotification:
+    assert record.status != "running"
+    return _build_process_notification(
+        record.process_id,
+        notification_id=f"background-process:{record.process_id}:terminal",
+        status=record.status,
+        exit_code=record.exit_code,
+        message=f"Background process {record.process_id} {record.status}",
+    )
+
+
+def build_stopped_background_process_notification(
+    process_id: str,
+    *,
+    exit_code: int | None = None,
+) -> core_protocol.HarnessNotification:
+    """Build the model-facing notification for a process stopped by ``stop_background_processes``.
+
+    Uses its own ``:stopped`` ID rather than ``:terminal`` or ``:rewind`` because the runtime
+    stopped the process directly outside a rewind, while keeping the process source and level so
+    Core tracks delivery under the same bounded record budget.
+    """
+    return _build_process_notification(
+        process_id,
+        notification_id=f"background-process:{process_id}:stopped",
+        status="stopped",
+        exit_code=exit_code,
+        message=(
+            f"Background process {process_id} was stopped by the runtime. "
+            "Start it again if you still need it."
+        ),
+    )
+
+
+def build_rewind_background_process_notification(
+    process_id: str,
+    *,
+    status: TerminalProcessStatus,
+    exit_code: int | None,
+    stopped_by_rewind: bool,
+) -> core_protocol.HarnessNotification:
+    """Build the model-facing notification for a finished process whose start survived a rewind.
+
+    Uses its own ``:rewind`` ID because its wording can differ from the terminal notification's,
+    while keeping the process source and terminal notice level so Core tracks delivery under the
+    same bounded record budget.
+    """
+    if status == "completed":
+        message = f"Background process {process_id} completed."
+    elif status == "failed":
+        message = f"Background process {process_id} failed."
+    elif status == "stopped":
+        message = (
+            f"Background process {process_id} was stopped when the conversation was rewound. "
+            "Start it again if you still need it."
+            if stopped_by_rewind
+            else f"Background process {process_id} stopped."
+        )
+    else:
+        message = (
+            f"The App Server can no longer manage background process {process_id} or confirm "
+            "whether it is running, for example after it restarted, and its output is unavailable. "
+            "If you still need it, check whether it is running before you start it again."
+        )
+    return _build_process_notification(
+        process_id,
+        notification_id=f"background-process:{process_id}:rewind",
+        status=status,
+        exit_code=exit_code,
+        message=message,
+    )
+
+
+__all__ = [
+    "BackgroundProcessSupervisor",
+    "build_rewind_background_process_notification",
+    "build_stopped_background_process_notification",
+    "build_terminal_notification",
+]

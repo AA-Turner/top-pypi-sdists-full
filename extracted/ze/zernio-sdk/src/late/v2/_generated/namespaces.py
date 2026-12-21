@@ -1979,6 +1979,7 @@ class TrackingNamespace:
     def create_tracking_custom_conversion(
         self,
         *,
+        query: t.CreateTrackingCustomConversionQuery | None = None,
         body: t.CreateTrackingCustomConversionBody,
         **options: Unpack[CallOptions],
     ) -> t.CreateTrackingCustomConversionResponse:
@@ -1986,6 +1987,7 @@ class TrackingNamespace:
             "t.CreateTrackingCustomConversionResponse",
             self._transport.send(
                 operation_id="createTrackingCustomConversion",
+                query=query,
                 body=body,
                 options=options,
             ),
@@ -1994,6 +1996,7 @@ class TrackingNamespace:
     async def acreate_tracking_custom_conversion(
         self,
         *,
+        query: t.CreateTrackingCustomConversionQuery | None = None,
         body: t.CreateTrackingCustomConversionBody,
         **options: Unpack[CallOptions],
     ) -> t.CreateTrackingCustomConversionResponse:
@@ -2001,6 +2004,7 @@ class TrackingNamespace:
             "t.CreateTrackingCustomConversionResponse",
             await self._transport.asend(
                 operation_id="createTrackingCustomConversion",
+                query=query,
                 body=body,
                 options=options,
             ),
@@ -2084,12 +2088,15 @@ class TrackingNamespace:
         custom_conversion_id: str,
         query: t.DeleteTrackingCustomConversionQuery,
         **options: Unpack[CallOptions],
-    ) -> None:
-        self._transport.send(
-            operation_id="deleteTrackingCustomConversion",
-            path={"customConversionId": custom_conversion_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteTrackingCustomConversionResponse:
+        return cast(
+            "t.DeleteTrackingCustomConversionResponse",
+            self._transport.send(
+                operation_id="deleteTrackingCustomConversion",
+                path={"customConversionId": custom_conversion_id},
+                query=query,
+                options=options,
+            ),
         )
 
     async def adelete_tracking_custom_conversion(
@@ -2098,12 +2105,15 @@ class TrackingNamespace:
         custom_conversion_id: str,
         query: t.DeleteTrackingCustomConversionQuery,
         **options: Unpack[CallOptions],
-    ) -> None:
-        await self._transport.asend(
-            operation_id="deleteTrackingCustomConversion",
-            path={"customConversionId": custom_conversion_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteTrackingCustomConversionResponse:
+        return cast(
+            "t.DeleteTrackingCustomConversionResponse",
+            await self._transport.asend(
+                operation_id="deleteTrackingCustomConversion",
+                path={"customConversionId": custom_conversion_id},
+                query=query,
+                options=options,
+            ),
         )
 
     def list_tracking_tags(
@@ -12070,22 +12080,30 @@ class AdsNamespace:
         )
 
     def create_ad_account(
-        self, *, body: t.CreateAdAccountBody, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.CreateAdAccountQuery | None = None,
+        body: t.CreateAdAccountBody,
+        **options: Unpack[CallOptions],
     ) -> t.CreateAdAccountResponse:
         return cast(
             "t.CreateAdAccountResponse",
             self._transport.send(
-                operation_id="createAdAccount", body=body, options=options
+                operation_id="createAdAccount", query=query, body=body, options=options
             ),
         )
 
     async def acreate_ad_account(
-        self, *, body: t.CreateAdAccountBody, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.CreateAdAccountQuery | None = None,
+        body: t.CreateAdAccountBody,
+        **options: Unpack[CallOptions],
     ) -> t.CreateAdAccountResponse:
         return cast(
             "t.CreateAdAccountResponse",
             await self._transport.asend(
-                operation_id="createAdAccount", body=body, options=options
+                operation_id="createAdAccount", query=query, body=body, options=options
             ),
         )
 
@@ -13420,12 +13438,15 @@ class AdsNamespace:
         prediction_id: str,
         query: t.DeleteAdAccountRfPredictionQuery | None = None,
         **options: Unpack[CallOptions],
-    ) -> None:
-        self._transport.send(
-            operation_id="deleteAdAccountRfPrediction",
-            path={"adAccountId": ad_account_id, "predictionId": prediction_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteAdAccountRfPredictionResponse:
+        return cast(
+            "t.DeleteAdAccountRfPredictionResponse",
+            self._transport.send(
+                operation_id="deleteAdAccountRfPrediction",
+                path={"adAccountId": ad_account_id, "predictionId": prediction_id},
+                query=query,
+                options=options,
+            ),
         )
 
     async def adelete_ad_account_rf_prediction(
@@ -13435,12 +13456,15 @@ class AdsNamespace:
         prediction_id: str,
         query: t.DeleteAdAccountRfPredictionQuery | None = None,
         **options: Unpack[CallOptions],
-    ) -> None:
-        await self._transport.asend(
-            operation_id="deleteAdAccountRfPrediction",
-            path={"adAccountId": ad_account_id, "predictionId": prediction_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteAdAccountRfPredictionResponse:
+        return cast(
+            "t.DeleteAdAccountRfPredictionResponse",
+            await self._transport.asend(
+                operation_id="deleteAdAccountRfPrediction",
+                path={"adAccountId": ad_account_id, "predictionId": prediction_id},
+                query=query,
+                options=options,
+            ),
         )
 
     def create_ad_account_rf_reservation(
@@ -14161,12 +14185,15 @@ class AdsNamespace:
         catalog_id: str,
         query: t.DeleteCatalogQuery,
         **options: Unpack[CallOptions],
-    ) -> None:
-        self._transport.send(
-            operation_id="deleteCatalog",
-            path={"catalogId": catalog_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteCatalogResponse:
+        return cast(
+            "t.DeleteCatalogResponse",
+            self._transport.send(
+                operation_id="deleteCatalog",
+                path={"catalogId": catalog_id},
+                query=query,
+                options=options,
+            ),
         )
 
     async def adelete_catalog(
@@ -14175,12 +14202,15 @@ class AdsNamespace:
         catalog_id: str,
         query: t.DeleteCatalogQuery,
         **options: Unpack[CallOptions],
-    ) -> None:
-        await self._transport.asend(
-            operation_id="deleteCatalog",
-            path={"catalogId": catalog_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteCatalogResponse:
+        return cast(
+            "t.DeleteCatalogResponse",
+            await self._transport.asend(
+                operation_id="deleteCatalog",
+                path={"catalogId": catalog_id},
+                query=query,
+                options=options,
+            ),
         )
 
     def list_catalog_products(
@@ -14372,12 +14402,15 @@ class AdsNamespace:
         product_id: str,
         query: t.DeleteCatalogProductQuery,
         **options: Unpack[CallOptions],
-    ) -> None:
-        self._transport.send(
-            operation_id="deleteCatalogProduct",
-            path={"catalogId": catalog_id, "productId": product_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteCatalogProductResponse:
+        return cast(
+            "t.DeleteCatalogProductResponse",
+            self._transport.send(
+                operation_id="deleteCatalogProduct",
+                path={"catalogId": catalog_id, "productId": product_id},
+                query=query,
+                options=options,
+            ),
         )
 
     async def adelete_catalog_product(
@@ -14387,12 +14420,15 @@ class AdsNamespace:
         product_id: str,
         query: t.DeleteCatalogProductQuery,
         **options: Unpack[CallOptions],
-    ) -> None:
-        await self._transport.asend(
-            operation_id="deleteCatalogProduct",
-            path={"catalogId": catalog_id, "productId": product_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteCatalogProductResponse:
+        return cast(
+            "t.DeleteCatalogProductResponse",
+            await self._transport.asend(
+                operation_id="deleteCatalogProduct",
+                path={"catalogId": catalog_id, "productId": product_id},
+                query=query,
+                options=options,
+            ),
         )
 
     def list_catalog_product_sets(
@@ -14736,12 +14772,15 @@ class AdsNamespace:
         product_set_id: str,
         query: t.DeleteCatalogProductSetQuery,
         **options: Unpack[CallOptions],
-    ) -> None:
-        self._transport.send(
-            operation_id="deleteCatalogProductSet",
-            path={"catalogId": catalog_id, "productSetId": product_set_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteCatalogProductSetResponse:
+        return cast(
+            "t.DeleteCatalogProductSetResponse",
+            self._transport.send(
+                operation_id="deleteCatalogProductSet",
+                path={"catalogId": catalog_id, "productSetId": product_set_id},
+                query=query,
+                options=options,
+            ),
         )
 
     async def adelete_catalog_product_set(
@@ -14751,12 +14790,15 @@ class AdsNamespace:
         product_set_id: str,
         query: t.DeleteCatalogProductSetQuery,
         **options: Unpack[CallOptions],
-    ) -> None:
-        await self._transport.asend(
-            operation_id="deleteCatalogProductSet",
-            path={"catalogId": catalog_id, "productSetId": product_set_id},
-            query=query,
-            options=options,
+    ) -> t.DeleteCatalogProductSetResponse:
+        return cast(
+            "t.DeleteCatalogProductSetResponse",
+            await self._transport.asend(
+                operation_id="deleteCatalogProductSet",
+                path={"catalogId": catalog_id, "productSetId": product_set_id},
+                query=query,
+                options=options,
+            ),
         )
 
     def list_ad_account_images(
@@ -20729,6 +20771,26 @@ class AdsNamespace:
             ),
         )
 
+    def create_ad_change_discards(
+        self, *, body: t.CreateAdChangeDiscardsBody, **options: Unpack[CallOptions]
+    ) -> t.CreateAdChangeDiscardsResponse:
+        return cast(
+            "t.CreateAdChangeDiscardsResponse",
+            self._transport.send(
+                operation_id="createAdChangeDiscards", body=body, options=options
+            ),
+        )
+
+    async def acreate_ad_change_discards(
+        self, *, body: t.CreateAdChangeDiscardsBody, **options: Unpack[CallOptions]
+    ) -> t.CreateAdChangeDiscardsResponse:
+        return cast(
+            "t.CreateAdChangeDiscardsResponse",
+            await self._transport.asend(
+                operation_id="createAdChangeDiscards", body=body, options=options
+            ),
+        )
+
     def get_ad_change(
         self, *, change_id: str, **options: Unpack[CallOptions]
     ) -> t.GetAdChangeResponse:
@@ -20853,6 +20915,132 @@ class AdsNamespace:
             "t.RestageAdChangeResponse",
             await self._transport.asend(
                 operation_id="restageAdChange",
+                path={"changeId": change_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    def request_ad_change_approval(
+        self, *, change_id: str, **options: Unpack[CallOptions]
+    ) -> t.RequestAdChangeApprovalResponse:
+        return cast(
+            "t.RequestAdChangeApprovalResponse",
+            self._transport.send(
+                operation_id="requestAdChangeApproval",
+                path={"changeId": change_id},
+                options=options,
+            ),
+        )
+
+    async def arequest_ad_change_approval(
+        self, *, change_id: str, **options: Unpack[CallOptions]
+    ) -> t.RequestAdChangeApprovalResponse:
+        return cast(
+            "t.RequestAdChangeApprovalResponse",
+            await self._transport.asend(
+                operation_id="requestAdChangeApproval",
+                path={"changeId": change_id},
+                options=options,
+            ),
+        )
+
+    def approve_ad_change(
+        self,
+        *,
+        change_id: str,
+        body: t.ApproveAdChangeBody,
+        **options: Unpack[CallOptions],
+    ) -> t.ApproveAdChangeResponse:
+        return cast(
+            "t.ApproveAdChangeResponse",
+            self._transport.send(
+                operation_id="approveAdChange",
+                path={"changeId": change_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    async def aapprove_ad_change(
+        self,
+        *,
+        change_id: str,
+        body: t.ApproveAdChangeBody,
+        **options: Unpack[CallOptions],
+    ) -> t.ApproveAdChangeResponse:
+        return cast(
+            "t.ApproveAdChangeResponse",
+            await self._transport.asend(
+                operation_id="approveAdChange",
+                path={"changeId": change_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    def reject_ad_change(
+        self,
+        *,
+        change_id: str,
+        body: t.RejectAdChangeBody,
+        **options: Unpack[CallOptions],
+    ) -> t.RejectAdChangeResponse:
+        return cast(
+            "t.RejectAdChangeResponse",
+            self._transport.send(
+                operation_id="rejectAdChange",
+                path={"changeId": change_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    async def areject_ad_change(
+        self,
+        *,
+        change_id: str,
+        body: t.RejectAdChangeBody,
+        **options: Unpack[CallOptions],
+    ) -> t.RejectAdChangeResponse:
+        return cast(
+            "t.RejectAdChangeResponse",
+            await self._transport.asend(
+                operation_id="rejectAdChange",
+                path={"changeId": change_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    def resolve_ad_change(
+        self,
+        *,
+        change_id: str,
+        body: t.ResolveAdChangeBody,
+        **options: Unpack[CallOptions],
+    ) -> t.ResolveAdChangeResponse:
+        return cast(
+            "t.ResolveAdChangeResponse",
+            self._transport.send(
+                operation_id="resolveAdChange",
+                path={"changeId": change_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    async def aresolve_ad_change(
+        self,
+        *,
+        change_id: str,
+        body: t.ResolveAdChangeBody,
+        **options: Unpack[CallOptions],
+    ) -> t.ResolveAdChangeResponse:
+        return cast(
+            "t.ResolveAdChangeResponse",
+            await self._transport.asend(
+                operation_id="resolveAdChange",
                 path={"changeId": change_id},
                 body=body,
                 options=options,
@@ -41596,22 +41784,36 @@ class ApiKeysNamespace:
         )
 
     def delete_api_key(
-        self, *, key_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        key_id: str,
+        query: t.DeleteApiKeyQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.DeleteApiKeyResponse:
         return cast(
             "t.DeleteApiKeyResponse",
             self._transport.send(
-                operation_id="deleteApiKey", path={"keyId": key_id}, options=options
+                operation_id="deleteApiKey",
+                path={"keyId": key_id},
+                query=query,
+                options=options,
             ),
         )
 
     async def adelete_api_key(
-        self, *, key_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        key_id: str,
+        query: t.DeleteApiKeyQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.DeleteApiKeyResponse:
         return cast(
             "t.DeleteApiKeyResponse",
             await self._transport.asend(
-                operation_id="deleteApiKey", path={"keyId": key_id}, options=options
+                operation_id="deleteApiKey",
+                path={"keyId": key_id},
+                query=query,
+                options=options,
             ),
         )
 
@@ -42611,6 +42813,64 @@ class WorkspacesNamespace:
             "t.UpdateWorkspaceInboxSyncResponse",
             await self._transport.asend(
                 operation_id="updateWorkspaceInboxSync",
+                path={"workspaceId": workspace_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    def get_workspace_ad_change_approval(
+        self, *, workspace_id: str, **options: Unpack[CallOptions]
+    ) -> t.GetWorkspaceAdChangeApprovalResponse:
+        return cast(
+            "t.GetWorkspaceAdChangeApprovalResponse",
+            self._transport.send(
+                operation_id="getWorkspaceAdChangeApproval",
+                path={"workspaceId": workspace_id},
+                options=options,
+            ),
+        )
+
+    async def aget_workspace_ad_change_approval(
+        self, *, workspace_id: str, **options: Unpack[CallOptions]
+    ) -> t.GetWorkspaceAdChangeApprovalResponse:
+        return cast(
+            "t.GetWorkspaceAdChangeApprovalResponse",
+            await self._transport.asend(
+                operation_id="getWorkspaceAdChangeApproval",
+                path={"workspaceId": workspace_id},
+                options=options,
+            ),
+        )
+
+    def update_workspace_ad_change_approval(
+        self,
+        *,
+        workspace_id: str,
+        body: t.UpdateWorkspaceAdChangeApprovalBody,
+        **options: Unpack[CallOptions],
+    ) -> t.UpdateWorkspaceAdChangeApprovalResponse:
+        return cast(
+            "t.UpdateWorkspaceAdChangeApprovalResponse",
+            self._transport.send(
+                operation_id="updateWorkspaceAdChangeApproval",
+                path={"workspaceId": workspace_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    async def aupdate_workspace_ad_change_approval(
+        self,
+        *,
+        workspace_id: str,
+        body: t.UpdateWorkspaceAdChangeApprovalBody,
+        **options: Unpack[CallOptions],
+    ) -> t.UpdateWorkspaceAdChangeApprovalResponse:
+        return cast(
+            "t.UpdateWorkspaceAdChangeApprovalResponse",
+            await self._transport.asend(
+                operation_id="updateWorkspaceAdChangeApproval",
                 path={"workspaceId": workspace_id},
                 body=body,
                 options=options,

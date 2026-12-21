@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: blosc2
-Version: 4.17.0
+Version: 4.18.0
 Summary: A fast & compressed ndarray library with a flexible compute engine.
 Author-Email: Blosc Development Team <blosc@blosc.org>
 Maintainer-Email: Blosc Development Team <blosc@blosc.org>
@@ -26,9 +26,6 @@ Requires-Python: >=3.11
 Requires-Dist: numpy>=1.26
 Requires-Dist: ndindex
 Requires-Dist: msgpack
-Requires-Dist: pydantic
-Requires-Dist: httpx[http2]
-Requires-Dist: rich
 Requires-Dist: threadpoolctl; platform_machine != "wasm32"
 Provides-Extra: parquet
 Requires-Dist: pyarrow; extra == "parquet"
@@ -49,6 +46,8 @@ Requires-Dist: blosc2[images]; extra == "hires"
 Requires-Dist: matplotlib; extra == "hires"
 Provides-Extra: fsspec
 Requires-Dist: fsspec[http]; extra == "fsspec"
+Provides-Extra: remote
+Requires-Dist: httpx[http2]; extra == "remote"
 Description-Content-Type: text/x-rst
 
 =============
@@ -110,8 +109,12 @@ headers and libraries.
 Command line tools
 ==================
 
-Two CLI tools are installed along with the package:
+Three CLI tools are installed along with the package:
 
+- ``b2info``: inspects ``.b2nd``, ``.b2frame``, ``.b2d``, and ``.b2z``
+  containers without decompressing data, with optional ``--tree``,
+  ``--attrs``, and ``--json`` output
+  (`guide <https://www.blosc.org/python-blosc2/guides/b2info.html>`_).
 - ``b2view``: an interactive terminal browser (TUI) for TreeStore bundles
   (``.b2d`` directories or ``.b2z`` files), with paged views of NDArray and
   CTable data of any size

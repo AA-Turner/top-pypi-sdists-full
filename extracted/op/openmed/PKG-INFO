@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: openmed
-Version: 4.1.0
+Version: 4.2.0
 Summary: Local-first SDK for clinical extraction and de-identification workflows on hardware you control.
 Author: Maziyar Panahi
 License-Expression: Apache-2.0
@@ -169,15 +169,18 @@ Requires-Dist: fsspec>=2026.6.0; extra == 'edge-sbc'
 Requires-Dist: jinja2>=3.1.6; extra == 'edge-sbc'
 Requires-Dist: numpy>=1.26; extra == 'edge-sbc'
 Requires-Dist: onnxruntime>=1.16; extra == 'edge-sbc'
-Requires-Dist: tokenizers>=0.15; extra == 'edge-sbc'
+Requires-Dist: tokenizers<1,>=0.15; extra == 'edge-sbc'
 Provides-Extra: edge-vlm
 Requires-Dist: mlx-vlm<0.8,>=0.7.11; (sys_platform == 'darwin' and platform_machine == 'arm64') and extra == 'edge-vlm'
 Requires-Dist: pillow>=13.0.0; extra == 'edge-vlm'
 Requires-Dist: transformers<6,>=5.22.1; (sys_platform == 'darwin' and platform_machine == 'arm64') and extra == 'edge-vlm'
 Provides-Extra: email-msg-gpl
 Requires-Dist: extract-msg<0.57,>=0.56; extra == 'email-msg-gpl'
+Provides-Extra: federated
+Requires-Dist: cryptography<51,>=50; extra == 'federated'
 Provides-Extra: fhir
 Requires-Dist: httpx>=0.27; extra == 'fhir'
+Provides-Extra: flower
 Provides-Extra: gliclass
 Requires-Dist: filelock>=4.3.3; extra == 'gliclass'
 Requires-Dist: fsspec>=2026.6.0; extra == 'gliclass'
@@ -235,7 +238,7 @@ Requires-Dist: fsspec>=2026.6.0; extra == 'hf'
 Requires-Dist: huggingface-hub>=0.30; extra == 'hf'
 Requires-Dist: jinja2>=3.1.6; extra == 'hf'
 Requires-Dist: setuptools>=84.1.0; extra == 'hf'
-Requires-Dist: tokenizers>=0.15; extra == 'hf'
+Requires-Dist: tokenizers<1,>=0.15; extra == 'hf'
 Requires-Dist: torch>=2.13.0; extra == 'hf'
 Requires-Dist: transformers>=4.50; extra == 'hf'
 Provides-Extra: indic
@@ -281,7 +284,7 @@ Requires-Dist: mlx>=0.22; extra == 'mlx'
 Requires-Dist: pillow>=13.0.0; extra == 'mlx'
 Requires-Dist: safetensors>=0.4; extra == 'mlx'
 Requires-Dist: tiktoken>=0.7; extra == 'mlx'
-Requires-Dist: tokenizers>=0.15; extra == 'mlx'
+Requires-Dist: tokenizers<1,>=0.15; extra == 'mlx'
 Requires-Dist: transformers>=4.50; extra == 'mlx'
 Provides-Extra: multimodal
 Requires-Dist: easyocr>=1.7; extra == 'multimodal'
@@ -325,7 +328,7 @@ Requires-Dist: huggingface-hub>=0.30; extra == 'onnx-runtime'
 Requires-Dist: jinja2>=3.1.6; extra == 'onnx-runtime'
 Requires-Dist: numpy>=1.26; extra == 'onnx-runtime'
 Requires-Dist: onnxruntime>=1.16; extra == 'onnx-runtime'
-Requires-Dist: tokenizers>=0.15; extra == 'onnx-runtime'
+Requires-Dist: tokenizers<1,>=0.15; extra == 'onnx-runtime'
 Provides-Extra: openmrs
 Requires-Dist: httpx>=0.27; extra == 'openmrs'
 Provides-Extra: openvino
@@ -572,7 +575,7 @@ On supported Apple hardware, OpenMed can use **MLX** and **[OpenMedKit](swift/Op
 ```swift
 // Add OpenMedKit to your app
 dependencies: [
-    .package(url: "https://github.com/maziyarpanahi/openmed.git", from: "4.1.0"),
+    .package(url: "https://github.com/maziyarpanahi/openmed.git", from: "4.2.0"),
 ]
 ```
 
@@ -616,11 +619,11 @@ dependencyResolutionManagement {
 }
 ```
 
-Then use the immutable OpenMed `v4.1.0` release:
+Then use the immutable OpenMed `v4.2.0` release:
 
 ```kotlin
 dependencies {
-    implementation("com.github.maziyarpanahi:openmed:v4.1.0")
+    implementation("com.github.maziyarpanahi:openmed:v4.2.0")
 }
 ```
 
@@ -1104,7 +1107,7 @@ MkDocs build.
 | [FAQ](docs/faq.md) | [Anonymization](docs/anonymization.md) | [Batch Processing](https://openmed.life/docs/batch-processing) |
 | [Configuration Profiles](https://openmed.life/docs/profiles) | [REST Service](docs/rest-service.md) | [MLX Backend](docs/mlx-backend.md) |
 | [Transformers.js Export](docs/export-transformersjs.md) | [FHIR Interop](docs/fhir-interop.md) | [HL7 v2 De-identification](docs/hl7v2-deidentification.md) |
-| [OpenMed 4.1.0 Migration Guide](docs/migration/4.0-to-4.1.md) | [OpenMed 4.1.0 Release Notes](CHANGELOG.md#410---2026-12-06) | [Examples](docs/examples.md) |
+| [OpenMed 4.2.0 Migration Guide](docs/migration/4.1-to-4.2.md) | [OpenMed 4.2.0 Release Notes](CHANGELOG.md#420---2026-12-19) | [Examples](docs/examples.md) |
 | [Release Streams](docs/release/semver-and-channels.md) | [Generative Model Policy](docs/generative-model-policy.md) | [Contributing](docs/contributing.md) |
 | [Security Policy](SECURITY.md) | [Compliance Posture](docs/compliance.md) | [Extension Plugin SDK](docs/plugin-sdk.md) |
 | [v1 to v2 Migration](docs/migration.md) | [MCP Client Connections](docs/mcp-clients.md) | [African Developer Onboarding](docs/africa-onboarding.md) |

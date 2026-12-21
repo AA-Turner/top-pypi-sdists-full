@@ -114,9 +114,6 @@ from cayu.context.structured_output import (
     StructuredOutputSpec,
     require_secret_free_structured_output_spec,
 )
-from cayu.context.structured_output import (
-    _require_native_structured_output_support as _require_provider_native_output_support,
-)
 from cayu.environments.factory import EnvironmentFactoryOperation
 from cayu.events import (
     Event,
@@ -147,7 +144,11 @@ from cayu.runtime import _tool_execution as tool_execution
 from cayu.runtime import _tool_results as tool_results
 from cayu.runtime import _tool_round_recovery as tool_round_recovery
 from cayu.runtime import _transcript as transcript_helpers
-from cayu.runtime._approval_support import _pending_approval_and_round_for_atomic_claim
+from cayu.runtime._approval_support import (
+    _checkpoint_with_legacy_approval_round,
+    _pending_approval_and_round_for_atomic_claim,
+    _require_unstaged_approval_call,
+)
 from cayu.runtime._approved_tool_arguments import (
     admit_approved_tool_arguments,
     arguments_revision_payload,
@@ -300,6 +301,7 @@ from cayu.runtime._session_finalization import (
     _interaction_transition_replay_failures,
     _recovery_task_event,
 )
+from cayu.runtime._session_preparation import _require_native_structured_output_support
 from cayu.runtime._stranded_approval_denial import require_stranded_approval_review
 from cayu.runtime._terminal_event_publication import TerminalEventPublication
 from cayu.runtime._terminal_evidence_finalization import (
@@ -520,55 +522,12 @@ def _environment_factory_resolution_error_payload(
 logger = logging.getLogger(__name__)
 
 
-def _checkpoint_with_legacy_approval_round(
-    checkpoint: dict[str, Any] | None,
-    *,
-    approval: PendingToolApproval,
-    redactor: SecretRedactor,
-    runtime_session: Session | None = None,
-) -> dict[str, Any] | None:
-    """Atomically upgrade an approval-only checkpoint at its exact claim."""
-
-    pending_round = pending_round_reader.pending_tool_round_from_checkpoint(
-        checkpoint,
-        redactor=redactor,
-        runtime_session=runtime_session,
-    )
-    if pending_round is not None:
-        return checkpoint
-    current_approval = pending_approval_reader.pending_approval_from_checkpoint(
-        checkpoint,
-        redactor=redactor,
-    )
-    if current_approval != approval:
-        raise RuntimeError("Pending tool approval changed before legacy round migration.")
-    copied = {} if checkpoint is None else copy_durable_record(checkpoint, "checkpoint")
-    copied[pending_rounds.PENDING_TOOL_ROUND_CHECKPOINT_KEY] = (
-        pending_approval_reader.planned_tool_round_from_pending_approval(approval).model_dump(
-            mode="json"
-        )
-    )
-    return copied
-
-
 def _approval_failure_identity(request: ToolApprovalRequest) -> ApprovalTaskFailureIdentity:
     return ApprovalTaskFailureIdentity(
         approval_id=request.approval_id,
         tool_round_id=request.tool_round_id,
         tool_call_id=request.tool_call_id,
         resolution_request_digest=approval_support.approval_resolution_request_digest(request),
-    )
-
-
-def _require_native_structured_output_support(
-    structured_output: StructuredOutputSpec | None,
-    *,
-    registered_provider: runtime_records.RegisteredProvider,
-) -> None:
-    _require_provider_native_output_support(
-        structured_output,
-        provider_name=registered_provider.name,
-        provider=registered_provider.provider,
     )
 
 
@@ -1123,7 +1082,23 @@ class RecoveryCoordinator:
         execution_profile,
         invocation_context,
     ):
-        session = await self._session_store.update_status(session.id, SessionStatus.INTERRUPTED)
+        try:
+            session = await self._session_store.transition_status(
+                session.id,
+                from_statuses={SessionStatus.RUNNING},
+                to_status=SessionStatus.INTERRUPTED,
+            )
+        except SessionStatusConflict as conflict:
+            async for event in self._session_finalization.finalize_interruption_on_conflict(
+                conflict,
+                session_id=session.id,
+                registered_agent=registered_agent,
+                registered_environment=registered_environment,
+                execution_profile=execution_profile,
+                invocation_context=invocation_context,
+            ):
+                yield event
+            return
         async for event in self._terminal_event_publication.publish_recovered(
             RecoveryTerminalEventRequest(
                 event=event_with_foreground_child_wait_authority(
@@ -3132,6 +3107,12 @@ class RecoveryCoordinator:
                     current_intent,
                     approval=pending_approval,
                 )
+            if type(request) is ToolApprovalRecoveryRequest:
+                # Reject before interaction.resumed accepts the mutation. External
+                # calls must first go through the durable effect check under the fence.
+                tool = registered_agent.executable_tool(pending_tool_call.tool_name)
+                if tool is not None and tool.effect is not ToolEffect.EXTERNAL:
+                    _require_unstaged_approval_call(pending_round, request.tool_call_id)
             claimed_resolution_intent = current_intent
             return _checkpoint_with_legacy_approval_round(
                 checkpoint,
@@ -3176,7 +3157,7 @@ class RecoveryCoordinator:
             registered_environment=registered_environment,
             execution_profile_snapshot=execution_profile_snapshot,
             budget_policy=budget_policy_snapshot,
-            deferred_messages=pending_round.deferred_messages,
+            pending_round=pending_round,
             claimed_resolution_intent=claimed_resolution_intent,
             invocation_context=invocation_context,
         )
@@ -4509,6 +4490,7 @@ class RecoveryCoordinator:
                         limit_applies=limit_marks_apply(policy_result, session),
                         secret_resolution_scope=pause_secret_resolution_scope,
                         registered_tool=registered_tool,
+                        arguments=tool_call.arguments,
                     )
                     reason = tool_execution.policy_denial_reason(public_policy_result)
                     blocked_result = tool_execution.blocked_tool_result(
@@ -5578,6 +5560,7 @@ class RecoveryCoordinator:
                         limit_applies=limit_marks_apply(policy_result, session),
                         secret_resolution_scope=pause_secret_resolution_scope,
                         registered_tool=registered_tool,
+                        arguments=tool_call.arguments,
                     )
                     reason = tool_execution.policy_denial_reason(public_policy_result)
                     result = tool_execution.blocked_tool_result(
@@ -5998,7 +5981,7 @@ class RecoveryCoordinator:
                         to_status=SessionStatus.INTERRUPTED,
                     )
                 except SessionStatusConflict as conflict:
-                    async for event in self._finalize_interruption_that_won_status(
+                    async for event in self._session_finalization.finalize_interruption_on_conflict(
                         conflict,
                         session_id=session.id,
                         registered_agent=registered_agent,
@@ -6543,7 +6526,7 @@ class RecoveryCoordinator:
                 to_status=SessionStatus.INTERRUPTED,
             )
         except SessionStatusConflict as conflict:
-            async for event in self._finalize_interruption_that_won_status(
+            async for event in self._session_finalization.finalize_interruption_on_conflict(
                 conflict,
                 session_id=session.id,
                 registered_agent=registered_agent,
@@ -6575,38 +6558,6 @@ class RecoveryCoordinator:
                 execution_profile=execution_profile,
                 invocation_context=invocation_context,
                 run_runtime_hooks=run_runtime_hooks,
-            )
-        ):
-            yield event
-
-    async def _finalize_interruption_that_won_status(
-        self,
-        conflict: SessionStatusConflict,
-        *,
-        session_id: str,
-        registered_agent: runtime_records.RegisteredAgentState,
-        registered_environment: runtime_records.RegisteredEnvironment | None,
-        execution_profile: ExecutionProfileIdentity,
-        invocation_context: InvocationContext | None,
-    ) -> AsyncGenerator[Event, None]:
-        """Finish the interruption that moved a status this recovery tried to close.
-
-        ``conflict`` is the refused transition. It is raised again unless the
-        status is now an interruption's.
-        """
-        current = await self._recovery_ownership.require_session(session_id)
-        if current.status not in {SessionStatus.INTERRUPTING, SessionStatus.INTERRUPTED}:
-            raise conflict
-        # An operator interruption won the status transition. Finalize its
-        # durable request so its identity, reason, and cascade are preserved.
-        async for event in self._session_finalization.interrupt_recovery(
-            RecoveryInterruptionRequest(
-                session=current,
-                registered_agent=registered_agent,
-                registered_environment=registered_environment,
-                environment_name=_environment_name(registered_environment),
-                execution_profile=execution_profile,
-                invocation_context=invocation_context,
             )
         ):
             yield event
@@ -6965,14 +6916,8 @@ class RecoveryCoordinator:
             raise
         except BaseExceptionGroup as exc:
             authoritative_failure = exc
-            grouped_abandonment = (
-                _recovery_abandonment_signal(
-                    exc,
-                    cancellation_baseline=cancellation_baseline,
-                )
-                is not None
-            )
-            if publication.persisted and not grouped_abandonment:
+            signal = _recovery_abandonment_signal(exc, cancellation_baseline=cancellation_baseline)
+            if publication.persisted and signal is None:
                 async for event in self._session_finalization.interrupt_recovery(
                     RecoveryInterruptionRequest(
                         session=session,
@@ -7057,7 +7002,7 @@ class RecoveryCoordinator:
         registered_environment: runtime_records.RegisteredEnvironment | None,
         execution_profile_snapshot: ActiveInvocationExecutionProfile,
         budget_policy: BudgetPolicy | None,
-        deferred_messages: list[Message],
+        pending_round: pending_rounds.PendingToolRound,
         claimed_resolution_intent: pending_approval_reader.ApprovalResolutionIntent | None,
         invocation_context: InvocationContext,
         participant_context: CollaborationAccessContext | None = None,
@@ -7102,6 +7047,7 @@ class RecoveryCoordinator:
                     tool_round_id=pending_approval.tool_round_id,
                     tool_call_id=pending_tool_call.tool_call_id,
                 )
+                _require_unstaged_approval_call(pending_round, pending_tool_call.tool_call_id)
                 recovered_result = approval_support.recovered_tool_result(request=request)
                 recovery_secret_resolution_scope = pending_approval.secret_resolution_scope
                 # The scope projection may replace the whole operator result, so
@@ -7152,7 +7098,7 @@ class RecoveryCoordinator:
                 except SessionStatusConflict as conflict:
                     # An operator interruption accepted while the environment was
                     # reconnecting keeps its status, request and cascade markers.
-                    async for event in self._finalize_interruption_that_won_status(
+                    async for event in self._session_finalization.finalize_interruption_on_conflict(
                         conflict,
                         session_id=session.id,
                         registered_agent=registered_agent,
@@ -7416,14 +7362,8 @@ class RecoveryCoordinator:
             raise
         except BaseExceptionGroup as exc:
             authoritative_failure = exc
-            grouped_abandonment = (
-                _recovery_abandonment_signal(
-                    exc,
-                    cancellation_baseline=cancellation_baseline,
-                )
-                is not None
-            )
-            if publication.persisted and not grouped_abandonment:
+            signal = _recovery_abandonment_signal(exc, cancellation_baseline=cancellation_baseline)
+            if publication.persisted and signal is None:
                 async for event in self._session_finalization.interrupt_recovery(
                     RecoveryInterruptionRequest(
                         session=session,
@@ -7495,7 +7435,7 @@ class RecoveryCoordinator:
                 execution_profile_snapshot=execution_profile_snapshot,
                 budget_policy=budget_policy,
                 invocation_context=environment.invocation_context,
-                deferred_messages=deferred_messages,
+                deferred_messages=pending_round.deferred_messages,
                 emit_resume_event=False,
                 enforce_expiry=False,
                 claimed_resolution_intent=claimed_resolution_intent,

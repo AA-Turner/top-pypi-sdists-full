@@ -112,10 +112,12 @@ if typing.TYPE_CHECKING:
     from .dictate_vocabulary import DictateVocabulary
     from .dictate_vocabulary_entry import DictateVocabularyEntry
     from .doc_ai_batch_document import DocAiBatchDocument
+    from .doc_ai_billing_error_details import DocAiBillingErrorDetails
     from .doc_ai_capabilities_response import DocAiCapabilitiesResponse
     from .doc_ai_capability_limits import DocAiCapabilityLimits
     from .doc_ai_classify_category import DocAiClassifyCategory
     from .doc_ai_classify_config import DocAiClassifyConfig
+    from .doc_ai_classify_config_unknown_policy import DocAiClassifyConfigUnknownPolicy
     from .doc_ai_classify_config_unmatched_behavior import DocAiClassifyConfigUnmatchedBehavior
     from .doc_ai_classify_decision import DocAiClassifyDecision
     from .doc_ai_classify_job_request import DocAiClassifyJobRequest
@@ -124,14 +126,17 @@ if typing.TYPE_CHECKING:
     from .doc_ai_classify_result import DocAiClassifyResult
     from .doc_ai_classify_result_scope import DocAiClassifyResultScope
     from .doc_ai_classify_results import DocAiClassifyResults
+    from .doc_ai_classify_review_policy import DocAiClassifyReviewPolicy
     from .doc_ai_download_url_response import DocAiDownloadUrlResponse
     from .doc_ai_error_detail import DocAiErrorDetail
     from .doc_ai_error_model import DocAiErrorModel
+    from .doc_ai_error_model_error import DocAiErrorModelError
     from .doc_ai_evidence import DocAiEvidence
     from .doc_ai_example import DocAiExample
     from .doc_ai_extract_results import DocAiExtractResults
     from .doc_ai_job_accepted_response import DocAiJobAcceptedResponse
     from .doc_ai_job_error import DocAiJobError
+    from .doc_ai_job_failure import DocAiJobFailure
     from .doc_ai_job_status_response import DocAiJobStatusResponse
     from .doc_ai_job_usage import DocAiJobUsage
     from .doc_ai_page_range import DocAiPageRange
@@ -150,6 +155,10 @@ if typing.TYPE_CHECKING:
     from .doc_ai_review_policy import DocAiReviewPolicy
     from .doc_ai_routing_profile import DocAiRoutingProfile
     from .doc_ai_split_config import DocAiSplitConfig
+    from .doc_ai_split_config_attachment_policy import DocAiSplitConfigAttachmentPolicy
+    from .doc_ai_split_config_blank_policy import DocAiSplitConfigBlankPolicy
+    from .doc_ai_split_config_cover_policy import DocAiSplitConfigCoverPolicy
+    from .doc_ai_split_config_special_pages import DocAiSplitConfigSpecialPages
     from .doc_ai_split_constraints import DocAiSplitConstraints
     from .doc_ai_split_job_request import DocAiSplitJobRequest
     from .doc_ai_split_job_request_reasoning_input import DocAiSplitJobRequestReasoningInput
@@ -158,6 +167,7 @@ if typing.TYPE_CHECKING:
     from .doc_ai_split_results import DocAiSplitResults
     from .doc_ai_split_segment import DocAiSplitSegment
     from .doc_ai_start_job_response import DocAiStartJobResponse
+    from .doc_ai_status_document import DocAiStatusDocument
     from .doc_ai_suggested_type import DocAiSuggestedType
     from .doc_ai_usage import DocAiUsage
     from .doc_digitization_create_job_response import DocDigitizationCreateJobResponse
@@ -510,10 +520,12 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DictateVocabulary": ".dictate_vocabulary",
     "DictateVocabularyEntry": ".dictate_vocabulary_entry",
     "DocAiBatchDocument": ".doc_ai_batch_document",
+    "DocAiBillingErrorDetails": ".doc_ai_billing_error_details",
     "DocAiCapabilitiesResponse": ".doc_ai_capabilities_response",
     "DocAiCapabilityLimits": ".doc_ai_capability_limits",
     "DocAiClassifyCategory": ".doc_ai_classify_category",
     "DocAiClassifyConfig": ".doc_ai_classify_config",
+    "DocAiClassifyConfigUnknownPolicy": ".doc_ai_classify_config_unknown_policy",
     "DocAiClassifyConfigUnmatchedBehavior": ".doc_ai_classify_config_unmatched_behavior",
     "DocAiClassifyDecision": ".doc_ai_classify_decision",
     "DocAiClassifyJobRequest": ".doc_ai_classify_job_request",
@@ -522,14 +534,17 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DocAiClassifyResult": ".doc_ai_classify_result",
     "DocAiClassifyResultScope": ".doc_ai_classify_result_scope",
     "DocAiClassifyResults": ".doc_ai_classify_results",
+    "DocAiClassifyReviewPolicy": ".doc_ai_classify_review_policy",
     "DocAiDownloadUrlResponse": ".doc_ai_download_url_response",
     "DocAiErrorDetail": ".doc_ai_error_detail",
     "DocAiErrorModel": ".doc_ai_error_model",
+    "DocAiErrorModelError": ".doc_ai_error_model_error",
     "DocAiEvidence": ".doc_ai_evidence",
     "DocAiExample": ".doc_ai_example",
     "DocAiExtractResults": ".doc_ai_extract_results",
     "DocAiJobAcceptedResponse": ".doc_ai_job_accepted_response",
     "DocAiJobError": ".doc_ai_job_error",
+    "DocAiJobFailure": ".doc_ai_job_failure",
     "DocAiJobStatusResponse": ".doc_ai_job_status_response",
     "DocAiJobUsage": ".doc_ai_job_usage",
     "DocAiPageRange": ".doc_ai_page_range",
@@ -544,6 +559,10 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DocAiReviewPolicy": ".doc_ai_review_policy",
     "DocAiRoutingProfile": ".doc_ai_routing_profile",
     "DocAiSplitConfig": ".doc_ai_split_config",
+    "DocAiSplitConfigAttachmentPolicy": ".doc_ai_split_config_attachment_policy",
+    "DocAiSplitConfigBlankPolicy": ".doc_ai_split_config_blank_policy",
+    "DocAiSplitConfigCoverPolicy": ".doc_ai_split_config_cover_policy",
+    "DocAiSplitConfigSpecialPages": ".doc_ai_split_config_special_pages",
     "DocAiSplitConstraints": ".doc_ai_split_constraints",
     "DocAiSplitJobRequest": ".doc_ai_split_job_request",
     "DocAiSplitJobRequestReasoningInput": ".doc_ai_split_job_request_reasoning_input",
@@ -552,6 +571,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DocAiSplitResults": ".doc_ai_split_results",
     "DocAiSplitSegment": ".doc_ai_split_segment",
     "DocAiStartJobResponse": ".doc_ai_start_job_response",
+    "DocAiStatusDocument": ".doc_ai_status_document",
     "DocAiSuggestedType": ".doc_ai_suggested_type",
     "DocAiUsage": ".doc_ai_usage",
     "DocDigitizationCreateJobResponse": ".doc_digitization_create_job_response",
@@ -921,10 +941,12 @@ __all__ = [
     "DictateVocabulary",
     "DictateVocabularyEntry",
     "DocAiBatchDocument",
+    "DocAiBillingErrorDetails",
     "DocAiCapabilitiesResponse",
     "DocAiCapabilityLimits",
     "DocAiClassifyCategory",
     "DocAiClassifyConfig",
+    "DocAiClassifyConfigUnknownPolicy",
     "DocAiClassifyConfigUnmatchedBehavior",
     "DocAiClassifyDecision",
     "DocAiClassifyJobRequest",
@@ -933,14 +955,17 @@ __all__ = [
     "DocAiClassifyResult",
     "DocAiClassifyResultScope",
     "DocAiClassifyResults",
+    "DocAiClassifyReviewPolicy",
     "DocAiDownloadUrlResponse",
     "DocAiErrorDetail",
     "DocAiErrorModel",
+    "DocAiErrorModelError",
     "DocAiEvidence",
     "DocAiExample",
     "DocAiExtractResults",
     "DocAiJobAcceptedResponse",
     "DocAiJobError",
+    "DocAiJobFailure",
     "DocAiJobStatusResponse",
     "DocAiJobUsage",
     "DocAiPageRange",
@@ -955,6 +980,10 @@ __all__ = [
     "DocAiReviewPolicy",
     "DocAiRoutingProfile",
     "DocAiSplitConfig",
+    "DocAiSplitConfigAttachmentPolicy",
+    "DocAiSplitConfigBlankPolicy",
+    "DocAiSplitConfigCoverPolicy",
+    "DocAiSplitConfigSpecialPages",
     "DocAiSplitConstraints",
     "DocAiSplitJobRequest",
     "DocAiSplitJobRequestReasoningInput",
@@ -963,6 +992,7 @@ __all__ = [
     "DocAiSplitResults",
     "DocAiSplitSegment",
     "DocAiStartJobResponse",
+    "DocAiStatusDocument",
     "DocAiSuggestedType",
     "DocAiUsage",
     "DocDigitizationCreateJobResponse",

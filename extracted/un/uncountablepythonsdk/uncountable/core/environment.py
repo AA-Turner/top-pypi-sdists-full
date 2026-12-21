@@ -5,6 +5,7 @@ from importlib.metadata import PackageNotFoundError, version
 from uncountable.types import integration_server_t
 
 _DEFAULT_MAX_JOB_ATTEMPTS = 2
+_DEFAULT_QUEUE_RUNNER_STARTUP_TIMEOUT_SECS = 60
 
 
 @functools.cache
@@ -26,6 +27,15 @@ def get_http_server_port() -> int:
 
 def get_local_admin_server_port() -> int:
     return int(os.environ.get("UNC_ADMIN_SERVER_PORT", "50051"))
+
+
+def get_queue_runner_startup_timeout_secs() -> int:
+    return int(
+        os.environ.get(
+            "UNC_QUEUE_RUNNER_STARTUP_TIMEOUT_SECS",
+            str(_DEFAULT_QUEUE_RUNNER_STARTUP_TIMEOUT_SECS),
+        )
+    )
 
 
 def get_otel_enabled() -> bool:

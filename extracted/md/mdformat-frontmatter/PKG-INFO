@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mdformat_frontmatter
-Version: 2.2.0
+Version: 2.3.0
 Summary: An mdformat plugin for parsing / ignoring frontmatter.
 Project-URL: Source, https://github.com/butler54/mdformat-frontmatter
 Project-URL: Changelog, https://github.com/butler54/mdformat-frontmatter/blob/main/CHANGELOG.md

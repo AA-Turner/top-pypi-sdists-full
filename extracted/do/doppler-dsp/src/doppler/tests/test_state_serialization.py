@@ -61,6 +61,7 @@ from doppler.cvt import (
 from doppler.ddc import DDC, Ddcr, MatchedDDC
 from doppler.delay import DelayCf64
 from doppler.detection import LockDet
+from doppler.dft import MatrixDFT
 from doppler.dsss import (
     AsyncDsssPool,
     AsyncDsssReceiver,
@@ -352,6 +353,12 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
         lambda o, seg: np.array(o.steps(seg)),
     ),
     "DDC": (lambda: DDC(-0.1, 0.25), lambda o, seg: np.array(o.execute(seg))),
+    # compensate=1 appends the droop FIR after the CIC: a different cascade,
+    # whose FIR delay line is in the blob (#1571).
+    "DDC[compensate]": (
+        lambda: DDC(-0.1, 1 / 16, compensate=1),
+        lambda o, seg: np.array(o.execute(seg)),
+    ),
     # The matched flavor plans a different cascade (the pulse forces a
     # terminal fractional stage the plain planner drops), so its blob has its
     # own shape — and the feed goes through the control port, the path a
@@ -363,6 +370,14 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
     # Ddcr (handle module, gh-403): real input + caller-owned output buffer.
     "Ddcr": (
         lambda: Ddcr(0.1, 0.2),
+        lambda o, seg: np.array(
+            o.execute(
+                seg.real.astype(np.float32), np.zeros(len(seg), np.complex64)
+            )
+        ),
+    ),
+    "Ddcr[compensate]": (
+        lambda: Ddcr(0.1, 1 / 32, compensate=1),
         lambda o, seg: np.array(
             o.execute(
                 seg.real.astype(np.float32), np.zeros(len(seg), np.complex64)
@@ -391,6 +406,23 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
             2 / 17.333333333, compensate=1, pulse="iandd", arms="symbol"
         ),
         lambda o, seg: np.array(o.execute(seg)),
+    ),
+    # One whole-section call per execute, so the feed is a slice; the blob
+    # carries the centres, and the state round-trip is checked on the output.
+    "MatrixDFT": (
+        lambda: MatrixDFT(
+            ly=4,
+            lx=8,
+            fc_rows=0.1,
+            df_rows=0.0625,
+            count_rows=3,
+            fc_cols=0.2,
+            df_cols=0.125,
+            count_cols=5,
+        ),
+        lambda o, seg: np.array(
+            o.execute(np.ascontiguousarray(seg[:32]), in_row_stride=8)
+        ),
     ),
     "Resampler": (
         lambda: Resampler(0.5),

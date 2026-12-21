@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import sys
-import xml.parsers.expat
+import threading
+from collections import deque
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, field
 from logging import getLogger
 from os import getenv
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeVar, cast
+from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # https://docs.python.org/zh-cn/3/library/mimetypes.html#mimetypes.guess_type
@@ -21,7 +27,7 @@ else:
     from mimetypes import guess_type as mimetypes_guess_file_type  # pragma: no cover
 
 import aiofiles
-import xmltodict
+import aiofiles.os
 from asgiref.typing import (
     ASGIReceiveCallable,
     HTTPDisconnectEvent,
@@ -29,9 +35,116 @@ from asgiref.typing import (
 )
 from chardet import UniversalDetector
 
+from asgi_webdav._compat import deprecated_getattr as _deprecated_getattr
 from asgi_webdav.config import Config
 
 logger = getLogger(__name__)
+
+PROPFIND_FANOUT_THRESHOLD = 128
+PROPFIND_SHARD_CONCURRENCY = 4
+PROPFIND_RENDER_OFFLOAD_THRESHOLD = 128
+
+_T = TypeVar("_T")
+
+
+@dataclass(slots=True)
+class _LoopAdmission:
+    limit: int
+    active: int = 0
+    waiters: deque[asyncio.Future[None]] = field(default_factory=deque)
+
+    async def acquire(self) -> None:
+        if self.active < self.limit and not self.waiters:
+            self.active += 1
+            return
+
+        waiter = asyncio.get_running_loop().create_future()
+        self.waiters.append(waiter)
+        try:
+            await waiter
+        except asyncio.CancelledError:
+            if waiter.done() and not waiter.cancelled() and waiter.exception() is None:
+                self.release()
+            else:
+                with suppress(ValueError):
+                    self.waiters.remove(waiter)
+            raise
+
+    def release(self) -> None:
+        while self.waiters:
+            waiter = self.waiters.popleft()
+            if not waiter.done():
+                waiter.set_result(None)
+                return
+        self.active -= 1
+
+
+@dataclass(frozen=True, slots=True)
+class _ExecutorSubmissionState:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    started: threading.Event = field(default_factory=threading.Event)
+    released: threading.Event = field(default_factory=threading.Event)
+
+    def mark_started(self) -> None:
+        with self.lock:
+            self.started.set()
+
+    def release_once(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        admission: _LoopAdmission,
+    ) -> None:
+        with self.lock:
+            if self.released.is_set():
+                return
+            self.released.set()
+        with suppress(RuntimeError):
+            loop.call_soon_threadsafe(admission.release)
+
+
+_admissions: WeakKeyDictionary[asyncio.AbstractEventLoop, _LoopAdmission] = (
+    WeakKeyDictionary()
+)
+
+
+async def run_bounded_executor(function: Callable[[], _T]) -> _T:
+    """Run ``function`` on the loop default executor under a shared budget.
+
+    Slots are released only after the worker finishes, including when the
+    awaiting task is cancelled; cancellation discards the result.
+    """
+    loop = asyncio.get_running_loop()
+    admission = _admissions.get(loop)
+    if admission is None:
+        admission = _LoopAdmission(PROPFIND_SHARD_CONCURRENCY)
+        _admissions[loop] = admission
+
+    await admission.acquire()
+    state = _ExecutorSubmissionState()
+
+    def wrapped() -> _T:
+        state.mark_started()
+        try:
+            return function()
+        finally:
+            state.release_once(loop, admission)
+
+    try:
+        future = loop.run_in_executor(None, wrapped)
+    except BaseException:
+        state.release_once(loop, admission)
+        raise
+
+    def on_done(done: asyncio.Future[_T]) -> None:
+        if done.cancelled():
+            if not state.started.is_set():
+                state.release_once(loop, admission)
+            return
+        with suppress(BaseException):
+            done.exception()
+
+    future.add_done_callback(on_done)
+    return await asyncio.shield(future)
 
 
 async def receive_all_data_in_one_call(receive: ASGIReceiveCallable) -> bytes | None:
@@ -62,6 +175,30 @@ def is_etag(etag: str) -> bool:
     return re.match(r'W/"[a-f0-9]{32}"', etag) is not None
 
 
+def guess_type_from_mappings(
+    file: Path,
+    *,
+    enable: bool,
+    filename_mapping: Mapping[str, str],
+    suffix_mapping: Mapping[str, str],
+) -> tuple[str | None, str | None]:
+    content_encoding = None
+
+    if enable:
+        # extension guess
+        content_type = filename_mapping.get(file.name)
+        if content_type:
+            return content_type, content_encoding
+
+        content_type = suffix_mapping.get(file.suffix)
+        if content_type:
+            return content_type, content_encoding
+
+    # basic guess
+    content_type, content_encoding = mimetypes_guess_file_type(file, strict=False)
+    return content_type, content_encoding
+
+
 def guess_type(config: Config, file: str | Path) -> tuple[str | None, str | None]:
     """
     https://tools.ietf.org/html/rfc6838
@@ -75,24 +212,19 @@ def guess_type(config: Config, file: str | Path) -> tuple[str | None, str | None
     elif not isinstance(file, Path):
         raise  # TODO
 
-    content_encoding = None
-
-    if config.guess_type_extension.enable:
-        # extension guess
-        content_type = config.guess_type_extension.filename_mapping.get(file.name)
-        if content_type:
-            return content_type, content_encoding
-
-        content_type = config.guess_type_extension.suffix_mapping.get(file.suffix)
-        if content_type:
-            return content_type, content_encoding
-
-    # basic guess
-    content_type, content_encoding = mimetypes_guess_file_type(file, strict=False)
-    return content_type, content_encoding
+    extension = config.guess_type_extension
+    return guess_type_from_mappings(
+        file,
+        enable=extension.enable,
+        filename_mapping=extension.filename_mapping,
+        suffix_mapping=extension.suffix_mapping,
+    )
 
 
-async def detect_charset(file: str | Path, content_type: str | None) -> str | None:
+CHARSET_DETECT_SAMPLE_BYTES = 64 * 1024
+
+
+def detect_charset_sync(file: str | Path, content_type: str | None) -> str | None:
     """
     https://docs.python.org/3/library/codecs.html
     """
@@ -103,16 +235,29 @@ async def detect_charset(file: str | Path, content_type: str | None) -> str | No
         return None
 
     detector = UniversalDetector()
-    async with aiofiles.open(file, "rb") as fp:
-        for line in await fp.readlines():
-            detector.feed(line)
+    remaining = CHARSET_DETECT_SAMPLE_BYTES
+    with file.open("rb") as fp:
+        while remaining > 0:
+            chunk = fp.read(min(CHARSET_DETECT_SAMPLE_BYTES, remaining))
+            if not chunk:
+                break
+            detector.feed(chunk)
+            remaining -= len(chunk)
             if detector.done:
                 break
 
+    detector.close()
     if detector.result.get("confidence") >= 0.6:
         return detector.result.get("encoding")
 
     return None
+
+
+async def detect_charset(file: str | Path, content_type: str | None) -> str | None:
+    """
+    https://docs.python.org/3/library/codecs.html
+    """
+    return await aiofiles.os.wrap(detect_charset_sync)(file, content_type)
 
 
 USER_AGENT_PATTERN = r"firefox|chrome|safari"
@@ -130,32 +275,6 @@ def is_browser_user_agent(user_agent: str | bytes | None) -> bool:
                 return False
 
     return True
-
-
-def get_xml_from_dict(data: dict[str, Any]) -> bytes:
-    return (
-        xmltodict.unparse(data, short_empty_elements=True)
-        .replace("\n", "")
-        .encode("utf-8")
-    )
-
-
-def get_dict_from_xml(data: bytes, propert_type: str) -> dict[str, Any]:
-    try:
-        result = xmltodict.parse(data, process_namespaces=True)
-
-    except (xmltodict.ParsingInterrupted, xml.parsers.expat.ExpatError) as e:
-        logger.warning(f"parser XML {propert_type} failed: {e}, xml: {data.decode()}")
-        return {}
-
-    try:
-        result = result[f"DAV::{propert_type}"]
-
-    except (ValueError, KeyError) as e:
-        logger.warning(f"parser XML {propert_type} failed: {e}, xml: {data.decode()}")
-        return {}
-
-    return result  # type: ignore
 
 
 def get_timezone() -> ZoneInfo:
@@ -183,3 +302,16 @@ def get_str_from_first_brackets(input: str, start: str, end: str) -> str | None:
         return None
 
     return input[begin_index + 1 : end_index]
+
+
+_XML_COMPAT_NAMES = frozenset({"get_dict_from_xml", "get_xml_from_dict"})
+
+
+def __getattr__(name: str) -> Any:
+    return _deprecated_getattr(
+        __name__,
+        name,
+        _XML_COMPAT_NAMES,
+        "asgi_webdav.property.xml",
+        "v2.5.0",
+    )

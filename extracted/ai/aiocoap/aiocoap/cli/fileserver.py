@@ -34,24 +34,26 @@ optionally with write support, with some caveats:
 
 import argparse
 import asyncio
-from pathlib import Path
+import hashlib
 import logging
-from stat import S_ISREG, S_ISDIR
 import mimetypes
 import tempfile
-import hashlib
+from pathlib import Path
+from stat import S_ISDIR, S_ISREG
 
 import aiocoap
 import aiocoap.error as error
 import aiocoap.numbers.codes as codes
-from aiocoap.resource import Resource
-from aiocoap.util.cli import AsyncCLIDaemon
 from aiocoap.cli.common import (
     add_server_arguments,
-    server_context_from_arguments,
+    add_verbosity_arguments,
     extract_server_arguments,
+    server_context_from_arguments,
+    set_up_logging,
 )
+from aiocoap.resource import Resource
 from aiocoap.resourcedirectory.client.register import Registerer
+from aiocoap.util.cli import AsyncCLIDaemon
 
 
 class InvalidPathError(error.ConstructionRenderableError):
@@ -339,19 +341,13 @@ class FileServer(Resource, aiocoap.interfaces.ObservableResource):
 
 class FileServerProgram(AsyncCLIDaemon):
     async def start(self):
-        try:
-            import colorlog
-        except ImportError:
-            logging.basicConfig()
-        else:
-            colorlog.basicConfig()
-
         self.registerer = None
 
         p = self.build_parser()
 
         opts = p.parse_args()
         server_opts = extract_server_arguments(opts)
+        set_up_logging(opts, [logging.getLogger("fileserver")])
 
         await self.start_with_options(**vars(opts), server_opts=server_opts)
 
@@ -361,14 +357,7 @@ class FileServerProgram(AsyncCLIDaemon):
         p.add_argument(
             "--version", action="version", version="%(prog)s " + aiocoap.meta.version
         )
-        p.add_argument(
-            "-v",
-            "--verbose",
-            help="Be more verbose (repeat to debug)",
-            action="count",
-            dest="verbosity",
-            default=0,
-        )
+        add_verbosity_arguments(p)
         p.add_argument(
             "--register",
             help="Register with a Resource directory",
@@ -382,7 +371,7 @@ class FileServerProgram(AsyncCLIDaemon):
             metavar="LENGTH",
             default=8,
             type=int,
-            choices=range(0, 8),
+            choices=range(8),
         )
         p.add_argument("--write", help="Allow writes by any user", action="store_true")
         p.add_argument(
@@ -400,23 +389,12 @@ class FileServerProgram(AsyncCLIDaemon):
     async def start_with_options(
         self,
         path,
-        verbosity=0,
         register=False,
         server_opts=None,
         write=False,
         etag_length=8,
     ):
         log = logging.getLogger("fileserver")
-        coaplog = logging.getLogger("coap-server")
-
-        if verbosity == 1:
-            log.setLevel(logging.INFO)
-        elif verbosity == 2:
-            log.setLevel(logging.DEBUG)
-            coaplog.setLevel(logging.INFO)
-        elif verbosity >= 3:
-            log.setLevel(logging.DEBUG)
-            coaplog.setLevel(logging.DEBUG)
 
         server = FileServer(path, log, write=write, etag_length=etag_length)
         if server_opts is None:
@@ -431,14 +409,11 @@ class FileServerProgram(AsyncCLIDaemon):
 
         if register is not False:
             if register is not None and register.count("/") != 2:
-                log.warn("Resource directory does not look like a host-only CoAP URI")
+                log.warning(
+                    "Resource directory does not look like a host-only CoAP URI"
+                )
 
             self.registerer = Registerer(self.context, rd=register, lt=60)
-
-            if verbosity == 2:
-                self.registerer.log.setLevel(logging.INFO)
-            elif verbosity >= 3:
-                self.registerer.log.setLevel(logging.DEBUG)
 
     async def shutdown(self):
         if self.registerer is not None:

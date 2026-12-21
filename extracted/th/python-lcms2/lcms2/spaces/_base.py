@@ -9,18 +9,20 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from numpy.typing import DTypeLike
+from numpy.typing import ArrayLike, DTypeLike
 
 from .._channels import check_channel_names, default_channel_names
+from .._constants import DEFAULT_COPYRIGHT, DEFAULT_ICC_VERSION, DEFAULT_RENDERING_INTENT, Intent
+from .._deprecation import renamed_keywords, warn_deprecated
+from .._types import ColorSpaceLike, FlagLike, IntentLike, ProfileLike
 from ._domain import check_circular_channels, resolve_channels_and_domain
+from ._registry import REGISTRY, get, register, registry_key
 
 if TYPE_CHECKING:
     from .._profile import Profile
     from ..icc import ICCWriteResult
 
 __all__ = ["ColorSpace"]
-
-_REGISTRY: dict[str, type[ColorSpace]] = {}
 
 
 def _shape(values: Any) -> tuple:
@@ -134,51 +136,6 @@ class ColorSpace:
         device_domain: tuple | list | None = None,
         channel_names: Sequence[str] | None = None,
     ):
-        """Create a color space from callables, or as a configured subclass.
-
-        Parameters
-        ----------
-        n_channels : int, optional
-            Number of device channels. Defaults to the class attribute, and to the
-            length of `device_domain` when that lists one pair per channel.
-        to_xyz : callable, optional
-            Maps ``(..., n_channels)`` device values to ``(..., 3)`` XYZ.
-            Required unless a subclass overrides `to_xyz`.
-        from_xyz : callable, optional
-            Maps ``(..., 3)`` XYZ to ``(..., n_channels)`` device values.
-            Required unless a subclass overrides `from_xyz`.
-        name : str, optional
-            Display name. Defaults to the registered name.
-        device_domain : tuple or list of tuple, optional
-            Device value range written to ICC profiles: one ``(lo, hi)`` pair
-            shared by every channel, or one pair per channel. Defaults to the
-            class attribute, ``(0.0, 1.0)``.
-        channel_names : sequence of str, optional
-            One name per channel, unique ignoring case. Defaults to the class attribute, and to the
-            conventional names of the ICC data colour space.
-
-        Raises
-        ------
-        TypeError
-            If a direction has no implementation, or has both an override and a
-            callable, or the channel count is neither declared nor implied by
-            `device_domain`.
-        ValueError
-            If `n_channels` disagrees with `device_domain`, a range is invalid, or
-            `channel_names` is not one unique name per channel.
-
-        Examples
-        --------
-        >>> from lcms2.spaces import ColorSpace
-        >>> space = ColorSpace(
-        ...     to_xyz=lambda v: v,
-        ...     from_xyz=lambda xyz: xyz,
-        ...     device_domain=[(0.0, 1.0)] * 3,
-        ...     name="identity",
-        ... )
-        >>> space.n_channels
-        3
-        """
         cls = type(self)
         declared = n_channels if n_channels is not None else self.n_channels
         domain = device_domain if device_domain is not None else self.device_domain
@@ -218,58 +175,94 @@ class ColorSpace:
         if cls.__dict__.get("_abstract", False):
             return
         key = cls.__dict__.get("name")
-        key = _key(key if isinstance(key, str) else cls.__name__)
+        key = registry_key(key if isinstance(key, str) else cls.__name__)
         cls._registry_name = key
         if cls.channel_names is not None:
             cls.channel_names = check_channel_names(cls.channel_names, cls.n_channels)
-        existing = _REGISTRY.get(key)
-        redefined = existing is not None and (existing.__module__, existing.__qualname__) == (
-            cls.__module__,
-            cls.__qualname__,
-        )
-        if existing is not None and existing is not cls and not redefined:
-            warnings.warn(
-                f"ColorSpace {cls.__module__}.{cls.__qualname__} replaces "
-                f"{existing.__module__}.{existing.__qualname__} as {key!r}; "
-                "set a distinct `name` class attribute to keep both",
-                stacklevel=2,
-            )
-        _REGISTRY[key] = cls
+        register(cls, key)
 
     @classmethod
-    def list(cls) -> list:
-        """Return the sorted names of all registered color spaces.
+    def names(cls) -> list[str]:
+        """The sorted names of all registered color spaces.
 
         Returns
         -------
         list of str
-            Registered names, lowercase with ``-`` separators.
+            Registered names, lowercase with ``-`` separators, each accepted by :meth:`get`.
 
         See Also
         --------
-        lcms2.spaces.get : Look a registered space up by name.
+        ColorSpace.get : Look a registered space up by name.
 
         Examples
         --------
-        >>> from lcms2.spaces import ColorSpace
-        >>> "oklab" in ColorSpace.list()
+        >>> from lcms2 import ColorSpace
+        >>> "oklab" in ColorSpace.names()
         True
         """
-        return sorted(_REGISTRY)
+        return sorted(REGISTRY)
+
+    @classmethod
+    def get(cls, name: str) -> ColorSpace:
+        """The registered color space called `name`, as a shared instance.
+
+        Case, spaces, ``-`` and ``_`` are ignored (``"Display P3"`` finds ``"display-p3"``). The
+        same as :func:`lcms2.spaces.get`.
+
+        Parameters
+        ----------
+        name : str
+            Registered name, for example ``"oklab"`` or ``"display-p3"``.
+
+        Returns
+        -------
+        ColorSpace
+            The shared instance.
+
+        Raises
+        ------
+        UnknownNameError
+            If no space is registered under `name`; the message suggests close matches.
+        TypeError
+            If the space needs constructor arguments.
+
+        See Also
+        --------
+        ColorSpace.names : The registered names.
+
+        Examples
+        --------
+        >>> from lcms2 import ColorSpace
+        >>> ColorSpace.get("Display P3").name
+        'display-p3'
+        """
+        return get(name)
+
+    @classmethod
+    def list(cls) -> list[str]:
+        """Deprecated alias of :meth:`names`; removed in 1.0.
+
+        Returns
+        -------
+        list of str
+            Registered names.
+        """
+        warn_deprecated("ColorSpace.list()", "ColorSpace.names()")
+        return cls.names()
 
     def transform(
         self,
-        data: Any,
-        to: Any,
+        data: ArrayLike,
+        to: ColorSpaceLike | ProfileLike,
         *,
-        intent: Any = "relative",
+        intent: IntentLike = "relative",
         bpc: bool = False,
-        proof: Any = None,
+        proof: ProfileLike = None,
         gamut_check: bool = False,
         alarm: Any = None,
         optimize: bool = True,
         precision: str = "auto",
-        flags: Any = None,
+        flags: FlagLike | None = None,
         out: np.ndarray | None = None,
         out_dtype: DTypeLike | None = None,
         normalized: bool = False,
@@ -434,15 +427,16 @@ class ColorSpace:
                 cached = self.__dict__["_profile"] = Profile.from_space(self)
         return cached
 
+    @renamed_keywords("ColorSpace.to_icc_profile", rendering_intent="intent")
     def to_icc_profile(
         self,
         path: str | None = None,
         *,
-        version: int | tuple = 4,
-        rendering_intent: int = 1,
+        version: int | tuple = DEFAULT_ICC_VERSION,
+        intent: IntentLike = DEFAULT_RENDERING_INTENT,
         grid_size: int | None = None,
         description: str | None = None,
-        copyright: str = "No copyright, generated by python-lcms2",
+        copyright: str = DEFAULT_COPYRIGHT,
         force_clut: bool = False,
         strict: bool = False,
     ) -> ICCWriteResult:
@@ -459,8 +453,9 @@ class ColorSpace:
         version : int or tuple of int, optional
             ``2``, ``4``, ``5`` or a published ``(major, minor, bugfix)``
             revision such as ``(4, 2, 0)``. Defaults to 4.
-        rendering_intent : int, optional
-            Header rendering intent. Defaults to 1 (relative colorimetric).
+        intent : Intent, int or str, optional
+            Header rendering intent, as for :meth:`lcms2.Intent.parse` (``"perceptual"``,
+            ``"relative"``). Defaults to relative colorimetric.
         grid_size : int, optional
             Grid points per axis of sampled lookup tables. Defaults to a size chosen
             from the channel count, denser when the functions cannot be traced.
@@ -523,7 +518,7 @@ class ColorSpace:
         result = write_icc_bytes(
             self,
             version=normalize_icc_version(version),
-            rendering_intent=rendering_intent,
+            rendering_intent=int(Intent.parse(intent)),
             grid_size=grid_size,
             description=description,
             copyright=copyright,
@@ -537,52 +532,3 @@ class ColorSpace:
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} name={self.name!r} n_channels={self.n_channels}>"
-
-
-_INSTANCES: dict[type, ColorSpace] = {}
-
-
-def _key(name: object) -> str:
-    return str(name).lower().replace("_", "-")
-
-
-def get(name: str) -> ColorSpace:
-    """The registered color space called `name` (case-insensitive; ``_`` and ``-`` match), as an instance.
-
-    The instance is shared: repeated calls return the same object until another class is
-    registered under that name.
-
-    Parameters
-    ----------
-    name : str
-        Registered name, for example ``"oklab"`` or ``"display-p3"``.
-
-    Returns
-    -------
-    ColorSpace
-        The shared instance.
-
-    Raises
-    ------
-    KeyError
-        If no space is registered under `name`.
-    TypeError
-        If the space needs constructor arguments.
-
-    See Also
-    --------
-    lcms2.spaces.ColorSpace.list : The registered names.
-
-    Examples
-    --------
-    >>> from lcms2.spaces import get
-    >>> get("OKLab").n_channels
-    3
-    """
-    cls = _REGISTRY.get(_key(name))
-    if cls is None:
-        raise KeyError(f"no color space registered as {name!r}; registered: {ColorSpace.list()}")
-    space = _INSTANCES.get(cls)
-    if space is None:
-        space = _INSTANCES[cls] = cls()
-    return space

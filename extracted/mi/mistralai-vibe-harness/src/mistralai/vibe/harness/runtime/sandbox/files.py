@@ -22,6 +22,8 @@ from typing import Annotated, Protocol
 from pydantic import Field, JsonValue, TypeAdapter, field_validator
 
 from ...core import protocol as core_protocol
+from ...sandbox_helpers import state_root
+from ..errors import ApplicationFailure
 from ..logging import get_logger
 from ..model import RuntimeModel
 from ..sandbox_loss import (
@@ -409,6 +411,69 @@ def remove_file_root(path: Path) -> None:
         )
 
 
+class HostFolderRefusedError(ApplicationFailure):
+    """A host folder a sandbox driver will not keep files in: one it did not make, or one it
+    cannot make private to the user. Another attempt would find the same folder, so it is not
+    retried."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, retryable=False)
+
+
+def make_private_host_folder(folder: Path) -> None:
+    """Make the host folder ``folder`` private to the user (``state_root.open_private_directory``),
+    or refuse it with a ``HostFolderRefusedError`` that names it, says what is wrong with it, and
+    how to fix it.
+
+    The fix is on the folder itself: a restored state names the folders it uses, so a session
+    cannot move to other ones.
+    """
+
+    try:
+        state_root.make_private_directory(folder)
+    except state_root.PrivateDirectoryError as error:
+        raise HostFolderRefusedError(
+            f"Sandbox host folder {folder} {error.strerror}. Run chmod go-w on it, remove it, or "
+            "ask its owner to."
+        ) from error
+
+
+def make_private_host_folder_or_warn(folder: Path) -> bool:
+    """Make the host folder ``folder`` private to the user, as ``make_private_host_folder``
+    does, and say whether it did, so that a delete removes what the folder holds only then.
+
+    A missing folder is not made again. A refused folder is named in a warning and left as it
+    is, with what it holds: a removal in it could reach files that are not the sandbox's.
+    """
+
+    if not os.path.lexists(folder):
+        return False
+    try:
+        state_root.make_private_directory(folder)
+    except state_root.PrivateDirectoryError as error:
+        logger.warning(
+            "Sandbox host folder was left as it is", folder=str(folder), problem=error.strerror
+        )
+        return False
+    return True
+
+
+def private_host_folders(folders: Sequence[Path], refused: set[Path]) -> bool:
+    """Make each host folder of ``folders``, outermost first, private to the user, as
+    ``make_private_host_folder_or_warn`` does, and say whether all of them are.
+
+    It stops at the first one that is missing or refused, and adds it to ``refused``. A folder
+    already in ``refused`` stops it too, without another warning, so a delete that meets one
+    refused folder above several of its folders names it once.
+    """
+
+    for folder in folders:
+        if folder in refused or not make_private_host_folder_or_warn(folder):
+            refused.add(folder)
+            return False
+    return True
+
+
 def files_to_tar(files: Sequence[ResolvedFile], *, owner: tuple[int, int] | None = None) -> bytes:
     """Archive ``files`` for a driver to extract, dated now: an undated entry reads as 1970.
 
@@ -448,6 +513,7 @@ __all__ = [
     "SANDBOX_FILES_ROOT",
     "FileResolver",
     "FileSource",
+    "HostFolderRefusedError",
     "InlineFile",
     "LossAwareSandboxFileWriter",
     "ResolvedFile",
@@ -459,6 +525,8 @@ __all__ = [
     "files_to_tar",
     "inline_file_source",
     "is_normalized_absolute_posix_path",
+    "make_private_host_folder",
+    "make_private_host_folder_or_warn",
     "normalized_relative_path",
     "normalized_sandbox_root",
     "previous_sandbox_files_folder",

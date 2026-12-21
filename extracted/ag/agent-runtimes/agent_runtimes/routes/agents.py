@@ -1941,6 +1941,21 @@ async def _create_agent(
     # Generate agent ID from name (lowercase, replace spaces with hyphens)
     agent_id = request.name.lower().replace(" ", "-")
 
+    # The platform's instance of a named spec, and any agent of a runtime that
+    # serves a deployment, is made with nothing its spec does not name
+    # (`ceiling.create_refusal`), whoever asks and whatever spec was forwarded
+    # beside it. An agent made on its caller's own runtime for no such instance
+    # is its caller's to author: its fields, or a spec laid over the library's,
+    # say what it is.
+    from agent_runtimes.agents.ceiling import create_refusal, made_for_the_platform
+    from agent_runtimes.agents.principal import a_deployment_is_served
+
+    narrow_only = (
+        made_for_the_platform(request.agentspec_instance)
+        or bool(launched_for())
+        or a_deployment_is_served()
+    )
+
     # Check if agent already exists
     if agent_id in _agents:
         rekeyed = await _under_its_recorded_uid(agent_id, request)
@@ -2018,9 +2033,20 @@ async def _create_agent(
                     status_code=404,
                     detail=f"Agent spec '{request.agent_spec_id}' not found in library.",
                 )
-            if forwarded_spec:
-                # The launch's spec wins: the person's edits (a trigger's prompt among them).
-                library_spec = launch_over_library(library_spec, forwarded_spec)
+            # The launch's spec wins: the person's edits (a trigger's prompt among
+            # them). A saved agent's version comes as `agentspec` (the Evals
+            # engine, a deployment): saved under the library agent's own id,
+            # its prompt, welcome and suggestions are its own, never the
+            # library's. Under another id it runs on that agent's view, and
+            # what it says over it is added after its contexts (below).
+            launch_spec = forwarded_spec or (
+                launch_spec_flat(request.agentspec)
+                if request.agentspec
+                and request.agentspec.get("id") == request.agent_spec_id
+                else {}
+            )
+            if launch_spec:
+                library_spec = launch_over_library(library_spec, launch_spec)
                 logger.info(
                     f"Using the launch's spec for agent '{agent_id}', over library spec '{request.agent_spec_id}'"
                 )
@@ -2570,6 +2596,28 @@ async def _create_agent(
             request.memory, request.memory_config = agent_memory(
                 running_app, request.agentspec_instance
             )
+        # Every default is laid by now, and nothing is started or built yet.
+        if narrow_only:
+            from agent_runtimes.agents.loading import agent_id_of as _run_view_of
+
+            named_spec = (
+                _run_view_of(running_app)
+                if running_app is not None
+                else request.agent_spec_id
+            )
+            beyond_spec = create_refusal(
+                {
+                    "enable_codemode": request.enable_codemode,
+                    "sandbox_variant": request.sandbox_variant,
+                    "skills": request.skills,
+                    "backend_tools": request.backend_tools,
+                    "selected_mcp_servers": request.selected_mcp_servers,
+                },
+                app=running_app,
+                library=get_library_agent_spec(named_spec) if named_spec else None,
+            )
+            if beyond_spec:
+                raise HTTPException(status_code=422, detail=beyond_spec)
         # What its organization, teams and person let it load and require to
         # run, read from IAM now (fail closed on a managed runtime): the skills
         # they withhold left out before its model sees them, kept for its
@@ -2600,16 +2648,41 @@ async def _create_agent(
         ) as unavailable:
             raise HTTPException(status_code=503, detail=str(unavailable)) from None
         request.skills = withhold_skills(agent_id, request.skills, permissions)
+        # The gateway's servers it connects to in each user's name alone: no
+        # process is started for them, with no key of the runtime's; each run
+        # reaches them with the token of who asks (`toolsets_for_the_run`).
+        from agent_runtimes.agents.acting import (
+            catalogue_connections,
+            only_in_users_name,
+        )
+
+        its_connections = (
+            list(running_app.mcp_servers)
+            if running_app is not None
+            else catalogue_connections(request.agent_spec_id)
+        )
+        in_their_name = only_in_users_name(its_connections)
         # Every server it named left out (a Tavily-only agent without the key,
         # or on Kagent): it reaches none, never every server the runtime knows.
         every_server_left_out = False
+        if in_their_name:
+            in_process = [
+                server
+                for server in selected_mcp_servers
+                if _ref_id_of(server.id) not in in_their_name
+            ]
+            every_server_left_out = bool(selected_mcp_servers) and not in_process
+            selected_mcp_servers = in_process
+            request.selected_mcp_servers = selected_mcp_servers
         if left_out.servers:
             kept_servers = [
                 server
                 for server in selected_mcp_servers
                 if _ref_id_of(server.id) not in left_out.servers
             ]
-            every_server_left_out = bool(selected_mcp_servers) and not kept_servers
+            every_server_left_out = every_server_left_out or (
+                bool(selected_mcp_servers) and not kept_servers
+            )
             selected_mcp_servers = kept_servers
             request.selected_mcp_servers = selected_mcp_servers
 
@@ -3455,9 +3528,7 @@ async def _create_agent(
             # with the token of who talks to it.
             from agent_runtimes.agents.acting import remember_servers_in_users_name
 
-            remember_servers_in_users_name(
-                agent_id, running_app.mcp_servers if running_app is not None else None
-            )
+            remember_servers_in_users_name(agent_id, its_connections)
             # The companies it works with as a personal agent, each the
             # gateway's `pap` toolset for it (ADR-1).
             from agent_runtimes.agents.poppy_connections import remember_agent
@@ -6603,7 +6674,16 @@ async def configure_from_spec_endpoint(
         )
 
     # ── 4. Build the CreateAgentRequest that represents this spec ────
-    server_codemode = os.environ.get("AGENT_RUNTIMES_CODEMODE", "").lower() == "true"
+    # The process's switch turns codemode on for its operator's own agents; the
+    # platform's instance of a library spec has the codemode its spec says (an
+    # agent/v1 one, its shell's).
+    from agent_runtimes.agents.ceiling import made_for_the_platform
+
+    server_codemode = os.environ.get(
+        "AGENT_RUNTIMES_CODEMODE", ""
+    ).lower() == "true" and (
+        body.agentspec is not None or not made_for_the_platform(body.agentspec_instance)
+    )
 
     # Recreated on the transport it is served on: an agent served over AG-UI
     # and recreated on the default transport was never registered for AG-UI

@@ -98,7 +98,7 @@ def _marker(block: ContentBlock, connectors: Mapping[UUID, MountedConnector]) ->
 
     connector_id = _connector_id(block)
     connector = connectors.get(connector_id) if connector_id is not None else None
-    title = _sanitize_title(connector.title if connector is not None else block.title or "")
+    title = _sanitize_title(connector.title if connector is not None else _link_title(block))
     detail = (
         f"tools: {connector.tool_group}"
         if connector is not None and connector.tool_group is not None
@@ -125,6 +125,17 @@ def _connector_id(block: ResourceLinkContentBlock) -> UUID | None:
     if connector_id.version not in range(1, 9) and connector_id.int not in (0, 2**128 - 1):
         return None
     return connector_id
+
+
+def _link_title(block: ResourceLinkContentBlock) -> str:
+    """The name a person reads for the link, as MCP shows one: its title, else its name.
+
+    A name that only repeats the URI is how a link with no name reaches the Runtime, so it is none.
+    """
+
+    if block.title:
+        return block.title
+    return "" if block.name == block.uri else block.name
 
 
 def _sanitize_title(title: str) -> str:

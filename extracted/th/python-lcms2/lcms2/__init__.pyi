@@ -17,15 +17,17 @@ from ._constants import (
     Intent as Intent,
 )
 from ._convert import convert as convert
-from ._curves import ToneCurve as ToneCurve
+from ._curves import CurveSegment as CurveSegment, ToneCurve as ToneCurve
 from ._data import RGB_SPACES as RGB_SPACES, WHITE_POINTS as WHITE_POINTS
 from ._errors import (
     CMSError as CMSError,
     ICCParseError as ICCParseError,
     ICCWriteError as ICCWriteError,
     ICCWriteWarning as ICCWriteWarning,
+    UnknownNameError as UnknownNameError,
 )
 from ._formats import FORMATS as FORMATS
+from ._gamut import Gamut as Gamut
 from ._parallel import get_threads as get_threads, set_threads as set_threads
 from ._parse import parse_color as parse_color, parse_colors as parse_colors, to_hex as to_hex
 from ._profile import Profile as Profile
@@ -40,6 +42,8 @@ __all__ = [
     "CIECAM02",
     "ColorSpace",
     "Colormap",
+    "CurveSegment",
+    "Gamut",
     "ToneCurve",
     "cgats",
     "colorimetry",
@@ -54,6 +58,7 @@ __all__ = [
     "ICCParseError",
     "ICCWriteError",
     "ICCWriteWarning",
+    "UnknownNameError",
     "ColorSpaceSignature",
     "DeviceClass",
     "FORMATS",

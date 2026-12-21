@@ -37,6 +37,7 @@ def plot_rank_dist(
     coords=None,
     sample_dims=None,
     compact=True,
+    thin=None,
     combined=False,
     kind=None,
     envelope_prob=None,
@@ -44,12 +45,13 @@ def plot_rank_dist(
     backend=None,
     labeller=None,
     aes_by_visuals: Mapping[
-        Literal["dist", "rank", "label", "ticklabels", "xlabel_rank"], Sequence[str]
+        Literal["dist", "rank", "ref_line", "label", "ticklabels", "xlabel_rank"], Sequence[str]
     ] = None,
     visuals: Mapping[
         Literal[
             "dist",
             "rank",
+            "ref_line",
             "label",
             "ticklabels",
             "xlabel_rank",
@@ -72,7 +74,7 @@ def plot_rank_dist(
 
     Parameters
     ----------
-    dt : DataTree
+    dt : DataTree, Dataset, or DataArray
         Input data
     var_names : str or list of str, optional
         One or more variables to be plotted.
@@ -86,6 +88,9 @@ def plot_rank_dist(
     sample_dims : str or sequence of hashable, optional
         Dimensions to reduce unless mapped to an aesthetic.
         Defaults to ``rcParams["data.sample_dims"]``
+    thin : bool, default None
+        Whether to thin the data before plotting. This
+        argument has no effect and it will be removed in future versions.
     compact : bool, default True
         Plot multidimensional variables in a single :term:`plot`.
     combined : bool, default False
@@ -95,7 +100,7 @@ def plot_rank_dist(
         How to represent the marginal density.
         Defaults to ``rcParams["plot.density_kind"]``
     envelope_prob : float, optional
-        Indicates the probability that should be contained within the envelope.
+        Indicates the probability threshold to highlight points.
         Defaults to ``rcParams["stats.envelope_prob"]``.
     plot_collection : PlotCollection, optional
     backend : {"matplotlib", "bokeh"}, optional
@@ -116,6 +121,7 @@ def plot_rank_dist(
           * "dot" -> passed to :func:`~arviz_plots.visuals.scatter_xy`
 
         * "rank" -> passed to :func:`~.visuals.ecdf_line`
+        * "ref_line" -> passed to :func:`~.visuals.line_xy`
         * "label" -> :func:`~.visuals.labelled_x` and :func:`~.visuals.labelled_y`
         * "ticklabels" -> :func:`~.visuals.ticklabel_props`
         * "xlabel_rank" -> :func:`~.visuals.labelled_x`
@@ -125,8 +131,7 @@ def plot_rank_dist(
         Valid keys are:
 
         * dist -> passed to kde, ecdf, ...
-        * ecdf_pit -> passed to :func:`~arviz_stats.ecdf_utils.ecdf_pit`. Default is
-          ``{"n_simulations": 1000}``.
+        * ecdf_pit -> passed to :func:`~xarray.Dataset.azstats.uniformity_test`.
 
     **pc_kwargs
         Passed to :class:`arviz_plots.PlotCollection.grid`
@@ -346,12 +351,19 @@ def plot_rank_dist(
 
     # rank
     rank_kwargs = get_visual_kwargs(visuals, "rank")
+    ref_line_kwargs = get_visual_kwargs(visuals, "ref_line")
     div_kwargs = get_visual_kwargs(visuals, "divergence")
     xlabel_kwargs = get_visual_kwargs(visuals, "xlabel_rank")
-    visuals_rank = {"ecdf_lines": rank_kwargs, "xlabel": xlabel_kwargs, "title": False}
+    visuals_rank = {
+        "ecdf_lines": rank_kwargs,
+        "xlabel": xlabel_kwargs,
+        "title": False,
+        "ref_line": ref_line_kwargs,
+    }
     aes_by_visuals_rank = {
         "ecdf_lines": aes_by_visuals.get("rank", {}),
         "xlabel": aes_by_visuals.get("xlabel_rank", {}),
+        "ref_line": aes_by_visuals.get("ref_line", {}),
     }
     plot_collection.coords = {"column": "rank"}
     plot_rank(
@@ -360,6 +372,7 @@ def plot_rank_dist(
         filter_vars=filter_vars,
         group=group,
         coords=coords,
+        thin=thin,
         sample_dims=sample_dims,
         envelope_prob=envelope_prob,
         plot_collection=plot_collection,

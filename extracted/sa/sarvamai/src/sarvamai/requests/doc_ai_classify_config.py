@@ -3,10 +3,11 @@
 import typing
 
 import typing_extensions
+from ..types.doc_ai_classify_config_unknown_policy import DocAiClassifyConfigUnknownPolicy
 from ..types.doc_ai_classify_config_unmatched_behavior import DocAiClassifyConfigUnmatchedBehavior
 from .doc_ai_classify_category import DocAiClassifyCategoryParams
+from .doc_ai_classify_review_policy import DocAiClassifyReviewPolicyParams
 from .doc_ai_page_ranges import DocAiPageRangesParams
-from .doc_ai_review_policy import DocAiReviewPolicyParams
 
 
 class DocAiClassifyConfigParams(typing_extensions.TypedDict):
@@ -31,4 +32,8 @@ class DocAiClassifyConfigParams(typing_extensions.TypedDict):
     `single` only.
     """
 
-    review_policy: typing_extensions.NotRequired[DocAiReviewPolicyParams]
+    review_policy: typing_extensions.NotRequired[DocAiClassifyReviewPolicyParams]
+    unknown_policy: typing_extensions.NotRequired[DocAiClassifyConfigUnknownPolicy]
+    """
+    What happens when no category fits. `return` returns `unknown`. `review` also adds the review reason `UNKNOWN_POLICY_REVIEW` and sends the document to review.
+    """

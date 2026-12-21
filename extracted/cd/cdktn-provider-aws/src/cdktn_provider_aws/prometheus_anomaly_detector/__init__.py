@@ -1,7 +1,7 @@
 r'''
 # `aws_prometheus_anomaly_detector`
 
-Refer to the Terraform Registry for docs: [`aws_prometheus_anomaly_detector`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector).
+Refer to the Terraform Registry for docs: [`aws_prometheus_anomaly_detector`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class PrometheusAnomalyDetector(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.prometheusAnomalyDetector.PrometheusAnomalyDetector",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector aws_prometheus_anomaly_detector}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector aws_prometheus_anomaly_detector}.'''
 
     def __init__(
         self,
@@ -72,19 +72,19 @@ class PrometheusAnomalyDetector(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector aws_prometheus_anomaly_detector} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector aws_prometheus_anomaly_detector} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#alias PrometheusAnomalyDetector#alias}.
-        :param workspace_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#workspace_id PrometheusAnomalyDetector#workspace_id}.
-        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#configuration PrometheusAnomalyDetector#configuration}
-        :param evaluation_interval_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#evaluation_interval_in_seconds PrometheusAnomalyDetector#evaluation_interval_in_seconds}.
-        :param labels: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#labels PrometheusAnomalyDetector#labels}.
-        :param missing_data_action: missing_data_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#missing_data_action PrometheusAnomalyDetector#missing_data_action}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#region PrometheusAnomalyDetector#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#tags PrometheusAnomalyDetector#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#timeouts PrometheusAnomalyDetector#timeouts}
+        :param alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#alias PrometheusAnomalyDetector#alias}.
+        :param workspace_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#workspace_id PrometheusAnomalyDetector#workspace_id}.
+        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#configuration PrometheusAnomalyDetector#configuration}
+        :param evaluation_interval_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#evaluation_interval_in_seconds PrometheusAnomalyDetector#evaluation_interval_in_seconds}.
+        :param labels: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#labels PrometheusAnomalyDetector#labels}.
+        :param missing_data_action: missing_data_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#missing_data_action PrometheusAnomalyDetector#missing_data_action}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#region PrometheusAnomalyDetector#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#tags PrometheusAnomalyDetector#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#timeouts PrometheusAnomalyDetector#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -131,7 +131,7 @@ class PrometheusAnomalyDetector(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the PrometheusAnomalyDetector to import.
-        :param import_from_id: The id of the existing PrometheusAnomalyDetector that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing PrometheusAnomalyDetector that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the PrometheusAnomalyDetector to import is found.
         '''
         if __debug__:
@@ -177,9 +177,9 @@ class PrometheusAnomalyDetector(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#create PrometheusAnomalyDetector#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#delete PrometheusAnomalyDetector#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#update PrometheusAnomalyDetector#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#create PrometheusAnomalyDetector#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#delete PrometheusAnomalyDetector#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#update PrometheusAnomalyDetector#update}
         '''
         value = PrometheusAnomalyDetectorTimeouts(
             create=create, delete=delete, update=update
@@ -441,15 +441,15 @@ class PrometheusAnomalyDetectorConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#alias PrometheusAnomalyDetector#alias}.
-        :param workspace_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#workspace_id PrometheusAnomalyDetector#workspace_id}.
-        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#configuration PrometheusAnomalyDetector#configuration}
-        :param evaluation_interval_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#evaluation_interval_in_seconds PrometheusAnomalyDetector#evaluation_interval_in_seconds}.
-        :param labels: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#labels PrometheusAnomalyDetector#labels}.
-        :param missing_data_action: missing_data_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#missing_data_action PrometheusAnomalyDetector#missing_data_action}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#region PrometheusAnomalyDetector#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#tags PrometheusAnomalyDetector#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#timeouts PrometheusAnomalyDetector#timeouts}
+        :param alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#alias PrometheusAnomalyDetector#alias}.
+        :param workspace_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#workspace_id PrometheusAnomalyDetector#workspace_id}.
+        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#configuration PrometheusAnomalyDetector#configuration}
+        :param evaluation_interval_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#evaluation_interval_in_seconds PrometheusAnomalyDetector#evaluation_interval_in_seconds}.
+        :param labels: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#labels PrometheusAnomalyDetector#labels}.
+        :param missing_data_action: missing_data_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#missing_data_action PrometheusAnomalyDetector#missing_data_action}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#region PrometheusAnomalyDetector#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#tags PrometheusAnomalyDetector#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#timeouts PrometheusAnomalyDetector#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -574,14 +574,14 @@ class PrometheusAnomalyDetectorConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def alias(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#alias PrometheusAnomalyDetector#alias}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#alias PrometheusAnomalyDetector#alias}.'''
         result = self._values.get("alias")
         assert result is not None, "Required property 'alias' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def workspace_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#workspace_id PrometheusAnomalyDetector#workspace_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#workspace_id PrometheusAnomalyDetector#workspace_id}.'''
         result = self._values.get("workspace_id")
         assert result is not None, "Required property 'workspace_id' is missing"
         return typing.cast(builtins.str, result)
@@ -592,20 +592,20 @@ class PrometheusAnomalyDetectorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfiguration"]]]:
         '''configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#configuration PrometheusAnomalyDetector#configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#configuration PrometheusAnomalyDetector#configuration}
         '''
         result = self._values.get("configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfiguration"]]], result)
 
     @builtins.property
     def evaluation_interval_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#evaluation_interval_in_seconds PrometheusAnomalyDetector#evaluation_interval_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#evaluation_interval_in_seconds PrometheusAnomalyDetector#evaluation_interval_in_seconds}.'''
         result = self._values.get("evaluation_interval_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def labels(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#labels PrometheusAnomalyDetector#labels}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#labels PrometheusAnomalyDetector#labels}.'''
         result = self._values.get("labels")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -615,7 +615,7 @@ class PrometheusAnomalyDetectorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorMissingDataAction"]]]:
         '''missing_data_action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#missing_data_action PrometheusAnomalyDetector#missing_data_action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#missing_data_action PrometheusAnomalyDetector#missing_data_action}
         '''
         result = self._values.get("missing_data_action")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorMissingDataAction"]]], result)
@@ -624,14 +624,14 @@ class PrometheusAnomalyDetectorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#region PrometheusAnomalyDetector#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#region PrometheusAnomalyDetector#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#tags PrometheusAnomalyDetector#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#tags PrometheusAnomalyDetector#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -639,7 +639,7 @@ class PrometheusAnomalyDetectorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["PrometheusAnomalyDetectorTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#timeouts PrometheusAnomalyDetector#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#timeouts PrometheusAnomalyDetector#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["PrometheusAnomalyDetectorTimeouts"], result)
@@ -668,7 +668,7 @@ class PrometheusAnomalyDetectorConfiguration:
         random_cut_forest: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["PrometheusAnomalyDetectorConfigurationRandomCutForest", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param random_cut_forest: random_cut_forest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#random_cut_forest PrometheusAnomalyDetector#random_cut_forest}
+        :param random_cut_forest: random_cut_forest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#random_cut_forest PrometheusAnomalyDetector#random_cut_forest}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b4a78be8f1ee996cf61f1ec9a6cee7eb5e64c74c1f2668cc4cf6e2da51d19372)
@@ -683,7 +683,7 @@ class PrometheusAnomalyDetectorConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfigurationRandomCutForest"]]]:
         '''random_cut_forest block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#random_cut_forest PrometheusAnomalyDetector#random_cut_forest}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#random_cut_forest PrometheusAnomalyDetector#random_cut_forest}
         '''
         result = self._values.get("random_cut_forest")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfigurationRandomCutForest"]]], result)
@@ -851,11 +851,11 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForest:
         shingle_size: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#query PrometheusAnomalyDetector#query}.
-        :param ignore_near_expected_from_above: ignore_near_expected_from_above block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#ignore_near_expected_from_above PrometheusAnomalyDetector#ignore_near_expected_from_above}
-        :param ignore_near_expected_from_below: ignore_near_expected_from_below block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#ignore_near_expected_from_below PrometheusAnomalyDetector#ignore_near_expected_from_below}
-        :param sample_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#sample_size PrometheusAnomalyDetector#sample_size}.
-        :param shingle_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#shingle_size PrometheusAnomalyDetector#shingle_size}.
+        :param query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#query PrometheusAnomalyDetector#query}.
+        :param ignore_near_expected_from_above: ignore_near_expected_from_above block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#ignore_near_expected_from_above PrometheusAnomalyDetector#ignore_near_expected_from_above}
+        :param ignore_near_expected_from_below: ignore_near_expected_from_below block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#ignore_near_expected_from_below PrometheusAnomalyDetector#ignore_near_expected_from_below}
+        :param sample_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#sample_size PrometheusAnomalyDetector#sample_size}.
+        :param shingle_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#shingle_size PrometheusAnomalyDetector#shingle_size}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0c01b3212f958b24cc19ebb63a86666200e0750b98f81990ca8adf66023d03b1)
@@ -878,7 +878,7 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForest:
 
     @builtins.property
     def query(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#query PrometheusAnomalyDetector#query}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#query PrometheusAnomalyDetector#query}.'''
         result = self._values.get("query")
         assert result is not None, "Required property 'query' is missing"
         return typing.cast(builtins.str, result)
@@ -889,7 +889,7 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForest:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromAbove"]]]:
         '''ignore_near_expected_from_above block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#ignore_near_expected_from_above PrometheusAnomalyDetector#ignore_near_expected_from_above}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#ignore_near_expected_from_above PrometheusAnomalyDetector#ignore_near_expected_from_above}
         '''
         result = self._values.get("ignore_near_expected_from_above")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromAbove"]]], result)
@@ -900,20 +900,20 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForest:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow"]]]:
         '''ignore_near_expected_from_below block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#ignore_near_expected_from_below PrometheusAnomalyDetector#ignore_near_expected_from_below}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#ignore_near_expected_from_below PrometheusAnomalyDetector#ignore_near_expected_from_below}
         '''
         result = self._values.get("ignore_near_expected_from_below")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow"]]], result)
 
     @builtins.property
     def sample_size(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#sample_size PrometheusAnomalyDetector#sample_size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#sample_size PrometheusAnomalyDetector#sample_size}.'''
         result = self._values.get("sample_size")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def shingle_size(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#shingle_size PrometheusAnomalyDetector#shingle_size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#shingle_size PrometheusAnomalyDetector#shingle_size}.'''
         result = self._values.get("shingle_size")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -942,8 +942,8 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFro
         ratio: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param amount: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#amount PrometheusAnomalyDetector#amount}.
-        :param ratio: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#ratio PrometheusAnomalyDetector#ratio}.
+        :param amount: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#amount PrometheusAnomalyDetector#amount}.
+        :param ratio: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#ratio PrometheusAnomalyDetector#ratio}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e560e978ead7196f45a6ab870a3be9459fcb5879acdaa630bb7ea92383cf4ea7)
@@ -957,13 +957,13 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFro
 
     @builtins.property
     def amount(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#amount PrometheusAnomalyDetector#amount}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#amount PrometheusAnomalyDetector#amount}.'''
         result = self._values.get("amount")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def ratio(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#ratio PrometheusAnomalyDetector#ratio}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#ratio PrometheusAnomalyDetector#ratio}.'''
         result = self._values.get("ratio")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1132,8 +1132,8 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFro
         ratio: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param amount: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#amount PrometheusAnomalyDetector#amount}.
-        :param ratio: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#ratio PrometheusAnomalyDetector#ratio}.
+        :param amount: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#amount PrometheusAnomalyDetector#amount}.
+        :param ratio: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#ratio PrometheusAnomalyDetector#ratio}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b4c95d5c494ae6cb8beab0e6d0628686b25528c9b04a34c151ae197e6e9cef74)
@@ -1147,13 +1147,13 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFro
 
     @builtins.property
     def amount(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#amount PrometheusAnomalyDetector#amount}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#amount PrometheusAnomalyDetector#amount}.'''
         result = self._values.get("amount")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def ratio(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#ratio PrometheusAnomalyDetector#ratio}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#ratio PrometheusAnomalyDetector#ratio}.'''
         result = self._values.get("ratio")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1167,146 +1167,6 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFro
         return "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.prometheusAnomalyDetector.PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ea866a3fe7bb212c8ed0afdc7520e6481df0e6b7535724238e02c662ee01f4c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f2777278089de3d6e7f4186477fb37c51c2f9772550a38c10b0fad16159eea1e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e8a371cdccd596827d66ace4aa38dd2d4babf8dae3a93012bbdd175cb8a5b0b6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.prometheusAnomalyDetector.PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d1ab33804dead60e6d603fc26efe6e5fe7ff28fd8489a4c0e5b88a4fdc5a589b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetAmount")
-    def reset_amount(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAmount", []))
-
-    @jsii.member(jsii_name="resetRatio")
-    def reset_ratio(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRatio", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="amountInput")
-    def amount_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "amountInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ratioInput")
-    def ratio_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "ratioInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="amount")
-    def amount(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "amount"))
-
-    @amount.setter
-    def amount(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0cf23bc3de25d0848faa46668d41a2c3890ff734082e8b64a4b6ed9999859ab2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "amount", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="ratio")
-    def ratio(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "ratio"))
-
-    @ratio.setter
-    def ratio(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__80fa20d6f978252492f71fc505fcf6a85e46aeb9fe9158cacb0133e715e39825)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ratio", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d1e1b330add92aa643225c6fadd93247855a1774db72da1a4d2710f75d93ac7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class PrometheusAnomalyDetectorConfigurationRandomCutForestList(
@@ -1442,8 +1302,8 @@ class PrometheusAnomalyDetectorConfigurationRandomCutForestOutputReference(
     @jsii.member(jsii_name="ignoreNearExpectedFromBelow")
     def ignore_near_expected_from_below(
         self,
-    ) -> "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowList":
-        return typing.cast("PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowList", jsii.get(self, "ignoreNearExpectedFromBelow"))
+    ) -> "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromAboveList":
+        return typing.cast("PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromAboveList", jsii.get(self, "ignoreNearExpectedFromBelow"))
 
     @builtins.property
     @jsii.member(jsii_name="ignoreNearExpectedFromAboveInput")
@@ -1541,8 +1401,8 @@ class PrometheusAnomalyDetectorMissingDataAction:
         skip: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param mark_as_anomaly: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#mark_as_anomaly PrometheusAnomalyDetector#mark_as_anomaly}.
-        :param skip: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#skip PrometheusAnomalyDetector#skip}.
+        :param mark_as_anomaly: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#mark_as_anomaly PrometheusAnomalyDetector#mark_as_anomaly}.
+        :param skip: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#skip PrometheusAnomalyDetector#skip}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0b3216cc6c112965ada3e542d4668e07b39249dbf9878bb95c13e3936c37df49)
@@ -1558,7 +1418,7 @@ class PrometheusAnomalyDetectorMissingDataAction:
     def mark_as_anomaly(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#mark_as_anomaly PrometheusAnomalyDetector#mark_as_anomaly}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#mark_as_anomaly PrometheusAnomalyDetector#mark_as_anomaly}.'''
         result = self._values.get("mark_as_anomaly")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1566,7 +1426,7 @@ class PrometheusAnomalyDetectorMissingDataAction:
     def skip(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#skip PrometheusAnomalyDetector#skip}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#skip PrometheusAnomalyDetector#skip}.'''
         result = self._values.get("skip")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1748,9 +1608,9 @@ class PrometheusAnomalyDetectorTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#create PrometheusAnomalyDetector#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#delete PrometheusAnomalyDetector#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#update PrometheusAnomalyDetector#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#create PrometheusAnomalyDetector#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#delete PrometheusAnomalyDetector#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#update PrometheusAnomalyDetector#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4c95b858b59850b58aae7182b096e4d95353b2b8b0ebcbac944d97431dea9b39)
@@ -1769,7 +1629,7 @@ class PrometheusAnomalyDetectorTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#create PrometheusAnomalyDetector#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#create PrometheusAnomalyDetector#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1778,7 +1638,7 @@ class PrometheusAnomalyDetectorTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#delete PrometheusAnomalyDetector#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#delete PrometheusAnomalyDetector#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1787,7 +1647,7 @@ class PrometheusAnomalyDetectorTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/prometheus_anomaly_detector#update PrometheusAnomalyDetector#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/prometheus_anomaly_detector#update PrometheusAnomalyDetector#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1916,8 +1776,6 @@ __all__ = [
     "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromAboveList",
     "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromAboveOutputReference",
     "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow",
-    "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowList",
-    "PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelowOutputReference",
     "PrometheusAnomalyDetectorConfigurationRandomCutForestList",
     "PrometheusAnomalyDetectorConfigurationRandomCutForestOutputReference",
     "PrometheusAnomalyDetectorMissingDataAction",
@@ -2150,53 +2008,6 @@ def _typecheckingstub__b4c95d5c494ae6cb8beab0e6d0628686b25528c9b04a34c151ae197e6
     *,
     amount: typing.Optional[jsii.Number] = None,
     ratio: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ea866a3fe7bb212c8ed0afdc7520e6481df0e6b7535724238e02c662ee01f4c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f2777278089de3d6e7f4186477fb37c51c2f9772550a38c10b0fad16159eea1e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e8a371cdccd596827d66ace4aa38dd2d4babf8dae3a93012bbdd175cb8a5b0b6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d1ab33804dead60e6d603fc26efe6e5fe7ff28fd8489a4c0e5b88a4fdc5a589b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0cf23bc3de25d0848faa46668d41a2c3890ff734082e8b64a4b6ed9999859ab2(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__80fa20d6f978252492f71fc505fcf6a85e46aeb9fe9158cacb0133e715e39825(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3d1e1b330add92aa643225c6fadd93247855a1774db72da1a4d2710f75d93ac7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, PrometheusAnomalyDetectorConfigurationRandomCutForestIgnoreNearExpectedFromBelow]],
 ) -> None:
     """Type checking stubs"""
     pass

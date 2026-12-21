@@ -58,6 +58,7 @@ class CoverpointModel(CoverItemBase):
         self.n_illegal_bins = 0
         self.unhit_s : Set[int] = set()
         self.hit_l : List[int] = []
+        self._sampled_bins : List[int] = []
         self.hit_ignore_l : List[int] = []
         self.hit_illegal_l : List[int] = []
         self.bin_model_l = []
@@ -74,6 +75,10 @@ class CoverpointModel(CoverItemBase):
             self.options = CoverageOptionsModel()
         else:
             self.options = options
+
+        # type_option (IEEE 1800 19.7.1): type_options.weight weights this
+        # coverpoint in the type (cumulative) coverage of the covergroup
+        self.type_options = CoverageOptionsModel()
 
     def set_target_value_cache(self, val, iff=True):
         self.target_val_cache = val
@@ -183,6 +188,7 @@ class CoverpointModel(CoverItemBase):
         return self.coverage
         
     def sample(self):
+        self._sampled_bins.clear()
         if self.iff is not None and not self.iff_val_cache_valid:
             self.iff_val_cache_valid = True
             self.iff_val_cache = bool(self.iff.val())
@@ -203,13 +209,17 @@ class CoverpointModel(CoverItemBase):
             return -1
         
     def coverage_ev(self, bin_idx, bin_type):
-        """Called by a bin to signal that an uncovered bin has been covered"""
+        """Called by a bin on every hit. Regular-bin hits are also recorded
+        for the current sample so crosses can see all matching bins."""
         self.coverage_calc_valid = False
         if bin_type == CoverpointBinType.Bins:
-            if bin_idx in self.unhit_s:
+            self._sampled_bins.append(bin_idx)
+            self.hit_l[bin_idx] += 1
+            # A bin is covered once it has at least option.at_least hits
+            if (bin_idx in self.unhit_s
+                    and self.hit_l[bin_idx] >= self.options.at_least):
                 self.parent.coverage_ev(self, bin_idx)
                 self.unhit_s.remove(bin_idx)
-            self.hit_l[bin_idx] += 1
             self.coverage_calc_valid = False
         elif bin_type == CoverpointBinType.Ignore:
             self.hit_ignore_l[bin_idx] += 1
@@ -270,11 +280,8 @@ class CoverpointModel(CoverItemBase):
         return b.get_bin_name(idx)
     
     def get_hit_bins(self, bin_l):
-        bin_idx = 0
-        for b in self.bin_model_l:
-            if b.hit_idx() != -1:
-                bin_l.append(bin_idx + b.hit_idx())
-            bin_idx += b.n_bins()
+        """Append the regular bin indices hit by the most recent sample."""
+        bin_l.extend(self._sampled_bins)
 
     def equals(self, oth:'CoverpointModel')->bool:
         eq = True
@@ -303,6 +310,7 @@ class CoverpointModel(CoverItemBase):
     
     def clone(self)->'CoverpointModel':
         ret = CoverpointModel(self.target, self.name, self.options.clone())
+        ret.type_options = self.type_options.clone()
         ret.srcinfo_decl = None if self.srcinfo_decl is None else self.srcinfo_decl.clone()
         
         for bn in self.bin_model_l:

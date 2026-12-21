@@ -1,7 +1,7 @@
 r'''
 # `aws_fis_safety_lever_state`
 
-Refer to the Terraform Registry for docs: [`aws_fis_safety_lever_state`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state).
+Refer to the Terraform Registry for docs: [`aws_fis_safety_lever_state`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class FisSafetyLeverState(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.fisSafetyLeverState.FisSafetyLeverState",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state aws_fis_safety_lever_state}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state aws_fis_safety_lever_state}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class FisSafetyLeverState(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state aws_fis_safety_lever_state} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state aws_fis_safety_lever_state} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#region FisSafetyLeverState#region}
-        :param state: state block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#state FisSafetyLeverState#state}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#timeouts FisSafetyLeverState#timeouts}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#region FisSafetyLeverState#region}
+        :param state: state block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#state FisSafetyLeverState#state}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#timeouts FisSafetyLeverState#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class FisSafetyLeverState(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the FisSafetyLeverState to import.
-        :param import_from_id: The id of the existing FisSafetyLeverState that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing FisSafetyLeverState that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the FisSafetyLeverState to import is found.
         '''
         if __debug__:
@@ -145,8 +145,8 @@ class FisSafetyLeverState(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#create FisSafetyLeverState#create}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#update FisSafetyLeverState#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#create FisSafetyLeverState#create}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#update FisSafetyLeverState#update}
         '''
         value = FisSafetyLeverStateTimeouts(create=create, update=update)
 
@@ -264,9 +264,9 @@ class FisSafetyLeverStateConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#region FisSafetyLeverState#region}
-        :param state: state block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#state FisSafetyLeverState#state}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#timeouts FisSafetyLeverState#timeouts}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#region FisSafetyLeverState#region}
+        :param state: state block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#state FisSafetyLeverState#state}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#timeouts FisSafetyLeverState#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -376,7 +376,7 @@ class FisSafetyLeverStateConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#region FisSafetyLeverState#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#region FisSafetyLeverState#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -387,7 +387,7 @@ class FisSafetyLeverStateConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["FisSafetyLeverStateState"]]]:
         '''state block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#state FisSafetyLeverState#state}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#state FisSafetyLeverState#state}
         '''
         result = self._values.get("state")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["FisSafetyLeverStateState"]]], result)
@@ -396,7 +396,7 @@ class FisSafetyLeverStateConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["FisSafetyLeverStateTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#timeouts FisSafetyLeverState#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#timeouts FisSafetyLeverState#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["FisSafetyLeverStateTimeouts"], result)
@@ -421,8 +421,8 @@ class FisSafetyLeverStateConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class FisSafetyLeverStateState:
     def __init__(self, *, reason: builtins.str, status: builtins.str) -> None:
         '''
-        :param reason: Reason for the current status of the safety lever. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#reason FisSafetyLeverState#reason}
-        :param status: State of the safety lever. Valid values: engaged, disengaged. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#status FisSafetyLeverState#status}
+        :param reason: Reason for the current status of the safety lever. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#reason FisSafetyLeverState#reason}
+        :param status: State of the safety lever. Valid values: engaged, disengaged. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#status FisSafetyLeverState#status}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__bd3007199e584ee34cc55f4eca3e61ecefcb77466623e38e5a1c88e652c3efc2)
@@ -437,7 +437,7 @@ class FisSafetyLeverStateState:
     def reason(self) -> builtins.str:
         '''Reason for the current status of the safety lever.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#reason FisSafetyLeverState#reason}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#reason FisSafetyLeverState#reason}
         '''
         result = self._values.get("reason")
         assert result is not None, "Required property 'reason' is missing"
@@ -447,7 +447,7 @@ class FisSafetyLeverStateState:
     def status(self) -> builtins.str:
         '''State of the safety lever. Valid values: engaged, disengaged.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#status FisSafetyLeverState#status}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#status FisSafetyLeverState#status}
         '''
         result = self._values.get("status")
         assert result is not None, "Required property 'status' is missing"
@@ -607,8 +607,8 @@ class FisSafetyLeverStateTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#create FisSafetyLeverState#create}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#update FisSafetyLeverState#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#create FisSafetyLeverState#create}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#update FisSafetyLeverState#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__41401d1172ec546a1c42dbb8cb081f59e4caad990d5e51fe0b1ae665e8ef59dc)
@@ -624,7 +624,7 @@ class FisSafetyLeverStateTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#create FisSafetyLeverState#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#create FisSafetyLeverState#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -633,7 +633,7 @@ class FisSafetyLeverStateTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/fis_safety_lever_state#update FisSafetyLeverState#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/fis_safety_lever_state#update FisSafetyLeverState#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)

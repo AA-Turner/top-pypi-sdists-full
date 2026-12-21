@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: angr-data
-Version: 0.3.0
-Summary: Data files (function and type prototype definitions) for angr, released as a separate package so they do not bloat every angr release
-License-Expression: BSD-2-Clause
+Version: 0.4.1
+Summary: Data files (function and type prototype definitions, SLEIGH files) for angr, released as a separate package so they do not bloat every angr release
+License-Expression: BSD-2-Clause AND Apache-2.0
 Project-URL: Homepage, https://angr.io/
 Project-URL: Repository, https://github.com/angr/angr-data
 Classifier: Programming Language :: Python :: 3
@@ -13,12 +13,15 @@ Classifier: Programming Language :: Python :: 3.14
 Requires-Python: >=3.12
 Description-Content-Type: text/markdown
 License-File: LICENSE
+License-File: angr_data/pcode/processors/LICENSE
+License-File: angr_data/pcode/processors/NOTICE
 Dynamic: license-file
 
 # angr-data
 
 This package holds data files for [angr](https://github.com/angr/angr).
-Currently it includes function and type prototype definitions.
+Currently it includes function and type prototype definitions, and the SLEIGH files of the p-code languages that angr
+ships.
 
 
 ## Usage
@@ -30,6 +33,7 @@ import angr_data
 angr_data.get_path("procedures", "definitions", "win32")
 angr_data.get_path("rust", "analyses", "type_db", "1.39.0.json")
 angr_data.get_path("go", "sigdb", "go1.22.json")
+angr_data.get_path("pcode", "processors", "x86", "data", "languages", "x86.ldefs")
 ```
 
 ## Versioning

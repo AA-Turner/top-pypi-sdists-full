@@ -59,28 +59,6 @@ class Colormap(GeneratorsMixin, DiagnosticsMixin, ExportMixin):
     __slots__ = ("_colors", "_name", "_space")
 
     def __init__(self, colors: Any, name: str | None = None, space: Any = "oklab") -> None:
-        """Create a colormap from sampled sRGB colours.
-
-        Parameters
-        ----------
-        colors : array_like, shape (n, 3)
-            sRGB floats in 0..1 (values outside are kept only with ``gamut="none"``).
-        name : str, optional
-            Display name. Defaults to ``"colormap"``.
-        space : str or ColorSpace, optional
-            The interpolation space the colours were built in (informational). Defaults to ``"oklab"``.
-
-        Raises
-        ------
-        ValueError
-            If `colors` is not finite with shape ``(n, 3)`` and ``n >= 1``.
-
-        Examples
-        --------
-        >>> from lcms2.colormap import Colormap
-        >>> Colormap([[0, 0, 0], [1, 1, 1]], name="bw").hex()
-        ['#000000', '#ffffff']
-        """
         arr = np.array(colors, dtype=np.float64)
         if arr.ndim != 2 or arr.shape[1] != 3 or arr.shape[0] < 1:
             raise ValueError(f"colors must have shape (n, 3) with n >= 1, got {arr.shape}")
@@ -181,27 +159,50 @@ class Colormap(GeneratorsMixin, DiagnosticsMixin, ExportMixin):
         return cls(rgb, name=name or "custom", space=sp.name)
 
     @classmethod
+    def names(cls) -> list[str]:
+        """Sorted names of the built-in colormaps, without the ``_r`` variants.
+
+        Returns
+        -------
+        list of str
+            The names accepted by :meth:`get`.
+
+        See Also
+        --------
+        Colormap.get : Build one by name.
+
+        Examples
+        --------
+        >>> from lcms2.colormap import Colormap
+        >>> Colormap.names()[:3]
+        ['ember', 'glacier', 'halo']
+        """
+        from . import _builtin
+
+        return _builtin.names()
+
+    @classmethod
     def get(cls, name: str) -> Colormap:
-        """A built-in colormap by name (append ``_r`` to reverse); see `lcms2.colormap.list`.
+        """A built-in colormap by name (append ``_r`` to reverse); see :meth:`names`.
 
         Parameters
         ----------
         name : str
-            Built-in name, case-insensitive, optionally ending in ``_r``.
+            Built-in name, optionally ending in ``_r``. Case, spaces, ``-`` and ``_`` are ignored.
 
         Returns
         -------
         Colormap
-            The named colormap.
+            The named colormap, an instance of `cls`.
 
         Raises
         ------
-        KeyError
-            For an unknown name; the message lists the available ones.
+        UnknownNameError
+            For an unknown name (a :class:`KeyError`); the message suggests close matches.
 
         See Also
         --------
-        lcms2.colormap.list : The built-in names.
+        Colormap.names : The built-in names.
 
         Examples
         --------
@@ -211,7 +212,7 @@ class Colormap(GeneratorsMixin, DiagnosticsMixin, ExportMixin):
         """
         from . import _builtin
 
-        return _builtin.get(name, cls)
+        return _builtin.build(name, cls)
 
     # ---- Basic protocol ----
     @property

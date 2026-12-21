@@ -10,7 +10,7 @@ If you are reading this through the Python documentation, be aware that there
 is additional documentation available online_ and in the source code's ``doc``
 directory.
 
-.. _`Constrained Application Protocol`: http://coap.technology/
+.. _`Constrained Application Protocol`: http://coap.space/
 .. _online: http://aiocoap.readthedocs.io/
 
 Module contents
@@ -28,9 +28,10 @@ Submodules are described in the :doc:`the API overview <../api>`.
 
 import numbers
 
+from .message import Message, NoResponse
+
 # flake8 doesn't see through the global re-export
 from .numbers import *  # noqa: F401, F403
-from .message import Message, NoResponse
 from .protocol import Context
 
 __all__ = numbers.__all__ + ["Message", "NoResponse", "Context"]

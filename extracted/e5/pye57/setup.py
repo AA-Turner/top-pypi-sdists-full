@@ -5,8 +5,12 @@ import sys
 from pathlib import Path
 
 # Available at setup time due to pyproject.toml
-from pybind11.setup_helpers import Pybind11Extension, build_ext
+from pybind11.setup_helpers import ParallelCompile, Pybind11Extension, build_ext
 from setuptools import setup
+
+# Compile the libE57Format sources in parallel (defaults to the CPU count;
+# override with NPY_NUM_BUILD_JOBS).
+ParallelCompile("NPY_NUM_BUILD_JOBS").install()
 
 HERE = Path(__file__).parent
 
@@ -30,8 +34,14 @@ extra_link_args = []
 if platform.system() == "Windows":
     libraries.append("xerces-c_3")
 
-    # using conda
-    conda_library_dir = Path(sys.executable).parent / "Library"
+    # using conda — prefer CONDA_PREFIX since `pip install .` without
+    # `--no-build-isolation` puts sys.executable in pip's overlay venv,
+    # not the conda env that actually has xerces-c installed.
+    conda_prefix = os.environ.get("CONDA_PREFIX")
+    if conda_prefix:
+        conda_library_dir = Path(conda_prefix) / "Library"
+    else:
+        conda_library_dir = Path(sys.executable).parent / "Library"
     if conda_library_dir.exists():
         library_dirs.append(str(conda_library_dir / "lib"))
         include_dirs.append(str(conda_library_dir / "include"))
@@ -134,14 +144,14 @@ setup(
         "License :: OSI Approved :: MIT License",
         "Programming Language :: Python",
         "Programming Language :: Python :: 3",
-        "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
         "Programming Language :: Python :: Implementation :: CPython",
     ],
     cmdclass={"build_ext": BuildExt},
     zip_safe=False,
-    python_requires=">=3.10",
+    python_requires=">=3.11",
 )

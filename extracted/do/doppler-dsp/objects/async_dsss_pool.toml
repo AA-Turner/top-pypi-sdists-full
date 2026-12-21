@@ -12,7 +12,7 @@ no_state = "true"
 no_step = "true"
 class_name = "AsyncDsssPool"
 create_error = "ValueError"
-create_error_message = "AsyncDsssPool: refused: either the receivers' carrier lock cannot be sized at this cn0_dbhz (no count up to 10^7 updates detects at Pd 0.99 against Pfa 1e-3): raise cn0_dbhz; or a parameter is invalid (need 1 <= n_receivers <= 16, threads >= 0, and every parameter AsyncDsssReceiver takes: a code of at least 2 chips, a finite chip_rate > 0, a finite symbol_rate > 0 and <= chip_rate, sample_rate >= chip_rate, m in {2,4,8}, segments >= 1, sps >= 2, carrier_freq_hz 0 or finite and above sample_rate / 2, lost_confirm_s >= 0 (and at least one input sample with reacquire), refine_samples_per_symbol >= 1, refine_n_fft >= 1, refine_zero_pad >= 1; and for the searcher a finite cn0_dbhz, 0 < pfa < 1, 0 < pd < 1, a finite doppler_uncertainty >= 0; refine false needs a search at least 1 / bn code periods deep, bn the carrier loop's (about 101 / 135 at the 415.1-B-1 floor); a symbol of at least a code period)"
+create_error_message = "AsyncDsssPool: refused: either the receivers' carrier lock cannot be sized at this cn0_dbhz (no count up to 10^7 updates detects at Pd 0.99 against Pfa 1e-3): raise cn0_dbhz; or a parameter is invalid (need 1 <= n_receivers <= 16, threads >= 0, and every parameter AsyncDsssReceiver takes: a code of at least 2 chips, a finite chip_rate > 0, a finite symbol_rate > 0 and <= chip_rate, sample_rate >= chip_rate, m in {2,4,8}, segments >= 1, sps >= 2, carrier_freq_hz 0 or finite and above sample_rate / 2, lost_confirm_s >= 0 (and at least one input sample with reacquire), refine_samples_per_symbol >= 1, refine_n_fft >= 1, refine_zero_pad >= 1; and for the searcher a finite cn0_dbhz, 0 < pfa < 1, 0 < pd < 1, a finite doppler_uncertainty >= 0; refine false needs a search at least 1 / bn code periods deep, bn the carrier loop's (about 101 / 135 at the 415.1-B-1 floor); a symbol of at least a code period; with refine, a fine hand-over whose estimate is within ASYNC_DSSS_RX_FINE_MAX_POINTS: another sample_rate or a larger refine_max_error_db gives it fewer sums a code period)"
 serializable = "true"
 # ccsds_415_core: the 415.1-B-1 point the Ccsds415Pool view builds at.
 extra_link_libs = ["Threads::Threads", "wfm_dsp_core", "gold_core", "ccsds_415_core"]
@@ -283,6 +283,25 @@ field = true
 [[async_dsss_pool.properties]]
 name = "coherent_bins"
 type = "size_t"
+
+[[async_dsss_pool.properties]]
+name = "search_periods"
+type = "uint64_t"
+field = true
+doc = """Code periods the search was fed since create or reset: what one search cost.
+
+It advances only while a receiver is idle, because the search is fed then; with none idle it holds, so a pool whose receivers all hold a signal reads the same count push after push. It counts whole groups of periods (the controller steps a group at a time), and reset() sets it back to 0.
+
+Examples
+--------
+>>> import numpy as np
+>>> from doppler.dsss import Ccsds415Pool
+>>> from doppler.wfm import Gold
+>>> pool = Ccsds415Pool(np.asarray(Gold().generate(1023), np.uint8),
+...                     n_receivers=1, threads=1)
+>>> pool.search_periods
+0
+"""
 
 # The pool at the CCSDS 415.1-B-1 specification point, as Ccsds415Receiver
 # is the receiver there (objects/async_dsss_receiver.toml).

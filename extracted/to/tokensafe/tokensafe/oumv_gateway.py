@@ -3,6 +3,7 @@ Universal OUMV (Observe, Understand, Mutate, Verify) Runtime Gateway for TokenSa
 Connects AI coding agents to live Frontend (tokensafe-ui, Vite, React) and Backend
 (FastAPI, Go, Node.js) DevServers via UARP JSON-RPC 2.0.
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import os
 import json
@@ -30,260 +31,32 @@ from tokensafe import oumv_home
 from tokensafe.file_kinds import contains_async_work_markers, is_background_job_path
 
 
-_LOCALE_PATH_RE = re.compile(
-    r"(^|/)(i18n|locales?|messages|translations|lang)(/|$)", re.IGNORECASE
+from tokensafe.oumv_transport import (
+    _LOCALE_PATH_RE,
+    _is_english_locale,
+    _is_low_signal_index_path,
+    OUMVRpcError,
+    OUMVUnsupportedMethodError,
+    _ASYNC_SCOPE_NOTE,
+    _CLIENT_MIN_VERSION,
+    _CLIENT_PROTOCOL_VERSION,
+    _DEFAULT_RPC_OPENER,
+    _KEEP_ALIVE_POOL,
+    _KeepAlivePool,
+    _LOOPBACK_NAMES,
+    _NoRedirect,
+    _RPC_DEFAULT_TIMEOUT,
+    _RPC_MAX_REPLY_BYTES,
+    _RPC_MAX_TIMEOUT,
+    _RPC_OPENER,
+    _RPC_TIMEOUTS,
+    _UNSUPPORTED_HINTS,
+    _dedupe_fts_rows,
+    _is_loopback_url,
+    _is_method_missing,
+    _remote_runtimes_allowed,
+    _wire_at_least,
 )
-
-
-def _is_low_signal_index_path(rel: str) -> bool:
-    """Locale catalogs, generated code and docs/assets are not code hits."""
-    path = str(rel or "").replace("\\", "/")
-    if _LOCALE_PATH_RE.search(path):
-        return True
-    try:
-        from tokensafe.graph_engine import _is_generated_file
-        if _is_generated_file(path):
-            return True
-    except Exception:
-        pass
-    try:
-        from tokensafe.file_kinds import is_doc_or_asset
-        if is_doc_or_asset(path):
-            return True
-    except Exception:
-        pass
-    return False
-
-
-def _is_english_locale(rel: str) -> bool:
-    path = str(rel or "").replace("\\", "/").lower()
-    return "/en/" in path or os.path.basename(path).startswith(("en.", "en-"))
-
-
-def _dedupe_fts_rows(rows: List[Dict[str, Any]], per_file: int = 3) -> List[Dict[str, Any]]:
-    """Group locale copies of one line and cap matches per file.
-
-    A single `reviewGatekeeper` key exists in 12 `messages/<locale>/nav.ts`
-    files. Returning all 12 teaches the caller nothing and pushes every real
-    hit out of the limit; one representative (English when present) plus a
-    `locales` count is the honest, useful answer.
-    """
-    buckets: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
-    order: List[Tuple[str, str]] = []
-    for row in rows or []:
-        file = str(row.get("file") or "")
-        if not file or _is_low_signal_index_path(file):
-            continue
-        content = re.sub(r"\s+", " ", str(row.get("content") or "")).strip()
-        key = (os.path.basename(file).lower(), content)
-        if key not in buckets:
-            buckets[key] = []
-            order.append(key)
-        buckets[key].append(row)
-
-    matches: List[Dict[str, Any]] = []
-    per_file_counts: Dict[str, int] = {}
-    for key in order:
-        bucket = sorted(
-            buckets[key],
-            key=lambda row: (0 if _is_english_locale(str(row.get("file") or "")) else 1, str(row.get("file") or "")),
-        )
-        representative = bucket[0]
-        file = str(representative.get("file") or "")
-        if per_file_counts.get(file, 0) >= per_file:
-            continue
-        per_file_counts[file] = per_file_counts.get(file, 0) + 1
-        entry = {
-            "resourceId": f"text:{file}:{representative.get('line')}",
-            "name": str(representative.get("content", ""))[:120],
-            "kind": "text",
-            "file": file,
-            "lines": [int(representative.get("line") or 0), int(representative.get("line") or 0)],
-            "signature": "",
-            "refs": 0,
-            "match": "fts-content",
-        }
-        if len(bucket) > 1:
-            entry["locales"] = len(bucket)
-        matches.append(entry)
-    return matches
-class OUMVRpcError(RuntimeError):
-    """Raised when a live OUMV runtime explicitly returns a JSON-RPC error."""
-
-    def __init__(
-        self,
-        message: str,
-        code: Optional[int] = None,
-        transport: Optional[str] = None,
-        data: Optional[Dict[str, Any]] = None,
-    ):
-        super().__init__(message)
-        # The JSON-RPC code, when the runtime sent one. Classification must not depend
-        # on the message text: every adapter words -32601 differently.
-        self.code = code
-        # None: the runtime answered. "refused": nothing was delivered (safe to fall
-        # back offline). "timeout": the request may have been applied — never retry
-        # a write behind it.
-        self.transport = transport
-        self.data = data
-
-
-class OUMVUnsupportedMethodError(OUMVRpcError):
-    """The runtime answered but does not implement the requested method.
-
-    This is not a safety rejection: the runtime cannot mediate the operation at
-    all, so the gateway may perform the guarded offline edit instead.
-    """
-
-
-_UNSUPPORTED_HINTS = (
-    "unknown method",
-    "method not found",
-    "-32601",
-    "not implemented",
-    "not supported",
-)
-
-# Handshake version this gateway speaks (previewEdit/batch/sandbox need 1.6.0).
-_CLIENT_PROTOCOL_VERSION = "1.11.0"
-_CLIENT_MIN_VERSION = "1.6.0"
-_ASYNC_SCOPE_NOTE = "async/background job execution (queue worker not exercised)"
-
-
-def _wire_at_least(version: str, floor: str) -> bool:
-    """True when `version` is >= `floor` on MAJOR.MINOR.PATCH."""
-    def _parts(value: str):
-        try:
-            return tuple(int(part) for part in str(value).split(".")[:3])
-        except ValueError:
-            return (0, 0, 0)
-    return _parts(version) >= _parts(floor)
-
-# Per-method HTTP budgets. A write that outlives its budget may still land in the
-# runtime, so these are sized for real work, not for liveness probes.
-_RPC_TIMEOUTS = {
-    "oumv/handshake": 0.35,
-    "oumv/applyEdit": 20.0,
-    "oumv/previewEdit": 20.0,
-    "oumv/verify": 25.0,
-    "oumv/build": 25.0,
-    "oumv/cancel": 5.0,
-}
-_RPC_DEFAULT_TIMEOUT = 10.0
-_RPC_MAX_TIMEOUT = 175.0
-_RPC_MAX_REPLY_BYTES = 16 * 1024 * 1024
-
-_LOOPBACK_NAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
-
-
-def _is_loopback_url(url: Optional[str]) -> bool:
-    """http(s) URL whose host is a loopback name or address."""
-    try:
-        parsed = urllib.parse.urlparse(str(url or ""))
-    except ValueError:
-        return False
-    if parsed.scheme not in ("http", "https"):
-        return False
-    host = (parsed.hostname or "").lower()
-    if not host:
-        return False
-    if host in _LOOPBACK_NAMES or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _remote_runtimes_allowed() -> bool:
-    return (os.environ.get("TOKENSAFE_OUMV_ALLOW_REMOTE") or "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def _is_method_missing(exc: BaseException) -> bool:
-    """-32601 by code; message hints only when the runtime sent no code at all."""
-    if not isinstance(exc, OUMVRpcError) or exc.transport:
-        return False
-    if exc.code is not None:
-        return exc.code == -32601
-    text = str(exc).lower()
-    return any(hint in text for hint in _UNSUPPORTED_HINTS)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A runtime never redirects; following one would carry the session token
-    and the edit payload to whatever host the Location header names."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
-        return None
-
-
-# No proxies (HTTP_PROXY would otherwise route loopback traffic, token included,
-# through a corporate proxy on Linux) and no redirects.
-_RPC_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-_DEFAULT_RPC_OPENER = _RPC_OPENER
-
-
-class _KeepAlivePool:
-    """Bounded persistent HTTP/HTTPS connection pool for local OUMV RPC calls."""
-
-    def __init__(self, max_per_host: int = 4, idle_ttl: float = 30.0):
-        self._max_per_host = max_per_host
-        self._idle_ttl = idle_ttl
-        self._lock = threading.Lock()
-        self._buckets: Dict[Tuple[str, str], deque] = {}
-
-    def _new_conn(self, scheme: str, netloc: str, timeout: float) -> http.client.HTTPConnection:
-        if scheme == "https":
-            return http.client.HTTPSConnection(netloc, timeout=timeout)
-        return http.client.HTTPConnection(netloc, timeout=timeout)
-
-    def acquire(self, scheme: str, netloc: str, timeout: float) -> Tuple[http.client.HTTPConnection, bool]:
-        now = time.monotonic()
-        key = (scheme, netloc)
-        with self._lock:
-            q = self._buckets.get(key)
-            while q:
-                ts, conn = q.pop()
-                if (now - ts) <= self._idle_ttl and conn.sock is not None:
-                    conn.timeout = timeout
-                    try:
-                        conn.sock.settimeout(timeout)
-                    except OSError:
-                        pass
-                    return conn, True
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-        return self._new_conn(scheme, netloc, timeout), False
-
-    def release(self, scheme: str, netloc: str, conn: http.client.HTTPConnection) -> None:
-        key = (scheme, netloc)
-        now = time.monotonic()
-        with self._lock:
-            q = self._buckets.setdefault(key, deque())
-            while len(q) >= self._max_per_host:
-                _, evicted = q.popleft()
-                try:
-                    evicted.close()
-                except Exception:
-                    pass
-            q.append((now, conn))
-
-    def close_all(self) -> None:
-        with self._lock:
-            for q in self._buckets.values():
-                while q:
-                    _, conn = q.popleft()
-                    try:
-                        conn.close()
-                    except Exception:
-                        pass
-            self._buckets.clear()
-
-
-_KEEP_ALIVE_POOL = _KeepAlivePool()
-atexit.register(_KEEP_ALIVE_POOL.close_all)
 
 # Unique JSON-RPC ids per process: every call used to send id 1.
 _RPC_IDS = itertools.count(1)
@@ -477,8 +250,8 @@ class OUMVGateway:
             session_id = (handshake or {}).get("sessionId")
             if isinstance(session_id, str) and session_id:
                 cls._rpc_call(url, "oumv/disconnect", {"sessionId": session_id}, timeout=1.0, token=token)
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('oumv_gateway', _ts_exc)
 
     @classmethod
     def shutdown(cls) -> None:
@@ -591,8 +364,8 @@ class OUMVGateway:
                 skip_be_probe = True
             if st.get("be") and has_be and not has_fe and not env_fe:
                 skip_fe_probe = True
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('oumv_gateway', _ts_exc)
 
         with ThreadPoolExecutor(max_workers=6) as executor:
             future_fe = executor.submit(cls._probe_candidates, fe_candidates, "frontend", ws) if (not st["fe"] and not skip_fe_probe) else None
@@ -699,7 +472,8 @@ class OUMVGateway:
                     recorded_real = os.path.realpath(os.path.abspath(recorded))
                     if recorded_real != root and os.path.commonpath([root, recorded_real]) == root:
                         out.append(path)
-                except Exception:
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('oumv_gateway', _ts_exc)
                     continue
             return out
         except Exception:
@@ -802,7 +576,8 @@ class OUMVGateway:
                 child_root = cls._descriptor_workspace_root(child_data if isinstance(child_data, dict) else {})
                 if child_root and cls._descriptor_path_is_trusted(child, child_root):
                     lock_paths.append(child)
-            except Exception:
+            except Exception as _ts_exc:
+                _ts_record_swallowed('oumv_gateway', _ts_exc)
                 continue
         now = time.time()
         for lp in lock_paths:
@@ -1026,8 +801,8 @@ class OUMVGateway:
             req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
             with _RPC_OPENER.open(req, timeout=1.0):
                 pass
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('oumv_gateway', _ts_exc)
 
     @classmethod
     def _tcp_open_ports(cls, urls: Sequence[str], timeout: float = 0.05) -> Set[Tuple[str, int]]:
@@ -1055,8 +830,8 @@ class OUMVGateway:
                 try:
                     if fut.result():
                         open_set.add(hp)
-                except Exception:
-                    pass
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('oumv_gateway', _ts_exc)
         return open_set
 
     @classmethod
@@ -1179,7 +954,8 @@ class OUMVGateway:
                     try:
                         with open(fpath, "r", encoding="utf-8") as fh:
                             ddata = json.load(fh)
-                    except Exception:
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('oumv_gateway', _ts_exc)
                         continue
                     if not isinstance(ddata, dict):
                         continue
@@ -1345,16 +1121,16 @@ class OUMVGateway:
                 if len(body) > _RPC_MAX_REPLY_BYTES:
                     try:
                         conn.close()
-                    except Exception:
-                        pass
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('oumv_gateway', _ts_exc)
                     raise OUMVRpcError(f"reply from {endpoint_url} exceeds {_RPC_MAX_REPLY_BYTES} bytes")
                 conn_hdr = (resp.getheader("Connection") or "").lower()
                 will_close = conn_hdr == "close" or (resp.version < 11 and conn_hdr != "keep-alive")
                 if will_close:
                     try:
                         conn.close()
-                    except Exception:
-                        pass
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('oumv_gateway', _ts_exc)
                 else:
                     _KEEP_ALIVE_POOL.release(scheme, netloc, conn)
                 if status >= 400:
@@ -1368,23 +1144,23 @@ class OUMVGateway:
                             msg = err.get("message") or msg
                         elif isinstance(err, str):
                             msg = err
-                    except Exception:
-                        pass
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('oumv_gateway', _ts_exc)
                     raise OUMVRpcError(f"JSON-RPC error ({code}) from {endpoint_url}: {msg}", code=code)
                 return json.loads(body.decode("utf-8"))
             except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError):
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('oumv_gateway', _ts_exc)
                 if reused and attempt == 0:
                     continue
                 raise
             except Exception:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('oumv_gateway', _ts_exc)
                 raise
 
     @classmethod
@@ -1445,8 +1221,8 @@ class OUMVGateway:
                 return err.get("code"), err.get("message") or raw.strip() or str(exc)
             if isinstance(err, str):
                 return None, err
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('oumv_gateway', _ts_exc)
         return None, raw.strip() or str(exc)
 
     @classmethod
@@ -1473,8 +1249,8 @@ class OUMVGateway:
                     return be["url"]
                 elif detected_rt == "frontend" and fe:
                     return fe["url"]
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('oumv_gateway', _ts_exc)
 
             # Frontend files first: an absolute `/…/App.tsx` starts with "/" too.
             if target.endswith((".tsx", ".jsx", ".vue", ".svelte")) and fe:
@@ -1509,8 +1285,8 @@ class OUMVGateway:
             os.makedirs(os.path.dirname(marker), exist_ok=True)
             with open(marker, "w", encoding="utf-8") as f:
                 f.write(str(time.time()))
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('oumv_gateway', _ts_exc)
 
     @classmethod
     def was_recently_used(cls, workspace_dir: Optional[str] = None, max_age_sec: float = 1800.0) -> bool:
@@ -1558,8 +1334,8 @@ class OUMVGateway:
                         continue
                     if cls._is_port_open(parsed.hostname or "127.0.0.1", port):
                         ports.append(port)
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('oumv_gateway', _ts_exc)
         return ports
 
     # 1. Tool: oumv_status
@@ -1595,8 +1371,8 @@ class OUMVGateway:
         try:
             from tokensafe.retrofit import detect_project_stack_cached
             stack_info = detect_project_stack_cached(ws)
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('oumv_gateway', _ts_exc)
 
         fe_stack = stack_info.get("frontend") or {}
         be_stack = stack_info.get("backend") or {}
@@ -1699,8 +1475,8 @@ class OUMVGateway:
             try:
                 from tokensafe.graph_engine import GraphEngine
                 GraphEngine.warm_async(ws)
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('oumv_gateway', _ts_exc)
         if not verbose:
             # The full adapter contract (capabilities, technology, security) is
             # ~150 lines of matrix. Agents read it once to learn the stack, then
@@ -1848,8 +1624,8 @@ class OUMVGateway:
                         + ("keep using the oumv tool (runtime='frontend') for UI." if supported else "use standard tests for verification.")
                     ),
                 }
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('oumv_gateway', _ts_exc)
         return None
 
     # 2. Tool: oumv_observe
@@ -1883,6 +1659,14 @@ class OUMVGateway:
         cls.mark_oumv_used(workspace_dir)
         target = cls._observe_target(target, path, workspace_dir)
         fe, be = cls.get_endpoints(workspace_dir=workspace_dir)
+        if not fe and not be:
+            ws_auto = workspace_dir or get_active_workspace()
+            try:
+                from tokensafe import dev_supervisor
+                if dev_supervisor.ensure_live_runtime(ws_auto, wait_sec=3.0).get("state") == "live":
+                    fe, be = cls.get_endpoints(workspace_dir=ws_auto)
+            except Exception as _ts_exc:
+                _ts_record_swallowed('oumv_gateway', _ts_exc)
         if runtime == "backend" and not be:
             notice = cls._unsupported_backend_notice(workspace_dir, runtime)
             if notice:
@@ -2005,8 +1789,8 @@ class OUMVGateway:
                             saved = 0
                     TeamCache.put("OUMV_BRIEF", cache_key, payload, tokens_saved=saved)
                     result = clean
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('oumv_gateway', _ts_exc)
         return result
 
     # 3. Tool: oumv_understand
@@ -2017,6 +1801,14 @@ class OUMVGateway:
         cls.mark_oumv_used(workspace_dir)
         target = cls._observe_target(target, path, workspace_dir)
         fe, be = cls.get_endpoints(workspace_dir=workspace_dir)
+        if not fe and not be:
+            ws_auto = workspace_dir or get_active_workspace()
+            try:
+                from tokensafe import dev_supervisor
+                if dev_supervisor.ensure_live_runtime(ws_auto, wait_sec=3.0).get("state") == "live":
+                    fe, be = cls.get_endpoints(workspace_dir=ws_auto)
+            except Exception as _ts_exc:
+                _ts_record_swallowed('oumv_gateway', _ts_exc)
         if runtime == "backend" and not be:
             notice = cls._unsupported_backend_notice(workspace_dir, runtime)
             if notice:
@@ -2487,8 +2279,8 @@ class OUMVGateway:
         OUMVGateway._invalidate_graph_after_write(ws, [abs_path])
         try:
             OUMVGateway.prune_backups(ws)
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('oumv_gateway', _ts_exc)
         result = {
             "success": True,
             "path": path,
@@ -2541,8 +2333,8 @@ class OUMVGateway:
                 GraphEngine.invalidate_paths(ws or ".", rel_paths)
             else:
                 GraphEngine.invalidate(ws or ".")
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('oumv_gateway', _ts_exc)
 
     @classmethod
     def _enforce_write_policy(cls, ws: Optional[str], action: str, paths: List[Optional[str]] = ()) -> None:
@@ -2623,14 +2415,55 @@ class OUMVGateway:
                 notice = cls._unsupported_backend_notice(workspace_dir, runtime)
                 if notice:
                     return {"status": "unsupported", **notice}
+        # Reuse a fresh, byte-identical live verdict from the Unified Verification
+        # Ledger when the caller did not request a forced re-run or sandbox probe.
+        _force_verify = isinstance(payload, dict) and bool(payload.get("force"))
+        if not _force_verify and not sandbox and action == "invoke":
+            try:
+                from tokensafe.verify_ledger import lookup_cached_verdict
+                _ws_cache = workspace_dir or get_active_workspace() or safe_getcwd()
+                if _ws_cache and target and os.path.isfile(os.path.join(_ws_cache, target)):
+                    _cached = lookup_cached_verdict(
+                        _ws_cache, target, max_age_sec=3600.0, require_live=True,
+                    )
+                    if _cached and _cached.get("passed") is True:
+                        _res_cached: Dict[str, Any] = {
+                            "status": "PASSED",
+                            "passed": True,
+                            "reused": True,
+                            "mode": "CACHED_LIVE_VERIFY",
+                            "source": "verify_ledger",
+                            "target": target,
+                            "timestamp": _cached.get("timestamp", ""),
+                            "scope": {
+                                "checked": ["verify_ledger sha256 match (live verdict reused)"],
+                                "notExecuted": ["re-dispatch skipped (file bytes unchanged)"],
+                            },
+                        }
+                        if _cached.get("statusCode") is not None:
+                            _res_cached["statusCode"] = _cached["statusCode"]
+                        return _res_cached
+            except Exception as _exc:
+                try:
+                    from tokensafe.error_telemetry import record_swallowed
+                    record_swallowed("oumv_gateway.verify_reuse", _exc)
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('oumv_gateway', _ts_exc)
         try:
             url = cls._resolve_client_url(runtime=runtime, target=target, workspace_dir=workspace_dir)
         except RuntimeError:
-            # No runtime endpoint at all: answer the static subset the graph can
-            # prove instead of a bare "No live OUMV runtime" the agent cannot act
-            # on. A runtime that IS found but rejects or fails the call keeps
-            # raising — "runtime answered with an error" is not "offline".
-            return cls._static_verify(target, action, payload or {}, workspace_dir, sandbox)
+            # Try safe auto-live bootstrap once before falling back to static verify.
+            try:
+                from tokensafe import dev_supervisor
+                ws_auto = workspace_dir or get_active_workspace()
+                if dev_supervisor.ensure_live_runtime(ws_auto, wait_sec=4.0).get("state") == "live":
+                    url = cls._resolve_client_url(runtime=runtime, target=target, workspace_dir=workspace_dir)
+                else:
+                    return cls._static_verify(target, action, payload or {}, workspace_dir, sandbox)
+            except RuntimeError:
+                return cls._static_verify(target, action, payload or {}, workspace_dir, sandbox)
+            except Exception:
+                return cls._static_verify(target, action, payload or {}, workspace_dir, sandbox)
         # A live verify dispatches application code (handlers, DOM actions):
         # policy applies. The static subset above executes nothing.
         cls._enforce_write_policy(workspace_dir, "verify")
@@ -2690,6 +2523,37 @@ class OUMVGateway:
             # dominate the reply.
             if res.get("browserTelemetry") is not None:
                 res["browserTelemetry"] = cls._normalize_browser_telemetry(res.get("browserTelemetry"))
+            # Persist live verification verdicts to the Unified Verification Ledger
+            # so Review Gatekeeper and subsequent runs can reuse them by SHA-256.
+            try:
+                from tokensafe.verify_ledger import record_verification
+                ws_rec = workspace_dir or get_active_workspace() or safe_getcwd()
+                if ws_rec and res.get("mode") != "OFFLINE_STATIC_VERIFY":
+                    ok_rec = (
+                        res.get("passed") is not False
+                        and not res.get("error")
+                        and str(res.get("status") or "").lower() not in ("failed", "unsupported", "error")
+                    )
+                    rel_rec = target if (target and os.path.isfile(os.path.join(ws_rec, target))) else ""
+                    record_verification(
+                        ws_rec,
+                        rel_path=rel_rec,
+                        target=target,
+                        passed=bool(ok_rec),
+                        live=True,
+                        mode="live",
+                        role=str(runtime or "auto"),
+                        source="oumv_gateway",
+                        status="PASSED" if ok_rec else "FAILED",
+                        status_code=res.get("statusCode") if isinstance(res.get("statusCode"), int) else None,
+                        rolled_back=bool(res.get("rolledBack") or res.get("rollbackStatus")),
+                    )
+            except Exception as _exc:
+                try:
+                    from tokensafe.error_telemetry import record_swallowed
+                    record_swallowed("oumv_gateway.verify_ledger", _exc)
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('oumv_gateway', _ts_exc)
         return res
 
     @classmethod

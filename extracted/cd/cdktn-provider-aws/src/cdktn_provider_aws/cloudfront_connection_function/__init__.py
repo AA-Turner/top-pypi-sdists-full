@@ -1,7 +1,7 @@
 r'''
 # `aws_cloudfront_connection_function`
 
-Refer to the Terraform Registry for docs: [`aws_cloudfront_connection_function`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function).
+Refer to the Terraform Registry for docs: [`aws_cloudfront_connection_function`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class CloudfrontConnectionFunction(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.cloudfrontConnectionFunction.CloudfrontConnectionFunction",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function aws_cloudfront_connection_function}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function aws_cloudfront_connection_function}.'''
 
     def __init__(
         self,
@@ -68,15 +68,15 @@ class CloudfrontConnectionFunction(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function aws_cloudfront_connection_function} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function aws_cloudfront_connection_function} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param connection_function_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#connection_function_code CloudfrontConnectionFunction#connection_function_code}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#name CloudfrontConnectionFunction#name}.
-        :param connection_function_config: connection_function_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#connection_function_config CloudfrontConnectionFunction#connection_function_config}
-        :param publish: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#publish CloudfrontConnectionFunction#publish}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#tags CloudfrontConnectionFunction#tags}.
+        :param connection_function_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#connection_function_code CloudfrontConnectionFunction#connection_function_code}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#name CloudfrontConnectionFunction#name}.
+        :param connection_function_config: connection_function_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#connection_function_config CloudfrontConnectionFunction#connection_function_config}
+        :param publish: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#publish CloudfrontConnectionFunction#publish}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#tags CloudfrontConnectionFunction#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -119,7 +119,7 @@ class CloudfrontConnectionFunction(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the CloudfrontConnectionFunction to import.
-        :param import_from_id: The id of the existing CloudfrontConnectionFunction that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing CloudfrontConnectionFunction that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the CloudfrontConnectionFunction to import is found.
         '''
         if __debug__:
@@ -330,11 +330,11 @@ class CloudfrontConnectionFunctionConfig(_cdktn_78ede62e.TerraformMetaArguments)
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param connection_function_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#connection_function_code CloudfrontConnectionFunction#connection_function_code}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#name CloudfrontConnectionFunction#name}.
-        :param connection_function_config: connection_function_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#connection_function_config CloudfrontConnectionFunction#connection_function_config}
-        :param publish: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#publish CloudfrontConnectionFunction#publish}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#tags CloudfrontConnectionFunction#tags}.
+        :param connection_function_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#connection_function_code CloudfrontConnectionFunction#connection_function_code}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#name CloudfrontConnectionFunction#name}.
+        :param connection_function_config: connection_function_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#connection_function_config CloudfrontConnectionFunction#connection_function_config}
+        :param publish: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#publish CloudfrontConnectionFunction#publish}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#tags CloudfrontConnectionFunction#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -445,14 +445,14 @@ class CloudfrontConnectionFunctionConfig(_cdktn_78ede62e.TerraformMetaArguments)
 
     @builtins.property
     def connection_function_code(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#connection_function_code CloudfrontConnectionFunction#connection_function_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#connection_function_code CloudfrontConnectionFunction#connection_function_code}.'''
         result = self._values.get("connection_function_code")
         assert result is not None, "Required property 'connection_function_code' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#name CloudfrontConnectionFunction#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#name CloudfrontConnectionFunction#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -463,7 +463,7 @@ class CloudfrontConnectionFunctionConfig(_cdktn_78ede62e.TerraformMetaArguments)
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudfrontConnectionFunctionConnectionFunctionConfig"]]]:
         '''connection_function_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#connection_function_config CloudfrontConnectionFunction#connection_function_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#connection_function_config CloudfrontConnectionFunction#connection_function_config}
         '''
         result = self._values.get("connection_function_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudfrontConnectionFunctionConnectionFunctionConfig"]]], result)
@@ -472,13 +472,13 @@ class CloudfrontConnectionFunctionConfig(_cdktn_78ede62e.TerraformMetaArguments)
     def publish(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#publish CloudfrontConnectionFunction#publish}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#publish CloudfrontConnectionFunction#publish}.'''
         result = self._values.get("publish")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#tags CloudfrontConnectionFunction#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#tags CloudfrontConnectionFunction#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -512,9 +512,9 @@ class CloudfrontConnectionFunctionConnectionFunctionConfig:
         key_value_store_association: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudfrontConnectionFunctionConnectionFunctionConfigKeyValueStoreAssociation", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param comment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#comment CloudfrontConnectionFunction#comment}.
-        :param runtime: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#runtime CloudfrontConnectionFunction#runtime}.
-        :param key_value_store_association: key_value_store_association block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#key_value_store_association CloudfrontConnectionFunction#key_value_store_association}
+        :param comment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#comment CloudfrontConnectionFunction#comment}.
+        :param runtime: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#runtime CloudfrontConnectionFunction#runtime}.
+        :param key_value_store_association: key_value_store_association block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#key_value_store_association CloudfrontConnectionFunction#key_value_store_association}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__79144832aef48927401e38bb320c103f5c12f79862330c1f009f8bc93d3c15b6)
@@ -530,14 +530,14 @@ class CloudfrontConnectionFunctionConnectionFunctionConfig:
 
     @builtins.property
     def comment(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#comment CloudfrontConnectionFunction#comment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#comment CloudfrontConnectionFunction#comment}.'''
         result = self._values.get("comment")
         assert result is not None, "Required property 'comment' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def runtime(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#runtime CloudfrontConnectionFunction#runtime}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#runtime CloudfrontConnectionFunction#runtime}.'''
         result = self._values.get("runtime")
         assert result is not None, "Required property 'runtime' is missing"
         return typing.cast(builtins.str, result)
@@ -548,7 +548,7 @@ class CloudfrontConnectionFunctionConnectionFunctionConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudfrontConnectionFunctionConnectionFunctionConfigKeyValueStoreAssociation"]]]:
         '''key_value_store_association block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#key_value_store_association CloudfrontConnectionFunction#key_value_store_association}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#key_value_store_association CloudfrontConnectionFunction#key_value_store_association}
         '''
         result = self._values.get("key_value_store_association")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudfrontConnectionFunctionConnectionFunctionConfigKeyValueStoreAssociation"]]], result)
@@ -573,7 +573,7 @@ class CloudfrontConnectionFunctionConnectionFunctionConfig:
 class CloudfrontConnectionFunctionConnectionFunctionConfigKeyValueStoreAssociation:
     def __init__(self, *, key_value_store_arn: builtins.str) -> None:
         '''
-        :param key_value_store_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#key_value_store_arn CloudfrontConnectionFunction#key_value_store_arn}.
+        :param key_value_store_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#key_value_store_arn CloudfrontConnectionFunction#key_value_store_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7e5c7b34040a17bb1e7d1d033c92d270384eead0fb4c8e05473b15d5a78eb3ae)
@@ -584,7 +584,7 @@ class CloudfrontConnectionFunctionConnectionFunctionConfigKeyValueStoreAssociati
 
     @builtins.property
     def key_value_store_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudfront_connection_function#key_value_store_arn CloudfrontConnectionFunction#key_value_store_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudfront_connection_function#key_value_store_arn CloudfrontConnectionFunction#key_value_store_arn}.'''
         result = self._values.get("key_value_store_arn")
         assert result is not None, "Required property 'key_value_store_arn' is missing"
         return typing.cast(builtins.str, result)

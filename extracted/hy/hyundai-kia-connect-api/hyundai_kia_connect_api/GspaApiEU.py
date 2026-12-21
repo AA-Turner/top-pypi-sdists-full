@@ -87,6 +87,7 @@ from .svm import (
     _parse_image_sizes,
     redact_svm_metadata,
 )
+from .svm import parse_svm_timestamp as _parse_gspa_svm_timestamp
 from .Token import Token
 from .utils import (
     bool_or_none,
@@ -129,54 +130,6 @@ SUPPORTED_LANGUAGES_LIST = [
     "fi",
     "pt",
 ]
-
-
-def _parse_gspa_svm_timestamp(value: Any) -> dt.datetime | None:
-    """Parse a GSPA SVM timestamp (media-set ``date`` or ``gpsDetail.time``).
-
-    Shapes seen in the EU response: 14-digit ``yyyyMMddHHmmss`` strings
-    (assumed UTC) and epoch-millisecond numbers. The location endpoints
-    append ``.mmm`` milliseconds — ``yyyyMMddHHmmss.mmm``. ISO 8601 strings
-    are accepted as a fallback. Returns None for anything unparsable.
-    """
-    if value is None:
-        return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            seconds = int(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if seconds > 1e12:  # epoch ms — checked by magnitude, not by field name
-            seconds //= 1000
-        try:
-            return dt.datetime.fromtimestamp(seconds, tz=dt.UTC)
-        except (OverflowError, OSError, ValueError):
-            return None
-    if isinstance(value, str):
-        if len(value) == 14 and value.isdigit():
-            try:
-                return dt.datetime.strptime(value, "%Y%m%d%H%M%S").replace(
-                    tzinfo=dt.UTC
-                )
-            except ValueError:
-                return None
-        if (
-            len(value) == 18
-            and value[:14].isdigit()
-            and value[14] == "."
-            and value[15:].isdigit()
-        ):
-            try:
-                return dt.datetime.strptime(value, "%Y%m%d%H%M%S.%f").replace(
-                    tzinfo=dt.UTC
-                )
-            except ValueError:
-                return None
-        try:
-            return dt.datetime.fromisoformat(value)
-        except ValueError:
-            return None
-    return None
 
 
 def _parse_valet_mode(value: Any) -> bool | None:
@@ -1778,11 +1731,12 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         elif defrost_rear_is_on == 1:
             vehicle.back_window_heater_is_on = True
 
+        row1_left, row1_right = self._row1_physical_seat_names(vehicle)
         vehicle.front_left_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "Cabin.Seat.Row1.Driver.Climate.State")
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_left}.Climate.State")
         )
         vehicle.front_right_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "Cabin.Seat.Row1.Passenger.Climate.State")
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_right}.Climate.State")
         )
         vehicle.rear_left_seat_status = SEAT_STATUS.get(
             get_child_value(state, "Cabin.Seat.Row2.Left.Climate.State")
@@ -1792,10 +1746,10 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         )
 
         vehicle.front_left_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Driver.Open"
+            state, f"Cabin.Door.Row1.{row1_left}.Open"
         )
         vehicle.front_right_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Passenger.Open"
+            state, f"Cabin.Door.Row1.{row1_right}.Open"
         )
         vehicle.back_left_door_is_open = get_child_value(
             state, "Cabin.Door.Row2.Left.Open"
@@ -1805,13 +1759,13 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         )
 
         vehicle.front_left_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Driver.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Driver.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock") is not None
             else None
         )
         vehicle.front_right_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Passenger.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Passenger.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock") is not None
             else None
         )
         vehicle.back_left_door_is_locked = (
@@ -1833,13 +1787,13 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         )
 
         vehicle.hood_is_open = get_child_value(state, "Body.Hood.Open")
-        _open = get_child_value(state, "Cabin.Window.Row1.Driver.Open")
-        _level = get_child_value(state, "Cabin.Window.Row1.Driver.OpenLevel")
+        _open = get_child_value(state, f"Cabin.Window.Row1.{row1_left}.Open")
+        _level = get_child_value(state, f"Cabin.Window.Row1.{row1_left}.OpenLevel")
         vehicle.front_left_window_is_open = bool(_open) if _open is not None else None
         if _level and _level > 0 and not _open:
             vehicle.front_left_window_is_open = True  # vented
-        _open = get_child_value(state, "Cabin.Window.Row1.Passenger.Open")
-        _level = get_child_value(state, "Cabin.Window.Row1.Passenger.OpenLevel")
+        _open = get_child_value(state, f"Cabin.Window.Row1.{row1_right}.Open")
+        _level = get_child_value(state, f"Cabin.Window.Row1.{row1_right}.OpenLevel")
         vehicle.front_right_window_is_open = bool(_open) if _open is not None else None
         if _level and _level > 0 and not _open:
             vehicle.front_right_window_is_open = True  # vented

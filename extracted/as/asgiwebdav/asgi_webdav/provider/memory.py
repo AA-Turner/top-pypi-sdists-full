@@ -10,12 +10,17 @@ from asgiref.typing import HTTPDisconnectEvent, HTTPRequestEvent
 from asgi_webdav.constants import (
     DAVDepth,
     DAVPath,
-    DAVPropertyIdentity,
-    DAVResponseBodyGenerator,
+    DAVResponseBodyStream,
     DAVResponseContentRange,
     DAVTime,
 )
+from asgi_webdav.exceptions import DAVExceptionPropfindFiniteDepth
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.property.types import (
+    DAVPropertyIdentity,
+    PropfindPolicy,
+    select_propfind_extra,
+)
 from asgi_webdav.provider.common import (
     DAVProvider,
     DAVProviderFeature,
@@ -399,6 +404,19 @@ class MemoryProvider(DAVProvider):
 
         return node.property_basic_data.etag
 
+    async def _parent_collection_exists(
+        self, request: DAVRequest, parent_dist_path: DAVPath
+    ) -> bool:
+        async with self.fs_lock:
+            node = self.fs.get_node(parent_dist_path)
+        return node is not None and node.is_folder
+
+    async def _lock_target_exists(
+        self, request: DAVRequest, target_dist_path: DAVPath
+    ) -> bool:
+        async with self.fs_lock:
+            return self.fs.get_node(target_dist_path) is not None
+
     async def _get_res_etag_from_res_dist_path(
         self, res_dist_path: DAVPath, username: str | None = None
     ) -> str:
@@ -410,36 +428,55 @@ class MemoryProvider(DAVProvider):
         return node.property_basic_data.etag
 
     def _get_dav_property(
-        self, request: DAVRequest, node: MemoryFSNode, node_path: DAVPath
+        self,
+        request: DAVRequest,
+        node: MemoryFSNode,
+        node_path: DAVPath,
+        policy: PropfindPolicy | None = None,
     ) -> tuple[DAVPath, DAVProperty]:
         """-> href_path, dav_property"""
+        if policy is None:
+            policy = self.build_propfind_policy(request)
+
         href_path = self.prefix.add_child(node_path)
-        # basic
         dav_property = DAVProperty(
             href_path=href_path,
             is_collection=node.is_folder,
             basic_data=node.property_basic_data,
         )
 
-        # extra
-        if request.propfind_only_fetch_basic:
-            return href_path, dav_property
-
-        for key in request.propfind_extra_keys:
-            value = node.property_extra_data.get(key)
-            if value is None:
-                dav_property.extra_not_found.append(key)
-            else:
-                dav_property.extra_data.update(
-                    {
-                        key: value,
-                    }
-                )
-
+        source = node.property_extra_data if policy.fetch_extra else None
+        extra_result = select_propfind_extra(policy, source)
+        dav_property.extra_data = extra_result.data
+        dav_property.extra_not_found = extra_result.not_found
         return href_path, dav_property
+
+    @staticmethod
+    def _iter_propfind_children(
+        node: MemoryFSNode,
+        *,
+        recursive: bool,
+        max_depth: int,
+    ) -> list[MemoryFSNode]:
+        result: list[MemoryFSNode] = []
+
+        def walk(current: MemoryFSNode, depth: int) -> None:
+            for child in current.children.values():
+                child_depth = depth + 1
+                if child_depth > max_depth:
+                    raise DAVExceptionPropfindFiniteDepth(
+                        "PROPFIND depth limit exceeded"
+                    )
+                if recursive and child.is_folder:
+                    walk(child, child_depth)
+                result.append(child)
+
+        walk(node, 0)
+        return result
 
     async def _do_propfind(self, request: DAVRequest) -> dict[DAVPath, DAVProperty]:
         dav_properties: dict[DAVPath, DAVProperty] = dict()
+        policy = self.build_propfind_policy(request)
         async with self.fs_lock:
             node = self.fs.get_node(request.dist_src_path)
             if node is None:
@@ -453,6 +490,7 @@ class MemoryProvider(DAVProvider):
                 request=request,
                 node=node,
                 node_path=request.dist_src_path,
+                policy=policy,
             )
             dav_properties[href_path] = dav_property
 
@@ -466,9 +504,16 @@ class MemoryProvider(DAVProvider):
                 case _:  # pragma: no cover  # DAVDepth is exhaustive
                     raise
 
-            for child_node in self.fs.get_node_children(node, recursive):
+            for child_node in self._iter_propfind_children(
+                node,
+                recursive=recursive,
+                max_depth=policy.max_depth,
+            ):
                 href_path, dav_property = self._get_dav_property(
-                    request=request, node=child_node, node_path=child_node.node_path
+                    request=request,
+                    node=child_node,
+                    node_path=child_node.node_path,
+                    policy=policy,
                 )
                 dav_properties[href_path] = dav_property
 
@@ -498,7 +543,7 @@ class MemoryProvider(DAVProvider):
     async def _do_get(self, request: DAVRequest) -> tuple[
         int,
         DAVPropertyBasicData | None,
-        DAVResponseBodyGenerator | None,
+        DAVResponseBodyStream | None,
         DAVResponseContentRange | None,
     ]:
         async with self.fs_lock:

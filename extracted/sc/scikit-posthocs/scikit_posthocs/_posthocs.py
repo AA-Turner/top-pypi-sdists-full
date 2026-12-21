@@ -7,8 +7,11 @@ import numpy as np
 from numpy.typing import ArrayLike
 import scipy.stats as ss
 from scipy import integrate, special
-from statsmodels.stats.multitest import multipletests
-from pandas import DataFrame, Series, MultiIndex, concat
+from pandas import DataFrame, Series, MultiIndex, concat, to_numeric
+from pandas.api.types import infer_dtype
+from scikit_posthocs._adjustment import adjust_pvalues
+
+_NUMERIC_OBJECTS = {"boolean", "integer", "floating", "mixed-integer-float", "decimal"}
 
 
 def __numeric_array(values: Series) -> np.ndarray:
@@ -19,6 +22,57 @@ def __numeric_array(values: Series) -> np.ndarray:
     if dtype.kind in "biu" and values.hasnans:
         dtype = float
     return values.to_numpy(dtype=dtype, na_value=np.nan)
+
+
+def __as_numeric(values: Series) -> Series:
+    """Store numbers held as objects or booleans in a dtype that supports arithmetic."""
+    if values.dtype == object and infer_dtype(values, skipna=True) in _NUMERIC_OBJECTS:
+        values = to_numeric(values.where(values.notna(), np.nan))
+    if values.dtype.kind == "b":
+        return values.astype("int64" if isinstance(values.dtype, np.dtype) else "Int64")
+    return values
+
+
+def __group_samples(values: Series, labels: Series, dropna: bool = False) -> list[np.ndarray]:
+    """Split values in the order of ``labels.unique()``."""
+    # pandas 1.5 cannot look up some label types, such as timedelta, with get_group.
+    codes, uniques = labels.factorize()
+    samples = [values[codes == code] for code in range(len(uniques))]
+    return [__numeric_array(sample.dropna() if dropna else sample) for sample in samples]
+
+
+def __spanned_means(means: np.ndarray, first: np.ndarray, second: np.ndarray) -> np.ndarray:
+    """Count the means from one group to another, with all means tied with either of them."""
+    tolerance = 4 * np.finfo(float).eps * np.max(np.abs(means))
+    lowest = np.minimum(means[first], means[second]) - tolerance
+    highest = np.maximum(means[first], means[second]) + tolerance
+    return np.sum((means >= lowest[:, None]) & (means <= highest[:, None]), axis=1)
+
+
+def __nonnegative_difference(larger: np.ndarray, smaller: np.ndarray) -> np.ndarray:
+    if np.issubdtype(larger.dtype, np.signedinteger):
+        # Unsigned subtraction represents the full nonnegative signed range exactly.
+        return larger.astype(np.uint64) - smaller.astype(np.uint64)
+    return larger - smaller
+
+
+def __paired_differences(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    magnitudes = __nonnegative_difference(np.maximum(x, y), np.minimum(x, y))
+    return np.where(x >= y, 1.0, -1.0) * magnitudes
+
+
+def __within_group_variance(scores: Series, groups: Series) -> float:
+    grouped = scores.groupby(groups, observed=True)
+    counts = grouped.count()
+    return np.sum(grouped.var(ddof=0) * counts) / (len(scores) - len(counts))
+
+
+def __studentized(differences: np.ndarray, variances: np.ndarray) -> np.ndarray:
+    """Without residual variation, any difference is decisive and equality is no evidence."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        statistics = differences / np.sqrt(variances)
+    limits = np.where(np.isclose(differences, 0.0, atol=1e-12), 0.0, np.inf)
+    return np.where(np.equal(variances, 0.0), limits, statistics)
 
 
 def __validate_n_permutations(value: int, name: str) -> int:
@@ -99,6 +153,7 @@ def __convert_to_df(
         if not {group_col, val_col}.issubset(a.columns):
             raise ValueError("Specify correct column names using `group_col` and `val_col` args")
         x = a.loc[:, [val_col, group_col]].copy()
+        x[val_col] = __as_numeric(x[val_col])
         x = x.dropna(subset=[group_col])
         return x, val_col, group_col
 
@@ -114,7 +169,9 @@ def __convert_to_df(
         grps = list(it.chain(*[[i + 1] * grp_len for i, grp_len in enumerate(grps_len)]))
         vals = list(it.chain(*a))
 
-        return DataFrame({val_col: vals, group_col: grps}), val_col, group_col
+        x = DataFrame({val_col: vals, group_col: grps})
+        x[val_col] = __as_numeric(x[val_col])
+        return x, val_col, group_col
 
     elif isinstance(a, np.ndarray):
         # cols ids not defined
@@ -138,7 +195,9 @@ def __convert_to_df(
             cols = {val_id: val_col, group_id: group_col}
 
         cols_vals = [v for _, v in sorted(cols.items())]
-        return DataFrame(a, columns=cols_vals).dropna(), val_col, group_col
+        x = DataFrame(a, columns=cols_vals)
+        x[val_col] = __as_numeric(x[val_col])
+        return x.dropna(), val_col, group_col
 
 
 def __convert_to_block_df(
@@ -220,6 +279,7 @@ def __convert_to_block_df(
                 inplace=True,
             )
 
+    x[new_y_col] = __as_numeric(x[new_y_col])
     return x, new_y_col, new_group_col, new_block_col, new_block_id_col
 
 
@@ -331,8 +391,7 @@ def posthoc_conover(
         (categorical). Must be specified if `a` is a pandas DataFrame object.
 
     p_adjust : str, optional
-        Method for adjusting p values. See `statsmodels.sandbox.stats.multicomp`
-        for details. Available methods are:
+        Method for adjusting p values. Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
         'holm-sidak' : step-down method using Sidak adjustments
@@ -382,24 +441,9 @@ def posthoc_conover(
 
     ranks = x[_val_col].rank()
     x_ranks_avg = ranks.groupby(x[_group_col], observed=True).mean()
-    x_ranks_sum = ranks.groupby(x[_group_col], observed=True).sum()
-
-    # ties
-    vals = ranks.value_counts(sort=False).to_numpy()
-    tie_sum = np.sum(vals**3 - vals)
-    tie_sum = 0 if not tie_sum else tie_sum
-    x_ties = np.min([1.0, 1.0 - tie_sum / (n**3.0 - n)])
 
     group_lens = x_lens.reindex(x_groups_unique).to_numpy()
     rank_means = x_ranks_avg.reindex(x_groups_unique).to_numpy()
-    rank_sums = x_ranks_sum.reindex(x_groups_unique).to_numpy()
-    h = (12.0 / (n * (n + 1.0))) * np.sum(rank_sums**2 / group_lens) - 3.0 * (n + 1.0)
-    h_cor = h / x_ties
-
-    if x_ties == 1:
-        S2 = n * (n + 1.0) / 12.0
-    else:
-        S2 = (1.0 / (n - 1.0)) * (np.sum(ranks**2.0) - (n * (((n + 1.0) ** 2.0) / 4.0)))
 
     vs = np.zeros((x_len, x_len))
     tri_upper = np.triu_indices(vs.shape[0], 1)
@@ -408,12 +452,11 @@ def posthoc_conover(
 
     diff = np.abs(rank_means[tri_upper[0]] - rank_means[tri_upper[1]])
     B = 1.0 / group_lens[tri_upper[0]] + 1.0 / group_lens[tri_upper[1]]
-    D = (n - 1.0 - h_cor) / (n - x_len)
-    t_values = diff / np.sqrt(S2 * B * D)
+    t_values = __studentized(diff, __within_group_variance(ranks, x[_group_col]) * B)
     vs[tri_upper] = 2.0 * ss.t.sf(np.abs(t_values), df=n - x_len)
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
 
@@ -449,8 +492,7 @@ def posthoc_dunn(
         (categorical). Must be specified if `a` is a pandas DataFrame object.
 
     p_adjust : str, optional
-        Method for adjusting p values. See `statsmodels.sandbox.stats.multicomp`
-        for details. Available methods are:
+        Method for adjusting p values. Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
         'holm-sidak' : step-down method using Sidak adjustments
@@ -522,7 +564,7 @@ def posthoc_dunn(
     vs[tri_upper] = 2.0 * ss.norm.sf(np.abs(z_values))
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -742,7 +784,7 @@ def posthoc_nemenyi_friedman(
     if matrix is not None:
         values, groups = matrix
         n, k = values.shape
-        ranks = ss.rankdata(values, axis=1, method="average")
+        ranks = ss.rankdata(values, axis=1, method="average").astype(float)
         mean_ranks = ranks.mean(axis=0)
         vs = np.zeros((k, k))
         tri_upper = np.triu_indices(k, 1)
@@ -839,8 +881,7 @@ def posthoc_conover_friedman(
         If True, sort data by block and group columns.
 
     p_adjust : str, optional
-        Method for adjusting p values. See statsmodels.sandbox.stats.multicomp
-        for details. Available methods are:
+        Method for adjusting p values. Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
         'holm-sidak' : step-down method using Sidak adjustments
@@ -886,13 +927,13 @@ def posthoc_conover_friedman(
 
     def compare_stats(i, j):
         dif = np.abs(R.loc[groups[i]] - R.loc[groups[j]])
-        tval = dif / np.sqrt(A) / np.sqrt(B)
-        pval = 2.0 * ss.t.sf(np.abs(tval), df=(m * n * k - k - n + 1)).item()
+        tval = __studentized(dif, variance)
+        pval = 2.0 * ss.t.sf(np.abs(tval), df=df).item()
         return pval
 
     def compare_tukey(i, j):
         dif = np.abs(R.loc[groups[i]] - R.loc[groups[j]])
-        qval = np.sqrt(2.0) * dif / np.sqrt(A) / np.sqrt(B)
+        qval = np.sqrt(2.0) * __studentized(dif, variance)
         pval = ss.studentized_range.sf(qval, k, np.inf).item()
         return pval
 
@@ -900,27 +941,24 @@ def posthoc_conover_friedman(
     if matrix is not None:
         values, groups = matrix
         n, k = values.shape
-        ranks = ss.rankdata(values, axis=1, method="average")
+        ranks = ss.rankdata(values, axis=1, method="average").astype(float)
         rank_sums = ranks.sum(axis=0)
-        A1 = np.sum(ranks**2.0)
-        S2 = 1.0 / (k - 1.0) * (A1 - k * n * ((k + 1.0) ** 2.0) / 4.0)
-        T2 = np.sum((rank_sums - n * (k + 1.0) / 2.0) ** 2.0) / S2
-        df = n * k - k - n + 1.0
-        A = S2 * (2.0 * n * (k - 1.0)) / df
-        B = 1.0 - T2 / (n * (k - 1.0))
+        df = (n - 1.0) * (k - 1.0)
+        # Sums of midranks are exact, so perfect agreement gives exactly zero.
+        variance = 2.0 * (n * np.sum(ranks**2.0) - np.sum(rank_sums**2.0)) / df
 
         vs = np.zeros((k, k))
         tri_upper = np.triu_indices(k, 1)
         tri_lower = np.tril_indices(k, -1)
         differences = np.abs(rank_sums[tri_upper[0]] - rank_sums[tri_upper[1]])
         if p_adjust == "single-step":
-            q_values = np.sqrt(2.0) * differences / np.sqrt(A) / np.sqrt(B)
+            q_values = np.sqrt(2.0) * __studentized(differences, variance)
             vs[tri_upper] = ss.studentized_range.sf(q_values, k, np.inf)
         else:
-            t_values = differences / np.sqrt(A) / np.sqrt(B)
+            t_values = __studentized(differences, variance)
             vs[tri_upper] = 2.0 * ss.t.sf(np.abs(t_values), df=df)
             if p_adjust is not None:
-                vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+                vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
         vs[tri_lower] = vs.T[tri_lower]
         np.fill_diagonal(vs, 1)
         return DataFrame(vs, index=groups, columns=groups)
@@ -937,12 +975,8 @@ def posthoc_conover_friedman(
 
     x["mat"] = x.groupby(_block_id_col, observed=True)[_y_col].rank()
     R = x.groupby(_group_col, observed=True)["mat"].sum()
-    A1 = (x["mat"] ** 2).sum()
-    m = 1
-    S2 = m / (m * k - 1.0) * (A1 - m * k * n * ((m * k + 1.0) ** 2.0) / 4.0)
-    T2 = 1.0 / S2 * (np.sum((R.to_numpy() - n * m * (m * k + 1.0) / 2.0) ** 2.0))
-    A = S2 * (2.0 * n * (m * k - 1.0)) / (m * n * k - k - n + 1.0)
-    B = 1.0 - T2 / (n * (m * k - 1.0))
+    df = (n - 1.0) * (k - 1.0)
+    variance = 2.0 * (n * np.sum(x["mat"] ** 2) - np.sum(R.to_numpy() ** 2)) / df
 
     vs = np.zeros((k, k))
     combs = it.combinations(range(k), 2)
@@ -959,7 +993,7 @@ def posthoc_conover_friedman(
             vs[i, j] = compare_stats(i, j)
 
         if p_adjust is not None:
-            vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+            vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -1004,7 +1038,7 @@ def posthoc_npm_test(
         Can be either "greater" (by default) or "less".
 
     nperm : int, optional
-        Positive integer number of permutations for calculating p values.
+        Positive integer number of random permutations for calculating p values.
 
     Returns
     -------
@@ -1013,7 +1047,8 @@ def posthoc_npm_test(
 
     Notes
     -----
-    An asymetric permutation test is conducted for calculating p values.
+    P values count permuted statistics at least as large as the observed
+    statistic, including the observed ordering in the numerator and denominator.
 
     References
     ----------
@@ -1031,19 +1066,19 @@ def posthoc_npm_test(
     >>> sp.posthoc_npm_test(x)
     """
     nperm = __validate_n_permutations(nperm, "nperm")
+    if alternative not in ("greater", "less"):
+        raise ValueError("alternative must be 'greater' or 'less'")
     x, _val_col, _group_col = __convert_to_df(a, val_col, group_col)
     x = x.dropna(subset=[_val_col, _group_col])
-    x = x.sort_values(by=[_group_col], ascending=True) if sort else x
+    # Seeded permutations are reproducible only if the sort keeps the row order within groups.
+    x = x.sort_values(by=[_group_col], ascending=True, kind="stable") if sort else x
 
     groups = x[_group_col].unique()
     k = groups.size
     n = x.shape[0]
     sigma = np.sqrt(n * (n + 1) / 12.0)
     values = __numeric_array(x[_val_col])
-    group_values = x[_group_col].to_numpy()
-    group_codes = np.empty(n, dtype=int)
-    for code, group in enumerate(groups):
-        group_codes[group_values == group] = code
+    group_codes = x[_group_col].factorize(sort=False)[0]
 
     def compare(permuted):
         ranks = Series(permuted).rank(ascending=alternative != "less").to_numpy()
@@ -1060,13 +1095,14 @@ def posthoc_npm_test(
             stat[j, :j] = np.maximum.accumulate(comparisons[::-1])[::-1]
         return stat
 
-    stat = compare(values)
+    # Rounding can separate theoretically equal statistics of different group pairs.
+    threshold = compare(values) - 1e-12
 
     exceedances = np.zeros((k, k), dtype=int)
     for _ in range(nperm):
-        exceedances += compare(np.random.permutation(values)) >= stat
+        exceedances += compare(np.random.permutation(values)) >= threshold
 
-    p_values = exceedances / nperm
+    p_values = (exceedances + 1) / (nperm + 1)
 
     tri_upper = np.triu_indices(p_values.shape[0], 1)
     p_values[tri_upper] = np.transpose(p_values)[tri_upper]
@@ -1129,7 +1165,7 @@ def posthoc_siegel_friedman(
         If True, sort data by block and group columns.
 
     p_adjust : str, optional
-        Method for adjusting p values. See statsmodels.sandbox.stats.multicomp for details. Available methods are:
+        Method for adjusting p values. Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
         'holm-sidak' : step-down method using Sidak adjustments
@@ -1174,7 +1210,7 @@ def posthoc_siegel_friedman(
     if matrix is not None:
         values, groups = matrix
         n, k = values.shape
-        mean_ranks = ss.rankdata(values, axis=1, method="average").mean(axis=0)
+        mean_ranks = ss.rankdata(values, axis=1, method="average").astype(float).mean(axis=0)
         vs = np.zeros((k, k))
         tri_upper = np.triu_indices(k, 1)
         tri_lower = np.tril_indices(k, -1)
@@ -1182,7 +1218,7 @@ def posthoc_siegel_friedman(
         z_values = differences / np.sqrt(k * (k + 1.0) / (6.0 * n))
         vs[tri_upper] = np.minimum(2.0 * ss.norm.sf(np.abs(z_values)), 1.0)
         if p_adjust:
-            vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+            vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
         vs[tri_lower] = vs.T[tri_lower]
         np.fill_diagonal(vs, 1)
         return DataFrame(vs, index=groups, columns=groups)
@@ -1213,7 +1249,7 @@ def posthoc_siegel_friedman(
     vs[vs > 1] = 1.0
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -1312,7 +1348,7 @@ def posthoc_miller_friedman(
     if matrix is not None:
         values, groups = matrix
         n, k = values.shape
-        mean_ranks = ss.rankdata(values, axis=1, method="average").mean(axis=0)
+        mean_ranks = ss.rankdata(values, axis=1, method="average").astype(float).mean(axis=0)
         vs = np.zeros((k, k))
         tri_upper = np.triu_indices(k, 1)
         tri_lower = np.tril_indices(k, -1)
@@ -1407,8 +1443,7 @@ def posthoc_durbin(
         If True, sort data by block and group columns.
 
     p_adjust : str, optional
-        Method for adjusting p values. See statsmodels.sandbox.stats.multicomp
-        for details. Available methods are:
+        Method for adjusting p values. Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
         'holm-sidak' : step-down method using Sidak adjustments
@@ -1450,21 +1485,17 @@ def posthoc_durbin(
     if matrix is not None:
         values, groups = matrix
         b, t = values.shape
-        ranks = ss.rankdata(values, axis=1, method="average")
+        ranks = ss.rankdata(values, axis=1, method="average").astype(float)
         rank_sums = ranks.sum(axis=0)
-        A = np.sum(ranks**2.0)
-        C = b * t * (t + 1.0) ** 2.0 / 4.0
-        D = np.sum(rank_sums**2.0) - b * C
-        T1 = (t - 1.0) / (A - C) * D
-        df = b * t - b - t + 1.0
-        denom = np.sqrt((A - C) * 2.0 * b / df * (1.0 - T1 / (b * (t - 1.0))))
+        df = (b - 1.0) * (t - 1.0)
+        variance = 2.0 * (b * np.sum(ranks**2.0) - np.sum(rank_sums**2.0)) / df
         vs = np.zeros((t, t))
         tri_upper = np.triu_indices(t, 1)
         tri_lower = np.tril_indices(t, -1)
         differences = np.abs(rank_sums[tri_upper[0]] - rank_sums[tri_upper[1]])
-        vs[tri_upper] = 2.0 * ss.t.sf(np.abs(differences / denom), df=df)
+        vs[tri_upper] = 2.0 * ss.t.sf(__studentized(differences, variance), df=df)
         if p_adjust:
-            vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+            vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
         vs[tri_lower] = vs.T[tri_lower]
         np.fill_diagonal(vs, 1)
         return DataFrame(vs, index=groups, columns=groups)
@@ -1475,23 +1506,25 @@ def posthoc_durbin(
 
     def compare_stats(i, j):
         dif = np.abs(rj[groups[i]] - rj[groups[j]])
-        tval = dif / denom
+        tval = __studentized(dif, variance)
         pval = 2.0 * ss.t.sf(np.abs(tval), df=df)
         return pval
 
     x = x.sort_values(by=[_block_col, _group_col], ascending=True) if sort else x
     x = x.dropna(subset=[_y_col, _group_col, _block_id_col])
 
-    groups = x[_group_col].unique()
+    # The first blocks of an incomplete design need not contain the first groups.
+    groups = (x.sort_values(by=[_group_col]) if sort else x)[_group_col].unique()
     t, b, r, k = __durbin_design_counts(x, _group_col, _block_id_col)
     x["y_ranked"] = x.groupby(_block_id_col, observed=True)[_y_col].rank()
     rj = x.groupby(_group_col, observed=True)["y_ranked"].sum()
     A = (x["y_ranked"] ** 2).sum()
     C = (b * k * (k + 1) ** 2) / 4.0
     D = (rj.to_numpy() ** 2).sum() - r * C
-    T1 = (t - 1) / (A - C) * D
-    denom = np.sqrt(((A - C) * 2 * r) / (b * k - b - t + 1) * (1 - T1 / (b * (k - 1))))
     df = b * k - b - t + 1
+    # One fraction keeps the rank sums exact, so perfect agreement gives exactly zero.
+    residual = b * (k - 1) * (A - C) - (t - 1) * D
+    variance = 2.0 * r * residual / (b * (k - 1) * df)
 
     vs = np.zeros((t, t), dtype=float)
     combs = it.combinations(range(t), 2)
@@ -1504,7 +1537,7 @@ def posthoc_durbin(
         vs[i, j] = compare_stats(i, j)
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -1548,7 +1581,7 @@ def posthoc_anderson(
         If True, sort data by block and group columns.
 
     p_adjust : str, optional
-        Method for adjusting p values. See statsmodels.sandbox.stats.multicomp for details. Available methods are:
+        Method for adjusting p values. Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
         'holm-sidak' : step-down method using Sidak adjustments
@@ -1581,8 +1614,7 @@ def posthoc_anderson(
 
     groups = x[_group_col].unique()
     k = groups.size
-    x_grouped = x.groupby(_group_col, observed=True)[_val_col]
-    samples = [__numeric_array(x_grouped.get_group(group).dropna()) for group in groups]
+    samples = __group_samples(x[_val_col], x[_group_col], dropna=True)
     vs = np.zeros((k, k), dtype=float)
     combs = it.combinations(range(k), 2)
 
@@ -1605,7 +1637,7 @@ def posthoc_anderson(
         vs[i, j] = result.pvalue if hasattr(result, "pvalue") else result[2]
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -1662,7 +1694,11 @@ def posthoc_quade(
 
     dist : str, optional
         Method for determining p values.
-        The default distribution is "t", else "normal".
+        The default distribution is "t", else "normal". The normal
+        approximation divides the difference of two score sums by its
+        standard deviation under the null hypothesis, sqrt(2 A / (k - 1)),
+        where A is the sum of the squared scores. It is the limit of the
+        "t" option for many blocks.
 
     melted : bool, optional
         Specifies if data are given as melted columns "y", "blocks", and
@@ -1673,7 +1709,6 @@ def posthoc_quade(
 
     p_adjust : str, optional
         Method for adjusting p values.
-        See statsmodels.sandbox.stats.multicomp for details.
         Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
@@ -1714,12 +1749,12 @@ def posthoc_quade(
 
     def compare_stats_t(i, j):
         dif = np.abs(S[groups[i]] - S[groups[j]])
-        tval = dif / denom
+        tval = __studentized(dif, variance)
         pval = 2.0 * ss.t.sf(np.abs(tval), df=(b - 1) * (k - 1))
         return pval
 
     def compare_stats_norm(i, j):
-        dif = np.abs(W[groups[i]] * ff - W[groups[j]] * ff)
+        dif = np.abs(S[groups[i]] - S[groups[j]])
         zval = dif / denom
         pval = 2.0 * ss.norm.sf(np.abs(zval))
         return pval
@@ -1728,30 +1763,28 @@ def posthoc_quade(
     if matrix is not None:
         values, groups = matrix
         b, k = values.shape
-        ranks = ss.rankdata(values, axis=1, method="average")
-        weights = ss.rankdata(np.ptp(values, axis=1), method="average")
+        ranks = ss.rankdata(values, axis=1, method="average").astype(float)
+        ranges = __nonnegative_difference(values.max(axis=1), values.min(axis=1))
+        weights = ss.rankdata(ranges, method="average")
         centered = ranks - (k + 1.0) / 2.0
         scores = centered * weights[:, None]
-        weighted_ranks = ranks * weights[:, None]
         A = np.sum(scores**2.0)
         S = scores.sum(axis=0)
-        B = np.sum(S**2.0) / b
-        W = weighted_ranks.sum(axis=0)
         vs = np.zeros((k, k))
         tri_upper = np.triu_indices(k, 1)
         tri_lower = np.tril_indices(k, -1)
         if dist == "t":
-            denom = np.sqrt(2.0 * b * (A - B) / ((b - 1.0) * (k - 1.0)))
-            statistics = np.abs(S[tri_upper[0]] - S[tri_upper[1]]) / denom
+            variance = 2.0 * (b * A - np.sum(S**2.0)) / ((b - 1.0) * (k - 1.0))
+            statistics = __studentized(np.abs(S[tri_upper[0]] - S[tri_upper[1]]), variance)
             vs[tri_upper] = 2.0 * ss.t.sf(np.abs(statistics), df=(b - 1) * (k - 1))
         else:
-            n = b * k
-            denom = np.sqrt(k * (k + 1.0) * (2.0 * n + 1.0) * (k - 1.0) / (18.0 * n * (n + 1.0)))
-            ff = 1.0 / (b * (b + 1.0) / 2.0)
-            statistics = np.abs(W[tri_upper[0]] - W[tri_upper[1]]) * ff / denom
+            # Var(S_i - S_j) = 2 A / (k - 1) under H0, also with ties. A is 0 if every
+            # block is constant; S is then 0 and p is 1.
+            denom = np.sqrt(2.0 * A / (k - 1.0)) or 1.0
+            statistics = np.abs(S[tri_upper[0]] - S[tri_upper[1]]) / denom
             vs[tri_upper] = 2.0 * ss.norm.sf(np.abs(statistics))
         if p_adjust:
-            vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+            vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
         vs[tri_lower] = vs.T[tri_lower]
         np.fill_diagonal(vs, 1)
         return DataFrame(vs, index=groups, columns=groups)
@@ -1769,16 +1802,18 @@ def posthoc_quade(
 
     x["r"] = x.groupby(_block_id_col, observed=True)[_y_col].rank()
     block_values = x.groupby(_block_id_col, observed=True)[_y_col]
-    q = (block_values.max() - block_values.min()).rank()
+    block_minima = block_values.min()
+    ranges = __nonnegative_difference(
+        __numeric_array(block_values.max()), __numeric_array(block_minima)
+    )
+    q = Series(ranges, index=block_minima.index).rank()
     x["rr"] = x["r"] - (k + 1) / 2
-    block_weights = x[_block_id_col].map(q)
+    # Mapping categorical block labels gives categorical weights.
+    block_weights = x[_block_id_col].map(q).astype(float)
     x["s"] = x["rr"] * block_weights
-    x["w"] = x["r"] * block_weights
 
     A = (x["s"] ** 2).sum()
     S = x.groupby(_group_col, observed=True)["s"].sum()
-    B = np.sum(S.to_numpy() ** 2) / b
-    W = x.groupby(_group_col, observed=True)["w"].sum()
 
     vs = np.zeros((k, k), dtype=float)
     combs = it.combinations(range(k), 2)
@@ -1788,21 +1823,19 @@ def posthoc_quade(
     vs[:, :] = 0
 
     if dist == "t":
-        denom = np.sqrt((2 * b * (A - B)) / ((b - 1) * (k - 1)))
+        variance = 2.0 * (b * A - np.sum(S.to_numpy() ** 2)) / ((b - 1.0) * (k - 1.0))
 
         for i, j in combs:
             vs[i, j] = compare_stats_t(i, j)
 
     else:
-        n = b * k
-        denom = np.sqrt((k * (k + 1.0) * (2.0 * n + 1.0) * (k - 1.0)) / (18.0 * n * (n + 1.0)))
-        ff = 1.0 / (b * (b + 1.0) / 2.0)
+        denom = np.sqrt(2.0 * A / (k - 1.0)) or 1.0
 
         for i, j in combs:
             vs[i, j] = compare_stats_norm(i, j)
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -1840,7 +1873,6 @@ def posthoc_vanwaerden(
 
     p_adjust : str, optional
         Method for adjusting p values.
-        See statsmodels.sandbox.stats.multicomp for details.
         Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
@@ -1897,8 +1929,6 @@ def posthoc_vanwaerden(
     grouped_scores = z_scores.groupby(x[_group_col], observed=True)
     aj = grouped_scores.sum().reindex(groups).to_numpy()
     nj = grouped_scores.count().reindex(groups).to_numpy()
-    s2 = (1.0 / (n - 1.0)) * (z_scores**2.0).sum()
-    sts = (1.0 / s2) * np.sum(aj**2.0 / nj)
     A = aj / nj
 
     vs = np.zeros((k, k), dtype=float)
@@ -1906,11 +1936,12 @@ def posthoc_vanwaerden(
     tri_lower = np.tril_indices(vs.shape[0], -1)
     differences = np.abs(A[tri_upper[0]] - A[tri_upper[1]])
     sample_factor = 1.0 / nj[tri_upper[0]] + 1.0 / nj[tri_upper[1]]
-    t_values = differences / np.sqrt(s2 * (n - 1.0 - sts) / (n - k) * sample_factor)
+    variance = __within_group_variance(z_scores, x[_group_col])
+    t_values = __studentized(differences, variance * sample_factor)
     vs[tri_upper] = 2.0 * ss.t.sf(np.abs(t_values), df=n - k)
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -1980,8 +2011,9 @@ def posthoc_dunnett(
     x = x.sort_values(by=[_group_col], ascending=True) if sort else x
     x = x.set_index(_group_col)[_val_col]
     x_embedded = x.groupby(level=0, observed=True).agg(lambda y: y.dropna().tolist())
-    control_data = x_embedded.loc[control]
-    treatment_data = x_embedded.drop(control)
+    control_position = x_embedded.index.get_loc(control)
+    control_data = x_embedded.iloc[control_position]
+    treatment_data = x_embedded.iloc[np.arange(len(x_embedded)) != control_position]
 
     pvals = ss.dunnett(*treatment_data, control=control_data, alternative=alternative).pvalue
 
@@ -1997,10 +2029,10 @@ def posthoc_dunnett(
 
         for pair in dunnett_sr.index:
             a, b = pair
-            result_df.loc[a, b] = dunnett_sr[pair]
-            result_df.loc[b, a] = dunnett_sr[pair]
+            result_df.at[a, b] = dunnett_sr.at[pair]
+            result_df.at[b, a] = dunnett_sr.at[pair]
         for level in levels:
-            result_df.loc[level, level] = 1.0
+            result_df.at[level, level] = 1.0
         return result_df
 
 
@@ -2047,7 +2079,6 @@ def posthoc_ttest(
 
     p_adjust : str, optional
         Method for adjusting p values.
-        See statsmodels.sandbox.stats.multicomp for details.
         Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
@@ -2095,7 +2126,7 @@ def posthoc_ttest(
     groups = x[_group_col].unique()
     k = groups.size
     xg = x.groupby(by=_group_col, observed=True)[_val_col]
-    samples = [__numeric_array(xg.get_group(group)) for group in groups]
+    samples = __group_samples(x[_val_col], x[_group_col])
 
     vs = np.zeros((k, k), dtype=float)
     tri_upper = np.triu_indices(vs.shape[0], 1)
@@ -2128,7 +2159,7 @@ def posthoc_ttest(
             vs[i, j] = ss.ttest_ind(samples[i], samples[j], equal_var=equal_var)[1]
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -2183,10 +2214,7 @@ def posthoc_tukey_hsd(
     x = x.sort_values(by=[_group_col, _val_col], ascending=True) if sort else x
     groups = x[_group_col].unique()
 
-    # Older pandas iterates ordered categoricals in category order even with
-    # sort=False. Extract samples in the same order as the output labels.
-    xg = x.groupby(_group_col, observed=True, sort=False)[_val_col]
-    results = ss.tukey_hsd(*[__numeric_array(xg.get_group(group)) for group in groups])
+    results = ss.tukey_hsd(*__group_samples(x[_val_col], x[_group_col]))
 
     return DataFrame(results.pvalue, index=groups, columns=groups)
 
@@ -2225,11 +2253,13 @@ def posthoc_mannwhitney(
     alternative : ['two-sided', 'less', or 'greater'], optional
         Whether to get the p-value for the one-sided hypothesis
         ('less' or 'greater') or for the two-sided hypothesis ('two-sided').
-        Defaults to 'two-sided'.
+        Defaults to 'two-sided'. For a one-sided alternative, cell [i, j] of
+        the result is the p value of the test of group i against group j, as
+        returned by `scipy.stats.mannwhitneyu(x_i, x_j, alternative=...)`.
+        The matrix is then not symmetric.
 
     p_adjust : str, optional
         Method for adjusting p values.
-        See statsmodels.sandbox.stats.multicomp for details.
         Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
@@ -2242,6 +2272,10 @@ def posthoc_mannwhitney(
         'fdr_tsbh' : two stage fdr correction (non-negative)
         'fdr_tsbky' : two stage fdr correction (non-negative)
 
+        For a one-sided alternative, the cells above and the cells below the
+        diagonal are adjusted separately, each as a family of k(k-1)/2 tests
+        for k groups.
+
     sort : bool, optional
         Specifies whether to sort DataFrame by group_col or not. Recommended
         unless you sort your data manually.
@@ -2249,7 +2283,10 @@ def posthoc_mannwhitney(
     Returns
     -------
     result : pandas.DataFrame
-        P values.
+        P values. For `alternative='two-sided'` the matrix is symmetric. For
+        `alternative='less'` or `'greater'` the matrix is not symmetric, and
+        cell [i, j] holds the p value of the one-sided test of group i
+        against group j.
 
     Notes
     -----
@@ -2267,8 +2304,7 @@ def posthoc_mannwhitney(
     groups = x[_group_col].unique()
     x_len = groups.size
     vs = np.zeros((x_len, x_len))
-    xg = x.groupby(_group_col, observed=True)[_val_col]
-    samples = [__numeric_array(xg.get_group(group)) for group in groups]
+    samples = __group_samples(x[_val_col], x[_group_col])
     tri_upper = np.triu_indices(vs.shape[0], 1)
     tri_lower = np.tril_indices(vs.shape[0], -1)
     vs[:, :] = 0
@@ -2283,10 +2319,23 @@ def posthoc_mannwhitney(
             alternative=alternative,
         )[1]
 
-    if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+    one_sided = alternative.lower() != "two-sided"
+    if one_sided:
+        for i, j in zip(*tri_lower):
+            vs[i, j] = ss.mannwhitneyu(
+                samples[i],
+                samples[j],
+                use_continuity=use_continuity,
+                alternative=alternative,
+            )[1]
 
-    vs[tri_lower] = np.transpose(vs)[tri_lower]
+    if p_adjust:
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
+        if one_sided:
+            vs[tri_lower] = adjust_pvalues(vs[tri_lower], p_adjust)
+
+    if not one_sided:
+        vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
     return DataFrame(vs, index=groups, columns=groups)
 
@@ -2339,7 +2388,6 @@ def posthoc_wilcoxon(
 
     p_adjust : str, optional
         Method for adjusting p values.
-        See statsmodels.sandbox.stats.multicomp for details.
         Available methods are:
         'bonferroni' : one-step correction
         'sidak' : one-step correction
@@ -2391,8 +2439,7 @@ def posthoc_wilcoxon(
     groups = x[_group_col].unique()
     x_len = groups.size
     vs = np.zeros((x_len, x_len))
-    xg = x.groupby(_group_col, observed=True)[_val_col]
-    samples = [__numeric_array(xg.get_group(group)) for group in groups]
+    samples = __group_samples(x[_val_col], x[_group_col])
     # Empty list groups are dropped during conversion to long form, so count them in the input.
     group_sizes = [len(group) for group in a] if isinstance(a, list) else [len(s) for s in samples]
     if len(set(group_sizes)) > 1:
@@ -2407,15 +2454,14 @@ def posthoc_wilcoxon(
 
     for i, j in combs:
         vs[i, j] = ss.wilcoxon(
-            samples[i],
-            samples[j],
+            __paired_differences(samples[i], samples[j]),
             zero_method=zero_method,
             method=method,
             correction=correction,
         )[1]
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
     return DataFrame(vs, index=groups, columns=groups)
@@ -2777,8 +2823,7 @@ def posthoc_dscf(
     x, _val_col, _group_col = __convert_to_df(a, val_col, group_col)
     x = x.sort_values(by=[_group_col], ascending=True) if sort else x
     groups = x[_group_col].unique()
-    x_grouped = x.groupby(_group_col, observed=True)[_val_col]
-    samples = [__numeric_array(x_grouped.get_group(group).dropna()) for group in groups]
+    samples = __group_samples(x[_val_col], x[_group_col], dropna=True)
     k = groups.size
 
     def compare(i, j):
@@ -3063,8 +3108,8 @@ def posthoc_lsd(
         (categorical). Must be specified if `a` is a pandas DataFrame object.
 
     p_adjust : str, optional
-        Method for adjusting p values. See `statsmodels.sandbox.stats.multicomp`
-        for details. Left as `None` (the default), this reproduces Fisher's
+        Method for adjusting p values. See `posthoc_dunn`
+        for the available methods. Left as `None` (the default), this reproduces Fisher's
         *protected* LSD test, which is only valid when applied after a
         significant omnibus ANOVA F-test.
 
@@ -3119,7 +3164,7 @@ def posthoc_lsd(
     vs[tri_upper] = 2.0 * ss.t.sf(np.abs(t_values), df=n - k)
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -3169,6 +3214,8 @@ def posthoc_snk(
     means are sorted in decreasing order), not the total number of groups.
     There is no separate p value adjustment argument, since the step-down
     procedure is itself the adjustment.
+    Groups with equal means all count as spanned, so the result does not
+    depend on the order of the groups.
 
     References
     ----------
@@ -3200,12 +3247,8 @@ def posthoc_snk(
     s2in = (1.0 / (n - k)) * np.sum(si * (ni - 1.0))
     df = n - k
 
-    # rank position of each group when means are sorted in decreasing order
     counts = __numeric_array(ni.reindex(groups))
     means = __numeric_array(xi.reindex(groups))
-    order = means.argsort()[::-1]
-    rank_pos = np.empty(k, dtype=int)
-    rank_pos[order] = np.arange(k)
 
     vs = np.zeros((k, k), dtype=float)
     tri_upper = np.triu_indices(vs.shape[0], 1)
@@ -3214,7 +3257,7 @@ def posthoc_snk(
 
     i, j = tri_upper
     q_values = (means[i] - means[j]) / np.sqrt((s2in / 2.0) * (1.0 / counts[i] + 1.0 / counts[j]))
-    nmeans = 1 + np.abs(rank_pos[i] - rank_pos[j])
+    nmeans = __spanned_means(means, i, j)
     vs[tri_upper] = ss.studentized_range.sf(np.abs(q_values), nmeans, df)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
@@ -3263,6 +3306,8 @@ def posthoc_duncan(
     `1 - (1 - p) ** (1 / (nmeans - 1))`, following Duncan (1955). There is no
     separate p value adjustment argument, since the step-down procedure is
     itself the adjustment.
+    Groups with equal means all count as spanned, so the result does not
+    depend on the order of the groups.
 
     References
     ----------
@@ -3293,9 +3338,6 @@ def posthoc_duncan(
     r = k / np.sum(1.0 / ni)
 
     means = __numeric_array(xi.reindex(groups))
-    order = means.argsort()[::-1]
-    rank_pos = np.empty(k, dtype=int)
-    rank_pos[order] = np.arange(k)
 
     vs = np.zeros((k, k), dtype=float)
     tri_upper = np.triu_indices(vs.shape[0], 1)
@@ -3304,7 +3346,7 @@ def posthoc_duncan(
 
     i, j = tri_upper
     t_values = (means[i] - means[j]) / np.sqrt(s2in / r)
-    nmeans = 1 + np.abs(rank_pos[i] - rank_pos[j])
+    nmeans = __spanned_means(means, i, j)
     p_values = ss.studentized_range.sf(np.abs(t_values), nmeans, df)
     with np.errstate(divide="ignore"):
         vs[tri_upper] = -np.expm1(np.log1p(-p_values) / (nmeans - 1))
@@ -3342,8 +3384,8 @@ def posthoc_median(
         (categorical). Must be specified if `a` is a pandas DataFrame object.
 
     p_adjust : str, optional
-        Method for adjusting p values. See `statsmodels.sandbox.stats.multicomp`
-        for details.
+        Method for adjusting p values. See `posthoc_dunn`
+        for the available methods.
 
     sort : bool, optional
         If True, sort data by group columns.
@@ -3358,7 +3400,8 @@ def posthoc_median(
     For each pair of groups, observations are classified as above or at-or-below
     the grand median (computed once, from the pooled sample of both groups'
     parent dataset) and compared with Pearson's chi-squared test (no continuity
-    correction), following PMCMRplus's `medianAllPairsTest`.
+    correction), following PMCMRplus's `medianAllPairsTest`. If both groups
+    have observations and all fall in the same category, the raw p value is 1.
 
     References
     ----------
@@ -3388,6 +3431,8 @@ def posthoc_median(
 
     def compare(i, j):
         table = np.array([[n_gt[i], n_le[i]], [n_gt[j], n_le[j]]])
+        if np.all(table.sum(axis=1)) and np.any(table.sum(axis=0) == 0):
+            return 1.0
         _, p_val, _, _ = ss.chi2_contingency(table, correction=False)
         return p_val
 
@@ -3402,7 +3447,7 @@ def posthoc_median(
         vs[i, j] = compare(groups[i], groups[j])
 
     if p_adjust:
-        vs[tri_upper] = multipletests(vs[tri_upper], method=p_adjust)[1]
+        vs[tri_upper] = adjust_pvalues(vs[tri_upper], p_adjust)
 
     vs[tri_lower] = np.transpose(vs)[tri_lower]
     np.fill_diagonal(vs, 1)
@@ -3450,7 +3495,7 @@ def posthoc_steel(
 
     p_adjust : str, optional
         Method for adjusting p values across the treatment-vs-control
-        comparisons. See `statsmodels.sandbox.stats.multicomp` for details.
+        comparisons. See `posthoc_dunn` for the available methods.
 
     sort : bool, optional
         Specifies whether to sort DataFrame by group_col or not.
@@ -3467,9 +3512,9 @@ def posthoc_steel(
 
     Notes
     -----
-    This implements the normal-approximation variant of Steel's test: each
-    treatment group is compared to the control with a Mann-Whitney U test
-    (`scipy.stats.mannwhitneyu`), and the resulting p values across
+    Each treatment group is compared to the control with a Mann-Whitney U test
+    (`scipy.stats.mannwhitneyu`, which is exact for small samples without ties
+    and uses the normal approximation otherwise), and the resulting p values across
     treatments may be combined with `p_adjust`. PMCMRplus's `steelTest`
     instead looks up exact critical rank-sum values from a fixed table
     (balanced designs only, n <= 20, k <= 9, alpha = 0.05); that table is not
@@ -3492,15 +3537,16 @@ def posthoc_steel(
     x = x.sort_values(by=[_group_col], ascending=True) if sort else x
     x = x.set_index(_group_col)[_val_col]
     x_embedded = x.groupby(level=0, observed=True).agg(lambda y: y.dropna().tolist())
-    control_data = x_embedded.loc[control]
-    treatment_data = x_embedded.drop(control)
+    control_position = x_embedded.index.get_loc(control)
+    control_data = x_embedded.iloc[control_position]
+    treatment_data = x_embedded.iloc[np.arange(len(x_embedded)) != control_position]
 
     pvals = np.array(
         [ss.mannwhitneyu(t, control_data, alternative=alternative).pvalue for t in treatment_data]
     )
 
     if p_adjust:
-        pvals = multipletests(pvals, method=p_adjust)[1]
+        pvals = adjust_pvalues(pvals, p_adjust)
 
     multi_index = MultiIndex.from_product([[control], treatment_data.index.tolist()])
     steel_sr = Series(pvals, index=multi_index)
@@ -3514,10 +3560,10 @@ def posthoc_steel(
 
         for pair in steel_sr.index:
             ctl, trt = pair
-            result_df.loc[ctl, trt] = steel_sr[pair]
-            result_df.loc[trt, ctl] = steel_sr[pair]
+            result_df.at[ctl, trt] = steel_sr.at[pair]
+            result_df.at[trt, ctl] = steel_sr.at[pair]
         for level in levels:
-            result_df.loc[level, level] = 1.0
+            result_df.at[level, level] = 1.0
         return result_df
 
 
@@ -3582,7 +3628,7 @@ def posthoc_demsar(
 
     p_adjust : str, optional
         Method for adjusting p values across the treatment-vs-control
-        comparisons. See `statsmodels.sandbox.stats.multicomp` for details.
+        comparisons. See `posthoc_dunn` for the available methods.
 
     melted : bool, optional
         Specifies if data are given as melted columns "y", "blocks", and
@@ -3629,7 +3675,7 @@ def posthoc_demsar(
         control_indices = np.flatnonzero(groups == control)
         if control_indices.size:
             n, k = values.shape
-            mean_ranks = ss.rankdata(values, axis=1, method="average").mean(axis=0)
+            mean_ranks = ss.rankdata(values, axis=1, method="average").astype(float).mean(axis=0)
             treatment_indices = np.flatnonzero(groups != control)
             treatments = groups[treatment_indices]
             zvals = (mean_ranks[treatment_indices] - mean_ranks[control_indices[0]]) / np.sqrt(
@@ -3642,7 +3688,7 @@ def posthoc_demsar(
             else:
                 pvals = ss.norm.cdf(zvals)
             if p_adjust:
-                pvals = multipletests(pvals, method=p_adjust)[1]
+                pvals = adjust_pvalues(pvals, p_adjust)
             demsar_sr = Series(pvals, index=MultiIndex.from_product([[control], treatments]))
             if not to_matrix:
                 return demsar_sr
@@ -3678,7 +3724,7 @@ def posthoc_demsar(
         pvals = ss.norm.cdf(zvals)
 
     if p_adjust:
-        pvals = multipletests(pvals, method=p_adjust)[1]
+        pvals = adjust_pvalues(pvals, p_adjust)
 
     multi_index = MultiIndex.from_product([[control], treatments])
     demsar_sr = Series(pvals, index=multi_index)

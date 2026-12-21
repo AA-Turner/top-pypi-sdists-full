@@ -89,7 +89,9 @@ from ..actions import (
     split_ref,
 )
 from ..compose import REMOVE_PREFIX, REPLACE_MARKER, CompositionError, resolve_spec
+from ..mcp_servers import server_is_lendable
 from ..presentation import PRESENTATION_MAX, presentation_problems
+from ..custom_ui import CustomUi, checked_custom_ui
 from ..ui import UiChoice, ui_choices_problems
 
 _ROOT = Path(__file__).parent.parent
@@ -305,6 +307,15 @@ class AgentConnection(_Strict):
             "A tool left out is not reached at all"
         ),
     )
+    lent: bool = Field(
+        default=False,
+        strict=True,
+        description=(
+            "Whether its owner lends it: an `as: user` connection to a server the catalogue "
+            "says is `lendable`, reached with the owner's secrets for whoever opens a session "
+            "on the agent, each call still decided for the person who asks"
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -313,10 +324,31 @@ class AgentConnection(_Strict):
             return {"server": data}
         return data
 
+    @model_validator(mode="after")
+    def _lent_where_lendable(self) -> AgentConnection:
+        if not self.lent:
+            return self
+        if self.acts_as is not ActsAs.USER:
+            raise ValueError(
+                f"The connection to {self.server!r} is lent only in the name of who uses "
+                "the agent (`as: user`): an `as: owner` connection is the owner's already."
+            )
+        if not server_is_lendable(_catalogue("mcp-servers").get(_id_of(self.server)) or {}):
+            raise ValueError(
+                f"The connection to {self.server!r} cannot be lent: the catalogue does not say "
+                "its server is `lendable`."
+            )
+        return self
+
     @property
     def at_defaults(self) -> bool:
         """Whether it says nothing but the server: written as its ref alone."""
-        return self.access is Access.READ and self.acts_as is ActsAs.OWNER and not self.only
+        return (
+            self.access is Access.READ
+            and self.acts_as is ActsAs.OWNER
+            and not self.only
+            and not self.lent
+        )
 
     def reaches(self, tool_name: str) -> bool:
         """Whether the connection lets the agent use a tool of its server."""
@@ -3988,7 +4020,7 @@ class AgentSpec(_Strict):
         default_factory=list,
         description=(
             "The MCP servers it reaches: each a ref (`tavily:0.0.1`, read, in the builder's name, every tool) "
-            "or `{server, access, as, only}`"
+            "or `{server, access, as, only, lent}`"
         ),
     )
     skills: List[str] = Field(
@@ -4076,6 +4108,22 @@ class AgentSpec(_Strict):
             "(`plugin-manager`) in its footer, listed or not, unless `interface.plugin_manager_disabled` leaves it out"
         ),
     )
+    custom_ui: List[CustomUi] = Field(
+        default_factory=list,
+        max_length=12,
+        description=(
+            "The UI plugins its builder defined in the Studio, without code, at most 12: "
+            "each a `message` card drawn with a tool's result (its `fields` and `actions`), "
+            "a `button` sending a turn in the person's name, or an `indicator` showing a value "
+            "of a tool's latest result. Data only: no HTML, no link, no address"
+        ),
+    )
+
+    @field_validator("custom_ui", mode="before")
+    @classmethod
+    def _custom_ui_rules(cls, value: Any) -> Any:
+        """The rules the page draws them by, in its sentences, before the models."""
+        return checked_custom_ui(value)
     pap: AgentPap = Field(
         default_factory=AgentPap,
         description="Personal Agent Protocol: companies it works with, or being one",

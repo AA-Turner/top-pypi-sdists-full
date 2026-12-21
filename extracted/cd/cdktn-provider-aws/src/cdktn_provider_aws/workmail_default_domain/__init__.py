@@ -1,7 +1,7 @@
 r'''
 # `aws_workmail_default_domain`
 
-Refer to the Terraform Registry for docs: [`aws_workmail_default_domain`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain).
+Refer to the Terraform Registry for docs: [`aws_workmail_default_domain`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class WorkmailDefaultDomain(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.workmailDefaultDomain.WorkmailDefaultDomain",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain aws_workmail_default_domain}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain aws_workmail_default_domain}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class WorkmailDefaultDomain(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain aws_workmail_default_domain} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain aws_workmail_default_domain} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param domain_name: Mail domain name to set as the default. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#domain_name WorkmailDefaultDomain#domain_name}
-        :param organization_id: Identifier of the WorkMail organization. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#organization_id WorkmailDefaultDomain#organization_id}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#region WorkmailDefaultDomain#region}
+        :param domain_name: Mail domain name to set as the default. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#domain_name WorkmailDefaultDomain#domain_name}
+        :param organization_id: Identifier of the WorkMail organization. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#organization_id WorkmailDefaultDomain#organization_id}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#region WorkmailDefaultDomain#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class WorkmailDefaultDomain(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the WorkmailDefaultDomain to import.
-        :param import_from_id: The id of the existing WorkmailDefaultDomain that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing WorkmailDefaultDomain that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the WorkmailDefaultDomain to import is found.
         '''
         if __debug__:
@@ -233,9 +233,9 @@ class WorkmailDefaultDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param domain_name: Mail domain name to set as the default. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#domain_name WorkmailDefaultDomain#domain_name}
-        :param organization_id: Identifier of the WorkMail organization. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#organization_id WorkmailDefaultDomain#organization_id}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#region WorkmailDefaultDomain#region}
+        :param domain_name: Mail domain name to set as the default. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#domain_name WorkmailDefaultDomain#domain_name}
+        :param organization_id: Identifier of the WorkMail organization. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#organization_id WorkmailDefaultDomain#organization_id}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#region WorkmailDefaultDomain#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -342,7 +342,7 @@ class WorkmailDefaultDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def domain_name(self) -> builtins.str:
         '''Mail domain name to set as the default.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#domain_name WorkmailDefaultDomain#domain_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#domain_name WorkmailDefaultDomain#domain_name}
         '''
         result = self._values.get("domain_name")
         assert result is not None, "Required property 'domain_name' is missing"
@@ -352,7 +352,7 @@ class WorkmailDefaultDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def organization_id(self) -> builtins.str:
         '''Identifier of the WorkMail organization.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#organization_id WorkmailDefaultDomain#organization_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#organization_id WorkmailDefaultDomain#organization_id}
         '''
         result = self._values.get("organization_id")
         assert result is not None, "Required property 'organization_id' is missing"
@@ -362,7 +362,7 @@ class WorkmailDefaultDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_default_domain#region WorkmailDefaultDomain#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_default_domain#region WorkmailDefaultDomain#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)

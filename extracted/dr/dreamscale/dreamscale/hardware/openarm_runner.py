@@ -21,6 +21,7 @@ from dreamscale.attended.runner import (
 from dreamscale.embodiments import OPENARM
 from dreamscale.policy.remote import aconnect
 from dreamscale.policy.runtime.action_smoothing import resolve_action_smoothing
+from dreamscale.policy.runtime.savgol import resolve_savgol
 
 from .openarm_config import DEFAULT_CONFIG_PATH, SETUP, embodiment_for, load_config
 from .openarm_rig import OpenArmRig
@@ -124,6 +125,7 @@ def run_openarm(
     smoothing_correction_steps=None,
     smoothing_reference_speed=None,
     smoothing_time_scale=None,
+    savgol=False,
     trace_dir=None,
     trace_images=False,
     hud=False,
@@ -150,8 +152,10 @@ def run_openarm(
         smoothing_correction_steps=smoothing_correction_steps,
         smoothing_reference_speed=smoothing_reference_speed,
         smoothing_time_scale=smoothing_time_scale,
+        savgol=savgol,
     )
     resolve_action_smoothing(strategy, contract)
+    resolve_savgol(strategy.savgol, contract, allow_preview=True)
     config = load_config(config_path).validate(complete=True)
     embodiment = embodiment_for(config)
     hud_session = None

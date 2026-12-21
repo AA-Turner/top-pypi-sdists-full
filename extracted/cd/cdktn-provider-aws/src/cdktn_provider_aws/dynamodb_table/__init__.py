@@ -1,7 +1,7 @@
 r'''
 # `aws_dynamodb_table`
 
-Refer to the Terraform Registry for docs: [`aws_dynamodb_table`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table).
+Refer to the Terraform Registry for docs: [`aws_dynamodb_table`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DynamodbTable(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dynamodbTable.DynamodbTable",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table aws_dynamodb_table}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table aws_dynamodb_table}.'''
 
     def __init__(
         self,
@@ -94,41 +94,41 @@ class DynamodbTable(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table aws_dynamodb_table} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table aws_dynamodb_table} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
-        :param attribute: attribute block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#attribute DynamodbTable#attribute}
-        :param billing_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#billing_mode DynamodbTable#billing_mode}.
-        :param deletion_protection_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.
-        :param global_secondary_index: global_secondary_index block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#global_secondary_index DynamodbTable#global_secondary_index}
-        :param global_table_witness: global_table_witness block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#global_table_witness DynamodbTable#global_table_witness}
-        :param hash_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#id DynamodbTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param import_table: import_table block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#import_table DynamodbTable#import_table}
-        :param local_secondary_index: local_secondary_index block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#local_secondary_index DynamodbTable#local_secondary_index}
-        :param on_demand_throughput: on_demand_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
-        :param point_in_time_recovery: point_in_time_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}
-        :param range_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.
-        :param read_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#region DynamodbTable#region}
-        :param replica: replica block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#replica DynamodbTable#replica}
-        :param restore_backup_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_backup_arn DynamodbTable#restore_backup_arn}.
-        :param restore_date_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_date_time DynamodbTable#restore_date_time}.
-        :param restore_source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_source_name DynamodbTable#restore_source_name}.
-        :param restore_source_table_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_source_table_arn DynamodbTable#restore_source_table_arn}.
-        :param restore_to_latest_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_to_latest_time DynamodbTable#restore_to_latest_time}.
-        :param server_side_encryption: server_side_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#server_side_encryption DynamodbTable#server_side_encryption}
-        :param stream_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#stream_enabled DynamodbTable#stream_enabled}.
-        :param stream_view_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#stream_view_type DynamodbTable#stream_view_type}.
-        :param table_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#table_class DynamodbTable#table_class}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#tags DynamodbTable#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#tags_all DynamodbTable#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#timeouts DynamodbTable#timeouts}
-        :param ttl: ttl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#ttl DynamodbTable#ttl}
-        :param warm_throughput: warm_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
-        :param write_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
+        :param attribute: attribute block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#attribute DynamodbTable#attribute}
+        :param billing_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#billing_mode DynamodbTable#billing_mode}.
+        :param deletion_protection_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.
+        :param global_secondary_index: global_secondary_index block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#global_secondary_index DynamodbTable#global_secondary_index}
+        :param global_table_witness: global_table_witness block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#global_table_witness DynamodbTable#global_table_witness}
+        :param hash_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#id DynamodbTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param import_table: import_table block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#import_table DynamodbTable#import_table}
+        :param local_secondary_index: local_secondary_index block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#local_secondary_index DynamodbTable#local_secondary_index}
+        :param on_demand_throughput: on_demand_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
+        :param point_in_time_recovery: point_in_time_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}
+        :param range_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.
+        :param read_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#region DynamodbTable#region}
+        :param replica: replica block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#replica DynamodbTable#replica}
+        :param restore_backup_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_backup_arn DynamodbTable#restore_backup_arn}.
+        :param restore_date_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_date_time DynamodbTable#restore_date_time}.
+        :param restore_source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_source_name DynamodbTable#restore_source_name}.
+        :param restore_source_table_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_source_table_arn DynamodbTable#restore_source_table_arn}.
+        :param restore_to_latest_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_to_latest_time DynamodbTable#restore_to_latest_time}.
+        :param server_side_encryption: server_side_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#server_side_encryption DynamodbTable#server_side_encryption}
+        :param stream_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#stream_enabled DynamodbTable#stream_enabled}.
+        :param stream_view_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#stream_view_type DynamodbTable#stream_view_type}.
+        :param table_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#table_class DynamodbTable#table_class}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#tags DynamodbTable#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#tags_all DynamodbTable#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#timeouts DynamodbTable#timeouts}
+        :param ttl: ttl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#ttl DynamodbTable#ttl}
+        :param warm_throughput: warm_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
+        :param write_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -197,7 +197,7 @@ class DynamodbTable(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DynamodbTable to import.
-        :param import_from_id: The id of the existing DynamodbTable that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DynamodbTable that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DynamodbTable to import is found.
         '''
         if __debug__:
@@ -241,7 +241,7 @@ class DynamodbTable(
         region_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param region_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.
+        :param region_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.
         '''
         value = DynamodbTableGlobalTableWitness(region_name=region_name)
 
@@ -257,10 +257,10 @@ class DynamodbTable(
         input_format_options: typing.Optional[typing.Union["DynamodbTableImportTableInputFormatOptions", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param input_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#input_format DynamodbTable#input_format}.
-        :param s3_bucket_source: s3_bucket_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#s3_bucket_source DynamodbTable#s3_bucket_source}
-        :param input_compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#input_compression_type DynamodbTable#input_compression_type}.
-        :param input_format_options: input_format_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#input_format_options DynamodbTable#input_format_options}
+        :param input_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#input_format DynamodbTable#input_format}.
+        :param s3_bucket_source: s3_bucket_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#s3_bucket_source DynamodbTable#s3_bucket_source}
+        :param input_compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#input_compression_type DynamodbTable#input_compression_type}.
+        :param input_format_options: input_format_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#input_format_options DynamodbTable#input_format_options}
         '''
         value = DynamodbTableImportTable(
             input_format=input_format,
@@ -292,8 +292,8 @@ class DynamodbTable(
         max_write_request_units: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_read_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.
-        :param max_write_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.
+        :param max_read_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.
+        :param max_write_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.
         '''
         value = DynamodbTableOnDemandThroughput(
             max_read_request_units=max_read_request_units,
@@ -310,8 +310,8 @@ class DynamodbTable(
         recovery_period_in_days: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
-        :param recovery_period_in_days: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#recovery_period_in_days DynamodbTable#recovery_period_in_days}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
+        :param recovery_period_in_days: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#recovery_period_in_days DynamodbTable#recovery_period_in_days}.
         '''
         value = DynamodbTablePointInTimeRecovery(
             enabled=enabled, recovery_period_in_days=recovery_period_in_days
@@ -340,8 +340,8 @@ class DynamodbTable(
         kms_key_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
-        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
+        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.
         '''
         value = DynamodbTableServerSideEncryption(
             enabled=enabled, kms_key_arn=kms_key_arn
@@ -358,9 +358,9 @@ class DynamodbTable(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#create DynamodbTable#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#delete DynamodbTable#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#update DynamodbTable#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#create DynamodbTable#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#delete DynamodbTable#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#update DynamodbTable#update}.
         '''
         value = DynamodbTableTimeouts(create=create, delete=delete, update=update)
 
@@ -374,8 +374,8 @@ class DynamodbTable(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param attribute_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
+        :param attribute_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
         '''
         value = DynamodbTableTtl(attribute_name=attribute_name, enabled=enabled)
 
@@ -389,8 +389,8 @@ class DynamodbTable(
         write_units_per_second: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param read_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.
-        :param write_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.
+        :param read_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.
+        :param write_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.
         '''
         value = DynamodbTableWarmThroughput(
             read_units_per_second=read_units_per_second,
@@ -1045,8 +1045,8 @@ class DynamodbTable(
 class DynamodbTableAttribute:
     def __init__(self, *, name: builtins.str, type: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#type DynamodbTable#type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#type DynamodbTable#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0e71ea3b8269c126d2e41e09c93f3dbb921542ae6c1db7694a71bfe4211c49ed)
@@ -1059,14 +1059,14 @@ class DynamodbTableAttribute:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#name DynamodbTable#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#name DynamodbTable#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#type DynamodbTable#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#type DynamodbTable#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -1307,37 +1307,37 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
-        :param attribute: attribute block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#attribute DynamodbTable#attribute}
-        :param billing_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#billing_mode DynamodbTable#billing_mode}.
-        :param deletion_protection_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.
-        :param global_secondary_index: global_secondary_index block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#global_secondary_index DynamodbTable#global_secondary_index}
-        :param global_table_witness: global_table_witness block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#global_table_witness DynamodbTable#global_table_witness}
-        :param hash_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#id DynamodbTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param import_table: import_table block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#import_table DynamodbTable#import_table}
-        :param local_secondary_index: local_secondary_index block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#local_secondary_index DynamodbTable#local_secondary_index}
-        :param on_demand_throughput: on_demand_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
-        :param point_in_time_recovery: point_in_time_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}
-        :param range_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.
-        :param read_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#region DynamodbTable#region}
-        :param replica: replica block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#replica DynamodbTable#replica}
-        :param restore_backup_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_backup_arn DynamodbTable#restore_backup_arn}.
-        :param restore_date_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_date_time DynamodbTable#restore_date_time}.
-        :param restore_source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_source_name DynamodbTable#restore_source_name}.
-        :param restore_source_table_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_source_table_arn DynamodbTable#restore_source_table_arn}.
-        :param restore_to_latest_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_to_latest_time DynamodbTable#restore_to_latest_time}.
-        :param server_side_encryption: server_side_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#server_side_encryption DynamodbTable#server_side_encryption}
-        :param stream_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#stream_enabled DynamodbTable#stream_enabled}.
-        :param stream_view_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#stream_view_type DynamodbTable#stream_view_type}.
-        :param table_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#table_class DynamodbTable#table_class}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#tags DynamodbTable#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#tags_all DynamodbTable#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#timeouts DynamodbTable#timeouts}
-        :param ttl: ttl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#ttl DynamodbTable#ttl}
-        :param warm_throughput: warm_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
-        :param write_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
+        :param attribute: attribute block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#attribute DynamodbTable#attribute}
+        :param billing_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#billing_mode DynamodbTable#billing_mode}.
+        :param deletion_protection_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.
+        :param global_secondary_index: global_secondary_index block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#global_secondary_index DynamodbTable#global_secondary_index}
+        :param global_table_witness: global_table_witness block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#global_table_witness DynamodbTable#global_table_witness}
+        :param hash_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#id DynamodbTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param import_table: import_table block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#import_table DynamodbTable#import_table}
+        :param local_secondary_index: local_secondary_index block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#local_secondary_index DynamodbTable#local_secondary_index}
+        :param on_demand_throughput: on_demand_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
+        :param point_in_time_recovery: point_in_time_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}
+        :param range_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.
+        :param read_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#region DynamodbTable#region}
+        :param replica: replica block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#replica DynamodbTable#replica}
+        :param restore_backup_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_backup_arn DynamodbTable#restore_backup_arn}.
+        :param restore_date_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_date_time DynamodbTable#restore_date_time}.
+        :param restore_source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_source_name DynamodbTable#restore_source_name}.
+        :param restore_source_table_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_source_table_arn DynamodbTable#restore_source_table_arn}.
+        :param restore_to_latest_time: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_to_latest_time DynamodbTable#restore_to_latest_time}.
+        :param server_side_encryption: server_side_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#server_side_encryption DynamodbTable#server_side_encryption}
+        :param stream_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#stream_enabled DynamodbTable#stream_enabled}.
+        :param stream_view_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#stream_view_type DynamodbTable#stream_view_type}.
+        :param table_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#table_class DynamodbTable#table_class}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#tags DynamodbTable#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#tags_all DynamodbTable#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#timeouts DynamodbTable#timeouts}
+        :param ttl: ttl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#ttl DynamodbTable#ttl}
+        :param warm_throughput: warm_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
+        :param write_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1543,7 +1543,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#name DynamodbTable#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#name DynamodbTable#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -1554,14 +1554,14 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableAttribute"]]]:
         '''attribute block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#attribute DynamodbTable#attribute}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#attribute DynamodbTable#attribute}
         '''
         result = self._values.get("attribute")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableAttribute"]]], result)
 
     @builtins.property
     def billing_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#billing_mode DynamodbTable#billing_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#billing_mode DynamodbTable#billing_mode}.'''
         result = self._values.get("billing_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1569,7 +1569,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def deletion_protection_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.'''
         result = self._values.get("deletion_protection_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1579,7 +1579,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableGlobalSecondaryIndex"]]]:
         '''global_secondary_index block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#global_secondary_index DynamodbTable#global_secondary_index}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#global_secondary_index DynamodbTable#global_secondary_index}
         '''
         result = self._values.get("global_secondary_index")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableGlobalSecondaryIndex"]]], result)
@@ -1590,20 +1590,20 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["DynamodbTableGlobalTableWitness"]:
         '''global_table_witness block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#global_table_witness DynamodbTable#global_table_witness}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#global_table_witness DynamodbTable#global_table_witness}
         '''
         result = self._values.get("global_table_witness")
         return typing.cast(typing.Optional["DynamodbTableGlobalTableWitness"], result)
 
     @builtins.property
     def hash_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.'''
         result = self._values.get("hash_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#id DynamodbTable#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#id DynamodbTable#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1615,7 +1615,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def import_table(self) -> typing.Optional["DynamodbTableImportTable"]:
         '''import_table block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#import_table DynamodbTable#import_table}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#import_table DynamodbTable#import_table}
         '''
         result = self._values.get("import_table")
         return typing.cast(typing.Optional["DynamodbTableImportTable"], result)
@@ -1626,7 +1626,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableLocalSecondaryIndex"]]]:
         '''local_secondary_index block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#local_secondary_index DynamodbTable#local_secondary_index}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#local_secondary_index DynamodbTable#local_secondary_index}
         '''
         result = self._values.get("local_secondary_index")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableLocalSecondaryIndex"]]], result)
@@ -1637,7 +1637,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["DynamodbTableOnDemandThroughput"]:
         '''on_demand_throughput block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
         '''
         result = self._values.get("on_demand_throughput")
         return typing.cast(typing.Optional["DynamodbTableOnDemandThroughput"], result)
@@ -1648,20 +1648,20 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["DynamodbTablePointInTimeRecovery"]:
         '''point_in_time_recovery block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}
         '''
         result = self._values.get("point_in_time_recovery")
         return typing.cast(typing.Optional["DynamodbTablePointInTimeRecovery"], result)
 
     @builtins.property
     def range_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.'''
         result = self._values.get("range_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def read_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.'''
         result = self._values.get("read_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1669,7 +1669,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#region DynamodbTable#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#region DynamodbTable#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1680,32 +1680,32 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableReplica"]]]:
         '''replica block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#replica DynamodbTable#replica}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#replica DynamodbTable#replica}
         '''
         result = self._values.get("replica")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableReplica"]]], result)
 
     @builtins.property
     def restore_backup_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_backup_arn DynamodbTable#restore_backup_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_backup_arn DynamodbTable#restore_backup_arn}.'''
         result = self._values.get("restore_backup_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def restore_date_time(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_date_time DynamodbTable#restore_date_time}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_date_time DynamodbTable#restore_date_time}.'''
         result = self._values.get("restore_date_time")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def restore_source_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_source_name DynamodbTable#restore_source_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_source_name DynamodbTable#restore_source_name}.'''
         result = self._values.get("restore_source_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def restore_source_table_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_source_table_arn DynamodbTable#restore_source_table_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_source_table_arn DynamodbTable#restore_source_table_arn}.'''
         result = self._values.get("restore_source_table_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1713,7 +1713,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def restore_to_latest_time(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#restore_to_latest_time DynamodbTable#restore_to_latest_time}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#restore_to_latest_time DynamodbTable#restore_to_latest_time}.'''
         result = self._values.get("restore_to_latest_time")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1723,7 +1723,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["DynamodbTableServerSideEncryption"]:
         '''server_side_encryption block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#server_side_encryption DynamodbTable#server_side_encryption}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#server_side_encryption DynamodbTable#server_side_encryption}
         '''
         result = self._values.get("server_side_encryption")
         return typing.cast(typing.Optional["DynamodbTableServerSideEncryption"], result)
@@ -1732,31 +1732,31 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def stream_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#stream_enabled DynamodbTable#stream_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#stream_enabled DynamodbTable#stream_enabled}.'''
         result = self._values.get("stream_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def stream_view_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#stream_view_type DynamodbTable#stream_view_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#stream_view_type DynamodbTable#stream_view_type}.'''
         result = self._values.get("stream_view_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def table_class(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#table_class DynamodbTable#table_class}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#table_class DynamodbTable#table_class}.'''
         result = self._values.get("table_class")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#tags DynamodbTable#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#tags DynamodbTable#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#tags_all DynamodbTable#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#tags_all DynamodbTable#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1764,7 +1764,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["DynamodbTableTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#timeouts DynamodbTable#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#timeouts DynamodbTable#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["DynamodbTableTimeouts"], result)
@@ -1773,7 +1773,7 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ttl(self) -> typing.Optional["DynamodbTableTtl"]:
         '''ttl block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#ttl DynamodbTable#ttl}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#ttl DynamodbTable#ttl}
         '''
         result = self._values.get("ttl")
         return typing.cast(typing.Optional["DynamodbTableTtl"], result)
@@ -1782,14 +1782,14 @@ class DynamodbTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def warm_throughput(self) -> typing.Optional["DynamodbTableWarmThroughput"]:
         '''warm_throughput block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
         '''
         result = self._values.get("warm_throughput")
         return typing.cast(typing.Optional["DynamodbTableWarmThroughput"], result)
 
     @builtins.property
     def write_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.'''
         result = self._values.get("write_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1837,16 +1837,16 @@ class DynamodbTableGlobalSecondaryIndex:
         write_capacity: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
-        :param projection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#projection_type DynamodbTable#projection_type}.
-        :param hash_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.
-        :param key_schema: key_schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#key_schema DynamodbTable#key_schema}
-        :param non_key_attributes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#non_key_attributes DynamodbTable#non_key_attributes}.
-        :param on_demand_throughput: on_demand_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
-        :param range_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.
-        :param read_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.
-        :param warm_throughput: warm_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
-        :param write_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
+        :param projection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#projection_type DynamodbTable#projection_type}.
+        :param hash_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.
+        :param key_schema: key_schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#key_schema DynamodbTable#key_schema}
+        :param non_key_attributes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#non_key_attributes DynamodbTable#non_key_attributes}.
+        :param on_demand_throughput: on_demand_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
+        :param range_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.
+        :param read_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.
+        :param warm_throughput: warm_throughput block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
+        :param write_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.
         '''
         if isinstance(on_demand_throughput, dict):
             on_demand_throughput = DynamodbTableGlobalSecondaryIndexOnDemandThroughput(**on_demand_throughput)
@@ -1887,21 +1887,21 @@ class DynamodbTableGlobalSecondaryIndex:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#name DynamodbTable#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#name DynamodbTable#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def projection_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#projection_type DynamodbTable#projection_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#projection_type DynamodbTable#projection_type}.'''
         result = self._values.get("projection_type")
         assert result is not None, "Required property 'projection_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def hash_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#hash_key DynamodbTable#hash_key}.'''
         result = self._values.get("hash_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1911,14 +1911,14 @@ class DynamodbTableGlobalSecondaryIndex:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableGlobalSecondaryIndexKeySchema"]]]:
         '''key_schema block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#key_schema DynamodbTable#key_schema}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#key_schema DynamodbTable#key_schema}
         '''
         result = self._values.get("key_schema")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DynamodbTableGlobalSecondaryIndexKeySchema"]]], result)
 
     @builtins.property
     def non_key_attributes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#non_key_attributes DynamodbTable#non_key_attributes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#non_key_attributes DynamodbTable#non_key_attributes}.'''
         result = self._values.get("non_key_attributes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1928,20 +1928,20 @@ class DynamodbTableGlobalSecondaryIndex:
     ) -> typing.Optional["DynamodbTableGlobalSecondaryIndexOnDemandThroughput"]:
         '''on_demand_throughput block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#on_demand_throughput DynamodbTable#on_demand_throughput}
         '''
         result = self._values.get("on_demand_throughput")
         return typing.cast(typing.Optional["DynamodbTableGlobalSecondaryIndexOnDemandThroughput"], result)
 
     @builtins.property
     def range_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.'''
         result = self._values.get("range_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def read_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_capacity DynamodbTable#read_capacity}.'''
         result = self._values.get("read_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1951,14 +1951,14 @@ class DynamodbTableGlobalSecondaryIndex:
     ) -> typing.Optional["DynamodbTableGlobalSecondaryIndexWarmThroughput"]:
         '''warm_throughput block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#warm_throughput DynamodbTable#warm_throughput}
         '''
         result = self._values.get("warm_throughput")
         return typing.cast(typing.Optional["DynamodbTableGlobalSecondaryIndexWarmThroughput"], result)
 
     @builtins.property
     def write_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_capacity DynamodbTable#write_capacity}.'''
         result = self._values.get("write_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1982,8 +1982,8 @@ class DynamodbTableGlobalSecondaryIndex:
 class DynamodbTableGlobalSecondaryIndexKeySchema:
     def __init__(self, *, attribute_name: builtins.str, key_type: builtins.str) -> None:
         '''
-        :param attribute_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.
-        :param key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#key_type DynamodbTable#key_type}.
+        :param attribute_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.
+        :param key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#key_type DynamodbTable#key_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ddd042f0ef7224869bc47bd32fe76e087579243c76652d5c62243eb571a7dbc7)
@@ -1996,14 +1996,14 @@ class DynamodbTableGlobalSecondaryIndexKeySchema:
 
     @builtins.property
     def attribute_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.'''
         result = self._values.get("attribute_name")
         assert result is not None, "Required property 'attribute_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def key_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#key_type DynamodbTable#key_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#key_type DynamodbTable#key_type}.'''
         result = self._values.get("key_type")
         assert result is not None, "Required property 'key_type' is missing"
         return typing.cast(builtins.str, result)
@@ -2222,8 +2222,8 @@ class DynamodbTableGlobalSecondaryIndexOnDemandThroughput:
         max_write_request_units: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_read_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.
-        :param max_write_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.
+        :param max_read_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.
+        :param max_write_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0e3b2f7e97d378086f4cfeaf801d9d3326dfd4477738dda2156812881501d608)
@@ -2237,13 +2237,13 @@ class DynamodbTableGlobalSecondaryIndexOnDemandThroughput:
 
     @builtins.property
     def max_read_request_units(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.'''
         result = self._values.get("max_read_request_units")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_write_request_units(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.'''
         result = self._values.get("max_write_request_units")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2257,86 +2257,6 @@ class DynamodbTableGlobalSecondaryIndexOnDemandThroughput:
         return "DynamodbTableGlobalSecondaryIndexOnDemandThroughput(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dynamodbTable.DynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__661844d2e804c625a1f4c77ca41f170ec4be01750d9a3a20b65562d00bd1a806)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetMaxReadRequestUnits")
-    def reset_max_read_request_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMaxReadRequestUnits", []))
-
-    @jsii.member(jsii_name="resetMaxWriteRequestUnits")
-    def reset_max_write_request_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMaxWriteRequestUnits", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxReadRequestUnitsInput")
-    def max_read_request_units_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxReadRequestUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxWriteRequestUnitsInput")
-    def max_write_request_units_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maxWriteRequestUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maxReadRequestUnits")
-    def max_read_request_units(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxReadRequestUnits"))
-
-    @max_read_request_units.setter
-    def max_read_request_units(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__93240c964d8d3914bed2643193511fed1019ddc2c787f804dcdc34f70c9c5aa2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxReadRequestUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="maxWriteRequestUnits")
-    def max_write_request_units(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maxWriteRequestUnits"))
-
-    @max_write_request_units.setter
-    def max_write_request_units(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dfdb7c9f62505970fbba473418568314c3964512ee405fcd3e0a7f0ef212804c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maxWriteRequestUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DynamodbTableGlobalSecondaryIndexOnDemandThroughput"]:
-        return typing.cast(typing.Optional["DynamodbTableGlobalSecondaryIndexOnDemandThroughput"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DynamodbTableGlobalSecondaryIndexOnDemandThroughput"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d49344fc42ac37c3b734eb7bb6fe0a6e837088bb54dfcb22ca1196afc10b866c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DynamodbTableGlobalSecondaryIndexOutputReference(
@@ -2386,8 +2306,8 @@ class DynamodbTableGlobalSecondaryIndexOutputReference(
         max_write_request_units: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_read_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.
-        :param max_write_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.
+        :param max_read_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.
+        :param max_write_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.
         '''
         value = DynamodbTableGlobalSecondaryIndexOnDemandThroughput(
             max_read_request_units=max_read_request_units,
@@ -2404,8 +2324,8 @@ class DynamodbTableGlobalSecondaryIndexOutputReference(
         write_units_per_second: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param read_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.
-        :param write_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.
+        :param read_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.
+        :param write_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.
         '''
         value = DynamodbTableGlobalSecondaryIndexWarmThroughput(
             read_units_per_second=read_units_per_second,
@@ -2453,17 +2373,13 @@ class DynamodbTableGlobalSecondaryIndexOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="onDemandThroughput")
-    def on_demand_throughput(
-        self,
-    ) -> "DynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference":
-        return typing.cast("DynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference", jsii.get(self, "onDemandThroughput"))
+    def on_demand_throughput(self) -> "DynamodbTableOnDemandThroughputOutputReference":
+        return typing.cast("DynamodbTableOnDemandThroughputOutputReference", jsii.get(self, "onDemandThroughput"))
 
     @builtins.property
     @jsii.member(jsii_name="warmThroughput")
-    def warm_throughput(
-        self,
-    ) -> "DynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference":
-        return typing.cast("DynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference", jsii.get(self, "warmThroughput"))
+    def warm_throughput(self) -> "DynamodbTableWarmThroughputOutputReference":
+        return typing.cast("DynamodbTableWarmThroughputOutputReference", jsii.get(self, "warmThroughput"))
 
     @builtins.property
     @jsii.member(jsii_name="hashKeyInput")
@@ -2639,8 +2555,8 @@ class DynamodbTableGlobalSecondaryIndexWarmThroughput:
         write_units_per_second: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param read_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.
-        :param write_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.
+        :param read_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.
+        :param write_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d4d9e4198eed42884575e7a19261bc0bee3b9857a0fe8d9f1070d5d1d1edc077)
@@ -2654,13 +2570,13 @@ class DynamodbTableGlobalSecondaryIndexWarmThroughput:
 
     @builtins.property
     def read_units_per_second(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.'''
         result = self._values.get("read_units_per_second")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def write_units_per_second(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.'''
         result = self._values.get("write_units_per_second")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2676,86 +2592,6 @@ class DynamodbTableGlobalSecondaryIndexWarmThroughput:
         )
 
 
-class DynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dynamodbTable.DynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__496e4ec94f41e1f481e6bbb943456a4f6c83c4e301b9d6b6bf48a4d315579fbd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetReadUnitsPerSecond")
-    def reset_read_units_per_second(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetReadUnitsPerSecond", []))
-
-    @jsii.member(jsii_name="resetWriteUnitsPerSecond")
-    def reset_write_units_per_second(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetWriteUnitsPerSecond", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="readUnitsPerSecondInput")
-    def read_units_per_second_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "readUnitsPerSecondInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="writeUnitsPerSecondInput")
-    def write_units_per_second_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "writeUnitsPerSecondInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="readUnitsPerSecond")
-    def read_units_per_second(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "readUnitsPerSecond"))
-
-    @read_units_per_second.setter
-    def read_units_per_second(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8840f5ab82ed0cc1cbffcf954aa69d4e33ef132dee8685b89849a548b529cf2e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "readUnitsPerSecond", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="writeUnitsPerSecond")
-    def write_units_per_second(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "writeUnitsPerSecond"))
-
-    @write_units_per_second.setter
-    def write_units_per_second(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0088e1a3c07407d91821f218dfff7661df08f96b7a5e72845957a6f579942a63)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "writeUnitsPerSecond", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DynamodbTableGlobalSecondaryIndexWarmThroughput"]:
-        return typing.cast(typing.Optional["DynamodbTableGlobalSecondaryIndexWarmThroughput"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DynamodbTableGlobalSecondaryIndexWarmThroughput"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d9b6a399a764bbae040cab4601160777e7218a035a0b6fc83bb9794a0bfdf19)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dynamodbTable.DynamodbTableGlobalTableWitness",
     jsii_struct_bases=[],
@@ -2764,7 +2600,7 @@ class DynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference(
 class DynamodbTableGlobalTableWitness:
     def __init__(self, *, region_name: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param region_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.
+        :param region_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__80f704eaf04bfccdce7bb53967d49346fbaba7859749f8b9aec5968f69e0b234)
@@ -2775,7 +2611,7 @@ class DynamodbTableGlobalTableWitness:
 
     @builtins.property
     def region_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.'''
         result = self._values.get("region_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2868,10 +2704,10 @@ class DynamodbTableImportTable:
         input_format_options: typing.Optional[typing.Union["DynamodbTableImportTableInputFormatOptions", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param input_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#input_format DynamodbTable#input_format}.
-        :param s3_bucket_source: s3_bucket_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#s3_bucket_source DynamodbTable#s3_bucket_source}
-        :param input_compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#input_compression_type DynamodbTable#input_compression_type}.
-        :param input_format_options: input_format_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#input_format_options DynamodbTable#input_format_options}
+        :param input_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#input_format DynamodbTable#input_format}.
+        :param s3_bucket_source: s3_bucket_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#s3_bucket_source DynamodbTable#s3_bucket_source}
+        :param input_compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#input_compression_type DynamodbTable#input_compression_type}.
+        :param input_format_options: input_format_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#input_format_options DynamodbTable#input_format_options}
         '''
         if isinstance(s3_bucket_source, dict):
             s3_bucket_source = DynamodbTableImportTableS3BucketSource(**s3_bucket_source)
@@ -2894,7 +2730,7 @@ class DynamodbTableImportTable:
 
     @builtins.property
     def input_format(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#input_format DynamodbTable#input_format}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#input_format DynamodbTable#input_format}.'''
         result = self._values.get("input_format")
         assert result is not None, "Required property 'input_format' is missing"
         return typing.cast(builtins.str, result)
@@ -2903,7 +2739,7 @@ class DynamodbTableImportTable:
     def s3_bucket_source(self) -> "DynamodbTableImportTableS3BucketSource":
         '''s3_bucket_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#s3_bucket_source DynamodbTable#s3_bucket_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#s3_bucket_source DynamodbTable#s3_bucket_source}
         '''
         result = self._values.get("s3_bucket_source")
         assert result is not None, "Required property 's3_bucket_source' is missing"
@@ -2911,7 +2747,7 @@ class DynamodbTableImportTable:
 
     @builtins.property
     def input_compression_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#input_compression_type DynamodbTable#input_compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#input_compression_type DynamodbTable#input_compression_type}.'''
         result = self._values.get("input_compression_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2921,7 +2757,7 @@ class DynamodbTableImportTable:
     ) -> typing.Optional["DynamodbTableImportTableInputFormatOptions"]:
         '''input_format_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#input_format_options DynamodbTable#input_format_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#input_format_options DynamodbTable#input_format_options}
         '''
         result = self._values.get("input_format_options")
         return typing.cast(typing.Optional["DynamodbTableImportTableInputFormatOptions"], result)
@@ -2950,7 +2786,7 @@ class DynamodbTableImportTableInputFormatOptions:
         csv: typing.Optional[typing.Union["DynamodbTableImportTableInputFormatOptionsCsv", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#csv DynamodbTable#csv}
+        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#csv DynamodbTable#csv}
         '''
         if isinstance(csv, dict):
             csv = DynamodbTableImportTableInputFormatOptionsCsv(**csv)
@@ -2965,7 +2801,7 @@ class DynamodbTableImportTableInputFormatOptions:
     def csv(self) -> typing.Optional["DynamodbTableImportTableInputFormatOptionsCsv"]:
         '''csv block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#csv DynamodbTable#csv}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#csv DynamodbTable#csv}
         '''
         result = self._values.get("csv")
         return typing.cast(typing.Optional["DynamodbTableImportTableInputFormatOptionsCsv"], result)
@@ -2995,8 +2831,8 @@ class DynamodbTableImportTableInputFormatOptionsCsv:
         header_list: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#delimiter DynamodbTable#delimiter}.
-        :param header_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#header_list DynamodbTable#header_list}.
+        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#delimiter DynamodbTable#delimiter}.
+        :param header_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#header_list DynamodbTable#header_list}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__399d5fc388951c948272bcddc56e618dc3d1da652f379d21f7ccdfb1b29d233e)
@@ -3010,13 +2846,13 @@ class DynamodbTableImportTableInputFormatOptionsCsv:
 
     @builtins.property
     def delimiter(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#delimiter DynamodbTable#delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#delimiter DynamodbTable#delimiter}.'''
         result = self._values.get("delimiter")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def header_list(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#header_list DynamodbTable#header_list}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#header_list DynamodbTable#header_list}.'''
         result = self._values.get("header_list")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -3140,8 +2976,8 @@ class DynamodbTableImportTableInputFormatOptionsOutputReference(
         header_list: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#delimiter DynamodbTable#delimiter}.
-        :param header_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#header_list DynamodbTable#header_list}.
+        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#delimiter DynamodbTable#delimiter}.
+        :param header_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#header_list DynamodbTable#header_list}.
         '''
         value = DynamodbTableImportTableInputFormatOptionsCsv(
             delimiter=delimiter, header_list=header_list
@@ -3210,7 +3046,7 @@ class DynamodbTableImportTableOutputReference(
         csv: typing.Optional[typing.Union["DynamodbTableImportTableInputFormatOptionsCsv", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#csv DynamodbTable#csv}
+        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#csv DynamodbTable#csv}
         '''
         value = DynamodbTableImportTableInputFormatOptions(csv=csv)
 
@@ -3225,9 +3061,9 @@ class DynamodbTableImportTableOutputReference(
         key_prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#bucket DynamodbTable#bucket}.
-        :param bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#bucket_owner DynamodbTable#bucket_owner}.
-        :param key_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#key_prefix DynamodbTable#key_prefix}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#bucket DynamodbTable#bucket}.
+        :param bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#bucket_owner DynamodbTable#bucket_owner}.
+        :param key_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#key_prefix DynamodbTable#key_prefix}.
         '''
         value = DynamodbTableImportTableS3BucketSource(
             bucket=bucket, bucket_owner=bucket_owner, key_prefix=key_prefix
@@ -3339,9 +3175,9 @@ class DynamodbTableImportTableS3BucketSource:
         key_prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#bucket DynamodbTable#bucket}.
-        :param bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#bucket_owner DynamodbTable#bucket_owner}.
-        :param key_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#key_prefix DynamodbTable#key_prefix}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#bucket DynamodbTable#bucket}.
+        :param bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#bucket_owner DynamodbTable#bucket_owner}.
+        :param key_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#key_prefix DynamodbTable#key_prefix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c06874789b207c6b44d86f5812a6b3c8301792692fc69b6b6eef1961e48b2271)
@@ -3358,20 +3194,20 @@ class DynamodbTableImportTableS3BucketSource:
 
     @builtins.property
     def bucket(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#bucket DynamodbTable#bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#bucket DynamodbTable#bucket}.'''
         result = self._values.get("bucket")
         assert result is not None, "Required property 'bucket' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def bucket_owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#bucket_owner DynamodbTable#bucket_owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#bucket_owner DynamodbTable#bucket_owner}.'''
         result = self._values.get("bucket_owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def key_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#key_prefix DynamodbTable#key_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#key_prefix DynamodbTable#key_prefix}.'''
         result = self._values.get("key_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3504,10 +3340,10 @@ class DynamodbTableLocalSecondaryIndex:
         non_key_attributes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
-        :param projection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#projection_type DynamodbTable#projection_type}.
-        :param range_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.
-        :param non_key_attributes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#non_key_attributes DynamodbTable#non_key_attributes}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#name DynamodbTable#name}.
+        :param projection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#projection_type DynamodbTable#projection_type}.
+        :param range_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.
+        :param non_key_attributes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#non_key_attributes DynamodbTable#non_key_attributes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5072fc58500335ed9197405aa2453a775dfa3acf4ac6ac6169560d0d8c7d0c50)
@@ -3525,28 +3361,28 @@ class DynamodbTableLocalSecondaryIndex:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#name DynamodbTable#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#name DynamodbTable#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def projection_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#projection_type DynamodbTable#projection_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#projection_type DynamodbTable#projection_type}.'''
         result = self._values.get("projection_type")
         assert result is not None, "Required property 'projection_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def range_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#range_key DynamodbTable#range_key}.'''
         result = self._values.get("range_key")
         assert result is not None, "Required property 'range_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def non_key_attributes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#non_key_attributes DynamodbTable#non_key_attributes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#non_key_attributes DynamodbTable#non_key_attributes}.'''
         result = self._values.get("non_key_attributes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -3748,8 +3584,8 @@ class DynamodbTableOnDemandThroughput:
         max_write_request_units: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_read_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.
-        :param max_write_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.
+        :param max_read_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.
+        :param max_write_request_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__382155254b8a73b96eada08cecdd85d116ce865dcc4949001bceaffad6203924)
@@ -3763,13 +3599,13 @@ class DynamodbTableOnDemandThroughput:
 
     @builtins.property
     def max_read_request_units(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_read_request_units DynamodbTable#max_read_request_units}.'''
         result = self._values.get("max_read_request_units")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_write_request_units(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#max_write_request_units DynamodbTable#max_write_request_units}.'''
         result = self._values.get("max_write_request_units")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3879,8 +3715,8 @@ class DynamodbTablePointInTimeRecovery:
         recovery_period_in_days: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
-        :param recovery_period_in_days: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#recovery_period_in_days DynamodbTable#recovery_period_in_days}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
+        :param recovery_period_in_days: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#recovery_period_in_days DynamodbTable#recovery_period_in_days}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1137100d5b955abb0cf2e0c92d0b4d9e204074f03eac17d44e49e4dddaf87060)
@@ -3894,14 +3730,14 @@ class DynamodbTablePointInTimeRecovery:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def recovery_period_in_days(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#recovery_period_in_days DynamodbTable#recovery_period_in_days}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#recovery_period_in_days DynamodbTable#recovery_period_in_days}.'''
         result = self._values.get("recovery_period_in_days")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4020,12 +3856,12 @@ class DynamodbTableReplica:
         propagate_tags: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param region_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.
-        :param consistency_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#consistency_mode DynamodbTable#consistency_mode}.
-        :param deletion_protection_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.
-        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.
-        :param point_in_time_recovery: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}.
-        :param propagate_tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#propagate_tags DynamodbTable#propagate_tags}.
+        :param region_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.
+        :param consistency_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#consistency_mode DynamodbTable#consistency_mode}.
+        :param deletion_protection_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.
+        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.
+        :param point_in_time_recovery: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}.
+        :param propagate_tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#propagate_tags DynamodbTable#propagate_tags}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d78d17be16785946b03feb24a6e6dd633d05e5ddd357ab3cf441c49a90bf7e4f)
@@ -4051,14 +3887,14 @@ class DynamodbTableReplica:
 
     @builtins.property
     def region_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#region_name DynamodbTable#region_name}.'''
         result = self._values.get("region_name")
         assert result is not None, "Required property 'region_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def consistency_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#consistency_mode DynamodbTable#consistency_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#consistency_mode DynamodbTable#consistency_mode}.'''
         result = self._values.get("consistency_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4066,13 +3902,13 @@ class DynamodbTableReplica:
     def deletion_protection_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#deletion_protection_enabled DynamodbTable#deletion_protection_enabled}.'''
         result = self._values.get("deletion_protection_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def kms_key_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.'''
         result = self._values.get("kms_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4080,7 +3916,7 @@ class DynamodbTableReplica:
     def point_in_time_recovery(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#point_in_time_recovery DynamodbTable#point_in_time_recovery}.'''
         result = self._values.get("point_in_time_recovery")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4088,7 +3924,7 @@ class DynamodbTableReplica:
     def propagate_tags(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#propagate_tags DynamodbTable#propagate_tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#propagate_tags DynamodbTable#propagate_tags}.'''
         result = self._values.get("propagate_tags")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4370,8 +4206,8 @@ class DynamodbTableServerSideEncryption:
         kms_key_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
-        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
+        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__47e7dc67680523f2b5a6a0d9a4821beec338560af8e9a77c561f39d5cfb00bb2)
@@ -4385,14 +4221,14 @@ class DynamodbTableServerSideEncryption:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def kms_key_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#kms_key_arn DynamodbTable#kms_key_arn}.'''
         result = self._values.get("kms_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4501,9 +4337,9 @@ class DynamodbTableTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#create DynamodbTable#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#delete DynamodbTable#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#update DynamodbTable#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#create DynamodbTable#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#delete DynamodbTable#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#update DynamodbTable#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__039799bde11033d6e255e140929aae633397d4ac929ba12b3e82f60dd2b97b69)
@@ -4520,19 +4356,19 @@ class DynamodbTableTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#create DynamodbTable#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#create DynamodbTable#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#delete DynamodbTable#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#delete DynamodbTable#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#update DynamodbTable#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#update DynamodbTable#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4662,8 +4498,8 @@ class DynamodbTableTtl:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param attribute_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
+        :param attribute_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__beb38cd5514a074feb2eab12a1c25c6a989ab0ed49a37a5efbe310482857f194)
@@ -4677,7 +4513,7 @@ class DynamodbTableTtl:
 
     @builtins.property
     def attribute_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#attribute_name DynamodbTable#attribute_name}.'''
         result = self._values.get("attribute_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4685,7 +4521,7 @@ class DynamodbTableTtl:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#enabled DynamodbTable#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4797,8 +4633,8 @@ class DynamodbTableWarmThroughput:
         write_units_per_second: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param read_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.
-        :param write_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.
+        :param read_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.
+        :param write_units_per_second: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__53472d9d918f7f7c33e2975dc98aa34e01154b788729e699d849fd8c34bbb127)
@@ -4812,13 +4648,13 @@ class DynamodbTableWarmThroughput:
 
     @builtins.property
     def read_units_per_second(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#read_units_per_second DynamodbTable#read_units_per_second}.'''
         result = self._values.get("read_units_per_second")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def write_units_per_second(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dynamodb_table#write_units_per_second DynamodbTable#write_units_per_second}.'''
         result = self._values.get("write_units_per_second")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4924,10 +4760,8 @@ __all__ = [
     "DynamodbTableGlobalSecondaryIndexKeySchemaOutputReference",
     "DynamodbTableGlobalSecondaryIndexList",
     "DynamodbTableGlobalSecondaryIndexOnDemandThroughput",
-    "DynamodbTableGlobalSecondaryIndexOnDemandThroughputOutputReference",
     "DynamodbTableGlobalSecondaryIndexOutputReference",
     "DynamodbTableGlobalSecondaryIndexWarmThroughput",
-    "DynamodbTableGlobalSecondaryIndexWarmThroughputOutputReference",
     "DynamodbTableGlobalTableWitness",
     "DynamodbTableGlobalTableWitnessOutputReference",
     "DynamodbTableImportTable",
@@ -5351,31 +5185,6 @@ def _typecheckingstub__0e3b2f7e97d378086f4cfeaf801d9d3326dfd4477738dda2156812881
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__661844d2e804c625a1f4c77ca41f170ec4be01750d9a3a20b65562d00bd1a806(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__93240c964d8d3914bed2643193511fed1019ddc2c787f804dcdc34f70c9c5aa2(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dfdb7c9f62505970fbba473418568314c3964512ee405fcd3e0a7f0ef212804c(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d49344fc42ac37c3b734eb7bb6fe0a6e837088bb54dfcb22ca1196afc10b866c(
-    value: typing.Optional[DynamodbTableGlobalSecondaryIndexOnDemandThroughput],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f377fef5e4bdb3665d7717b13f9c7433c8f636aa3628e3b1b335e1763bf453c6(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -5443,31 +5252,6 @@ def _typecheckingstub__d4d9e4198eed42884575e7a19261bc0bee3b9857a0fe8d9f1070d5d1d
     *,
     read_units_per_second: typing.Optional[jsii.Number] = None,
     write_units_per_second: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__496e4ec94f41e1f481e6bbb943456a4f6c83c4e301b9d6b6bf48a4d315579fbd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8840f5ab82ed0cc1cbffcf954aa69d4e33ef132dee8685b89849a548b529cf2e(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0088e1a3c07407d91821f218dfff7661df08f96b7a5e72845957a6f579942a63(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d9b6a399a764bbae040cab4601160777e7218a035a0b6fc83bb9794a0bfdf19(
-    value: typing.Optional[DynamodbTableGlobalSecondaryIndexWarmThroughput],
 ) -> None:
     """Type checking stubs"""
     pass

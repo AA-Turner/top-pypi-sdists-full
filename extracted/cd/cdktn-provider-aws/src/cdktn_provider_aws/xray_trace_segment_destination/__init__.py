@@ -1,7 +1,7 @@
 r'''
 # `aws_xray_trace_segment_destination`
 
-Refer to the Terraform Registry for docs: [`aws_xray_trace_segment_destination`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination).
+Refer to the Terraform Registry for docs: [`aws_xray_trace_segment_destination`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class XrayTraceSegmentDestination(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.xrayTraceSegmentDestination.XrayTraceSegmentDestination",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination aws_xray_trace_segment_destination}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination aws_xray_trace_segment_destination}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class XrayTraceSegmentDestination(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination aws_xray_trace_segment_destination} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination aws_xray_trace_segment_destination} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#destination XrayTraceSegmentDestination#destination}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#region XrayTraceSegmentDestination#region}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#timeouts XrayTraceSegmentDestination#timeouts}
+        :param destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#destination XrayTraceSegmentDestination#destination}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#region XrayTraceSegmentDestination#region}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#timeouts XrayTraceSegmentDestination#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class XrayTraceSegmentDestination(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the XrayTraceSegmentDestination to import.
-        :param import_from_id: The id of the existing XrayTraceSegmentDestination that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing XrayTraceSegmentDestination that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the XrayTraceSegmentDestination to import is found.
         '''
         if __debug__:
@@ -132,8 +132,8 @@ class XrayTraceSegmentDestination(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#create XrayTraceSegmentDestination#create}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#update XrayTraceSegmentDestination#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#create XrayTraceSegmentDestination#create}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#update XrayTraceSegmentDestination#update}
         '''
         value = XrayTraceSegmentDestinationTimeouts(create=create, update=update)
 
@@ -252,9 +252,9 @@ class XrayTraceSegmentDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#destination XrayTraceSegmentDestination#destination}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#region XrayTraceSegmentDestination#region}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#timeouts XrayTraceSegmentDestination#timeouts}
+        :param destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#destination XrayTraceSegmentDestination#destination}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#region XrayTraceSegmentDestination#region}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#timeouts XrayTraceSegmentDestination#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -362,7 +362,7 @@ class XrayTraceSegmentDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def destination(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#destination XrayTraceSegmentDestination#destination}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#destination XrayTraceSegmentDestination#destination}.'''
         result = self._values.get("destination")
         assert result is not None, "Required property 'destination' is missing"
         return typing.cast(builtins.str, result)
@@ -371,7 +371,7 @@ class XrayTraceSegmentDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#region XrayTraceSegmentDestination#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#region XrayTraceSegmentDestination#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -380,7 +380,7 @@ class XrayTraceSegmentDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["XrayTraceSegmentDestinationTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#timeouts XrayTraceSegmentDestination#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#timeouts XrayTraceSegmentDestination#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["XrayTraceSegmentDestinationTimeouts"], result)
@@ -410,8 +410,8 @@ class XrayTraceSegmentDestinationTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#create XrayTraceSegmentDestination#create}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#update XrayTraceSegmentDestination#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#create XrayTraceSegmentDestination#create}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#update XrayTraceSegmentDestination#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3111eda92303e08e810ac8d48d259ba78cc450b7be35b604bcb593a75f2c08ba)
@@ -427,7 +427,7 @@ class XrayTraceSegmentDestinationTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#create XrayTraceSegmentDestination#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#create XrayTraceSegmentDestination#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -436,7 +436,7 @@ class XrayTraceSegmentDestinationTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/xray_trace_segment_destination#update XrayTraceSegmentDestination#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/xray_trace_segment_destination#update XrayTraceSegmentDestination#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)

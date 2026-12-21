@@ -1,7 +1,7 @@
 r'''
 # `aws_appsync_channel_namespace`
 
-Refer to the Terraform Registry for docs: [`aws_appsync_channel_namespace`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace).
+Refer to the Terraform Registry for docs: [`aws_appsync_channel_namespace`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class AppsyncChannelNamespace(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.appsyncChannelNamespace.AppsyncChannelNamespace",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace aws_appsync_channel_namespace}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace aws_appsync_channel_namespace}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class AppsyncChannelNamespace(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace aws_appsync_channel_namespace} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace aws_appsync_channel_namespace} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#api_id AppsyncChannelNamespace#api_id}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#name AppsyncChannelNamespace#name}.
-        :param code_handlers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#code_handlers AppsyncChannelNamespace#code_handlers}.
-        :param handler_configs: handler_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#handler_configs AppsyncChannelNamespace#handler_configs}
-        :param publish_auth_mode: publish_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#publish_auth_mode AppsyncChannelNamespace#publish_auth_mode}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#region AppsyncChannelNamespace#region}
-        :param subscribe_auth_mode: subscribe_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#subscribe_auth_mode AppsyncChannelNamespace#subscribe_auth_mode}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#tags AppsyncChannelNamespace#tags}.
+        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#api_id AppsyncChannelNamespace#api_id}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#name AppsyncChannelNamespace#name}.
+        :param code_handlers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#code_handlers AppsyncChannelNamespace#code_handlers}.
+        :param handler_configs: handler_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#handler_configs AppsyncChannelNamespace#handler_configs}
+        :param publish_auth_mode: publish_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#publish_auth_mode AppsyncChannelNamespace#publish_auth_mode}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#region AppsyncChannelNamespace#region}
+        :param subscribe_auth_mode: subscribe_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#subscribe_auth_mode AppsyncChannelNamespace#subscribe_auth_mode}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#tags AppsyncChannelNamespace#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class AppsyncChannelNamespace(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the AppsyncChannelNamespace to import.
-        :param import_from_id: The id of the existing AppsyncChannelNamespace that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing AppsyncChannelNamespace that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the AppsyncChannelNamespace to import is found.
         '''
         if __debug__:
@@ -233,8 +233,8 @@ class AppsyncChannelNamespace(
 
     @builtins.property
     @jsii.member(jsii_name="subscribeAuthMode")
-    def subscribe_auth_mode(self) -> "AppsyncChannelNamespaceSubscribeAuthModeList":
-        return typing.cast("AppsyncChannelNamespaceSubscribeAuthModeList", jsii.get(self, "subscribeAuthMode"))
+    def subscribe_auth_mode(self) -> "AppsyncChannelNamespacePublishAuthModeList":
+        return typing.cast("AppsyncChannelNamespacePublishAuthModeList", jsii.get(self, "subscribeAuthMode"))
 
     @builtins.property
     @jsii.member(jsii_name="tagsAll")
@@ -397,14 +397,14 @@ class AppsyncChannelNamespaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#api_id AppsyncChannelNamespace#api_id}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#name AppsyncChannelNamespace#name}.
-        :param code_handlers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#code_handlers AppsyncChannelNamespace#code_handlers}.
-        :param handler_configs: handler_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#handler_configs AppsyncChannelNamespace#handler_configs}
-        :param publish_auth_mode: publish_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#publish_auth_mode AppsyncChannelNamespace#publish_auth_mode}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#region AppsyncChannelNamespace#region}
-        :param subscribe_auth_mode: subscribe_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#subscribe_auth_mode AppsyncChannelNamespace#subscribe_auth_mode}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#tags AppsyncChannelNamespace#tags}.
+        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#api_id AppsyncChannelNamespace#api_id}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#name AppsyncChannelNamespace#name}.
+        :param code_handlers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#code_handlers AppsyncChannelNamespace#code_handlers}.
+        :param handler_configs: handler_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#handler_configs AppsyncChannelNamespace#handler_configs}
+        :param publish_auth_mode: publish_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#publish_auth_mode AppsyncChannelNamespace#publish_auth_mode}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#region AppsyncChannelNamespace#region}
+        :param subscribe_auth_mode: subscribe_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#subscribe_auth_mode AppsyncChannelNamespace#subscribe_auth_mode}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#tags AppsyncChannelNamespace#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -524,21 +524,21 @@ class AppsyncChannelNamespaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def api_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#api_id AppsyncChannelNamespace#api_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#api_id AppsyncChannelNamespace#api_id}.'''
         result = self._values.get("api_id")
         assert result is not None, "Required property 'api_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#name AppsyncChannelNamespace#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#name AppsyncChannelNamespace#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def code_handlers(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#code_handlers AppsyncChannelNamespace#code_handlers}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#code_handlers AppsyncChannelNamespace#code_handlers}.'''
         result = self._values.get("code_handlers")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -548,7 +548,7 @@ class AppsyncChannelNamespaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigs"]]]:
         '''handler_configs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#handler_configs AppsyncChannelNamespace#handler_configs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#handler_configs AppsyncChannelNamespace#handler_configs}
         '''
         result = self._values.get("handler_configs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigs"]]], result)
@@ -559,7 +559,7 @@ class AppsyncChannelNamespaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespacePublishAuthMode"]]]:
         '''publish_auth_mode block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#publish_auth_mode AppsyncChannelNamespace#publish_auth_mode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#publish_auth_mode AppsyncChannelNamespace#publish_auth_mode}
         '''
         result = self._values.get("publish_auth_mode")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespacePublishAuthMode"]]], result)
@@ -568,7 +568,7 @@ class AppsyncChannelNamespaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#region AppsyncChannelNamespace#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#region AppsyncChannelNamespace#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -579,14 +579,14 @@ class AppsyncChannelNamespaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceSubscribeAuthMode"]]]:
         '''subscribe_auth_mode block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#subscribe_auth_mode AppsyncChannelNamespace#subscribe_auth_mode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#subscribe_auth_mode AppsyncChannelNamespace#subscribe_auth_mode}
         '''
         result = self._values.get("subscribe_auth_mode")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceSubscribeAuthMode"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#tags AppsyncChannelNamespace#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#tags AppsyncChannelNamespace#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -615,8 +615,8 @@ class AppsyncChannelNamespaceHandlerConfigs:
         on_subscribe: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppsyncChannelNamespaceHandlerConfigsOnSubscribe", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param on_publish: on_publish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#on_publish AppsyncChannelNamespace#on_publish}
-        :param on_subscribe: on_subscribe block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#on_subscribe AppsyncChannelNamespace#on_subscribe}
+        :param on_publish: on_publish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#on_publish AppsyncChannelNamespace#on_publish}
+        :param on_subscribe: on_subscribe block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#on_subscribe AppsyncChannelNamespace#on_subscribe}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d14a598f8f1bcfdb1a658f1f209dc8312dde1b8a18ee0b90ace85fba1e4f32e0)
@@ -634,7 +634,7 @@ class AppsyncChannelNamespaceHandlerConfigs:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnPublish"]]]:
         '''on_publish block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#on_publish AppsyncChannelNamespace#on_publish}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#on_publish AppsyncChannelNamespace#on_publish}
         '''
         result = self._values.get("on_publish")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnPublish"]]], result)
@@ -645,7 +645,7 @@ class AppsyncChannelNamespaceHandlerConfigs:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribe"]]]:
         '''on_subscribe block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#on_subscribe AppsyncChannelNamespace#on_subscribe}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#on_subscribe AppsyncChannelNamespace#on_subscribe}
         '''
         result = self._values.get("on_subscribe")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribe"]]], result)
@@ -729,8 +729,8 @@ class AppsyncChannelNamespaceHandlerConfigsOnPublish:
         integration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppsyncChannelNamespaceHandlerConfigsOnPublishIntegration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#behavior AppsyncChannelNamespace#behavior}.
-        :param integration: integration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#integration AppsyncChannelNamespace#integration}
+        :param behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#behavior AppsyncChannelNamespace#behavior}.
+        :param integration: integration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#integration AppsyncChannelNamespace#integration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e0b012d6e387269114e0f0e1506e63dbe35f8d129497bf2e1d9da5ab45a4043b)
@@ -744,7 +744,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnPublish:
 
     @builtins.property
     def behavior(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#behavior AppsyncChannelNamespace#behavior}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#behavior AppsyncChannelNamespace#behavior}.'''
         result = self._values.get("behavior")
         assert result is not None, "Required property 'behavior' is missing"
         return typing.cast(builtins.str, result)
@@ -755,7 +755,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnPublish:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnPublishIntegration"]]]:
         '''integration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#integration AppsyncChannelNamespace#integration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#integration AppsyncChannelNamespace#integration}
         '''
         result = self._values.get("integration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnPublishIntegration"]]], result)
@@ -788,8 +788,8 @@ class AppsyncChannelNamespaceHandlerConfigsOnPublishIntegration:
         lambda_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppsyncChannelNamespaceHandlerConfigsOnPublishIntegrationLambdaConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param data_source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#data_source_name AppsyncChannelNamespace#data_source_name}.
-        :param lambda_config: lambda_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#lambda_config AppsyncChannelNamespace#lambda_config}
+        :param data_source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#data_source_name AppsyncChannelNamespace#data_source_name}.
+        :param lambda_config: lambda_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#lambda_config AppsyncChannelNamespace#lambda_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3ecb16d9bdf36db22b774d92bc22e4484abf3e85e52a32151b76d882c9277942)
@@ -803,7 +803,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnPublishIntegration:
 
     @builtins.property
     def data_source_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#data_source_name AppsyncChannelNamespace#data_source_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#data_source_name AppsyncChannelNamespace#data_source_name}.'''
         result = self._values.get("data_source_name")
         assert result is not None, "Required property 'data_source_name' is missing"
         return typing.cast(builtins.str, result)
@@ -814,7 +814,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnPublishIntegration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnPublishIntegrationLambdaConfig"]]]:
         '''lambda_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#lambda_config AppsyncChannelNamespace#lambda_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#lambda_config AppsyncChannelNamespace#lambda_config}
         '''
         result = self._values.get("lambda_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnPublishIntegrationLambdaConfig"]]], result)
@@ -839,7 +839,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnPublishIntegration:
 class AppsyncChannelNamespaceHandlerConfigsOnPublishIntegrationLambdaConfig:
     def __init__(self, *, invoke_type: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param invoke_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#invoke_type AppsyncChannelNamespace#invoke_type}.
+        :param invoke_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#invoke_type AppsyncChannelNamespace#invoke_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__61a5b71e1c1376901279eea7cffe9eaf009be7ae0da3502595eb8a07dbc18049)
@@ -850,7 +850,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnPublishIntegrationLambdaConfig:
 
     @builtins.property
     def invoke_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#invoke_type AppsyncChannelNamespace#invoke_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#invoke_type AppsyncChannelNamespace#invoke_type}.'''
         result = self._values.get("invoke_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1290,8 +1290,8 @@ class AppsyncChannelNamespaceHandlerConfigsOnSubscribe:
         integration: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#behavior AppsyncChannelNamespace#behavior}.
-        :param integration: integration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#integration AppsyncChannelNamespace#integration}
+        :param behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#behavior AppsyncChannelNamespace#behavior}.
+        :param integration: integration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#integration AppsyncChannelNamespace#integration}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__166a731c2b44a45a012a4b8f94a9688c41b207249d65a4baaa9879f4e934392f)
@@ -1305,7 +1305,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnSubscribe:
 
     @builtins.property
     def behavior(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#behavior AppsyncChannelNamespace#behavior}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#behavior AppsyncChannelNamespace#behavior}.'''
         result = self._values.get("behavior")
         assert result is not None, "Required property 'behavior' is missing"
         return typing.cast(builtins.str, result)
@@ -1316,7 +1316,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnSubscribe:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]]]:
         '''integration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#integration AppsyncChannelNamespace#integration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#integration AppsyncChannelNamespace#integration}
         '''
         result = self._values.get("integration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]]], result)
@@ -1349,8 +1349,8 @@ class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration:
         lambda_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param data_source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#data_source_name AppsyncChannelNamespace#data_source_name}.
-        :param lambda_config: lambda_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#lambda_config AppsyncChannelNamespace#lambda_config}
+        :param data_source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#data_source_name AppsyncChannelNamespace#data_source_name}.
+        :param lambda_config: lambda_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#lambda_config AppsyncChannelNamespace#lambda_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__081df70a9c389334a9a50df3e58527c5fbeb25b33401d7ccbd408a9a56facf31)
@@ -1364,7 +1364,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration:
 
     @builtins.property
     def data_source_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#data_source_name AppsyncChannelNamespace#data_source_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#data_source_name AppsyncChannelNamespace#data_source_name}.'''
         result = self._values.get("data_source_name")
         assert result is not None, "Required property 'data_source_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1375,7 +1375,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]]]:
         '''lambda_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#lambda_config AppsyncChannelNamespace#lambda_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#lambda_config AppsyncChannelNamespace#lambda_config}
         '''
         result = self._values.get("lambda_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]]], result)
@@ -1400,7 +1400,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration:
 class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig:
     def __init__(self, *, invoke_type: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param invoke_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#invoke_type AppsyncChannelNamespace#invoke_type}.
+        :param invoke_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#invoke_type AppsyncChannelNamespace#invoke_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d6427231b7ecf52050e7518712f4f1a343a5ce21b4182e6eccbfe7d4afbe848c)
@@ -1411,7 +1411,7 @@ class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig:
 
     @builtins.property
     def invoke_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#invoke_type AppsyncChannelNamespace#invoke_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#invoke_type AppsyncChannelNamespace#invoke_type}.'''
         result = self._values.get("invoke_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1425,417 +1425,6 @@ class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig:
         return "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncChannelNamespace.AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bc87fbdae9fe1893884825e6c848591924950e8d7aabdf1414258ca33e7640bd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5ef01e6be942bea6d47f7b8ee9452f07f0305eff882daa5a632a43fdf4fe510d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6f588639406b37e9c3ca3c5434bd6aecf15e4ff0e1f5884e3cc51d68936f5569)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncChannelNamespace.AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__31f9a47457cac19c006f59e6f94abbe0d86db8eac114e5ac31047631b2326ded)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetInvokeType")
-    def reset_invoke_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInvokeType", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="invokeTypeInput")
-    def invoke_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "invokeTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="invokeType")
-    def invoke_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "invokeType"))
-
-    @invoke_type.setter
-    def invoke_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__347a77f03679dcde0373a57d38ec89b1bc9fe3787c9321250dfaba4f767825ba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "invokeType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c92040c1bc3fd6d87c5e2afde072b8970bcb3b46fa28198583eecfafd2807691)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncChannelNamespace.AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b48c5de21d41d85044fea668abddbb0e947fa371104d06d17d372d20fd0accba)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e03cec76ea4b9389b6a0fc94d3a28e6597d2c11152bae0e56fe7522187fcee2c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f628381d59bc51e613ef6b9c853114f2ffd3b1cd1ec93eabcee06af3bc1a9c96)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncChannelNamespace.AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ef7a666257a828d87aa642af760dd62c9f3e609aea36c1ba330a00865a8d7148)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putLambdaConfig")
-    def put_lambda_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e6beebd59d8eae22e4c929268ed9c65bf67bb77114dcd80ee3847de2eee88c94)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putLambdaConfig", [value]))
-
-    @jsii.member(jsii_name="resetLambdaConfig")
-    def reset_lambda_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLambdaConfig", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="lambdaConfig")
-    def lambda_config(
-        self,
-    ) -> "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigList":
-        return typing.cast("AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigList", jsii.get(self, "lambdaConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataSourceNameInput")
-    def data_source_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "dataSourceNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lambdaConfigInput")
-    def lambda_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig"]]], jsii.get(self, "lambdaConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataSourceName")
-    def data_source_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "dataSourceName"))
-
-    @data_source_name.setter
-    def data_source_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b5bf5d3b1997c51d189efef95ce672ebe55b4194fa9ebc47ec4af7e3ed074c51)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "dataSourceName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__043d865994ba7b6d5feaba38975ea3aaee87ceeae3e0b114a60415a570dd650f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppsyncChannelNamespaceHandlerConfigsOnSubscribeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncChannelNamespace.AppsyncChannelNamespaceHandlerConfigsOnSubscribeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c8c911653f3496c8598b1ba431f666cd0fc8c475e44c0e0560df8075b159077)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "AppsyncChannelNamespaceHandlerConfigsOnSubscribeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5bd571a21afc327aaf4ace2874648ad9aaf226a8e4dd236ac60e4de67d85d1e7)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("AppsyncChannelNamespaceHandlerConfigsOnSubscribeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribe"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribe"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribe"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0f276d732c43ce4b3736b99fc4caed5e616d144f885c89db3320f10d9ad9540c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppsyncChannelNamespaceHandlerConfigsOnSubscribeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncChannelNamespace.AppsyncChannelNamespaceHandlerConfigsOnSubscribeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3064eb4616456ea4c0518bc90f37da089a1ed4a511ea4f4a368e94531848d838)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putIntegration")
-    def put_integration(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e064b5f82f87153248e6ddd9399b9b2c78ca4a5f511377c1d4d976b67cc02d83)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putIntegration", [value]))
-
-    @jsii.member(jsii_name="resetIntegration")
-    def reset_integration(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIntegration", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="integration")
-    def integration(
-        self,
-    ) -> "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationList":
-        return typing.cast("AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationList", jsii.get(self, "integration"))
-
-    @builtins.property
-    @jsii.member(jsii_name="behaviorInput")
-    def behavior_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "behaviorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="integrationInput")
-    def integration_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration"]]], jsii.get(self, "integrationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="behavior")
-    def behavior(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "behavior"))
-
-    @behavior.setter
-    def behavior(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf6af68d2822454143726624cc0d103c34bdec9065f83552519d0db787ad5a3c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "behavior", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceHandlerConfigsOnSubscribe"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceHandlerConfigsOnSubscribe"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceHandlerConfigsOnSubscribe"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a260032ff74d25b45d2c51292b85f097171b0499544344f88a3720815dcc60c0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppsyncChannelNamespaceHandlerConfigsOutputReference(
@@ -1905,8 +1494,8 @@ class AppsyncChannelNamespaceHandlerConfigsOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="onSubscribe")
-    def on_subscribe(self) -> "AppsyncChannelNamespaceHandlerConfigsOnSubscribeList":
-        return typing.cast("AppsyncChannelNamespaceHandlerConfigsOnSubscribeList", jsii.get(self, "onSubscribe"))
+    def on_subscribe(self) -> "AppsyncChannelNamespaceHandlerConfigsOnPublishList":
+        return typing.cast("AppsyncChannelNamespaceHandlerConfigsOnPublishList", jsii.get(self, "onSubscribe"))
 
     @builtins.property
     @jsii.member(jsii_name="onPublishInput")
@@ -1948,7 +1537,7 @@ class AppsyncChannelNamespaceHandlerConfigsOutputReference(
 class AppsyncChannelNamespacePublishAuthMode:
     def __init__(self, *, auth_type: builtins.str) -> None:
         '''
-        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#auth_type AppsyncChannelNamespace#auth_type}.
+        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#auth_type AppsyncChannelNamespace#auth_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__bae8e2dcb0091bffd6e5fea9a7586d56637c2433772f50971e860656dcfb7773)
@@ -1959,7 +1548,7 @@ class AppsyncChannelNamespacePublishAuthMode:
 
     @builtins.property
     def auth_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#auth_type AppsyncChannelNamespace#auth_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#auth_type AppsyncChannelNamespace#auth_type}.'''
         result = self._values.get("auth_type")
         assert result is not None, "Required property 'auth_type' is missing"
         return typing.cast(builtins.str, result)
@@ -2099,7 +1688,7 @@ class AppsyncChannelNamespacePublishAuthModeOutputReference(
 class AppsyncChannelNamespaceSubscribeAuthMode:
     def __init__(self, *, auth_type: builtins.str) -> None:
         '''
-        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#auth_type AppsyncChannelNamespace#auth_type}.
+        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#auth_type AppsyncChannelNamespace#auth_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4781fbc741abc9e8d575dd1b93b2624dde79f9d5bacbfe07d5ab98e61589a72c)
@@ -2110,7 +1699,7 @@ class AppsyncChannelNamespaceSubscribeAuthMode:
 
     @builtins.property
     def auth_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_channel_namespace#auth_type AppsyncChannelNamespace#auth_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_channel_namespace#auth_type AppsyncChannelNamespace#auth_type}.'''
         result = self._values.get("auth_type")
         assert result is not None, "Required property 'auth_type' is missing"
         return typing.cast(builtins.str, result)
@@ -2125,121 +1714,6 @@ class AppsyncChannelNamespaceSubscribeAuthMode:
         return "AppsyncChannelNamespaceSubscribeAuthMode(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppsyncChannelNamespaceSubscribeAuthModeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncChannelNamespace.AppsyncChannelNamespaceSubscribeAuthModeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8262614795c37a0fc92d3511842304461aec80fa7a3803d3272ede9f7b471164)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "AppsyncChannelNamespaceSubscribeAuthModeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__acf62a35fe0d437d834f131714f56bb813a07745ca4a084d60915968de1ebddf)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("AppsyncChannelNamespaceSubscribeAuthModeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceSubscribeAuthMode"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceSubscribeAuthMode"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncChannelNamespaceSubscribeAuthMode"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8c3dedd4b25490359b2d375f02b1439eacf392c18d80ef6421a9c6aa9ea48e8e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppsyncChannelNamespaceSubscribeAuthModeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncChannelNamespace.AppsyncChannelNamespaceSubscribeAuthModeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__de41996d15c04abc072f9423afcc4ccb728001598e4260efe3aa3f126816784e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="authTypeInput")
-    def auth_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authType")
-    def auth_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authType"))
-
-    @auth_type.setter
-    def auth_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__87ac1c51149d738a77431fefbb6924b86ec88681da8ab81f7793ea799a168ac8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceSubscribeAuthMode"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceSubscribeAuthMode"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncChannelNamespaceSubscribeAuthMode"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__807903c09daa5b25698a859fd6193210770edc739c03ca33ab2e9af3a881769b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 __all__ = [
@@ -2259,19 +1733,11 @@ __all__ = [
     "AppsyncChannelNamespaceHandlerConfigsOnSubscribe",
     "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration",
     "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig",
-    "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigList",
-    "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfigOutputReference",
-    "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationList",
-    "AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationOutputReference",
-    "AppsyncChannelNamespaceHandlerConfigsOnSubscribeList",
-    "AppsyncChannelNamespaceHandlerConfigsOnSubscribeOutputReference",
     "AppsyncChannelNamespaceHandlerConfigsOutputReference",
     "AppsyncChannelNamespacePublishAuthMode",
     "AppsyncChannelNamespacePublishAuthModeList",
     "AppsyncChannelNamespacePublishAuthModeOutputReference",
     "AppsyncChannelNamespaceSubscribeAuthMode",
-    "AppsyncChannelNamespaceSubscribeAuthModeList",
-    "AppsyncChannelNamespaceSubscribeAuthModeOutputReference",
 ]
 
 publication.publish()
@@ -2586,141 +2052,6 @@ def _typecheckingstub__d6427231b7ecf52050e7518712f4f1a343a5ce21b4182e6eccbfe7d4a
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__bc87fbdae9fe1893884825e6c848591924950e8d7aabdf1414258ca33e7640bd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5ef01e6be942bea6d47f7b8ee9452f07f0305eff882daa5a632a43fdf4fe510d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6f588639406b37e9c3ca3c5434bd6aecf15e4ff0e1f5884e3cc51d68936f5569(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__31f9a47457cac19c006f59e6f94abbe0d86db8eac114e5ac31047631b2326ded(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__347a77f03679dcde0373a57d38ec89b1bc9fe3787c9321250dfaba4f767825ba(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c92040c1bc3fd6d87c5e2afde072b8970bcb3b46fa28198583eecfafd2807691(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b48c5de21d41d85044fea668abddbb0e947fa371104d06d17d372d20fd0accba(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e03cec76ea4b9389b6a0fc94d3a28e6597d2c11152bae0e56fe7522187fcee2c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f628381d59bc51e613ef6b9c853114f2ffd3b1cd1ec93eabcee06af3bc1a9c96(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ef7a666257a828d87aa642af760dd62c9f3e609aea36c1ba330a00865a8d7148(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e6beebd59d8eae22e4c929268ed9c65bf67bb77114dcd80ee3847de2eee88c94(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegrationLambdaConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b5bf5d3b1997c51d189efef95ce672ebe55b4194fa9ebc47ec4af7e3ed074c51(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__043d865994ba7b6d5feaba38975ea3aaee87ceeae3e0b114a60415a570dd650f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c8c911653f3496c8598b1ba431f666cd0fc8c475e44c0e0560df8075b159077(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5bd571a21afc327aaf4ace2874648ad9aaf226a8e4dd236ac60e4de67d85d1e7(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0f276d732c43ce4b3736b99fc4caed5e616d144f885c89db3320f10d9ad9540c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[AppsyncChannelNamespaceHandlerConfigsOnSubscribe]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3064eb4616456ea4c0518bc90f37da089a1ed4a511ea4f4a368e94531848d838(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e064b5f82f87153248e6ddd9399b9b2c78ca4a5f511377c1d4d976b67cc02d83(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[AppsyncChannelNamespaceHandlerConfigsOnSubscribeIntegration, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf6af68d2822454143726624cc0d103c34bdec9065f83552519d0db787ad5a3c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a260032ff74d25b45d2c51292b85f097171b0499544344f88a3720815dcc60c0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, AppsyncChannelNamespaceHandlerConfigsOnSubscribe]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__bb6692b005fb0753471b34381d0b93a97f3a21387ffa904945257cc2721ac1b7(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -2799,47 +2130,6 @@ def _typecheckingstub__01103b2c4d79a8603f25fa69c7025a4cbfa0554096c5c0e41bea08181
 def _typecheckingstub__4781fbc741abc9e8d575dd1b93b2624dde79f9d5bacbfe07d5ab98e61589a72c(
     *,
     auth_type: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8262614795c37a0fc92d3511842304461aec80fa7a3803d3272ede9f7b471164(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__acf62a35fe0d437d834f131714f56bb813a07745ca4a084d60915968de1ebddf(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8c3dedd4b25490359b2d375f02b1439eacf392c18d80ef6421a9c6aa9ea48e8e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[AppsyncChannelNamespaceSubscribeAuthMode]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__de41996d15c04abc072f9423afcc4ccb728001598e4260efe3aa3f126816784e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__87ac1c51149d738a77431fefbb6924b86ec88681da8ab81f7793ea799a168ac8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__807903c09daa5b25698a859fd6193210770edc739c03ca33ab2e9af3a881769b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, AppsyncChannelNamespaceSubscribeAuthMode]],
 ) -> None:
     """Type checking stubs"""
     pass

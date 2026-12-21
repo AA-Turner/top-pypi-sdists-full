@@ -183,10 +183,14 @@ class RunStrategy:
     # each chunk to its end, holding while the next is inferred, and plays its rows as they are
     # (the chunked schedule of upstream's reference, Praxis-1's default).
     mode: RunMode = "async"
+    # Optional client-side Savitzky-Golay filter on continuous arm joints (default off).
+    savgol: bool = False
 
     def __post_init__(self) -> None:
         if self.mode not in ("async", "sync"):
             raise ValueError(f"unknown run mode: {self.mode!r}")
+        if not isinstance(self.savgol, bool):
+            raise ValueError("savgol must be a boolean")
         if not isinstance(self.action_smoothing, str) or self.action_smoothing not in {
             "auto",
             "output",
@@ -363,6 +367,8 @@ class MergeEvent:
     arm_speed_rad_s: float | None = None
     correction_gain: float | None = None
     correction_rate_ratio: float | None = None
+    savgol: bool = False
+    savgol_window_steps: int | None = None
 
 
 @dataclass(frozen=True)

@@ -2,11 +2,14 @@ use std::sync::Arc;
 
 use crate::adapters::files::main::table_path::table_path;
 use crate::adapters::files::models::{PartitionBy, TablePath, TablePathRequest};
+use crate::loader::_helpers::resolve::found_sources;
+use crate::loader::models::FoundSources;
+use crate::memory_budget::main::memory_problem::memory_problem;
 use crate::project::models::{FilesFormat, OutputEncoding};
 use arrow_array::RecordBatch;
 use arrow_schema::{DataType, Schema};
 
-use crate::adapters::contract::models::{TableName, WriteMode};
+use crate::adapters::contract::models::{TableName, WriteMode, WriteStatementsRequest};
 use crate::adapters::dispatch::main::dialect::sql_adapter::sql_adapter;
 use crate::adapters::dispatch::main::session::single_text::single_text;
 use crate::adapters::dispatch::models::Destination;
@@ -25,19 +28,23 @@ use crate::files_source::models::{FilesTable, PathValues, SourceFormat, StoredRe
 use crate::load_naming::main::loaded_name::loaded_name;
 use crate::load_naming::models::{LoadedNames, NameMemo, NameRules, Naming};
 use crate::loader::_helpers::destination::read_as_text;
+use crate::loader::_helpers::destination::{commit_mode, deletes_range};
 use crate::loader::_helpers::python::field_type;
 use crate::loader::_helpers::resolve::{NameRule, ResolvedTarget};
 use crate::loader::_helpers::sources::{column_fix, sheet_rule};
 use crate::loader::_helpers::table_plan::source_cursor;
+use crate::loader::constants::{EMPTY_SESSION_READ_PROBLEM, EMPTY_SESSION_WINDOW_PROBLEM};
 use crate::loader::constants::{
     ODBC_SOURCE, PRIMARY_KEY, PRIMARY_KEY_PLACEHOLDER, PYTHON_MISSING_COLUMN, SNOWFLAKE_SOURCE,
     UNNEST_ALL,
 };
 use crate::loader::errors::LoaderError;
 use crate::loader::models::{
+    CommitRange, CommitRule, Publisher, SourceReader, TablePlan, WholeReason,
+};
+use crate::loader::models::{
     CursorSpec, FilesTransform, PlanOptions, TableSpec, WarehouseRoute, WarehouseSource,
 };
-use crate::loader::models::{SourceReader, TablePlan};
 use crate::masking::models::MaskRules;
 use crate::postgres_source::models::{PgType, SourceColumn, SourceTable};
 use crate::postgres_source::models::{ReadColumn, WireType};
@@ -541,6 +548,7 @@ pub(crate) fn build_spec(
                         && context.target.session_connection.as_ref()
                             == Some(&context.source.connection),
                 },
+                session: kind == SourceKind::Session,
             }),
             _ => warehouse_source(context, overrides),
         },
@@ -663,6 +671,7 @@ fn warehouse_source(
                     == Some(&source.connection)
                     && source.warehouse.is_none(),
             },
+            session: false,
         }
     })
 }
@@ -1540,4 +1549,108 @@ pub(crate) fn inclusive_append_warning(spec: &TableSpec) -> Option<String> {
             cursor.column
         )
     })
+}
+
+/// [`found_sources`](crate::loader::_helpers::resolve::found_sources), with the run's memory line, whether it asks, and why its memory fails the plan (see [`memory_problem`]) on its plan.
+pub(crate) async fn found_plan<'a>(
+    project: &'a ProjectConfig,
+    destinations: &BTreeMap<String, Destination>,
+    options: &PlanOptions,
+) -> Result<FoundSources<'a>, LoaderError> {
+    let mut found = found_sources(project, destinations, options).await?;
+    found.plan.memory = project.memory.line.clone();
+    found.plan.memory_asks = project.memory.asks;
+    found
+        .plan
+        .problems
+        .extend(memory_problem(project, (destinations, options)).await);
+    Ok(found)
+}
+
+/// Fail with `problem` (naming the table where it says `{table}`) when `table`'s destination has rows, only those `condition` chooses when given, with the filter a query over every row needs (BigQuery's `require_partition_filter`); a destination that runs no SQL is taken to have some.
+pub(crate) async fn refuse_if_rows(
+    table: &TablePlan,
+    destination: &Destination,
+    (problem, condition): (&str, Option<&str>),
+) -> Result<(), LoaderError> {
+    let adapter = sql_adapter(table.spec.warehouse);
+    let has_rows = match adapter.runs_sql() {
+        false => true,
+        true => {
+            let filters: Vec<String> = (condition.map(|condition| format!("({condition})")))
+                .into_iter()
+                .chain(adapter.render_whole_table_filter(&table.spec.layout))
+                .collect();
+            let filter = (!filters.is_empty()).then(|| filters.join(" AND "));
+            let query = adapter.render_any_row_query(&table.spec.destination, filter.as_deref());
+            single_text(destination, query)
+                .await?
+                .is_some_and(|found| found.parse::<u64>().is_ok_and(|rows| rows > 0))
+        }
+    };
+    match has_rows {
+        true => Err(LoaderError::Invalid(
+            problem.replace("{table}", &table.outcome_name()),
+        )),
+        false => Ok(()),
+    }
+}
+
+/// Fail a `session` table's commit that read no rows (the rows its publisher was given since `before`, 0 for the whole read, whether staged or written to files) when its write removes rows the read doesn't drive (`replace`, `--reload`, a cursor `delete_insert`'s range, or `range`, one of its `batch_size` windows, `--sync-deletes`) and the destination holds rows it would remove, unless it sets `allow_empty`: an empty result must not wipe a table by accident, while an empty window over a quiet stretch deletes nothing and loads. The read's own rows decide, so its query never runs again to count them; the destination is probed with the condition the commit deletes by (`render_replaced_rows`) just before the commit, so a row another writer adds to the range in between is deleted unchecked. An empty incremental read, or a keyed one, writes nothing and loads as usual.
+pub(crate) async fn refuse_empty_session_read(
+    reader: &SourceReader,
+    publisher: &Publisher,
+    (before, range): (u64, Option<CommitRange>),
+) -> Result<(), LoaderError> {
+    let table = &publisher.table;
+    let removes = matches!(
+        table.mode,
+        WriteMode::Replace
+            | WriteMode::Recreate
+            | WriteMode::MarkMissing(_)
+            | WriteMode::DeleteInsert {
+                cursor_column: Some(_),
+                ..
+            }
+    );
+    let session = matches!(reader, SourceReader::Session(_));
+    if !session
+        || publisher.read_rows > before
+        || !removes
+        || table.spec.allow_empty
+        || !table.exists
+    {
+        return Ok(());
+    }
+    let problem = match &range {
+        Some(CommitRange::Window { from, to }) => EMPTY_SESSION_WINDOW_PROBLEM
+            .replace("{from}", from.as_deref().unwrap_or("the start"))
+            .replace("{to}", to.as_deref().unwrap_or("the end")),
+        _ => EMPTY_SESSION_READ_PROBLEM.to_owned(),
+    };
+    let mode = commit_mode(&table.mode, range);
+    let request = WriteStatementsRequest {
+        table: &table.spec.destination,
+        columns: &table.schema.write_columns,
+        mode: &mode,
+        hashed: &[],
+        carried: None,
+        replaces: None,
+        layout: &table.spec.layout,
+        built: None,
+        spared_load: None,
+    };
+    let adapter = sql_adapter(table.spec.warehouse);
+    let condition =
+        (deletes_range(&mode).then(|| adapter.render_replaced_rows(&request))).flatten();
+    let destination = &publisher.destination;
+    refuse_if_rows(table, destination, (&problem, condition.as_deref())).await
+}
+
+/// The commits of a table without a cursor that would commit about every 1 GB: a session table's whole read instead, so its rows are checked against its client's count, and an empty read caught, before any publishes.
+pub(crate) fn sized_commits(spec: &TableSpec) -> CommitRule {
+    match spec.session_source() {
+        true => CommitRule::Whole(WholeReason::SessionCount),
+        false => CommitRule::Size,
+    }
 }

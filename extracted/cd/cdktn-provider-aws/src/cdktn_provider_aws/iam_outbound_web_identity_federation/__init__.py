@@ -1,7 +1,7 @@
 r'''
 # `aws_iam_outbound_web_identity_federation`
 
-Refer to the Terraform Registry for docs: [`aws_iam_outbound_web_identity_federation`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_outbound_web_identity_federation).
+Refer to the Terraform Registry for docs: [`aws_iam_outbound_web_identity_federation`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_outbound_web_identity_federation).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class IamOutboundWebIdentityFederation(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.iamOutboundWebIdentityFederation.IamOutboundWebIdentityFederation",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_outbound_web_identity_federation aws_iam_outbound_web_identity_federation}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_outbound_web_identity_federation aws_iam_outbound_web_identity_federation}.'''
 
     def __init__(
         self,
@@ -63,7 +63,7 @@ class IamOutboundWebIdentityFederation(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_outbound_web_identity_federation aws_iam_outbound_web_identity_federation} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_outbound_web_identity_federation aws_iam_outbound_web_identity_federation} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
@@ -104,7 +104,7 @@ class IamOutboundWebIdentityFederation(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the IamOutboundWebIdentityFederation to import.
-        :param import_from_id: The id of the existing IamOutboundWebIdentityFederation that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_outbound_web_identity_federation#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing IamOutboundWebIdentityFederation that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_outbound_web_identity_federation#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the IamOutboundWebIdentityFederation to import is found.
         '''
         if __debug__:

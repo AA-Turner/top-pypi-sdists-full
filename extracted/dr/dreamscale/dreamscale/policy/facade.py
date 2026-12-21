@@ -73,7 +73,11 @@ from dreamscale.policy.run_loop import (
     _hold_position_action,
     require_run_hold,
 )
-from dreamscale.policy.runtime.contract import RuntimeContract, runtime_contract_for_model
+from dreamscale.policy.runtime.contract import (
+    RuntimeContract,
+    has_runtime_contract,
+    runtime_contract_for_model,
+)
 from dreamscale.policy.runtime.rtc import (
     DYNAMIC_FULL_HORIZON_RTC_CONTRACT_ID,
     LATE_BOUND_PREFIX_RTC_CONTRACT_ID,
@@ -83,6 +87,7 @@ from dreamscale.policy.runtime.rtc import (
     build_late_bound_prefix_rtc_request,
     late_bound_prefix_rows,
 )
+from dreamscale.policy.runtime.savgol import apply_savgol_actions, resolve_savgol
 from dreamscale.policy.types import (
     ActionChunkResult,
     ActResult,
@@ -708,11 +713,15 @@ class AsyncPolicy:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
         mode: str = "auto",
+        savgol: bool = False,
     ) -> None:
         self._model = model  # the internal id (contracts, calibration, stamping)
         # How next_action() and run() execute chunks: "auto" (the model's own: sync for
         # Praxis-1, async for the rest), "async" or "sync".
         self._mode = _checked_mode(mode)
+        if not isinstance(savgol, bool):
+            raise ValueError("savgol must be a boolean")
+        self._savgol = savgol
         self._opener = opener
         self._progress = progress
         self._idle_release_s = float(idle_release_s)
@@ -881,6 +890,14 @@ class AsyncPolicy:
                     result = dataclasses.replace(
                         result, actions=tuple(map(grippers.robot_action, result.actions))
                     )
+                if self._savgol:
+                    resolved_sg = resolve_savgol(True, inner.runtime_contract)
+                    filtered_actions, _ = apply_savgol_actions(
+                        result.actions,
+                        savgol=resolved_sg,
+                        executed_history=tuple(action_history or ()),
+                    )
+                    result = dataclasses.replace(result, actions=filtered_actions)
                 return result
             except asyncio.CancelledError:
                 if not _cancelled_by_someone_else():
@@ -1288,12 +1305,17 @@ class AsyncPolicy:
         next to the motion). ``connect(mode=)`` chooses; by default, the model's own."""
         return _resolved_mode(self._mode, self.runtime_contract)
 
+    @property
+    def savgol(self) -> bool:
+        """Whether client-side Savitzky-Golay joint smoothing is enabled on this policy."""
+        return self._savgol
+
     async def run(self, **kwargs: Any) -> Any:
         require_run_hold(self.runtime_contract)  # before pinning: next_action still reconnects
         inner = await self._pin()
         if kwargs.get("strategy") is None:
-            # No strategy given: the policy's mode (connect(mode=), else the model's own).
-            kwargs["strategy"] = RunStrategy(mode=self.mode)
+            # No strategy given: the policy's mode and Savitzky-Golay setting.
+            kwargs["strategy"] = RunStrategy(mode=self.mode, savgol=self._savgol)
         async with self._call(), self._frames_as_errors():
             return await inner.run(**kwargs)
 
@@ -1578,6 +1600,11 @@ class AsyncPolicy:
                 self._fire(Event.ABANDONED)
             return
         try:
+            resolve_savgol(self._savgol, inner.runtime_contract)
+        except BaseException:
+            await self._close_unadopted(inner)
+            raise
+        try:
             profile, calibrated = await self._calibrate_at_open(inner, reopening=reopening)
         except asyncio.CancelledError:
             # Cancelled before adoption (startup timeout, Ctrl-C, close during a reopen):
@@ -1608,7 +1635,11 @@ class AsyncPolicy:
         if callable(record_connect):
             with contextlib.suppress(Exception):
                 record_connect(reopening=reopening)
-        self._adopt(inner, profile=profile, calibrated=calibrated)
+        try:
+            self._adopt(inner, profile=profile, calibrated=calibrated)
+        except BaseException:
+            await self._close_unadopted(inner)
+            raise
         self._attempt = 0
         self._rate_limited_since = None
         self._opened_once = True
@@ -1714,6 +1745,7 @@ class AsyncPolicy:
             self.queue_eta_s = None
 
     def _adopt(self, inner: Any, *, profile: Any, calibrated: bool) -> None:
+        resolve_savgol(self._savgol, inner.runtime_contract)
         inner.on_request_failure = lambda exc, session=inner: self._on_request_failure(
             exc, session
         )
@@ -1722,6 +1754,7 @@ class AsyncPolicy:
             strategy=RunStrategy(
                 timeout_s=self._request_stall_s,
                 mode=_resolved_mode(self._mode, inner.runtime_contract),
+                savgol=self._savgol,
             ),
             skip_calibration=calibrated,
             anchor_first_chunk=True,
@@ -2124,6 +2157,10 @@ class Policy:
     def mode(self) -> str:
         return self._facade.mode
 
+    @property
+    def savgol(self) -> bool:
+        return self._facade.savgol
+
     def _guard(self) -> None:
         if os.getpid() != self._pid:
             raise errors.catalog("forked_policy")
@@ -2275,6 +2312,7 @@ async def aconnect(
     region_fallback: bool | None = None,
     on_progress: Any = _DEFAULT_PROGRESS,
     mode: str = "auto",
+    savgol: bool = False,
     **legacy: Any,
 ) -> AsyncPolicy:
     """Connect to a model. Returns once the session is ready (the queue position shows
@@ -2283,13 +2321,15 @@ async def aconnect(
     the same beside the base model, and ``checkpoint=`` is its older name. Auth comes from
     ``api_key=``, ``DREAMSCALE_API_KEY`` or ``dreamscale login``. ``mode``: how
     ``next_action()`` runs chunks, ``"sync"`` (each to its end) or ``"async"`` (replanning);
-    ``"auto"`` takes the model's own (sync for Praxis-1, async for the rest)."""
+    ``"auto"`` takes the model's own (sync for Praxis-1, async for the rest). ``savgol``:
+    apply client-side Savitzky-Golay smoothing to continuous arm joints (default False)."""
     _check_legacy_kwargs(legacy)
     warn_engine_ignored(legacy.pop("engine", None))
     warn_provider_deprecated(legacy.get("provider"))
     return await _open_policy(
         model, deployment=deployment, checkpoint=checkpoint, api_key=api_key, region=region,
-        region_fallback=region_fallback, on_progress=on_progress, mode=mode, **legacy,
+        region_fallback=region_fallback, on_progress=on_progress, mode=mode, savgol=savgol,
+        **legacy,
     )
 
 
@@ -2303,6 +2343,7 @@ async def _open_policy(
     region_fallback: bool | None,
     on_progress: Any,
     mode: str,
+    savgol: bool = False,
     **legacy: Any,
 ) -> AsyncPolicy:
     """``aconnect`` once its keywords are checked and warned of: ``connect`` opens through it
@@ -2310,9 +2351,13 @@ async def _open_policy(
     from dreamscale.policy.remote import _aconnect
 
     mode = _checked_mode(mode)
+    if not isinstance(savgol, bool):
+        raise ValueError("savgol must be a boolean")
     # A public name (pi0.5-bimanualyam), one only the control plane lists, or the internal
     # id; the SDK keys on the latter.
     model = await aresolve_model(model, api_key=api_key)
+    if savgol and has_runtime_contract(model):
+        resolve_savgol(True, runtime_contract_for_model(model), allow_preview=True)
     progress = _resolve_progress(on_progress)
     startup_timeout = legacy.get("startup_timeout")
 
@@ -2329,7 +2374,9 @@ async def _open_policy(
             **legacy,
         )
 
-    policy = AsyncPolicy(model=model, opener=opener, progress=progress, mode=mode)
+    policy = AsyncPolicy(
+        model=model, opener=opener, progress=progress, mode=mode, savgol=savgol
+    )
     try:
         await policy._ready_inner(
             policy._clock() + (float(startup_timeout) if startup_timeout else 7200.0)
@@ -2351,6 +2398,7 @@ def connect(
     region_fallback: bool | None = None,
     on_progress: Any = _DEFAULT_PROGRESS,
     mode: str = "auto",
+    savgol: bool = False,
     **legacy: Any,
 ) -> Policy:
     """Connect to a model (synchronous). See ``aconnect``."""
@@ -2358,13 +2406,15 @@ def connect(
     warn_engine_ignored(legacy.pop("engine", None))
     warn_provider_deprecated(legacy.get("provider"))
     _checked_mode(mode)
+    if not isinstance(savgol, bool):
+        raise ValueError("savgol must be a boolean")
     runner = _LoopRunner()
     try:
         async_policy = runner.run(
             _open_policy(
                 model, deployment=deployment, checkpoint=checkpoint, api_key=api_key,
                 region=region, region_fallback=region_fallback, on_progress=on_progress,
-                mode=mode, **legacy,
+                mode=mode, savgol=savgol, **legacy,
             )
         )
     except BaseException:

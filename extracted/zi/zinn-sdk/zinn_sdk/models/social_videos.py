@@ -18,12 +18,15 @@ class SocialVideos:
     """
     Attributes:
         allowed (bool):
-        credits_quote (int):
+        credits_quote (int): Credits per video now; 0 when it runs on their own live AI key.
+        credits_if_key_fails (int): Credits per video taken only if their own key fails and they chose to continue on
+            credits in AI models; 0 = a failed key stops the video and nothing is charged.
         videos (list[SocialVideo]):
     """
 
     allowed: bool
     credits_quote: int
+    credits_if_key_fails: int
     videos: list[SocialVideo]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -31,6 +34,8 @@ class SocialVideos:
         allowed = self.allowed
 
         credits_quote = self.credits_quote
+
+        credits_if_key_fails = self.credits_if_key_fails
 
         videos = []
         for videos_item_data in self.videos:
@@ -43,6 +48,7 @@ class SocialVideos:
             {
                 "allowed": allowed,
                 "credits_quote": credits_quote,
+                "credits_if_key_fails": credits_if_key_fails,
                 "videos": videos,
             }
         )
@@ -58,6 +64,8 @@ class SocialVideos:
 
         credits_quote = d.pop("credits_quote")
 
+        credits_if_key_fails = d.pop("credits_if_key_fails")
+
         videos = []
         _videos = d.pop("videos")
         for videos_item_data in _videos:
@@ -68,6 +76,7 @@ class SocialVideos:
         social_videos = cls(
             allowed=allowed,
             credits_quote=credits_quote,
+            credits_if_key_fails=credits_if_key_fails,
             videos=videos,
         )
 

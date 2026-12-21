@@ -81,7 +81,7 @@ ustring NodeImpl::pathName() const
 
    if ( isRoot() )
    {
-      return ( "/" );
+      return "/";
    }
 
    NodeImplSharedPtr p( parent_ );
@@ -99,7 +99,7 @@ ustring NodeImpl::relativePathName( const NodeImplSharedPtr &origin, ustring chi
    checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
    if ( origin == shared_from_this() )
    {
-      return ( childPathName );
+      return childPathName;
    }
 
    if ( isRoot() )
@@ -220,21 +220,21 @@ bool NodeImpl::isTypeConstrained()
             // If homogeneous vector and have more than one child, then can't change them
             if ( !ai->allowHeteroChildren() && ai->childCount() > 1 )
             {
-               return ( true );
+               return true;
             }
          }
          break;
          case TypeCompressedVector:
             // Can't make any type changes to CompressedVector prototype.  ???
             // what if hasn't been written to yet
-            return ( true );
+            return true;
          default:
             break;
       }
    }
    // Didn't find any constraining VECTORs or COMPRESSED_VECTORs in path above us, so our type is
    // not constrained.
-   return ( false );
+   return false;
 }
 
 NodeImplSharedPtr NodeImpl::get( const ustring &pathName )
@@ -273,9 +273,9 @@ void NodeImpl::set( const ustring &pathName, NodeImplSharedPtr ni, bool autoPath
 void NodeImpl::set( const StringList & /*fields*/, unsigned /*level*/, NodeImplSharedPtr /*ni*/,
                     bool /*autoPathCreate*/ )
 {
-   // If get here, then tried to call set(fields...) on NodeImpl that wasn't a  StructureNodeImpl,
+   // If get here, then tried to call set(fields...) on NodeImpl that wasn't a StructureNodeImpl,
    // so that's an error
-   throw E57_EXCEPTION1( ErrorBadPathName ); //???
+   throw E57_EXCEPTION2( ErrorInternal, "Trying to set a path name on a non-structured node" );
 }
 
 void NodeImpl::checkBuffers( const std::vector<SourceDestBuffer> &sdbufs,
@@ -378,7 +378,7 @@ bool NodeImpl::findTerminalPosition( const NodeImplSharedPtr &target, uint64_t &
          break;
    }
 
-   return ( false );
+   return false;
 }
 
 #ifdef E57_ENABLE_DIAGNOSTIC_OUTPUT
@@ -407,7 +407,7 @@ bool NodeImpl::_verifyPathNameAbsolute( const ustring &inPathName )
    // If not an absolute path name, have error
    if ( isRelative )
    {
-      throw E57_EXCEPTION2( ErrorBadPathName,
+      throw E57_EXCEPTION2( ErrorPathNameMalformed,
                             "this->pathName=" + this->pathName() + " pathName=" + inPathName );
    }
 

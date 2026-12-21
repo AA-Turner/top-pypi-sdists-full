@@ -1,7 +1,7 @@
 r'''
 # `aws_cloudwatch_log_transformer`
 
-Refer to the Terraform Registry for docs: [`aws_cloudwatch_log_transformer`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer).
+Refer to the Terraform Registry for docs: [`aws_cloudwatch_log_transformer`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class CloudwatchLogTransformer(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformer",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer aws_cloudwatch_log_transformer}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer aws_cloudwatch_log_transformer}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class CloudwatchLogTransformer(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer aws_cloudwatch_log_transformer} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer aws_cloudwatch_log_transformer} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param log_group_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#log_group_arn CloudwatchLogTransformer#log_group_arn}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#region CloudwatchLogTransformer#region}
-        :param transformer_config: transformer_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#transformer_config CloudwatchLogTransformer#transformer_config}
+        :param log_group_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#log_group_arn CloudwatchLogTransformer#log_group_arn}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#region CloudwatchLogTransformer#region}
+        :param transformer_config: transformer_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#transformer_config CloudwatchLogTransformer#transformer_config}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class CloudwatchLogTransformer(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the CloudwatchLogTransformer to import.
-        :param import_from_id: The id of the existing CloudwatchLogTransformer that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing CloudwatchLogTransformer that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the CloudwatchLogTransformer to import is found.
         '''
         if __debug__:
@@ -245,9 +245,9 @@ class CloudwatchLogTransformerConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param log_group_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#log_group_arn CloudwatchLogTransformer#log_group_arn}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#region CloudwatchLogTransformer#region}
-        :param transformer_config: transformer_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#transformer_config CloudwatchLogTransformer#transformer_config}
+        :param log_group_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#log_group_arn CloudwatchLogTransformer#log_group_arn}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#region CloudwatchLogTransformer#region}
+        :param transformer_config: transformer_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#transformer_config CloudwatchLogTransformer#transformer_config}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -353,7 +353,7 @@ class CloudwatchLogTransformerConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def log_group_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#log_group_arn CloudwatchLogTransformer#log_group_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#log_group_arn CloudwatchLogTransformer#log_group_arn}.'''
         result = self._values.get("log_group_arn")
         assert result is not None, "Required property 'log_group_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -362,7 +362,7 @@ class CloudwatchLogTransformerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#region CloudwatchLogTransformer#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#region CloudwatchLogTransformer#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -373,7 +373,7 @@ class CloudwatchLogTransformerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfig"]]]:
         '''transformer_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#transformer_config CloudwatchLogTransformer#transformer_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#transformer_config CloudwatchLogTransformer#transformer_config}
         '''
         result = self._values.get("transformer_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfig"]]], result)
@@ -448,29 +448,29 @@ class CloudwatchLogTransformerTransformerConfig:
         upper_case_string: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudwatchLogTransformerTransformerConfigUpperCaseString", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param add_keys: add_keys block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#add_keys CloudwatchLogTransformer#add_keys}
-        :param copy_value: copy_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#copy_value CloudwatchLogTransformer#copy_value}
-        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#csv CloudwatchLogTransformer#csv}
-        :param date_time_converter: date_time_converter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#date_time_converter CloudwatchLogTransformer#date_time_converter}
-        :param delete_keys: delete_keys block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#delete_keys CloudwatchLogTransformer#delete_keys}
-        :param grok: grok block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#grok CloudwatchLogTransformer#grok}
-        :param list_to_map: list_to_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#list_to_map CloudwatchLogTransformer#list_to_map}
-        :param lower_case_string: lower_case_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#lower_case_string CloudwatchLogTransformer#lower_case_string}
-        :param move_keys: move_keys block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#move_keys CloudwatchLogTransformer#move_keys}
-        :param parse_cloudfront: parse_cloudfront block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_cloudfront CloudwatchLogTransformer#parse_cloudfront}
-        :param parse_json: parse_json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_json CloudwatchLogTransformer#parse_json}
-        :param parse_key_value: parse_key_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_key_value CloudwatchLogTransformer#parse_key_value}
-        :param parse_postgres: parse_postgres block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_postgres CloudwatchLogTransformer#parse_postgres}
-        :param parse_route53: parse_route53 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_route53 CloudwatchLogTransformer#parse_route53}
-        :param parse_to_ocsf: parse_to_ocsf block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_to_ocsf CloudwatchLogTransformer#parse_to_ocsf}
-        :param parse_vpc: parse_vpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_vpc CloudwatchLogTransformer#parse_vpc}
-        :param parse_waf: parse_waf block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_waf CloudwatchLogTransformer#parse_waf}
-        :param rename_keys: rename_keys block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#rename_keys CloudwatchLogTransformer#rename_keys}
-        :param split_string: split_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#split_string CloudwatchLogTransformer#split_string}
-        :param substitute_string: substitute_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#substitute_string CloudwatchLogTransformer#substitute_string}
-        :param trim_string: trim_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#trim_string CloudwatchLogTransformer#trim_string}
-        :param type_converter: type_converter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#type_converter CloudwatchLogTransformer#type_converter}
-        :param upper_case_string: upper_case_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#upper_case_string CloudwatchLogTransformer#upper_case_string}
+        :param add_keys: add_keys block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#add_keys CloudwatchLogTransformer#add_keys}
+        :param copy_value: copy_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#copy_value CloudwatchLogTransformer#copy_value}
+        :param csv: csv block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#csv CloudwatchLogTransformer#csv}
+        :param date_time_converter: date_time_converter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#date_time_converter CloudwatchLogTransformer#date_time_converter}
+        :param delete_keys: delete_keys block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#delete_keys CloudwatchLogTransformer#delete_keys}
+        :param grok: grok block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#grok CloudwatchLogTransformer#grok}
+        :param list_to_map: list_to_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#list_to_map CloudwatchLogTransformer#list_to_map}
+        :param lower_case_string: lower_case_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#lower_case_string CloudwatchLogTransformer#lower_case_string}
+        :param move_keys: move_keys block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#move_keys CloudwatchLogTransformer#move_keys}
+        :param parse_cloudfront: parse_cloudfront block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_cloudfront CloudwatchLogTransformer#parse_cloudfront}
+        :param parse_json: parse_json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_json CloudwatchLogTransformer#parse_json}
+        :param parse_key_value: parse_key_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_key_value CloudwatchLogTransformer#parse_key_value}
+        :param parse_postgres: parse_postgres block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_postgres CloudwatchLogTransformer#parse_postgres}
+        :param parse_route53: parse_route53 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_route53 CloudwatchLogTransformer#parse_route53}
+        :param parse_to_ocsf: parse_to_ocsf block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_to_ocsf CloudwatchLogTransformer#parse_to_ocsf}
+        :param parse_vpc: parse_vpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_vpc CloudwatchLogTransformer#parse_vpc}
+        :param parse_waf: parse_waf block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_waf CloudwatchLogTransformer#parse_waf}
+        :param rename_keys: rename_keys block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#rename_keys CloudwatchLogTransformer#rename_keys}
+        :param split_string: split_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#split_string CloudwatchLogTransformer#split_string}
+        :param substitute_string: substitute_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#substitute_string CloudwatchLogTransformer#substitute_string}
+        :param trim_string: trim_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#trim_string CloudwatchLogTransformer#trim_string}
+        :param type_converter: type_converter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#type_converter CloudwatchLogTransformer#type_converter}
+        :param upper_case_string: upper_case_string block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#upper_case_string CloudwatchLogTransformer#upper_case_string}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e12d0e392f3018469eba0eb24711b66ecbae9ee9cc3307bf1074ed77eb2a25b6)
@@ -551,7 +551,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigAddKeys"]]]:
         '''add_keys block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#add_keys CloudwatchLogTransformer#add_keys}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#add_keys CloudwatchLogTransformer#add_keys}
         '''
         result = self._values.get("add_keys")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigAddKeys"]]], result)
@@ -562,7 +562,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValue"]]]:
         '''copy_value block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#copy_value CloudwatchLogTransformer#copy_value}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#copy_value CloudwatchLogTransformer#copy_value}
         '''
         result = self._values.get("copy_value")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValue"]]], result)
@@ -573,7 +573,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCsv"]]]:
         '''csv block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#csv CloudwatchLogTransformer#csv}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#csv CloudwatchLogTransformer#csv}
         '''
         result = self._values.get("csv")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCsv"]]], result)
@@ -584,7 +584,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigDateTimeConverter"]]]:
         '''date_time_converter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#date_time_converter CloudwatchLogTransformer#date_time_converter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#date_time_converter CloudwatchLogTransformer#date_time_converter}
         '''
         result = self._values.get("date_time_converter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigDateTimeConverter"]]], result)
@@ -595,7 +595,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigDeleteKeys"]]]:
         '''delete_keys block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#delete_keys CloudwatchLogTransformer#delete_keys}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#delete_keys CloudwatchLogTransformer#delete_keys}
         '''
         result = self._values.get("delete_keys")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigDeleteKeys"]]], result)
@@ -606,7 +606,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigGrok"]]]:
         '''grok block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#grok CloudwatchLogTransformer#grok}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#grok CloudwatchLogTransformer#grok}
         '''
         result = self._values.get("grok")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigGrok"]]], result)
@@ -617,7 +617,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigListToMap"]]]:
         '''list_to_map block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#list_to_map CloudwatchLogTransformer#list_to_map}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#list_to_map CloudwatchLogTransformer#list_to_map}
         '''
         result = self._values.get("list_to_map")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigListToMap"]]], result)
@@ -628,7 +628,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigLowerCaseString"]]]:
         '''lower_case_string block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#lower_case_string CloudwatchLogTransformer#lower_case_string}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#lower_case_string CloudwatchLogTransformer#lower_case_string}
         '''
         result = self._values.get("lower_case_string")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigLowerCaseString"]]], result)
@@ -639,7 +639,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigMoveKeys"]]]:
         '''move_keys block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#move_keys CloudwatchLogTransformer#move_keys}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#move_keys CloudwatchLogTransformer#move_keys}
         '''
         result = self._values.get("move_keys")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigMoveKeys"]]], result)
@@ -650,7 +650,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseCloudfront"]]]:
         '''parse_cloudfront block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_cloudfront CloudwatchLogTransformer#parse_cloudfront}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_cloudfront CloudwatchLogTransformer#parse_cloudfront}
         '''
         result = self._values.get("parse_cloudfront")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseCloudfront"]]], result)
@@ -661,7 +661,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseJson"]]]:
         '''parse_json block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_json CloudwatchLogTransformer#parse_json}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_json CloudwatchLogTransformer#parse_json}
         '''
         result = self._values.get("parse_json")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseJson"]]], result)
@@ -672,7 +672,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseKeyValue"]]]:
         '''parse_key_value block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_key_value CloudwatchLogTransformer#parse_key_value}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_key_value CloudwatchLogTransformer#parse_key_value}
         '''
         result = self._values.get("parse_key_value")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseKeyValue"]]], result)
@@ -683,7 +683,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParsePostgres"]]]:
         '''parse_postgres block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_postgres CloudwatchLogTransformer#parse_postgres}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_postgres CloudwatchLogTransformer#parse_postgres}
         '''
         result = self._values.get("parse_postgres")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParsePostgres"]]], result)
@@ -694,7 +694,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseRoute53"]]]:
         '''parse_route53 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_route53 CloudwatchLogTransformer#parse_route53}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_route53 CloudwatchLogTransformer#parse_route53}
         '''
         result = self._values.get("parse_route53")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseRoute53"]]], result)
@@ -705,7 +705,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseToOcsf"]]]:
         '''parse_to_ocsf block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_to_ocsf CloudwatchLogTransformer#parse_to_ocsf}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_to_ocsf CloudwatchLogTransformer#parse_to_ocsf}
         '''
         result = self._values.get("parse_to_ocsf")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseToOcsf"]]], result)
@@ -716,7 +716,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseVpc"]]]:
         '''parse_vpc block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_vpc CloudwatchLogTransformer#parse_vpc}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_vpc CloudwatchLogTransformer#parse_vpc}
         '''
         result = self._values.get("parse_vpc")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseVpc"]]], result)
@@ -727,7 +727,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseWaf"]]]:
         '''parse_waf block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#parse_waf CloudwatchLogTransformer#parse_waf}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#parse_waf CloudwatchLogTransformer#parse_waf}
         '''
         result = self._values.get("parse_waf")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseWaf"]]], result)
@@ -738,7 +738,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigRenameKeys"]]]:
         '''rename_keys block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#rename_keys CloudwatchLogTransformer#rename_keys}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#rename_keys CloudwatchLogTransformer#rename_keys}
         '''
         result = self._values.get("rename_keys")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigRenameKeys"]]], result)
@@ -749,7 +749,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigSplitString"]]]:
         '''split_string block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#split_string CloudwatchLogTransformer#split_string}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#split_string CloudwatchLogTransformer#split_string}
         '''
         result = self._values.get("split_string")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigSplitString"]]], result)
@@ -760,7 +760,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigSubstituteString"]]]:
         '''substitute_string block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#substitute_string CloudwatchLogTransformer#substitute_string}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#substitute_string CloudwatchLogTransformer#substitute_string}
         '''
         result = self._values.get("substitute_string")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigSubstituteString"]]], result)
@@ -771,7 +771,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigTrimString"]]]:
         '''trim_string block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#trim_string CloudwatchLogTransformer#trim_string}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#trim_string CloudwatchLogTransformer#trim_string}
         '''
         result = self._values.get("trim_string")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigTrimString"]]], result)
@@ -782,7 +782,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigTypeConverter"]]]:
         '''type_converter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#type_converter CloudwatchLogTransformer#type_converter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#type_converter CloudwatchLogTransformer#type_converter}
         '''
         result = self._values.get("type_converter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigTypeConverter"]]], result)
@@ -793,7 +793,7 @@ class CloudwatchLogTransformerTransformerConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigUpperCaseString"]]]:
         '''upper_case_string block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#upper_case_string CloudwatchLogTransformer#upper_case_string}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#upper_case_string CloudwatchLogTransformer#upper_case_string}
         '''
         result = self._values.get("upper_case_string")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigUpperCaseString"]]], result)
@@ -822,7 +822,7 @@ class CloudwatchLogTransformerTransformerConfigAddKeys:
         entry: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudwatchLogTransformerTransformerConfigAddKeysEntry", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8d9aa7876f711632022e39c471c0204186165ee4f23bf5231e9b4160117b1098)
@@ -837,7 +837,7 @@ class CloudwatchLogTransformerTransformerConfigAddKeys:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigAddKeysEntry"]]]:
         '''entry block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         result = self._values.get("entry")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigAddKeysEntry"]]], result)
@@ -872,9 +872,9 @@ class CloudwatchLogTransformerTransformerConfigAddKeysEntry:
         overwrite_if_exists: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#value CloudwatchLogTransformer#value}.
-        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#value CloudwatchLogTransformer#value}.
+        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ce64d840f2a9a0d83b48fb5a1dcc628962571c2fe158b3944997b954692e819b)
@@ -890,14 +890,14 @@ class CloudwatchLogTransformerTransformerConfigAddKeysEntry:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#value CloudwatchLogTransformer#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#value CloudwatchLogTransformer#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -906,7 +906,7 @@ class CloudwatchLogTransformerTransformerConfigAddKeysEntry:
     def overwrite_if_exists(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
         result = self._values.get("overwrite_if_exists")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1221,7 +1221,7 @@ class CloudwatchLogTransformerTransformerConfigCopyValue:
         entry: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudwatchLogTransformerTransformerConfigCopyValueEntry", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8b1504cf4a58c07477b743d9bb5c15148c31420390d0462819f682f595ba5df9)
@@ -1236,7 +1236,7 @@ class CloudwatchLogTransformerTransformerConfigCopyValue:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValueEntry"]]]:
         '''entry block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         result = self._values.get("entry")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValueEntry"]]], result)
@@ -1271,9 +1271,9 @@ class CloudwatchLogTransformerTransformerConfigCopyValueEntry:
         overwrite_if_exists: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
-        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.
-        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.
+        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b32bf967c5647698bbf6ba2a5c3418a60d154d5b8f3fa35129da9071a55da12e)
@@ -1289,14 +1289,14 @@ class CloudwatchLogTransformerTransformerConfigCopyValueEntry:
 
     @builtins.property
     def source(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         assert result is not None, "Required property 'source' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def target(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.'''
         result = self._values.get("target")
         assert result is not None, "Required property 'target' is missing"
         return typing.cast(builtins.str, result)
@@ -1305,7 +1305,7 @@ class CloudwatchLogTransformerTransformerConfigCopyValueEntry:
     def overwrite_if_exists(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
         result = self._values.get("overwrite_if_exists")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1319,293 +1319,6 @@ class CloudwatchLogTransformerTransformerConfigCopyValueEntry:
         return "CloudwatchLogTransformerTransformerConfigCopyValueEntry(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CloudwatchLogTransformerTransformerConfigCopyValueEntryList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigCopyValueEntryList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9fbc41852bb141cf8e1a533253180ecfb552a4ee7bda63eb4fc9f3a1f8b895c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CloudwatchLogTransformerTransformerConfigCopyValueEntryOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ea55318c5c4c43a6b08cd7bac64a1644aafe1c14f2eb9efb9146c15d048b7ffe)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CloudwatchLogTransformerTransformerConfigCopyValueEntryOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValueEntry"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValueEntry"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValueEntry"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8f28c03c414d988509b6a914e42b3b7642f97eeee0b53cef47fee561812c81e0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigCopyValueEntryOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigCopyValueEntryOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30a8769aaabd6c8244f6e419717edebe2530bf2f8cae3806e0af070a22a5397c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetOverwriteIfExists")
-    def reset_overwrite_if_exists(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOverwriteIfExists", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="overwriteIfExistsInput")
-    def overwrite_if_exists_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "overwriteIfExistsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceInput")
-    def source_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="targetInput")
-    def target_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "targetInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="overwriteIfExists")
-    def overwrite_if_exists(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "overwriteIfExists"))
-
-    @overwrite_if_exists.setter
-    def overwrite_if_exists(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc206faac7cb3485ed59e458e594171d1918691370da60d3bdd34f26cbd303e6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "overwriteIfExists", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="source")
-    def source(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "source"))
-
-    @source.setter
-    def source(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d1bf9b2e14c6c25e3203d350e3d8c8ba0a321aa329ca0a6c84b807a88ad7da56)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "source", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="target")
-    def target(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "target"))
-
-    @target.setter
-    def target(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6659fbe076239b8229934f672cba38c8705319aa35a483842309e66fb1a3feef)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "target", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigCopyValueEntry"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigCopyValueEntry"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigCopyValueEntry"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8afccac6e1cb6e794a8c5186f735e9b65345f822c58225768c37d10d8a78cabf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigCopyValueList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigCopyValueList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__005506a205281f1f71f25653a0405b66534c7a4a84bd79e96c5996a6f3d0a640)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CloudwatchLogTransformerTransformerConfigCopyValueOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a0d1f4a935fd7c65124322444f381404d2b43090222706c67b35d69b9b8d82a1)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CloudwatchLogTransformerTransformerConfigCopyValueOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValue"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValue"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValue"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__15a0c243bccc6de217b91be40e673826e320e43d06a1fbe44ba5823ea863ed8d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigCopyValueOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigCopyValueOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c379cc15c95cc95041ea66e80bbf3ee55bbc09d677205a612d26f44dcfff19a6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putEntry")
-    def put_entry(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudwatchLogTransformerTransformerConfigCopyValueEntry", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6fabd05f9a884a3b8d6101c2df541ca5c9917d9328f6332689f30d23e31dfa5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putEntry", [value]))
-
-    @jsii.member(jsii_name="resetEntry")
-    def reset_entry(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEntry", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="entry")
-    def entry(self) -> "CloudwatchLogTransformerTransformerConfigCopyValueEntryList":
-        return typing.cast("CloudwatchLogTransformerTransformerConfigCopyValueEntryList", jsii.get(self, "entry"))
-
-    @builtins.property
-    @jsii.member(jsii_name="entryInput")
-    def entry_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValueEntry"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigCopyValueEntry"]]], jsii.get(self, "entryInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigCopyValue"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigCopyValue"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigCopyValue"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1bf87313d3fafe34275766170b25e9433afff2afac6d7486fbe951eff776f269)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1628,10 +1341,10 @@ class CloudwatchLogTransformerTransformerConfigCsv:
         source: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#columns CloudwatchLogTransformer#columns}.
-        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#delimiter CloudwatchLogTransformer#delimiter}.
-        :param quote_character: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#quote_character CloudwatchLogTransformer#quote_character}.
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#columns CloudwatchLogTransformer#columns}.
+        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#delimiter CloudwatchLogTransformer#delimiter}.
+        :param quote_character: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#quote_character CloudwatchLogTransformer#quote_character}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9426daa6af9a6029fca4467e14c17086180886204660dd0e1066c94b1e6446fb)
@@ -1651,25 +1364,25 @@ class CloudwatchLogTransformerTransformerConfigCsv:
 
     @builtins.property
     def columns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#columns CloudwatchLogTransformer#columns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#columns CloudwatchLogTransformer#columns}.'''
         result = self._values.get("columns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def delimiter(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#delimiter CloudwatchLogTransformer#delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#delimiter CloudwatchLogTransformer#delimiter}.'''
         result = self._values.get("delimiter")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def quote_character(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#quote_character CloudwatchLogTransformer#quote_character}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#quote_character CloudwatchLogTransformer#quote_character}.'''
         result = self._values.get("quote_character")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1893,13 +1606,13 @@ class CloudwatchLogTransformerTransformerConfigDateTimeConverter:
         target_timezone: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param match_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#match_patterns CloudwatchLogTransformer#match_patterns}.
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
-        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.
-        :param locale: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#locale CloudwatchLogTransformer#locale}.
-        :param source_timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source_timezone CloudwatchLogTransformer#source_timezone}.
-        :param target_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target_format CloudwatchLogTransformer#target_format}.
-        :param target_timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target_timezone CloudwatchLogTransformer#target_timezone}.
+        :param match_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#match_patterns CloudwatchLogTransformer#match_patterns}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.
+        :param locale: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#locale CloudwatchLogTransformer#locale}.
+        :param source_timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source_timezone CloudwatchLogTransformer#source_timezone}.
+        :param target_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target_format CloudwatchLogTransformer#target_format}.
+        :param target_timezone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target_timezone CloudwatchLogTransformer#target_timezone}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a5756987a63ffe202d6a95237a9b68635fbe9a775fb304e6acced44130db2027)
@@ -1926,46 +1639,46 @@ class CloudwatchLogTransformerTransformerConfigDateTimeConverter:
 
     @builtins.property
     def match_patterns(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#match_patterns CloudwatchLogTransformer#match_patterns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#match_patterns CloudwatchLogTransformer#match_patterns}.'''
         result = self._values.get("match_patterns")
         assert result is not None, "Required property 'match_patterns' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def source(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         assert result is not None, "Required property 'source' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def target(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.'''
         result = self._values.get("target")
         assert result is not None, "Required property 'target' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def locale(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#locale CloudwatchLogTransformer#locale}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#locale CloudwatchLogTransformer#locale}.'''
         result = self._values.get("locale")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source_timezone(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source_timezone CloudwatchLogTransformer#source_timezone}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source_timezone CloudwatchLogTransformer#source_timezone}.'''
         result = self._values.get("source_timezone")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target_format(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target_format CloudwatchLogTransformer#target_format}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target_format CloudwatchLogTransformer#target_format}.'''
         result = self._values.get("target_format")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target_timezone(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target_timezone CloudwatchLogTransformer#target_timezone}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target_timezone CloudwatchLogTransformer#target_timezone}.'''
         result = self._values.get("target_timezone")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2222,7 +1935,7 @@ class CloudwatchLogTransformerTransformerConfigDateTimeConverterOutputReference(
 class CloudwatchLogTransformerTransformerConfigDeleteKeys:
     def __init__(self, *, with_keys: typing.Sequence[builtins.str]) -> None:
         '''
-        :param with_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.
+        :param with_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a7ab1207f64246e84f46038404bbea4c8dad72443101a0ca4fb320e28588928c)
@@ -2233,7 +1946,7 @@ class CloudwatchLogTransformerTransformerConfigDeleteKeys:
 
     @builtins.property
     def with_keys(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.'''
         result = self._values.get("with_keys")
         assert result is not None, "Required property 'with_keys' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2378,8 +2091,8 @@ class CloudwatchLogTransformerTransformerConfigGrok:
         source: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param match: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#match CloudwatchLogTransformer#match}.
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param match: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#match CloudwatchLogTransformer#match}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__510e319803609ac3e35ced06161d5cfb931f417aba77c795d3c9a0e4e5a26274)
@@ -2393,14 +2106,14 @@ class CloudwatchLogTransformerTransformerConfigGrok:
 
     @builtins.property
     def match(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#match CloudwatchLogTransformer#match}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#match CloudwatchLogTransformer#match}.'''
         result = self._values.get("match")
         assert result is not None, "Required property 'match' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2630,12 +2343,12 @@ class CloudwatchLogTransformerTransformerConfigListToMap:
         value_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
-        :param flatten: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#flatten CloudwatchLogTransformer#flatten}.
-        :param flattened_element: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#flattened_element CloudwatchLogTransformer#flattened_element}.
-        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.
-        :param value_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#value_key CloudwatchLogTransformer#value_key}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param flatten: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#flatten CloudwatchLogTransformer#flatten}.
+        :param flattened_element: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#flattened_element CloudwatchLogTransformer#flattened_element}.
+        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.
+        :param value_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#value_key CloudwatchLogTransformer#value_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8eed5bb282a2aecf5ae6f9b9c11b78713fd7bcb2c55437f752dc80e543cb23be)
@@ -2660,14 +2373,14 @@ class CloudwatchLogTransformerTransformerConfigListToMap:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def source(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         assert result is not None, "Required property 'source' is missing"
         return typing.cast(builtins.str, result)
@@ -2676,25 +2389,25 @@ class CloudwatchLogTransformerTransformerConfigListToMap:
     def flatten(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#flatten CloudwatchLogTransformer#flatten}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#flatten CloudwatchLogTransformer#flatten}.'''
         result = self._values.get("flatten")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def flattened_element(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#flattened_element CloudwatchLogTransformer#flattened_element}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#flattened_element CloudwatchLogTransformer#flattened_element}.'''
         result = self._values.get("flattened_element")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.'''
         result = self._values.get("target")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def value_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#value_key CloudwatchLogTransformer#value_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#value_key CloudwatchLogTransformer#value_key}.'''
         result = self._values.get("value_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2939,7 +2652,7 @@ class CloudwatchLogTransformerTransformerConfigListToMapOutputReference(
 class CloudwatchLogTransformerTransformerConfigLowerCaseString:
     def __init__(self, *, with_keys: typing.Sequence[builtins.str]) -> None:
         '''
-        :param with_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.
+        :param with_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fdeac947b8ef740b65472d15d29f21d70f1920ff85d9e71d73751d4a64b547b8)
@@ -2950,7 +2663,7 @@ class CloudwatchLogTransformerTransformerConfigLowerCaseString:
 
     @builtins.property
     def with_keys(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.'''
         result = self._values.get("with_keys")
         assert result is not None, "Required property 'with_keys' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2967,121 +2680,6 @@ class CloudwatchLogTransformerTransformerConfigLowerCaseString:
         )
 
 
-class CloudwatchLogTransformerTransformerConfigLowerCaseStringList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigLowerCaseStringList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f78631cd97f14722d2696d2ed9ec3e07de1cbd13e10abe6e0093ad0e08f782e9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CloudwatchLogTransformerTransformerConfigLowerCaseStringOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9b7f28c3947bc5de4a4fdf3e69cbdadb594f9877b6438479631e97902173856)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CloudwatchLogTransformerTransformerConfigLowerCaseStringOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigLowerCaseString"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigLowerCaseString"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigLowerCaseString"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a4d5058f26fea7a6603657aa9c43d0189697e49231fbae28a3504bbd8e824f2b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigLowerCaseStringOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigLowerCaseStringOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b53c5af25d0b61ee3d443c06fce1049ded4f0dbe69c26541d68947f494b3e71e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="withKeysInput")
-    def with_keys_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "withKeysInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="withKeys")
-    def with_keys(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "withKeys"))
-
-    @with_keys.setter
-    def with_keys(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__de1be7b2446ba5a11b33b9655ef2e5a3f4a3020489ec332835d578f24d891287)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "withKeys", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigLowerCaseString"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigLowerCaseString"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigLowerCaseString"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__09b8f546f4dcf7a5f28edcf59b237284e4ea4a8911c8f292f65e1b9bbf353cb8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigMoveKeys",
     jsii_struct_bases=[],
@@ -3094,7 +2692,7 @@ class CloudwatchLogTransformerTransformerConfigMoveKeys:
         entry: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudwatchLogTransformerTransformerConfigMoveKeysEntry", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8bb6ae2775e8945c916d0ca3cc15b400241b96897fbe92a32bbb70c8ababa6e6)
@@ -3109,7 +2707,7 @@ class CloudwatchLogTransformerTransformerConfigMoveKeys:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigMoveKeysEntry"]]]:
         '''entry block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         result = self._values.get("entry")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigMoveKeysEntry"]]], result)
@@ -3144,9 +2742,9 @@ class CloudwatchLogTransformerTransformerConfigMoveKeysEntry:
         overwrite_if_exists: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
-        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.
-        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param target: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.
+        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8ba0dcc823c7cd7a92000288197694708157dd5b6b31c0665f8ae6d9fe96d469)
@@ -3162,14 +2760,14 @@ class CloudwatchLogTransformerTransformerConfigMoveKeysEntry:
 
     @builtins.property
     def source(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         assert result is not None, "Required property 'source' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def target(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#target CloudwatchLogTransformer#target}.'''
         result = self._values.get("target")
         assert result is not None, "Required property 'target' is missing"
         return typing.cast(builtins.str, result)
@@ -3178,7 +2776,7 @@ class CloudwatchLogTransformerTransformerConfigMoveKeysEntry:
     def overwrite_if_exists(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
         result = self._values.get("overwrite_if_exists")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3905,8 +3503,8 @@ class CloudwatchLogTransformerTransformerConfigOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="copyValue")
-    def copy_value(self) -> "CloudwatchLogTransformerTransformerConfigCopyValueList":
-        return typing.cast("CloudwatchLogTransformerTransformerConfigCopyValueList", jsii.get(self, "copyValue"))
+    def copy_value(self) -> "CloudwatchLogTransformerTransformerConfigMoveKeysList":
+        return typing.cast("CloudwatchLogTransformerTransformerConfigMoveKeysList", jsii.get(self, "copyValue"))
 
     @builtins.property
     @jsii.member(jsii_name="csv")
@@ -3939,8 +3537,8 @@ class CloudwatchLogTransformerTransformerConfigOutputReference(
     @jsii.member(jsii_name="lowerCaseString")
     def lower_case_string(
         self,
-    ) -> "CloudwatchLogTransformerTransformerConfigLowerCaseStringList":
-        return typing.cast("CloudwatchLogTransformerTransformerConfigLowerCaseStringList", jsii.get(self, "lowerCaseString"))
+    ) -> "CloudwatchLogTransformerTransformerConfigDeleteKeysList":
+        return typing.cast("CloudwatchLogTransformerTransformerConfigDeleteKeysList", jsii.get(self, "lowerCaseString"))
 
     @builtins.property
     @jsii.member(jsii_name="moveKeys")
@@ -3951,8 +3549,8 @@ class CloudwatchLogTransformerTransformerConfigOutputReference(
     @jsii.member(jsii_name="parseCloudfront")
     def parse_cloudfront(
         self,
-    ) -> "CloudwatchLogTransformerTransformerConfigParseCloudfrontList":
-        return typing.cast("CloudwatchLogTransformerTransformerConfigParseCloudfrontList", jsii.get(self, "parseCloudfront"))
+    ) -> "CloudwatchLogTransformerTransformerConfigParseVpcList":
+        return typing.cast("CloudwatchLogTransformerTransformerConfigParseVpcList", jsii.get(self, "parseCloudfront"))
 
     @builtins.property
     @jsii.member(jsii_name="parseJson")
@@ -3968,17 +3566,13 @@ class CloudwatchLogTransformerTransformerConfigOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="parsePostgres")
-    def parse_postgres(
-        self,
-    ) -> "CloudwatchLogTransformerTransformerConfigParsePostgresList":
-        return typing.cast("CloudwatchLogTransformerTransformerConfigParsePostgresList", jsii.get(self, "parsePostgres"))
+    def parse_postgres(self) -> "CloudwatchLogTransformerTransformerConfigParseVpcList":
+        return typing.cast("CloudwatchLogTransformerTransformerConfigParseVpcList", jsii.get(self, "parsePostgres"))
 
     @builtins.property
     @jsii.member(jsii_name="parseRoute53")
-    def parse_route53(
-        self,
-    ) -> "CloudwatchLogTransformerTransformerConfigParseRoute53List":
-        return typing.cast("CloudwatchLogTransformerTransformerConfigParseRoute53List", jsii.get(self, "parseRoute53"))
+    def parse_route53(self) -> "CloudwatchLogTransformerTransformerConfigParseVpcList":
+        return typing.cast("CloudwatchLogTransformerTransformerConfigParseVpcList", jsii.get(self, "parseRoute53"))
 
     @builtins.property
     @jsii.member(jsii_name="parseToOcsf")
@@ -3994,8 +3588,8 @@ class CloudwatchLogTransformerTransformerConfigOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="parseWaf")
-    def parse_waf(self) -> "CloudwatchLogTransformerTransformerConfigParseWafList":
-        return typing.cast("CloudwatchLogTransformerTransformerConfigParseWafList", jsii.get(self, "parseWaf"))
+    def parse_waf(self) -> "CloudwatchLogTransformerTransformerConfigParseVpcList":
+        return typing.cast("CloudwatchLogTransformerTransformerConfigParseVpcList", jsii.get(self, "parseWaf"))
 
     @builtins.property
     @jsii.member(jsii_name="renameKeys")
@@ -4018,8 +3612,8 @@ class CloudwatchLogTransformerTransformerConfigOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="trimString")
-    def trim_string(self) -> "CloudwatchLogTransformerTransformerConfigTrimStringList":
-        return typing.cast("CloudwatchLogTransformerTransformerConfigTrimStringList", jsii.get(self, "trimString"))
+    def trim_string(self) -> "CloudwatchLogTransformerTransformerConfigDeleteKeysList":
+        return typing.cast("CloudwatchLogTransformerTransformerConfigDeleteKeysList", jsii.get(self, "trimString"))
 
     @builtins.property
     @jsii.member(jsii_name="typeConverter")
@@ -4032,8 +3626,8 @@ class CloudwatchLogTransformerTransformerConfigOutputReference(
     @jsii.member(jsii_name="upperCaseString")
     def upper_case_string(
         self,
-    ) -> "CloudwatchLogTransformerTransformerConfigUpperCaseStringList":
-        return typing.cast("CloudwatchLogTransformerTransformerConfigUpperCaseStringList", jsii.get(self, "upperCaseString"))
+    ) -> "CloudwatchLogTransformerTransformerConfigDeleteKeysList":
+        return typing.cast("CloudwatchLogTransformerTransformerConfigDeleteKeysList", jsii.get(self, "upperCaseString"))
 
     @builtins.property
     @jsii.member(jsii_name="addKeysInput")
@@ -4222,7 +3816,7 @@ class CloudwatchLogTransformerTransformerConfigOutputReference(
 class CloudwatchLogTransformerTransformerConfigParseCloudfront:
     def __init__(self, *, source: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__16909c6dbf8c829144c9055038ca90238a1f177c6aa967fc0eac014ae64fbc9c)
@@ -4233,7 +3827,7 @@ class CloudwatchLogTransformerTransformerConfigParseCloudfront:
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4249,125 +3843,6 @@ class CloudwatchLogTransformerTransformerConfigParseCloudfront:
         )
 
 
-class CloudwatchLogTransformerTransformerConfigParseCloudfrontList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParseCloudfrontList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bfdada9ce7ab77ae3ac7ad60c15c816f14e137bf37b6f5a1a49d785df93a3e70)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CloudwatchLogTransformerTransformerConfigParseCloudfrontOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__93e3459cf39c1b18e55133851231a65a42db9fff7256ad7ad92c678952881a6d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CloudwatchLogTransformerTransformerConfigParseCloudfrontOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseCloudfront"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseCloudfront"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseCloudfront"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__22b4103ff8a3eb7aa418c36d2d9103dbddcb9747cabfa5ea53de4deb1aa8016a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigParseCloudfrontOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParseCloudfrontOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d5d5f2c1b7d3935c296e6952b575fc4c6516175669ab48e439a03652d7b7b3c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetSource")
-    def reset_source(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSource", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceInput")
-    def source_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="source")
-    def source(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "source"))
-
-    @source.setter
-    def source(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a3d4f97cb923ef0389e6e845e666b4b8dcc1447648dbff8c224c8bc9c0800fd1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "source", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParseCloudfront"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParseCloudfront"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParseCloudfront"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e22b35dbee2d983b97509afba082550548d25b8a5bad0065212f4848bd8f1e3d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParseJson",
     jsii_struct_bases=[],
@@ -4381,8 +3856,8 @@ class CloudwatchLogTransformerTransformerConfigParseJson:
         source: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#destination CloudwatchLogTransformer#destination}.
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#destination CloudwatchLogTransformer#destination}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__26759f62040a774e5553f3cd14d8c4c5add43eec57df749b0a5ed21064280eab)
@@ -4396,13 +3871,13 @@ class CloudwatchLogTransformerTransformerConfigParseJson:
 
     @builtins.property
     def destination(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#destination CloudwatchLogTransformer#destination}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#destination CloudwatchLogTransformer#destination}.'''
         result = self._values.get("destination")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4584,13 +4059,13 @@ class CloudwatchLogTransformerTransformerConfigParseKeyValue:
         source: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#destination CloudwatchLogTransformer#destination}.
-        :param field_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#field_delimiter CloudwatchLogTransformer#field_delimiter}.
-        :param key_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key_prefix CloudwatchLogTransformer#key_prefix}.
-        :param key_value_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key_value_delimiter CloudwatchLogTransformer#key_value_delimiter}.
-        :param non_match_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#non_match_value CloudwatchLogTransformer#non_match_value}.
-        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#destination CloudwatchLogTransformer#destination}.
+        :param field_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#field_delimiter CloudwatchLogTransformer#field_delimiter}.
+        :param key_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key_prefix CloudwatchLogTransformer#key_prefix}.
+        :param key_value_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key_value_delimiter CloudwatchLogTransformer#key_value_delimiter}.
+        :param non_match_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#non_match_value CloudwatchLogTransformer#non_match_value}.
+        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1079db5c96ee4a882c046aff87417fb03c5f832d1fd80b41aa50f3b6669e4ff9)
@@ -4619,31 +4094,31 @@ class CloudwatchLogTransformerTransformerConfigParseKeyValue:
 
     @builtins.property
     def destination(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#destination CloudwatchLogTransformer#destination}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#destination CloudwatchLogTransformer#destination}.'''
         result = self._values.get("destination")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def field_delimiter(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#field_delimiter CloudwatchLogTransformer#field_delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#field_delimiter CloudwatchLogTransformer#field_delimiter}.'''
         result = self._values.get("field_delimiter")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def key_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key_prefix CloudwatchLogTransformer#key_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key_prefix CloudwatchLogTransformer#key_prefix}.'''
         result = self._values.get("key_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def key_value_delimiter(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key_value_delimiter CloudwatchLogTransformer#key_value_delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key_value_delimiter CloudwatchLogTransformer#key_value_delimiter}.'''
         result = self._values.get("key_value_delimiter")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def non_match_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#non_match_value CloudwatchLogTransformer#non_match_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#non_match_value CloudwatchLogTransformer#non_match_value}.'''
         result = self._values.get("non_match_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4651,13 +4126,13 @@ class CloudwatchLogTransformerTransformerConfigParseKeyValue:
     def overwrite_if_exists(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
         result = self._values.get("overwrite_if_exists")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4933,7 +4408,7 @@ class CloudwatchLogTransformerTransformerConfigParseKeyValueOutputReference(
 class CloudwatchLogTransformerTransformerConfigParsePostgres:
     def __init__(self, *, source: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__37416634befd40694bb0d0a89f6692d52491d5756221b50e1f4587c8143a97fe)
@@ -4944,7 +4419,7 @@ class CloudwatchLogTransformerTransformerConfigParsePostgres:
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4960,125 +4435,6 @@ class CloudwatchLogTransformerTransformerConfigParsePostgres:
         )
 
 
-class CloudwatchLogTransformerTransformerConfigParsePostgresList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParsePostgresList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c7a44aef99241543a0444e8eb35ca32d794e86dee17ac4f098a126f910716df6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CloudwatchLogTransformerTransformerConfigParsePostgresOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f4646e6b5a0286bab85aeb80476396d983ad255d4baea694312bbe922d3c2184)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CloudwatchLogTransformerTransformerConfigParsePostgresOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParsePostgres"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParsePostgres"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParsePostgres"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1d3956a7bb606497003323a24786e2e705ffa817c1f8c4f00b4e868772deaa43)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigParsePostgresOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParsePostgresOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3b14663075a8255641983a2a8cd73fbd94d6a846ebdf893b3be00265bb1fd9fd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetSource")
-    def reset_source(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSource", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceInput")
-    def source_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="source")
-    def source(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "source"))
-
-    @source.setter
-    def source(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a36e8e1789ce2290cc91fbf661e0bbc9d88502ec70e4487a4e7eff43d4628b43)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "source", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParsePostgres"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParsePostgres"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParsePostgres"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b1a240f0ff311dd88ac986540caf3a86f1a5a72d76fe714ddcc54ea09cd37dec)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParseRoute53",
     jsii_struct_bases=[],
@@ -5087,7 +4443,7 @@ class CloudwatchLogTransformerTransformerConfigParsePostgresOutputReference(
 class CloudwatchLogTransformerTransformerConfigParseRoute53:
     def __init__(self, *, source: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__739a5e09696c7cbea509bdece3d50f27079c21b07ec3654f220845ff7e51c868)
@@ -5098,7 +4454,7 @@ class CloudwatchLogTransformerTransformerConfigParseRoute53:
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5112,125 +4468,6 @@ class CloudwatchLogTransformerTransformerConfigParseRoute53:
         return "CloudwatchLogTransformerTransformerConfigParseRoute53(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CloudwatchLogTransformerTransformerConfigParseRoute53List(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParseRoute53List",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4f3bd5b967a26a2973bc8b8f1ff7e63e26bd7d820dc63c123bf289b5850c3007)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CloudwatchLogTransformerTransformerConfigParseRoute53OutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bda5dc62dc11c7af7d7a3ad0fbec0dee4287601ebf606235aae1baf1b013188e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CloudwatchLogTransformerTransformerConfigParseRoute53OutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseRoute53"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseRoute53"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseRoute53"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5eec9b9fa60b69e790898b758b95128e9147c1aa1dad3b99ea7a4190303de934)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigParseRoute53OutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParseRoute53OutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f922584c11976f41bcfe2259ffb334933048b60254858b6a88266f91a10d38ef)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetSource")
-    def reset_source(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSource", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceInput")
-    def source_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="source")
-    def source(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "source"))
-
-    @source.setter
-    def source(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__437e7f3a32a5b844ce66c27611161340bbde291b82501a8b54b48ea3bc152b2e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "source", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParseRoute53"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParseRoute53"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParseRoute53"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a7848d9809e5c2266e5e44d3b48718cc990951542be3bb79fa9197861fd280d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -5251,9 +4488,9 @@ class CloudwatchLogTransformerTransformerConfigParseToOcsf:
         source: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param event_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#event_source CloudwatchLogTransformer#event_source}.
-        :param ocsf_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#ocsf_version CloudwatchLogTransformer#ocsf_version}.
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param event_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#event_source CloudwatchLogTransformer#event_source}.
+        :param ocsf_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#ocsf_version CloudwatchLogTransformer#ocsf_version}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__515df3fd09b8035fc05051bd21f23b03ad6174c1fdbfdd2b1525634757514d79)
@@ -5269,21 +4506,21 @@ class CloudwatchLogTransformerTransformerConfigParseToOcsf:
 
     @builtins.property
     def event_source(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#event_source CloudwatchLogTransformer#event_source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#event_source CloudwatchLogTransformer#event_source}.'''
         result = self._values.get("event_source")
         assert result is not None, "Required property 'event_source' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def ocsf_version(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#ocsf_version CloudwatchLogTransformer#ocsf_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#ocsf_version CloudwatchLogTransformer#ocsf_version}.'''
         result = self._values.get("ocsf_version")
         assert result is not None, "Required property 'ocsf_version' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5460,7 +4697,7 @@ class CloudwatchLogTransformerTransformerConfigParseToOcsfOutputReference(
 class CloudwatchLogTransformerTransformerConfigParseVpc:
     def __init__(self, *, source: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e62b02bcafecc19018d712a40a2c6889f1e7777df4b490189d520539eb721e21)
@@ -5471,7 +4708,7 @@ class CloudwatchLogTransformerTransformerConfigParseVpc:
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5614,7 +4851,7 @@ class CloudwatchLogTransformerTransformerConfigParseVpcOutputReference(
 class CloudwatchLogTransformerTransformerConfigParseWaf:
     def __init__(self, *, source: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__87c2469c3f7fd9ea7f1465ed4bce7fd260226e19ac5a8488a73975bb4018b263)
@@ -5625,7 +4862,7 @@ class CloudwatchLogTransformerTransformerConfigParseWaf:
 
     @builtins.property
     def source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5641,125 +4878,6 @@ class CloudwatchLogTransformerTransformerConfigParseWaf:
         )
 
 
-class CloudwatchLogTransformerTransformerConfigParseWafList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParseWafList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__729677da85b2879243a5c612e7f3e01313162bf4886f0b0dd4d88848c4936b5f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CloudwatchLogTransformerTransformerConfigParseWafOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__13cf3695214ea8cf7c96d67b6ea36f6646e8a058adf0b65a20c4a71ae6047c00)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CloudwatchLogTransformerTransformerConfigParseWafOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseWaf"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseWaf"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigParseWaf"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__da21d0143a656b6c3d6ce1490bd5328cc2e580d67c2226fd9410be90d731f62a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigParseWafOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigParseWafOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__943ce741809d146d54eab861f6144df64f5e541937bccbabe7b804ee388f89fd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetSource")
-    def reset_source(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSource", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="sourceInput")
-    def source_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="source")
-    def source(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "source"))
-
-    @source.setter
-    def source(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__abc90f418c3ce8b4e832793d79dd8ad2c8d01b11451ca60de5adb8a87535446f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "source", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParseWaf"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParseWaf"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigParseWaf"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__44616b059d6260c128cad4a19b7dd0d5a59e5b5930de1e73584d7d8a431cc823)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigRenameKeys",
     jsii_struct_bases=[],
@@ -5772,7 +4890,7 @@ class CloudwatchLogTransformerTransformerConfigRenameKeys:
         entry: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudwatchLogTransformerTransformerConfigRenameKeysEntry", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6d2a681da7448439a3c77606256fc7cd73da61c5131d7bbff803dd6c77a39797)
@@ -5787,7 +4905,7 @@ class CloudwatchLogTransformerTransformerConfigRenameKeys:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigRenameKeysEntry"]]]:
         '''entry block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         result = self._values.get("entry")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigRenameKeysEntry"]]], result)
@@ -5822,9 +4940,9 @@ class CloudwatchLogTransformerTransformerConfigRenameKeysEntry:
         overwrite_if_exists: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.
-        :param rename_to: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#rename_to CloudwatchLogTransformer#rename_to}.
-        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.
+        :param rename_to: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#rename_to CloudwatchLogTransformer#rename_to}.
+        :param overwrite_if_exists: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__300d1b5224e80a42502f226e63851f52d49e3679399901aa092e3553dbc498a7)
@@ -5840,14 +4958,14 @@ class CloudwatchLogTransformerTransformerConfigRenameKeysEntry:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def rename_to(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#rename_to CloudwatchLogTransformer#rename_to}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#rename_to CloudwatchLogTransformer#rename_to}.'''
         result = self._values.get("rename_to")
         assert result is not None, "Required property 'rename_to' is missing"
         return typing.cast(builtins.str, result)
@@ -5856,7 +4974,7 @@ class CloudwatchLogTransformerTransformerConfigRenameKeysEntry:
     def overwrite_if_exists(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#overwrite_if_exists CloudwatchLogTransformer#overwrite_if_exists}.'''
         result = self._values.get("overwrite_if_exists")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -6171,7 +5289,7 @@ class CloudwatchLogTransformerTransformerConfigSplitString:
         entry: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudwatchLogTransformerTransformerConfigSplitStringEntry", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1f55924f90b25b0332e928fc505a22db5102fd52a872ba00828e44e636a33fd2)
@@ -6186,7 +5304,7 @@ class CloudwatchLogTransformerTransformerConfigSplitString:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigSplitStringEntry"]]]:
         '''entry block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         result = self._values.get("entry")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigSplitStringEntry"]]], result)
@@ -6211,8 +5329,8 @@ class CloudwatchLogTransformerTransformerConfigSplitString:
 class CloudwatchLogTransformerTransformerConfigSplitStringEntry:
     def __init__(self, *, delimiter: builtins.str, source: builtins.str) -> None:
         '''
-        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#delimiter CloudwatchLogTransformer#delimiter}.
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#delimiter CloudwatchLogTransformer#delimiter}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c66d02256c50213848ac6d59df4d68ba14de986e6a2e6f786b873750bc6701f9)
@@ -6225,14 +5343,14 @@ class CloudwatchLogTransformerTransformerConfigSplitStringEntry:
 
     @builtins.property
     def delimiter(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#delimiter CloudwatchLogTransformer#delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#delimiter CloudwatchLogTransformer#delimiter}.'''
         result = self._values.get("delimiter")
         assert result is not None, "Required property 'delimiter' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def source(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         assert result is not None, "Required property 'source' is missing"
         return typing.cast(builtins.str, result)
@@ -6520,7 +5638,7 @@ class CloudwatchLogTransformerTransformerConfigSubstituteString:
         entry: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudwatchLogTransformerTransformerConfigSubstituteStringEntry", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0b2c0173e656c64de53850a38e6b6a70c06381278b2a5c30891f6396d9415e25)
@@ -6535,7 +5653,7 @@ class CloudwatchLogTransformerTransformerConfigSubstituteString:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigSubstituteStringEntry"]]]:
         '''entry block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         result = self._values.get("entry")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigSubstituteStringEntry"]]], result)
@@ -6566,9 +5684,9 @@ class CloudwatchLogTransformerTransformerConfigSubstituteStringEntry:
         to: builtins.str,
     ) -> None:
         '''
-        :param from_: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#from CloudwatchLogTransformer#from}.
-        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
-        :param to: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#to CloudwatchLogTransformer#to}.
+        :param from_: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#from CloudwatchLogTransformer#from}.
+        :param source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.
+        :param to: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#to CloudwatchLogTransformer#to}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cf15acfbced1e0182e8a82041752b3f77053bffe9538dad508a2b2a096f472f4)
@@ -6583,21 +5701,21 @@ class CloudwatchLogTransformerTransformerConfigSubstituteStringEntry:
 
     @builtins.property
     def from_(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#from CloudwatchLogTransformer#from}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#from CloudwatchLogTransformer#from}.'''
         result = self._values.get("from_")
         assert result is not None, "Required property 'from_' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def source(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#source CloudwatchLogTransformer#source}.'''
         result = self._values.get("source")
         assert result is not None, "Required property 'source' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def to(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#to CloudwatchLogTransformer#to}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#to CloudwatchLogTransformer#to}.'''
         result = self._values.get("to")
         assert result is not None, "Required property 'to' is missing"
         return typing.cast(builtins.str, result)
@@ -6900,7 +6018,7 @@ class CloudwatchLogTransformerTransformerConfigSubstituteStringOutputReference(
 class CloudwatchLogTransformerTransformerConfigTrimString:
     def __init__(self, *, with_keys: typing.Sequence[builtins.str]) -> None:
         '''
-        :param with_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.
+        :param with_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c1dc7aa64ca72e1165bc294d9d3654c143f662bf2415c5c6d1b724dfb6ac973f)
@@ -6911,7 +6029,7 @@ class CloudwatchLogTransformerTransformerConfigTrimString:
 
     @builtins.property
     def with_keys(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.'''
         result = self._values.get("with_keys")
         assert result is not None, "Required property 'with_keys' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -6928,121 +6046,6 @@ class CloudwatchLogTransformerTransformerConfigTrimString:
         )
 
 
-class CloudwatchLogTransformerTransformerConfigTrimStringList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigTrimStringList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__121900fb7931ec5b92ef907048edbfbaaf43dfad7607f14c3eacb8246e8561bb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CloudwatchLogTransformerTransformerConfigTrimStringOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff4dda7c44432183aa5ef0cb9ae1d299529bd964898170e568d4ca0d050e992e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CloudwatchLogTransformerTransformerConfigTrimStringOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigTrimString"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigTrimString"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigTrimString"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e04b47f7d0722620d58feae69f191d8cbf69c842c84fa7024e0f2eec6e3ed8ad)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigTrimStringOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigTrimStringOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c707fb9fb054a6689f4c97b8f919dcc345991bc1754cae368b9c40722bd41efa)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="withKeysInput")
-    def with_keys_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "withKeysInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="withKeys")
-    def with_keys(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "withKeys"))
-
-    @with_keys.setter
-    def with_keys(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__65e5732a8a81a7738f9d6d6277497074d65a712eeebdf2bd583ccd7afb12d98d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "withKeys", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigTrimString"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigTrimString"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigTrimString"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3af4a4f0e9b19c9c0c27747365f752c688dd78d47ba537edf3d961434e7677e9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigTypeConverter",
     jsii_struct_bases=[],
@@ -7055,7 +6058,7 @@ class CloudwatchLogTransformerTransformerConfigTypeConverter:
         entry: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CloudwatchLogTransformerTransformerConfigTypeConverterEntry", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        :param entry: entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__37b82cebcb37fb4353261ecc630bee0b06eed3f2d27bb3e6d3d8129e7a99164c)
@@ -7070,7 +6073,7 @@ class CloudwatchLogTransformerTransformerConfigTypeConverter:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigTypeConverterEntry"]]]:
         '''entry block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#entry CloudwatchLogTransformer#entry}
         '''
         result = self._values.get("entry")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigTypeConverterEntry"]]], result)
@@ -7095,8 +6098,8 @@ class CloudwatchLogTransformerTransformerConfigTypeConverter:
 class CloudwatchLogTransformerTransformerConfigTypeConverterEntry:
     def __init__(self, *, key: builtins.str, type: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#type CloudwatchLogTransformer#type}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#type CloudwatchLogTransformer#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f6ee055ca47bc6e44c3b9b280bdb9e5d2991332f155ddde4fe0d853da4b506ca)
@@ -7109,14 +6112,14 @@ class CloudwatchLogTransformerTransformerConfigTypeConverterEntry:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#key CloudwatchLogTransformer#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#type CloudwatchLogTransformer#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#type CloudwatchLogTransformer#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -7402,7 +6405,7 @@ class CloudwatchLogTransformerTransformerConfigTypeConverterOutputReference(
 class CloudwatchLogTransformerTransformerConfigUpperCaseString:
     def __init__(self, *, with_keys: typing.Sequence[builtins.str]) -> None:
         '''
-        :param with_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.
+        :param with_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__28404d33c7460c5b60e5f4ac505b8cb16fde86480416aaeccfe4f1ca50e2e1f7)
@@ -7413,7 +6416,7 @@ class CloudwatchLogTransformerTransformerConfigUpperCaseString:
 
     @builtins.property
     def with_keys(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/cloudwatch_log_transformer#with_keys CloudwatchLogTransformer#with_keys}.'''
         result = self._values.get("with_keys")
         assert result is not None, "Required property 'with_keys' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -7430,121 +6433,6 @@ class CloudwatchLogTransformerTransformerConfigUpperCaseString:
         )
 
 
-class CloudwatchLogTransformerTransformerConfigUpperCaseStringList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigUpperCaseStringList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9597d9591841dbe1a73b7ab270f6c842e87cef2c05513be31174a7b34736fec3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CloudwatchLogTransformerTransformerConfigUpperCaseStringOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a580b17afb1c643032d26610ee704724c2189295e99e085b935386860f08c837)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CloudwatchLogTransformerTransformerConfigUpperCaseStringOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigUpperCaseString"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigUpperCaseString"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CloudwatchLogTransformerTransformerConfigUpperCaseString"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__faa3c8b63c941b57b6f45fe331b7eabeb834d0add265b5dca3021adc1821fc0d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CloudwatchLogTransformerTransformerConfigUpperCaseStringOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.cloudwatchLogTransformer.CloudwatchLogTransformerTransformerConfigUpperCaseStringOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f6406e84e0e47344c7ec91f709c8f4667446585254437880de53f50a2552aa62)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="withKeysInput")
-    def with_keys_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "withKeysInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="withKeys")
-    def with_keys(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "withKeys"))
-
-    @with_keys.setter
-    def with_keys(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bfda824a50e2504ef224bb94da414a34b4d88b62e6b660ef190cdbc2e23dd334)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "withKeys", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigUpperCaseString"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigUpperCaseString"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CloudwatchLogTransformerTransformerConfigUpperCaseString"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__240d69356a44b37c69fd182b510cc12bf251c7bc3113faeadd646479c7f87996)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "CloudwatchLogTransformer",
     "CloudwatchLogTransformerConfig",
@@ -7557,10 +6445,6 @@ __all__ = [
     "CloudwatchLogTransformerTransformerConfigAddKeysOutputReference",
     "CloudwatchLogTransformerTransformerConfigCopyValue",
     "CloudwatchLogTransformerTransformerConfigCopyValueEntry",
-    "CloudwatchLogTransformerTransformerConfigCopyValueEntryList",
-    "CloudwatchLogTransformerTransformerConfigCopyValueEntryOutputReference",
-    "CloudwatchLogTransformerTransformerConfigCopyValueList",
-    "CloudwatchLogTransformerTransformerConfigCopyValueOutputReference",
     "CloudwatchLogTransformerTransformerConfigCsv",
     "CloudwatchLogTransformerTransformerConfigCsvList",
     "CloudwatchLogTransformerTransformerConfigCsvOutputReference",
@@ -7578,8 +6462,6 @@ __all__ = [
     "CloudwatchLogTransformerTransformerConfigListToMapList",
     "CloudwatchLogTransformerTransformerConfigListToMapOutputReference",
     "CloudwatchLogTransformerTransformerConfigLowerCaseString",
-    "CloudwatchLogTransformerTransformerConfigLowerCaseStringList",
-    "CloudwatchLogTransformerTransformerConfigLowerCaseStringOutputReference",
     "CloudwatchLogTransformerTransformerConfigMoveKeys",
     "CloudwatchLogTransformerTransformerConfigMoveKeysEntry",
     "CloudwatchLogTransformerTransformerConfigMoveKeysEntryList",
@@ -7588,8 +6470,6 @@ __all__ = [
     "CloudwatchLogTransformerTransformerConfigMoveKeysOutputReference",
     "CloudwatchLogTransformerTransformerConfigOutputReference",
     "CloudwatchLogTransformerTransformerConfigParseCloudfront",
-    "CloudwatchLogTransformerTransformerConfigParseCloudfrontList",
-    "CloudwatchLogTransformerTransformerConfigParseCloudfrontOutputReference",
     "CloudwatchLogTransformerTransformerConfigParseJson",
     "CloudwatchLogTransformerTransformerConfigParseJsonList",
     "CloudwatchLogTransformerTransformerConfigParseJsonOutputReference",
@@ -7597,11 +6477,7 @@ __all__ = [
     "CloudwatchLogTransformerTransformerConfigParseKeyValueList",
     "CloudwatchLogTransformerTransformerConfigParseKeyValueOutputReference",
     "CloudwatchLogTransformerTransformerConfigParsePostgres",
-    "CloudwatchLogTransformerTransformerConfigParsePostgresList",
-    "CloudwatchLogTransformerTransformerConfigParsePostgresOutputReference",
     "CloudwatchLogTransformerTransformerConfigParseRoute53",
-    "CloudwatchLogTransformerTransformerConfigParseRoute53List",
-    "CloudwatchLogTransformerTransformerConfigParseRoute53OutputReference",
     "CloudwatchLogTransformerTransformerConfigParseToOcsf",
     "CloudwatchLogTransformerTransformerConfigParseToOcsfList",
     "CloudwatchLogTransformerTransformerConfigParseToOcsfOutputReference",
@@ -7609,8 +6485,6 @@ __all__ = [
     "CloudwatchLogTransformerTransformerConfigParseVpcList",
     "CloudwatchLogTransformerTransformerConfigParseVpcOutputReference",
     "CloudwatchLogTransformerTransformerConfigParseWaf",
-    "CloudwatchLogTransformerTransformerConfigParseWafList",
-    "CloudwatchLogTransformerTransformerConfigParseWafOutputReference",
     "CloudwatchLogTransformerTransformerConfigRenameKeys",
     "CloudwatchLogTransformerTransformerConfigRenameKeysEntry",
     "CloudwatchLogTransformerTransformerConfigRenameKeysEntryList",
@@ -7630,8 +6504,6 @@ __all__ = [
     "CloudwatchLogTransformerTransformerConfigSubstituteStringList",
     "CloudwatchLogTransformerTransformerConfigSubstituteStringOutputReference",
     "CloudwatchLogTransformerTransformerConfigTrimString",
-    "CloudwatchLogTransformerTransformerConfigTrimStringList",
-    "CloudwatchLogTransformerTransformerConfigTrimStringOutputReference",
     "CloudwatchLogTransformerTransformerConfigTypeConverter",
     "CloudwatchLogTransformerTransformerConfigTypeConverterEntry",
     "CloudwatchLogTransformerTransformerConfigTypeConverterEntryList",
@@ -7639,8 +6511,6 @@ __all__ = [
     "CloudwatchLogTransformerTransformerConfigTypeConverterList",
     "CloudwatchLogTransformerTransformerConfigTypeConverterOutputReference",
     "CloudwatchLogTransformerTransformerConfigUpperCaseString",
-    "CloudwatchLogTransformerTransformerConfigUpperCaseStringList",
-    "CloudwatchLogTransformerTransformerConfigUpperCaseStringOutputReference",
 ]
 
 publication.publish()
@@ -7857,100 +6727,6 @@ def _typecheckingstub__b32bf967c5647698bbf6ba2a5c3418a60d154d5b8f3fa35129da9071a
     source: builtins.str,
     target: builtins.str,
     overwrite_if_exists: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9fbc41852bb141cf8e1a533253180ecfb552a4ee7bda63eb4fc9f3a1f8b895c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ea55318c5c4c43a6b08cd7bac64a1644aafe1c14f2eb9efb9146c15d048b7ffe(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8f28c03c414d988509b6a914e42b3b7642f97eeee0b53cef47fee561812c81e0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CloudwatchLogTransformerTransformerConfigCopyValueEntry]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30a8769aaabd6c8244f6e419717edebe2530bf2f8cae3806e0af070a22a5397c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dc206faac7cb3485ed59e458e594171d1918691370da60d3bdd34f26cbd303e6(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d1bf9b2e14c6c25e3203d350e3d8c8ba0a321aa329ca0a6c84b807a88ad7da56(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6659fbe076239b8229934f672cba38c8705319aa35a483842309e66fb1a3feef(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8afccac6e1cb6e794a8c5186f735e9b65345f822c58225768c37d10d8a78cabf(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CloudwatchLogTransformerTransformerConfigCopyValueEntry]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__005506a205281f1f71f25653a0405b66534c7a4a84bd79e96c5996a6f3d0a640(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a0d1f4a935fd7c65124322444f381404d2b43090222706c67b35d69b9b8d82a1(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__15a0c243bccc6de217b91be40e673826e320e43d06a1fbe44ba5823ea863ed8d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CloudwatchLogTransformerTransformerConfigCopyValue]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c379cc15c95cc95041ea66e80bbf3ee55bbc09d677205a612d26f44dcfff19a6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6fabd05f9a884a3b8d6101c2df541ca5c9917d9328f6332689f30d23e31dfa5(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[CloudwatchLogTransformerTransformerConfigCopyValueEntry, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1bf87313d3fafe34275766170b25e9433afff2afac6d7486fbe951eff776f269(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CloudwatchLogTransformerTransformerConfigCopyValue]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -8327,47 +7103,6 @@ def _typecheckingstub__fdeac947b8ef740b65472d15d29f21d70f1920ff85d9e71d73751d4a6
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__f78631cd97f14722d2696d2ed9ec3e07de1cbd13e10abe6e0093ad0e08f782e9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9b7f28c3947bc5de4a4fdf3e69cbdadb594f9877b6438479631e97902173856(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a4d5058f26fea7a6603657aa9c43d0189697e49231fbae28a3504bbd8e824f2b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CloudwatchLogTransformerTransformerConfigLowerCaseString]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b53c5af25d0b61ee3d443c06fce1049ded4f0dbe69c26541d68947f494b3e71e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__de1be7b2446ba5a11b33b9655ef2e5a3f4a3020489ec332835d578f24d891287(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__09b8f546f4dcf7a5f28edcf59b237284e4ea4a8911c8f292f65e1b9bbf353cb8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CloudwatchLogTransformerTransformerConfigLowerCaseString]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__8bb6ae2775e8945c916d0ca3cc15b400241b96897fbe92a32bbb70c8ababa6e6(
     *,
     entry: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[CloudwatchLogTransformerTransformerConfigMoveKeysEntry, typing.Dict[builtins.str, typing.Any]]]]] = None,
@@ -8638,47 +7373,6 @@ def _typecheckingstub__16909c6dbf8c829144c9055038ca90238a1f177c6aa967fc0eac014ae
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__bfdada9ce7ab77ae3ac7ad60c15c816f14e137bf37b6f5a1a49d785df93a3e70(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__93e3459cf39c1b18e55133851231a65a42db9fff7256ad7ad92c678952881a6d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__22b4103ff8a3eb7aa418c36d2d9103dbddcb9747cabfa5ea53de4deb1aa8016a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CloudwatchLogTransformerTransformerConfigParseCloudfront]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4d5d5f2c1b7d3935c296e6952b575fc4c6516175669ab48e439a03652d7b7b3c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a3d4f97cb923ef0389e6e845e666b4b8dcc1447648dbff8c224c8bc9c0800fd1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e22b35dbee2d983b97509afba082550548d25b8a5bad0065212f4848bd8f1e3d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CloudwatchLogTransformerTransformerConfigParseCloudfront]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__26759f62040a774e5553f3cd14d8c4c5add43eec57df749b0a5ed21064280eab(
     *,
     destination: typing.Optional[builtins.str] = None,
@@ -8831,91 +7525,9 @@ def _typecheckingstub__37416634befd40694bb0d0a89f6692d52491d5756221b50e1f4587c81
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__c7a44aef99241543a0444e8eb35ca32d794e86dee17ac4f098a126f910716df6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f4646e6b5a0286bab85aeb80476396d983ad255d4baea694312bbe922d3c2184(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1d3956a7bb606497003323a24786e2e705ffa817c1f8c4f00b4e868772deaa43(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CloudwatchLogTransformerTransformerConfigParsePostgres]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3b14663075a8255641983a2a8cd73fbd94d6a846ebdf893b3be00265bb1fd9fd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a36e8e1789ce2290cc91fbf661e0bbc9d88502ec70e4487a4e7eff43d4628b43(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b1a240f0ff311dd88ac986540caf3a86f1a5a72d76fe714ddcc54ea09cd37dec(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CloudwatchLogTransformerTransformerConfigParsePostgres]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__739a5e09696c7cbea509bdece3d50f27079c21b07ec3654f220845ff7e51c868(
     *,
     source: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4f3bd5b967a26a2973bc8b8f1ff7e63e26bd7d820dc63c123bf289b5850c3007(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bda5dc62dc11c7af7d7a3ad0fbec0dee4287601ebf606235aae1baf1b013188e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5eec9b9fa60b69e790898b758b95128e9147c1aa1dad3b99ea7a4190303de934(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CloudwatchLogTransformerTransformerConfigParseRoute53]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f922584c11976f41bcfe2259ffb334933048b60254858b6a88266f91a10d38ef(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__437e7f3a32a5b844ce66c27611161340bbde291b82501a8b54b48ea3bc152b2e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a7848d9809e5c2266e5e44d3b48718cc990951542be3bb79fa9197861fd280d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CloudwatchLogTransformerTransformerConfigParseRoute53]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -9033,47 +7645,6 @@ def _typecheckingstub__a30ff5c0c5da8480ca67c2f1e873174189f6ee1cfe8b715d224e1c32f
 def _typecheckingstub__87c2469c3f7fd9ea7f1465ed4bce7fd260226e19ac5a8488a73975bb4018b263(
     *,
     source: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__729677da85b2879243a5c612e7f3e01313162bf4886f0b0dd4d88848c4936b5f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__13cf3695214ea8cf7c96d67b6ea36f6646e8a058adf0b65a20c4a71ae6047c00(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__da21d0143a656b6c3d6ce1490bd5328cc2e580d67c2226fd9410be90d731f62a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CloudwatchLogTransformerTransformerConfigParseWaf]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__943ce741809d146d54eab861f6144df64f5e541937bccbabe7b804ee388f89fd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__abc90f418c3ce8b4e832793d79dd8ad2c8d01b11451ca60de5adb8a87535446f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__44616b059d6260c128cad4a19b7dd0d5a59e5b5930de1e73584d7d8a431cc823(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CloudwatchLogTransformerTransformerConfigParseWaf]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -9408,47 +7979,6 @@ def _typecheckingstub__c1dc7aa64ca72e1165bc294d9d3654c143f662bf2415c5c6d1b724dfb
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__121900fb7931ec5b92ef907048edbfbaaf43dfad7607f14c3eacb8246e8561bb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff4dda7c44432183aa5ef0cb9ae1d299529bd964898170e568d4ca0d050e992e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e04b47f7d0722620d58feae69f191d8cbf69c842c84fa7024e0f2eec6e3ed8ad(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CloudwatchLogTransformerTransformerConfigTrimString]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c707fb9fb054a6689f4c97b8f919dcc345991bc1754cae368b9c40722bd41efa(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__65e5732a8a81a7738f9d6d6277497074d65a712eeebdf2bd583ccd7afb12d98d(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3af4a4f0e9b19c9c0c27747365f752c688dd78d47ba537edf3d961434e7677e9(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CloudwatchLogTransformerTransformerConfigTrimString]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__37b82cebcb37fb4353261ecc630bee0b06eed3f2d27bb3e6d3d8129e7a99164c(
     *,
     entry: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[CloudwatchLogTransformerTransformerConfigTypeConverterEntry, typing.Dict[builtins.str, typing.Any]]]]] = None,
@@ -9555,47 +8085,6 @@ def _typecheckingstub__6c3ff6dbe17daaf6374077a9feabe3623031befb481be0db7ce962550
 def _typecheckingstub__28404d33c7460c5b60e5f4ac505b8cb16fde86480416aaeccfe4f1ca50e2e1f7(
     *,
     with_keys: typing.Sequence[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9597d9591841dbe1a73b7ab270f6c842e87cef2c05513be31174a7b34736fec3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a580b17afb1c643032d26610ee704724c2189295e99e085b935386860f08c837(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__faa3c8b63c941b57b6f45fe331b7eabeb834d0add265b5dca3021adc1821fc0d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CloudwatchLogTransformerTransformerConfigUpperCaseString]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f6406e84e0e47344c7ec91f709c8f4667446585254437880de53f50a2552aa62(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bfda824a50e2504ef224bb94da414a34b4d88b62e6b660ef190cdbc2e23dd334(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__240d69356a44b37c69fd182b510cc12bf251c7bc3113faeadd646479c7f87996(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CloudwatchLogTransformerTransformerConfigUpperCaseString]],
 ) -> None:
     """Type checking stubs"""
     pass

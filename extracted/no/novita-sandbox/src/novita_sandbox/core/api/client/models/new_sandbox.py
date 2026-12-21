@@ -26,6 +26,10 @@ class NewSandbox:
         auto_pause (Union[Unset, bool]): Automatically pauses the sandbox after the timeout Default: False.
         auto_resume (Union[Unset, SandboxAutoResumeConfig]): Auto-resume configuration for paused sandboxes.
         env_vars (Union[Unset, Any]):
+        idle_timeout (Union[Unset, int]): Idle seconds before the idle action runs.
+            Stored as metadata.idle_timeout.
+        long_running (Union[Unset, bool]): Keep the sandbox running beyond the normal tier timeout.
+            Immutable for its lifetime. Stored as metadata.long_running.
         mcp (Union['McpType0', None, Unset]): MCP configuration for the sandbox
         metadata (Union[Unset, Any]):
         network (Union[Unset, SandboxNetworkConfig]):
@@ -39,6 +43,8 @@ class NewSandbox:
     auto_pause: Union[Unset, bool] = False
     auto_resume: Union[Unset, "SandboxAutoResumeConfig"] = UNSET
     env_vars: Union[Unset, Any] = UNSET
+    idle_timeout: Union[Unset, int] = UNSET
+    long_running: Union[Unset, bool] = UNSET
     mcp: Union["McpType0", None, Unset] = UNSET
     metadata: Union[Unset, Any] = UNSET
     network: Union[Unset, "SandboxNetworkConfig"] = UNSET
@@ -61,6 +67,10 @@ class NewSandbox:
             auto_resume = self.auto_resume.to_dict()
 
         env_vars = self.env_vars
+
+        idle_timeout = self.idle_timeout
+
+        long_running = self.long_running
 
         mcp: Union[None, Unset, dict[str, Any]]
         if isinstance(self.mcp, Unset):
@@ -102,6 +112,10 @@ class NewSandbox:
             field_dict["autoResume"] = auto_resume
         if env_vars is not UNSET:
             field_dict["envVars"] = env_vars
+        if idle_timeout is not UNSET:
+            field_dict["idleTimeout"] = idle_timeout
+        if long_running is not UNSET:
+            field_dict["longRunning"] = long_running
         if mcp is not UNSET:
             field_dict["mcp"] = mcp
         if metadata is not UNSET:
@@ -139,6 +153,10 @@ class NewSandbox:
             auto_resume = SandboxAutoResumeConfig.from_dict(_auto_resume)
 
         env_vars = d.pop("envVars", UNSET)
+
+        idle_timeout = d.pop("idleTimeout", UNSET)
+
+        long_running = d.pop("longRunning", UNSET)
 
         def _parse_mcp(data: object) -> Union["McpType0", None, Unset]:
             if data is None:
@@ -183,6 +201,8 @@ class NewSandbox:
             auto_pause=auto_pause,
             auto_resume=auto_resume,
             env_vars=env_vars,
+            idle_timeout=idle_timeout,
+            long_running=long_running,
             mcp=mcp,
             metadata=metadata,
             network=network,

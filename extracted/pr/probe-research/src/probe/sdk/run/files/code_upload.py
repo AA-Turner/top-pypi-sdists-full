@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextvars
 import os
 import re
+import shlex
 import tempfile
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
@@ -65,12 +66,15 @@ def _redact_signed(message: str) -> str:
     return _SIGNED_QUERY.sub("?<signed>", message)
 
 
-def _warn_credential_skips(manifest: dict) -> None:
+def _warn_credential_skips(manifest: dict, *, run_ref: str | None = None) -> None:
     """Say, once, what code capture left out that the person would not expect:
     a file WITHHELD because its content looks like a credential, and any TRACKED
     file stopped by name or content (a committed file missing from a capture
-    breaks its restore). An untracked `.env` skipped by name is expected and
-    stays in the record only. Rule names and line numbers only, never a value."""
+    breaks its restore), each with the command that uploads it anyway (D14 b);
+    and, on its own line, what `.probeallow` released. An untracked `.env`
+    skipped by name is expected and stays in the record only. Rule names and
+    line numbers only, never a value."""
+    _warn_released(manifest)
     skipped = [s for s in manifest.get("skipped") or [] if isinstance(s, dict)]
     hits = [s for s in skipped if s.get("found_in") == "content"]
     slow = [s for s in skipped if s.get("found_in") == "scan_time"]
@@ -89,9 +93,7 @@ def _warn_credential_skips(manifest: dict) -> None:
         parts.append(
             f"withheld {len(hits)} file(s) whose contents look like a credential "
             f"({', '.join(rules)}): {_names(marked)}. A snapshot stores exact bytes and "
-            "never redacts, so these were not uploaded; move the key on that line to an environment "
-            "variable or a gitignored file to capture the rest of the file (no key there: "
-            "`probe feedback send` the rule and line)"
+            "never redacts, so these were not uploaded"
         )
     if tracked:
         parts.append(
@@ -105,10 +107,33 @@ def _warn_credential_skips(manifest: dict) -> None:
             f"{_snapshot.FILE_SCAN_BUDGET_ENV} / {_snapshot.SNAPSHOT_SCAN_BUDGET_ENV} "
             "(seconds, 0 = no limit) to scan them"
         )
+    held = hits + tracked + slow
+    stale = [str(s.get("path")) for s in held if s.get("allowed_earlier")]
+    first = shlex.quote(str(held[0].get("path")))
+    fix = (
+        f" Not a key: `probe run allow-file {run_ref or '<run>'} {first}` uploads it (one file per command)."
+        " A real key: move it to an environment variable or a gitignored file, and rotate it."
+    )
+    if stale:
+        fix += f" {', '.join(stale[:10])}: allowed earlier at other bytes: run `probe run allow-file` again."
     _diagnostics.warn(
         "probe: code capture " + "; and ".join(parts) + ". All are listed as skipped "
-        "(reason 'secret' or 'scan_budget') on the run's code snapshot.",
+        "(reason 'secret' or 'scan_budget') on the run's code snapshot." + fix,
         stacklevel=3,
+    )
+
+
+def _warn_released(manifest: dict) -> None:
+    """One line for the held files `.probeallow` let through (D14 d): every release shows on the run. Said before
+    any upload runs (or with none at all), so it never claims one."""
+    allowed = [a for a in manifest.get("allowed") or [] if isinstance(a, dict)]
+    if not allowed:
+        return
+    shown = ", ".join(str(a.get("path")) for a in allowed[:10]) + (f" (+{len(allowed) - 10} more)" if len(allowed) > 10 else "")
+    _diagnostics.warn(
+        f"probe: code capture let {len(allowed)} file(s) held back as possible keys through, because "
+        f"`.probeallow` pins their bytes: {shown}",
+        stacklevel=4,
     )
 
 def _format_hit(skip: dict) -> str:

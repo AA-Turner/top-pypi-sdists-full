@@ -7,6 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.domain_bulk_preview_row_mail import DomainBulkPreviewRowMail
 from ..models.domain_bulk_preview_row_outcome import DomainBulkPreviewRowOutcome
 from ..types import UNSET, Unset
 
@@ -32,6 +33,8 @@ class DomainBulkPreviewRow:
         ownership_mode (str | Unset): For `elsewhere` / `unsupported`.
         message (str | Unset): For `cannot`: the refusal, in English.
         code (str | Unset):
+        mail (DomainBulkPreviewRowMail | Unset): For `mail_records`, `none` on a `cannot` row - the domain has no email
+            with us.
         refusal (DomainBulkPreviewRowRefusal | Unset):
     """
 
@@ -45,6 +48,7 @@ class DomainBulkPreviewRow:
     ownership_mode: str | Unset = UNSET
     message: str | Unset = UNSET
     code: str | Unset = UNSET
+    mail: DomainBulkPreviewRowMail | Unset = UNSET
     refusal: DomainBulkPreviewRowRefusal | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -68,6 +72,10 @@ class DomainBulkPreviewRow:
         message = self.message
 
         code = self.code
+
+        mail: str | Unset = UNSET
+        if not isinstance(self.mail, Unset):
+            mail = self.mail.value
 
         refusal: dict[str, Any] | Unset = UNSET
         if not isinstance(self.refusal, Unset):
@@ -96,6 +104,8 @@ class DomainBulkPreviewRow:
             field_dict["message"] = message
         if code is not UNSET:
             field_dict["code"] = code
+        if mail is not UNSET:
+            field_dict["mail"] = mail
         if refusal is not UNSET:
             field_dict["refusal"] = refusal
 
@@ -126,6 +136,13 @@ class DomainBulkPreviewRow:
 
         code = d.pop("code", UNSET)
 
+        _mail = d.pop("mail", UNSET)
+        mail: DomainBulkPreviewRowMail | Unset
+        if isinstance(_mail, Unset):
+            mail = UNSET
+        else:
+            mail = DomainBulkPreviewRowMail(_mail)
+
         _refusal = d.pop("refusal", UNSET)
         refusal: DomainBulkPreviewRowRefusal | Unset
         if isinstance(_refusal, Unset):
@@ -144,6 +161,7 @@ class DomainBulkPreviewRow:
             ownership_mode=ownership_mode,
             message=message,
             code=code,
+            mail=mail,
             refusal=refusal,
         )
 

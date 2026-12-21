@@ -1,7 +1,7 @@
 r'''
 # `aws_route53domains_domain`
 
-Refer to the Terraform Registry for docs: [`aws_route53domains_domain`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain).
+Refer to the Terraform Registry for docs: [`aws_route53domains_domain`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class Route53DomainsDomain(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.route53DomainsDomain.Route53DomainsDomain",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain aws_route53domains_domain}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain aws_route53domains_domain}.'''
 
     def __init__(
         self,
@@ -78,25 +78,25 @@ class Route53DomainsDomain(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain aws_route53domains_domain} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain aws_route53domains_domain} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param domain_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#domain_name Route53DomainsDomain#domain_name}.
-        :param admin_contact: admin_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#admin_contact Route53DomainsDomain#admin_contact}
-        :param admin_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#admin_privacy Route53DomainsDomain#admin_privacy}.
-        :param auto_renew: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#auto_renew Route53DomainsDomain#auto_renew}.
-        :param billing_contact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#billing_contact Route53DomainsDomain#billing_contact}.
-        :param billing_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#billing_privacy Route53DomainsDomain#billing_privacy}.
-        :param duration_in_years: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#duration_in_years Route53DomainsDomain#duration_in_years}.
-        :param name_server: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name_server Route53DomainsDomain#name_server}.
-        :param registrant_contact: registrant_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#registrant_contact Route53DomainsDomain#registrant_contact}
-        :param registrant_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#registrant_privacy Route53DomainsDomain#registrant_privacy}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#tags Route53DomainsDomain#tags}.
-        :param tech_contact: tech_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#tech_contact Route53DomainsDomain#tech_contact}
-        :param tech_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#tech_privacy Route53DomainsDomain#tech_privacy}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#timeouts Route53DomainsDomain#timeouts}
-        :param transfer_lock: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#transfer_lock Route53DomainsDomain#transfer_lock}.
+        :param domain_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#domain_name Route53DomainsDomain#domain_name}.
+        :param admin_contact: admin_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#admin_contact Route53DomainsDomain#admin_contact}
+        :param admin_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#admin_privacy Route53DomainsDomain#admin_privacy}.
+        :param auto_renew: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#auto_renew Route53DomainsDomain#auto_renew}.
+        :param billing_contact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#billing_contact Route53DomainsDomain#billing_contact}.
+        :param billing_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#billing_privacy Route53DomainsDomain#billing_privacy}.
+        :param duration_in_years: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#duration_in_years Route53DomainsDomain#duration_in_years}.
+        :param name_server: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name_server Route53DomainsDomain#name_server}.
+        :param registrant_contact: registrant_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#registrant_contact Route53DomainsDomain#registrant_contact}
+        :param registrant_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#registrant_privacy Route53DomainsDomain#registrant_privacy}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#tags Route53DomainsDomain#tags}.
+        :param tech_contact: tech_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#tech_contact Route53DomainsDomain#tech_contact}
+        :param tech_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#tech_privacy Route53DomainsDomain#tech_privacy}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#timeouts Route53DomainsDomain#timeouts}
+        :param transfer_lock: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#transfer_lock Route53DomainsDomain#transfer_lock}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -149,7 +149,7 @@ class Route53DomainsDomain(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the Route53DomainsDomain to import.
-        :param import_from_id: The id of the existing Route53DomainsDomain that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing Route53DomainsDomain that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the Route53DomainsDomain to import is found.
         '''
         if __debug__:
@@ -234,9 +234,9 @@ class Route53DomainsDomain(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#create Route53DomainsDomain#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#delete Route53DomainsDomain#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#update Route53DomainsDomain#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#create Route53DomainsDomain#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#delete Route53DomainsDomain#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#update Route53DomainsDomain#update}
         '''
         value = Route53DomainsDomainTimeouts(
             create=create, delete=delete, update=update
@@ -326,8 +326,8 @@ class Route53DomainsDomain(
 
     @builtins.property
     @jsii.member(jsii_name="adminContact")
-    def admin_contact(self) -> "Route53DomainsDomainAdminContactList":
-        return typing.cast("Route53DomainsDomainAdminContactList", jsii.get(self, "adminContact"))
+    def admin_contact(self) -> "Route53DomainsDomainTechContactList":
+        return typing.cast("Route53DomainsDomainTechContactList", jsii.get(self, "adminContact"))
 
     @builtins.property
     @jsii.member(jsii_name="billingContact")
@@ -356,8 +356,8 @@ class Route53DomainsDomain(
 
     @builtins.property
     @jsii.member(jsii_name="registrantContact")
-    def registrant_contact(self) -> "Route53DomainsDomainRegistrantContactList":
-        return typing.cast("Route53DomainsDomainRegistrantContactList", jsii.get(self, "registrantContact"))
+    def registrant_contact(self) -> "Route53DomainsDomainTechContactList":
+        return typing.cast("Route53DomainsDomainTechContactList", jsii.get(self, "registrantContact"))
 
     @builtins.property
     @jsii.member(jsii_name="registrarName")
@@ -675,20 +675,20 @@ class Route53DomainsDomainAdminContact:
         zip_code: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param address_line1: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.
-        :param address_line2: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.
-        :param city: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.
-        :param contact_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.
-        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.
-        :param email: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.
-        :param extra_param: extra_param block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
-        :param fax: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.
-        :param first_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.
-        :param last_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.
-        :param organization_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.
-        :param phone_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.
-        :param zip_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.
+        :param address_line1: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.
+        :param address_line2: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.
+        :param city: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.
+        :param contact_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.
+        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.
+        :param email: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.
+        :param extra_param: extra_param block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
+        :param fax: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.
+        :param first_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.
+        :param last_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.
+        :param organization_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.
+        :param phone_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.
+        :param zip_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__02e03227797ce8a3d80f4d198f84f16da03d20a77d52db79b7bed1ecd392baf1)
@@ -738,37 +738,37 @@ class Route53DomainsDomainAdminContact:
 
     @builtins.property
     def address_line1(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.'''
         result = self._values.get("address_line1")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def address_line2(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.'''
         result = self._values.get("address_line2")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def city(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.'''
         result = self._values.get("city")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def contact_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.'''
         result = self._values.get("contact_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def country_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.'''
         result = self._values.get("country_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def email(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.'''
         result = self._values.get("email")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -778,50 +778,50 @@ class Route53DomainsDomainAdminContact:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContactExtraParam"]]]:
         '''extra_param block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
         '''
         result = self._values.get("extra_param")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContactExtraParam"]]], result)
 
     @builtins.property
     def fax(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.'''
         result = self._values.get("fax")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def first_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.'''
         result = self._values.get("first_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def last_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.'''
         result = self._values.get("last_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def organization_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.'''
         result = self._values.get("organization_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def phone_number(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.'''
         result = self._values.get("phone_number")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def state(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.'''
         result = self._values.get("state")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def zip_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.'''
         result = self._values.get("zip_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -845,8 +845,8 @@ class Route53DomainsDomainAdminContact:
 class Route53DomainsDomainAdminContactExtraParam:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__14992517d52857ff73ff50c79d0af2f47a3c55a0718cba2ecec06f060ac785ce)
@@ -859,14 +859,14 @@ class Route53DomainsDomainAdminContactExtraParam:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -881,538 +881,6 @@ class Route53DomainsDomainAdminContactExtraParam:
         return "Route53DomainsDomainAdminContactExtraParam(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Route53DomainsDomainAdminContactExtraParamList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.route53DomainsDomain.Route53DomainsDomainAdminContactExtraParamList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__756bcbafd7bd3a9880114924b45e09a0ab2ca3192c445bc8f3c18834f221e01a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Route53DomainsDomainAdminContactExtraParamOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5d8ce72cfe0cd3cf6f2095f01e0c5d3fd6217d87da88ca78bc3d28aa864485da)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Route53DomainsDomainAdminContactExtraParamOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContactExtraParam"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContactExtraParam"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContactExtraParam"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3895e9229bcacafcfb54fbbc717c85fba37425fc5e603cbd21834632d15e8005)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Route53DomainsDomainAdminContactExtraParamOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.route53DomainsDomain.Route53DomainsDomainAdminContactExtraParamOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__134e6304b910bc0b9f3d1a88f0616ee8415e46e39578d16e5134c54ac7b5fd16)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__91f74bbe499059d911bba17bcaafd6d3b3834cbf6071090a66f8ff011edb4b72)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e59bbbecd07e2f0c3f9a91386c9259c62f7aa7a6fd20ecbf35a72b7bb62a08a3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainAdminContactExtraParam"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainAdminContactExtraParam"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainAdminContactExtraParam"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90de6e75eba57aaa523c30f7d2d499116e059d7e80a0fca53af207e2c848443a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Route53DomainsDomainAdminContactList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.route53DomainsDomain.Route53DomainsDomainAdminContactList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1bdb9cc891b1360fcecf7302c83098791bdeca90ce485f5f1b11a890ca6eaf60)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Route53DomainsDomainAdminContactOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__12cc2f542e0bb5e4fa7a28bb37031868b4c9542a4cb2ef75b76327ffc0a28468)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Route53DomainsDomainAdminContactOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContact"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContact"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContact"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3fe5f5f9b12db068a76d6e54c8afb9a6aa33652e70aeaf6f095853081f062511)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Route53DomainsDomainAdminContactOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.route53DomainsDomain.Route53DomainsDomainAdminContactOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5ad6b34ff6a1b1016308b6f0c7835d11b73ba2077dbb801773c4969cab024d69)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putExtraParam")
-    def put_extra_param(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Route53DomainsDomainAdminContactExtraParam", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7e8100f9206f8471a953e92193b309d84eca1c1d4e9684434c48b691b0382c7e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putExtraParam", [value]))
-
-    @jsii.member(jsii_name="resetAddressLine1")
-    def reset_address_line1(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAddressLine1", []))
-
-    @jsii.member(jsii_name="resetAddressLine2")
-    def reset_address_line2(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAddressLine2", []))
-
-    @jsii.member(jsii_name="resetCity")
-    def reset_city(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCity", []))
-
-    @jsii.member(jsii_name="resetContactType")
-    def reset_contact_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContactType", []))
-
-    @jsii.member(jsii_name="resetCountryCode")
-    def reset_country_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCountryCode", []))
-
-    @jsii.member(jsii_name="resetEmail")
-    def reset_email(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEmail", []))
-
-    @jsii.member(jsii_name="resetExtraParam")
-    def reset_extra_param(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExtraParam", []))
-
-    @jsii.member(jsii_name="resetFax")
-    def reset_fax(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFax", []))
-
-    @jsii.member(jsii_name="resetFirstName")
-    def reset_first_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFirstName", []))
-
-    @jsii.member(jsii_name="resetLastName")
-    def reset_last_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLastName", []))
-
-    @jsii.member(jsii_name="resetOrganizationName")
-    def reset_organization_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOrganizationName", []))
-
-    @jsii.member(jsii_name="resetPhoneNumber")
-    def reset_phone_number(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPhoneNumber", []))
-
-    @jsii.member(jsii_name="resetState")
-    def reset_state(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetState", []))
-
-    @jsii.member(jsii_name="resetZipCode")
-    def reset_zip_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetZipCode", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="extraParam")
-    def extra_param(self) -> "Route53DomainsDomainAdminContactExtraParamList":
-        return typing.cast("Route53DomainsDomainAdminContactExtraParamList", jsii.get(self, "extraParam"))
-
-    @builtins.property
-    @jsii.member(jsii_name="addressLine1Input")
-    def address_line1_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "addressLine1Input"))
-
-    @builtins.property
-    @jsii.member(jsii_name="addressLine2Input")
-    def address_line2_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "addressLine2Input"))
-
-    @builtins.property
-    @jsii.member(jsii_name="cityInput")
-    def city_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "cityInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="contactTypeInput")
-    def contact_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contactTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="countryCodeInput")
-    def country_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "countryCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="emailInput")
-    def email_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "emailInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="extraParamInput")
-    def extra_param_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContactExtraParam"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContactExtraParam"]]], jsii.get(self, "extraParamInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="faxInput")
-    def fax_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "faxInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="firstNameInput")
-    def first_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "firstNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lastNameInput")
-    def last_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "lastNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="organizationNameInput")
-    def organization_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "organizationNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="phoneNumberInput")
-    def phone_number_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "phoneNumberInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="zipCodeInput")
-    def zip_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "zipCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="addressLine1")
-    def address_line1(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "addressLine1"))
-
-    @address_line1.setter
-    def address_line1(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__932c1d569cb8b91e0c69145d051121880d825361b574dd2c5dc07aa42b189cab)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "addressLine1", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="addressLine2")
-    def address_line2(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "addressLine2"))
-
-    @address_line2.setter
-    def address_line2(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__345b957ed66a65750eee16e2ab93cd71f6ff7561a1bf9e19ed0c3557fb93dbcf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "addressLine2", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="city")
-    def city(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "city"))
-
-    @city.setter
-    def city(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8c375a65f7458509de6f3d87d637aacb913b0c46efc2f5f819e3154a6272c8d6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "city", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="contactType")
-    def contact_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "contactType"))
-
-    @contact_type.setter
-    def contact_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cacd14fbb5d5bd6628eab26b718d66a9f1cfc34a2d87fe50ac2a714fef8b85c1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "contactType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="countryCode")
-    def country_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "countryCode"))
-
-    @country_code.setter
-    def country_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__902fa71f4c4d53931567ba9132962ea22348dfe92bd5e3e014936bbbee65145d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "countryCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="email")
-    def email(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "email"))
-
-    @email.setter
-    def email(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__239681ee197a5351658cd2d97620f4b9cb3c2430b8f2258b96f25ab1766c92a6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "email", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="fax")
-    def fax(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "fax"))
-
-    @fax.setter
-    def fax(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0a6423c7c599edb231d2f7ee6ba28b6cf57847dcbba73c6d00308d8c214187ef)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fax", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="firstName")
-    def first_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "firstName"))
-
-    @first_name.setter
-    def first_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9d2ed601a1e37021aadddf0389f04b9be04d6aa3e598e2459f230d0b0cb22508)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "firstName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="lastName")
-    def last_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lastName"))
-
-    @last_name.setter
-    def last_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__39cc47516868286b86006e6375cc44550805a2c20914f4e0e528ab799fe6913c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "lastName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="organizationName")
-    def organization_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "organizationName"))
-
-    @organization_name.setter
-    def organization_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__561bb7c330dc176eb2d450ec8899c9b18695eeba2e0e0dbe003d1986a75efc13)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "organizationName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="phoneNumber")
-    def phone_number(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "phoneNumber"))
-
-    @phone_number.setter
-    def phone_number(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a1867e27ea0972c9b8047a1c59c0121ec71aa6d2dd57606ee8918f426b24b3e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "phoneNumber", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__95034259f9cd7f76b991ab11211762acd5504c4249a2e9386a09ed00e3d06bf9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="zipCode")
-    def zip_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "zipCode"))
-
-    @zip_code.setter
-    def zip_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__177cb9bc8d53ba409e22223d1ec909bfb186e71320f02ecd0c8528004e445e44)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "zipCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainAdminContact"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainAdminContact"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainAdminContact"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__63221263921730443420ce1925d3ab0bad7d9cebac19cd5886f029596990220c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1455,20 +923,20 @@ class Route53DomainsDomainBillingContact:
         zip_code: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param address_line1: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.
-        :param address_line2: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.
-        :param city: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.
-        :param contact_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.
-        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.
-        :param email: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.
-        :param extra_param: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}.
-        :param fax: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.
-        :param first_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.
-        :param last_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.
-        :param organization_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.
-        :param phone_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.
-        :param zip_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.
+        :param address_line1: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.
+        :param address_line2: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.
+        :param city: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.
+        :param contact_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.
+        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.
+        :param email: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.
+        :param extra_param: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}.
+        :param fax: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.
+        :param first_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.
+        :param last_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.
+        :param organization_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.
+        :param phone_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.
+        :param zip_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4e527aa3ba6a06ce059cc5b155b537267a3893ba87489b1a87c8d43f8cccf2b7)
@@ -1518,37 +986,37 @@ class Route53DomainsDomainBillingContact:
 
     @builtins.property
     def address_line1(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.'''
         result = self._values.get("address_line1")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def address_line2(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.'''
         result = self._values.get("address_line2")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def city(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.'''
         result = self._values.get("city")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def contact_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.'''
         result = self._values.get("contact_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def country_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.'''
         result = self._values.get("country_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def email(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.'''
         result = self._values.get("email")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1556,49 +1024,49 @@ class Route53DomainsDomainBillingContact:
     def extra_param(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainBillingContactExtraParam"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}.'''
         result = self._values.get("extra_param")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainBillingContactExtraParam"]]], result)
 
     @builtins.property
     def fax(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.'''
         result = self._values.get("fax")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def first_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.'''
         result = self._values.get("first_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def last_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.'''
         result = self._values.get("last_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def organization_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.'''
         result = self._values.get("organization_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def phone_number(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.'''
         result = self._values.get("phone_number")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def state(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.'''
         result = self._values.get("state")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def zip_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.'''
         result = self._values.get("zip_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1627,8 +1095,8 @@ class Route53DomainsDomainBillingContactExtraParam:
         value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__155091170b5221a4dc2531525e6c20c8e53399f98e6a5467917e3818a9f83cb3)
@@ -1642,13 +1110,13 @@ class Route53DomainsDomainBillingContactExtraParam:
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.'''
         result = self._values.get("value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2267,21 +1735,21 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param domain_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#domain_name Route53DomainsDomain#domain_name}.
-        :param admin_contact: admin_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#admin_contact Route53DomainsDomain#admin_contact}
-        :param admin_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#admin_privacy Route53DomainsDomain#admin_privacy}.
-        :param auto_renew: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#auto_renew Route53DomainsDomain#auto_renew}.
-        :param billing_contact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#billing_contact Route53DomainsDomain#billing_contact}.
-        :param billing_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#billing_privacy Route53DomainsDomain#billing_privacy}.
-        :param duration_in_years: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#duration_in_years Route53DomainsDomain#duration_in_years}.
-        :param name_server: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name_server Route53DomainsDomain#name_server}.
-        :param registrant_contact: registrant_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#registrant_contact Route53DomainsDomain#registrant_contact}
-        :param registrant_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#registrant_privacy Route53DomainsDomain#registrant_privacy}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#tags Route53DomainsDomain#tags}.
-        :param tech_contact: tech_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#tech_contact Route53DomainsDomain#tech_contact}
-        :param tech_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#tech_privacy Route53DomainsDomain#tech_privacy}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#timeouts Route53DomainsDomain#timeouts}
-        :param transfer_lock: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#transfer_lock Route53DomainsDomain#transfer_lock}.
+        :param domain_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#domain_name Route53DomainsDomain#domain_name}.
+        :param admin_contact: admin_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#admin_contact Route53DomainsDomain#admin_contact}
+        :param admin_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#admin_privacy Route53DomainsDomain#admin_privacy}.
+        :param auto_renew: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#auto_renew Route53DomainsDomain#auto_renew}.
+        :param billing_contact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#billing_contact Route53DomainsDomain#billing_contact}.
+        :param billing_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#billing_privacy Route53DomainsDomain#billing_privacy}.
+        :param duration_in_years: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#duration_in_years Route53DomainsDomain#duration_in_years}.
+        :param name_server: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name_server Route53DomainsDomain#name_server}.
+        :param registrant_contact: registrant_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#registrant_contact Route53DomainsDomain#registrant_contact}
+        :param registrant_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#registrant_privacy Route53DomainsDomain#registrant_privacy}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#tags Route53DomainsDomain#tags}.
+        :param tech_contact: tech_contact block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#tech_contact Route53DomainsDomain#tech_contact}
+        :param tech_privacy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#tech_privacy Route53DomainsDomain#tech_privacy}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#timeouts Route53DomainsDomain#timeouts}
+        :param transfer_lock: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#transfer_lock Route53DomainsDomain#transfer_lock}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -2425,7 +1893,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def domain_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#domain_name Route53DomainsDomain#domain_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#domain_name Route53DomainsDomain#domain_name}.'''
         result = self._values.get("domain_name")
         assert result is not None, "Required property 'domain_name' is missing"
         return typing.cast(builtins.str, result)
@@ -2436,7 +1904,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContact"]]]:
         '''admin_contact block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#admin_contact Route53DomainsDomain#admin_contact}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#admin_contact Route53DomainsDomain#admin_contact}
         '''
         result = self._values.get("admin_contact")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainAdminContact"]]], result)
@@ -2445,7 +1913,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def admin_privacy(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#admin_privacy Route53DomainsDomain#admin_privacy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#admin_privacy Route53DomainsDomain#admin_privacy}.'''
         result = self._values.get("admin_privacy")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2453,7 +1921,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def auto_renew(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#auto_renew Route53DomainsDomain#auto_renew}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#auto_renew Route53DomainsDomain#auto_renew}.'''
         result = self._values.get("auto_renew")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2461,7 +1929,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def billing_contact(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainBillingContact"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#billing_contact Route53DomainsDomain#billing_contact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#billing_contact Route53DomainsDomain#billing_contact}.'''
         result = self._values.get("billing_contact")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainBillingContact"]]], result)
 
@@ -2469,13 +1937,13 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def billing_privacy(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#billing_privacy Route53DomainsDomain#billing_privacy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#billing_privacy Route53DomainsDomain#billing_privacy}.'''
         result = self._values.get("billing_privacy")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def duration_in_years(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#duration_in_years Route53DomainsDomain#duration_in_years}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#duration_in_years Route53DomainsDomain#duration_in_years}.'''
         result = self._values.get("duration_in_years")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2483,7 +1951,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def name_server(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainNameServer"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name_server Route53DomainsDomain#name_server}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name_server Route53DomainsDomain#name_server}.'''
         result = self._values.get("name_server")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainNameServer"]]], result)
 
@@ -2493,7 +1961,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContact"]]]:
         '''registrant_contact block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#registrant_contact Route53DomainsDomain#registrant_contact}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#registrant_contact Route53DomainsDomain#registrant_contact}
         '''
         result = self._values.get("registrant_contact")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContact"]]], result)
@@ -2502,13 +1970,13 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def registrant_privacy(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#registrant_privacy Route53DomainsDomain#registrant_privacy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#registrant_privacy Route53DomainsDomain#registrant_privacy}.'''
         result = self._values.get("registrant_privacy")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#tags Route53DomainsDomain#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#tags Route53DomainsDomain#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2518,7 +1986,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainTechContact"]]]:
         '''tech_contact block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#tech_contact Route53DomainsDomain#tech_contact}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#tech_contact Route53DomainsDomain#tech_contact}
         '''
         result = self._values.get("tech_contact")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainTechContact"]]], result)
@@ -2527,7 +1995,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def tech_privacy(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#tech_privacy Route53DomainsDomain#tech_privacy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#tech_privacy Route53DomainsDomain#tech_privacy}.'''
         result = self._values.get("tech_privacy")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2535,7 +2003,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["Route53DomainsDomainTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#timeouts Route53DomainsDomain#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#timeouts Route53DomainsDomain#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["Route53DomainsDomainTimeouts"], result)
@@ -2544,7 +2012,7 @@ class Route53DomainsDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def transfer_lock(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#transfer_lock Route53DomainsDomain#transfer_lock}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#transfer_lock Route53DomainsDomain#transfer_lock}.'''
         result = self._values.get("transfer_lock")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2573,8 +2041,8 @@ class Route53DomainsDomainNameServer:
         name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param glue_ips: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#glue_ips Route53DomainsDomain#glue_ips}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
+        :param glue_ips: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#glue_ips Route53DomainsDomain#glue_ips}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d4746d31ec9ff0f6cde1ba955c73691a12702fef7e9668aed0b4f5b8b9aabe6e)
@@ -2588,13 +2056,13 @@ class Route53DomainsDomainNameServer:
 
     @builtins.property
     def glue_ips(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#glue_ips Route53DomainsDomain#glue_ips}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#glue_ips Route53DomainsDomain#glue_ips}.'''
         result = self._values.get("glue_ips")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2790,20 +2258,20 @@ class Route53DomainsDomainRegistrantContact:
         zip_code: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param address_line1: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.
-        :param address_line2: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.
-        :param city: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.
-        :param contact_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.
-        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.
-        :param email: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.
-        :param extra_param: extra_param block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
-        :param fax: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.
-        :param first_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.
-        :param last_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.
-        :param organization_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.
-        :param phone_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.
-        :param zip_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.
+        :param address_line1: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.
+        :param address_line2: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.
+        :param city: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.
+        :param contact_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.
+        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.
+        :param email: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.
+        :param extra_param: extra_param block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
+        :param fax: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.
+        :param first_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.
+        :param last_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.
+        :param organization_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.
+        :param phone_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.
+        :param zip_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d25a7dd0f10d9388b4b48721a4d27b28e05ba044de20895c9dd2269e425c7439)
@@ -2853,37 +2321,37 @@ class Route53DomainsDomainRegistrantContact:
 
     @builtins.property
     def address_line1(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.'''
         result = self._values.get("address_line1")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def address_line2(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.'''
         result = self._values.get("address_line2")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def city(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.'''
         result = self._values.get("city")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def contact_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.'''
         result = self._values.get("contact_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def country_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.'''
         result = self._values.get("country_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def email(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.'''
         result = self._values.get("email")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2893,50 +2361,50 @@ class Route53DomainsDomainRegistrantContact:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContactExtraParam"]]]:
         '''extra_param block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
         '''
         result = self._values.get("extra_param")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContactExtraParam"]]], result)
 
     @builtins.property
     def fax(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.'''
         result = self._values.get("fax")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def first_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.'''
         result = self._values.get("first_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def last_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.'''
         result = self._values.get("last_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def organization_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.'''
         result = self._values.get("organization_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def phone_number(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.'''
         result = self._values.get("phone_number")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def state(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.'''
         result = self._values.get("state")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def zip_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.'''
         result = self._values.get("zip_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2960,8 +2428,8 @@ class Route53DomainsDomainRegistrantContact:
 class Route53DomainsDomainRegistrantContactExtraParam:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__691f0b24f3a2119bbb34a4c65add194e8e5a99785b67ea968a6e20699b169968)
@@ -2974,14 +2442,14 @@ class Route53DomainsDomainRegistrantContactExtraParam:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2996,538 +2464,6 @@ class Route53DomainsDomainRegistrantContactExtraParam:
         return "Route53DomainsDomainRegistrantContactExtraParam(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Route53DomainsDomainRegistrantContactExtraParamList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.route53DomainsDomain.Route53DomainsDomainRegistrantContactExtraParamList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6c02af801e540ea520725d1b31a62751be940b1dc24e819839141131de9a512f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Route53DomainsDomainRegistrantContactExtraParamOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e7bb6b06f23aac0d0720305515dac448346e8d0bee355017b5e0195addd722d3)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Route53DomainsDomainRegistrantContactExtraParamOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContactExtraParam"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContactExtraParam"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContactExtraParam"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__00c8bcbf376aeb659b4bfc27b0d4d5da4ef58212f6353c381ced95b764f61b9a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Route53DomainsDomainRegistrantContactExtraParamOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.route53DomainsDomain.Route53DomainsDomainRegistrantContactExtraParamOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d6e523afef626b2f368651491c4e7d5dfb1ff03279299c2e32117cb4a4470468)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4b54799586281871916ea526477131c92243125dc20661295b73c9661d6a89db)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e4e791d784d89b1fd73ca487a1fd2fcbe596257377da94d13d57be074d3a034)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainRegistrantContactExtraParam"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainRegistrantContactExtraParam"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainRegistrantContactExtraParam"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ad539ac1529653208c76543e61175061542f9e755bcdeeec1eeace168e52993d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Route53DomainsDomainRegistrantContactList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.route53DomainsDomain.Route53DomainsDomainRegistrantContactList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8649236c5db399ec8286f1520eef3f5c1cebd89c843fc127986a8597be3d5543)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Route53DomainsDomainRegistrantContactOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4df303dc5f07e63064b45d58565bf6920bd28e451dbd6cd390366eb9ab6ce7fc)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Route53DomainsDomainRegistrantContactOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContact"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContact"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContact"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b701e21262955174ddd43d60ec3b28457d78a667f15364ee1e38ede58808de1c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Route53DomainsDomainRegistrantContactOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.route53DomainsDomain.Route53DomainsDomainRegistrantContactOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b536f84f3581a7e520afed80c6d3d43553e8984c01db6850c6456bea9a073612)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putExtraParam")
-    def put_extra_param(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Route53DomainsDomainRegistrantContactExtraParam", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__89ca61f29aba0de7e9dc7c6485a22602903ff163814d918475d02ecc2188051a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putExtraParam", [value]))
-
-    @jsii.member(jsii_name="resetAddressLine1")
-    def reset_address_line1(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAddressLine1", []))
-
-    @jsii.member(jsii_name="resetAddressLine2")
-    def reset_address_line2(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAddressLine2", []))
-
-    @jsii.member(jsii_name="resetCity")
-    def reset_city(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCity", []))
-
-    @jsii.member(jsii_name="resetContactType")
-    def reset_contact_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContactType", []))
-
-    @jsii.member(jsii_name="resetCountryCode")
-    def reset_country_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCountryCode", []))
-
-    @jsii.member(jsii_name="resetEmail")
-    def reset_email(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEmail", []))
-
-    @jsii.member(jsii_name="resetExtraParam")
-    def reset_extra_param(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExtraParam", []))
-
-    @jsii.member(jsii_name="resetFax")
-    def reset_fax(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFax", []))
-
-    @jsii.member(jsii_name="resetFirstName")
-    def reset_first_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFirstName", []))
-
-    @jsii.member(jsii_name="resetLastName")
-    def reset_last_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLastName", []))
-
-    @jsii.member(jsii_name="resetOrganizationName")
-    def reset_organization_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOrganizationName", []))
-
-    @jsii.member(jsii_name="resetPhoneNumber")
-    def reset_phone_number(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPhoneNumber", []))
-
-    @jsii.member(jsii_name="resetState")
-    def reset_state(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetState", []))
-
-    @jsii.member(jsii_name="resetZipCode")
-    def reset_zip_code(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetZipCode", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="extraParam")
-    def extra_param(self) -> "Route53DomainsDomainRegistrantContactExtraParamList":
-        return typing.cast("Route53DomainsDomainRegistrantContactExtraParamList", jsii.get(self, "extraParam"))
-
-    @builtins.property
-    @jsii.member(jsii_name="addressLine1Input")
-    def address_line1_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "addressLine1Input"))
-
-    @builtins.property
-    @jsii.member(jsii_name="addressLine2Input")
-    def address_line2_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "addressLine2Input"))
-
-    @builtins.property
-    @jsii.member(jsii_name="cityInput")
-    def city_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "cityInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="contactTypeInput")
-    def contact_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "contactTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="countryCodeInput")
-    def country_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "countryCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="emailInput")
-    def email_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "emailInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="extraParamInput")
-    def extra_param_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContactExtraParam"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainRegistrantContactExtraParam"]]], jsii.get(self, "extraParamInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="faxInput")
-    def fax_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "faxInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="firstNameInput")
-    def first_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "firstNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lastNameInput")
-    def last_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "lastNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="organizationNameInput")
-    def organization_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "organizationNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="phoneNumberInput")
-    def phone_number_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "phoneNumberInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateInput")
-    def state_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="zipCodeInput")
-    def zip_code_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "zipCodeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="addressLine1")
-    def address_line1(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "addressLine1"))
-
-    @address_line1.setter
-    def address_line1(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b84200f6015ae27a70e9fd5e98c37d9eba9456b8a96dd1d83d03c6d5143b871)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "addressLine1", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="addressLine2")
-    def address_line2(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "addressLine2"))
-
-    @address_line2.setter
-    def address_line2(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__82fe29b48a564b47c660de9a28735741fe47e4c6cd06fe332f32aeaa42fed46d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "addressLine2", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="city")
-    def city(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "city"))
-
-    @city.setter
-    def city(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__453703106d888e2930157f8689efdc73cca01a6db090c7c18f9a35317f9d9190)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "city", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="contactType")
-    def contact_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "contactType"))
-
-    @contact_type.setter
-    def contact_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1144a395b309ec594682c24c3c44661a6311bbd345491d816fdffbfeb961db94)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "contactType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="countryCode")
-    def country_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "countryCode"))
-
-    @country_code.setter
-    def country_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__da2b8ec98d400a3a11ad56bf751d79c4a75be4498e7541a5f1de4672e8028106)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "countryCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="email")
-    def email(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "email"))
-
-    @email.setter
-    def email(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__622adb9803ff4f9605521e60575b744124a4b3c279c760a6c074241a3294587b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "email", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="fax")
-    def fax(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "fax"))
-
-    @fax.setter
-    def fax(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c5b4a6f2a163e7c2478e1fa0fd5a8180f13f4b0dce312e7b8b8d447bcf6b328e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "fax", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="firstName")
-    def first_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "firstName"))
-
-    @first_name.setter
-    def first_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2fcbba69f4f9a464d6774792dda264f7d32616692550dc85828af8288025984e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "firstName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="lastName")
-    def last_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lastName"))
-
-    @last_name.setter
-    def last_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d2223e3286725ca6e900b78679f307cddea78fbf5763191bd1dfdc0e62080e4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "lastName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="organizationName")
-    def organization_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "organizationName"))
-
-    @organization_name.setter
-    def organization_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__724e3c8246aff6a1e715ee2f7fa457257447c918592abf922e691cbf4f728499)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "organizationName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="phoneNumber")
-    def phone_number(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "phoneNumber"))
-
-    @phone_number.setter
-    def phone_number(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__038b0c06cfe86282598f10477f2104a7ba91cf625935b45593995b703f16b10a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "phoneNumber", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @state.setter
-    def state(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__646710419007b827806d73cca44b87ed3cebeb5053a3c9ab29fe2b4bf1437df0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "state", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="zipCode")
-    def zip_code(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "zipCode"))
-
-    @zip_code.setter
-    def zip_code(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cbde073ee08a50b2ac52846e85ce05d83d2bb5aa06483b3b37da308629c8e285)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "zipCode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainRegistrantContact"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainRegistrantContact"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Route53DomainsDomainRegistrantContact"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90e895388fa1b6c57653eb17413db7f5e510822396ec52fd22a4213950a0e558)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3570,20 +2506,20 @@ class Route53DomainsDomainTechContact:
         zip_code: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param address_line1: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.
-        :param address_line2: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.
-        :param city: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.
-        :param contact_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.
-        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.
-        :param email: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.
-        :param extra_param: extra_param block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
-        :param fax: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.
-        :param first_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.
-        :param last_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.
-        :param organization_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.
-        :param phone_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.
-        :param zip_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.
+        :param address_line1: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.
+        :param address_line2: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.
+        :param city: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.
+        :param contact_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.
+        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.
+        :param email: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.
+        :param extra_param: extra_param block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
+        :param fax: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.
+        :param first_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.
+        :param last_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.
+        :param organization_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.
+        :param phone_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.
+        :param zip_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f2df39c3862a1b8667f1029dd47e14e2c9687f41a12c84c9c441d72ac5c6cc1f)
@@ -3633,37 +2569,37 @@ class Route53DomainsDomainTechContact:
 
     @builtins.property
     def address_line1(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_1 Route53DomainsDomain#address_line_1}.'''
         result = self._values.get("address_line1")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def address_line2(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#address_line_2 Route53DomainsDomain#address_line_2}.'''
         result = self._values.get("address_line2")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def city(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#city Route53DomainsDomain#city}.'''
         result = self._values.get("city")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def contact_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#contact_type Route53DomainsDomain#contact_type}.'''
         result = self._values.get("contact_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def country_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#country_code Route53DomainsDomain#country_code}.'''
         result = self._values.get("country_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def email(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#email Route53DomainsDomain#email}.'''
         result = self._values.get("email")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3673,50 +2609,50 @@ class Route53DomainsDomainTechContact:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainTechContactExtraParam"]]]:
         '''extra_param block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#extra_param Route53DomainsDomain#extra_param}
         '''
         result = self._values.get("extra_param")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53DomainsDomainTechContactExtraParam"]]], result)
 
     @builtins.property
     def fax(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#fax Route53DomainsDomain#fax}.'''
         result = self._values.get("fax")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def first_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#first_name Route53DomainsDomain#first_name}.'''
         result = self._values.get("first_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def last_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#last_name Route53DomainsDomain#last_name}.'''
         result = self._values.get("last_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def organization_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#organization_name Route53DomainsDomain#organization_name}.'''
         result = self._values.get("organization_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def phone_number(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#phone_number Route53DomainsDomain#phone_number}.'''
         result = self._values.get("phone_number")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def state(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#state Route53DomainsDomain#state}.'''
         result = self._values.get("state")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def zip_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#zip_code Route53DomainsDomain#zip_code}.'''
         result = self._values.get("zip_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3740,8 +2676,8 @@ class Route53DomainsDomainTechContact:
 class Route53DomainsDomainTechContactExtraParam:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__76983d694ed193dce00fc909e92b55c3030242b891b35bcd591b0fb9637d01df)
@@ -3754,14 +2690,14 @@ class Route53DomainsDomainTechContactExtraParam:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#name Route53DomainsDomain#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#value Route53DomainsDomain#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -4324,9 +3260,9 @@ class Route53DomainsDomainTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#create Route53DomainsDomain#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#delete Route53DomainsDomain#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#update Route53DomainsDomain#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#create Route53DomainsDomain#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#delete Route53DomainsDomain#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#update Route53DomainsDomain#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__30916ba0dda2ac10040b9b84a9bbad47bdde0c1da030b8fec73ef510fda27802)
@@ -4345,7 +3281,7 @@ class Route53DomainsDomainTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#create Route53DomainsDomain#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#create Route53DomainsDomain#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4354,7 +3290,7 @@ class Route53DomainsDomainTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#delete Route53DomainsDomain#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#delete Route53DomainsDomain#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4363,7 +3299,7 @@ class Route53DomainsDomainTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53domains_domain#update Route53DomainsDomain#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53domains_domain#update Route53DomainsDomain#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4485,10 +3421,6 @@ __all__ = [
     "Route53DomainsDomain",
     "Route53DomainsDomainAdminContact",
     "Route53DomainsDomainAdminContactExtraParam",
-    "Route53DomainsDomainAdminContactExtraParamList",
-    "Route53DomainsDomainAdminContactExtraParamOutputReference",
-    "Route53DomainsDomainAdminContactList",
-    "Route53DomainsDomainAdminContactOutputReference",
     "Route53DomainsDomainBillingContact",
     "Route53DomainsDomainBillingContactExtraParam",
     "Route53DomainsDomainBillingContactExtraParamList",
@@ -4501,10 +3433,6 @@ __all__ = [
     "Route53DomainsDomainNameServerOutputReference",
     "Route53DomainsDomainRegistrantContact",
     "Route53DomainsDomainRegistrantContactExtraParam",
-    "Route53DomainsDomainRegistrantContactExtraParamList",
-    "Route53DomainsDomainRegistrantContactExtraParamOutputReference",
-    "Route53DomainsDomainRegistrantContactList",
-    "Route53DomainsDomainRegistrantContactOutputReference",
     "Route53DomainsDomainTechContact",
     "Route53DomainsDomainTechContactExtraParam",
     "Route53DomainsDomainTechContactExtraParamList",
@@ -4664,172 +3592,6 @@ def _typecheckingstub__14992517d52857ff73ff50c79d0af2f47a3c55a0718cba2ecec06f060
     *,
     name: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__756bcbafd7bd3a9880114924b45e09a0ab2ca3192c445bc8f3c18834f221e01a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5d8ce72cfe0cd3cf6f2095f01e0c5d3fd6217d87da88ca78bc3d28aa864485da(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3895e9229bcacafcfb54fbbc717c85fba37425fc5e603cbd21834632d15e8005(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Route53DomainsDomainAdminContactExtraParam]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__134e6304b910bc0b9f3d1a88f0616ee8415e46e39578d16e5134c54ac7b5fd16(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__91f74bbe499059d911bba17bcaafd6d3b3834cbf6071090a66f8ff011edb4b72(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e59bbbecd07e2f0c3f9a91386c9259c62f7aa7a6fd20ecbf35a72b7bb62a08a3(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90de6e75eba57aaa523c30f7d2d499116e059d7e80a0fca53af207e2c848443a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Route53DomainsDomainAdminContactExtraParam]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1bdb9cc891b1360fcecf7302c83098791bdeca90ce485f5f1b11a890ca6eaf60(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__12cc2f542e0bb5e4fa7a28bb37031868b4c9542a4cb2ef75b76327ffc0a28468(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3fe5f5f9b12db068a76d6e54c8afb9a6aa33652e70aeaf6f095853081f062511(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Route53DomainsDomainAdminContact]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5ad6b34ff6a1b1016308b6f0c7835d11b73ba2077dbb801773c4969cab024d69(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7e8100f9206f8471a953e92193b309d84eca1c1d4e9684434c48b691b0382c7e(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[Route53DomainsDomainAdminContactExtraParam, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__932c1d569cb8b91e0c69145d051121880d825361b574dd2c5dc07aa42b189cab(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__345b957ed66a65750eee16e2ab93cd71f6ff7561a1bf9e19ed0c3557fb93dbcf(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8c375a65f7458509de6f3d87d637aacb913b0c46efc2f5f819e3154a6272c8d6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cacd14fbb5d5bd6628eab26b718d66a9f1cfc34a2d87fe50ac2a714fef8b85c1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__902fa71f4c4d53931567ba9132962ea22348dfe92bd5e3e014936bbbee65145d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__239681ee197a5351658cd2d97620f4b9cb3c2430b8f2258b96f25ab1766c92a6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0a6423c7c599edb231d2f7ee6ba28b6cf57847dcbba73c6d00308d8c214187ef(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9d2ed601a1e37021aadddf0389f04b9be04d6aa3e598e2459f230d0b0cb22508(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__39cc47516868286b86006e6375cc44550805a2c20914f4e0e528ab799fe6913c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__561bb7c330dc176eb2d450ec8899c9b18695eeba2e0e0dbe003d1986a75efc13(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a1867e27ea0972c9b8047a1c59c0121ec71aa6d2dd57606ee8918f426b24b3e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__95034259f9cd7f76b991ab11211762acd5504c4249a2e9386a09ed00e3d06bf9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__177cb9bc8d53ba409e22223d1ec909bfb186e71320f02ecd0c8528004e445e44(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__63221263921730443420ce1925d3ab0bad7d9cebac19cd5886f029596990220c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Route53DomainsDomainAdminContact]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5135,172 +3897,6 @@ def _typecheckingstub__691f0b24f3a2119bbb34a4c65add194e8e5a99785b67ea968a6e20699
     *,
     name: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6c02af801e540ea520725d1b31a62751be940b1dc24e819839141131de9a512f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e7bb6b06f23aac0d0720305515dac448346e8d0bee355017b5e0195addd722d3(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__00c8bcbf376aeb659b4bfc27b0d4d5da4ef58212f6353c381ced95b764f61b9a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Route53DomainsDomainRegistrantContactExtraParam]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d6e523afef626b2f368651491c4e7d5dfb1ff03279299c2e32117cb4a4470468(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4b54799586281871916ea526477131c92243125dc20661295b73c9661d6a89db(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3e4e791d784d89b1fd73ca487a1fd2fcbe596257377da94d13d57be074d3a034(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ad539ac1529653208c76543e61175061542f9e755bcdeeec1eeace168e52993d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Route53DomainsDomainRegistrantContactExtraParam]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8649236c5db399ec8286f1520eef3f5c1cebd89c843fc127986a8597be3d5543(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4df303dc5f07e63064b45d58565bf6920bd28e451dbd6cd390366eb9ab6ce7fc(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b701e21262955174ddd43d60ec3b28457d78a667f15364ee1e38ede58808de1c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Route53DomainsDomainRegistrantContact]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b536f84f3581a7e520afed80c6d3d43553e8984c01db6850c6456bea9a073612(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__89ca61f29aba0de7e9dc7c6485a22602903ff163814d918475d02ecc2188051a(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[Route53DomainsDomainRegistrantContactExtraParam, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b84200f6015ae27a70e9fd5e98c37d9eba9456b8a96dd1d83d03c6d5143b871(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__82fe29b48a564b47c660de9a28735741fe47e4c6cd06fe332f32aeaa42fed46d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__453703106d888e2930157f8689efdc73cca01a6db090c7c18f9a35317f9d9190(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1144a395b309ec594682c24c3c44661a6311bbd345491d816fdffbfeb961db94(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__da2b8ec98d400a3a11ad56bf751d79c4a75be4498e7541a5f1de4672e8028106(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__622adb9803ff4f9605521e60575b744124a4b3c279c760a6c074241a3294587b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c5b4a6f2a163e7c2478e1fa0fd5a8180f13f4b0dce312e7b8b8d447bcf6b328e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2fcbba69f4f9a464d6774792dda264f7d32616692550dc85828af8288025984e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d2223e3286725ca6e900b78679f307cddea78fbf5763191bd1dfdc0e62080e4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__724e3c8246aff6a1e715ee2f7fa457257447c918592abf922e691cbf4f728499(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__038b0c06cfe86282598f10477f2104a7ba91cf625935b45593995b703f16b10a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__646710419007b827806d73cca44b87ed3cebeb5053a3c9ab29fe2b4bf1437df0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cbde073ee08a50b2ac52846e85ce05d83d2bb5aa06483b3b37da308629c8e285(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90e895388fa1b6c57653eb17413db7f5e510822396ec52fd22a4213950a0e558(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Route53DomainsDomainRegistrantContact]],
 ) -> None:
     """Type checking stubs"""
     pass

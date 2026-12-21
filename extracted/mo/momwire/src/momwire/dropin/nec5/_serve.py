@@ -457,7 +457,22 @@ through it — it is 23.422 + 23.422 = 46.844 against a printed 4.6844E+01,
 with ``EFFICIENCY = 200.00 PERCENT`` and no ``NETWORK LOSS`` line at all.
 The line prints when that number is POSITIVE, which is 4 of 6 captures.  The
 double count is the engine's; reproducing it is this seam's job, and the two
-200 % budgets are the evidence it is real rather than a slip.  The pattern
+200 % budgets are the evidence it is real rather than a slip.
+
+A source HELD at a network end changes the sum (momwire#2274).  Licensed
+NEC-5, black box, on invented decks (``scratch/2274-power-budget/``): an
+``EX 0`` whose address is a network connection point is not counted as
+feeding the structure, and neither is an ``EX 4`` whose nearest ``EX 0``
+card above it is such a source.  Every other source is.  NEC-5 then prints
+``NETWORK LOSS = Σ(held sources' row watts) − Σ(connection point powers)``
+and ``RADIATED POWER = INPUT − NETWORK LOSS − WIRE LOSS`` as before.  With
+nothing held that is the ``−Σ`` above, byte for byte.  The held sum can
+leave the structure side with less than the losses, and NEC-5 then prints a
+NEGATIVE radiated power and efficiency: on
+``tests/fixtures/nec5_network_sources_2099/probe_loaded_tl_end`` a 1e-10 V
+probe at a ``TL`` end, carded above an off-network ``EX 4``, holds that
+``EX 4``'s 19.005 W out of the structure, so the budget reads
+``-4.8650E+00`` radiated against 4.8650 W of load.  The pattern
 is normalized by INPUT power and is untouched by any of it (0012's peak row
 gives 4π|rE|²/2η at 0.50 dB = 114.36 W, which is the input power and not the
 radiated one).
@@ -520,6 +535,7 @@ from ...deck._networks import flat_network, reduced_ports
 from ...deck._solver import _NATIVE_LOADING, basis_entry, construct_solver
 from ...deck.model import NetworkCard
 from ...networks import NetworkReducer
+from ..._load_power import lumped_load_power
 
 # The far-field readout has ONE owner, and since momwire#719 U1 it is a
 # neutral module: element currents to E(THETA)/E(PHI), the gain columns and
@@ -3632,6 +3648,35 @@ def _printed_connections(
     )
 
 
+def _held_sources(
+    deck: Nec5Deck, mesh: _Mesh, points: tuple[int, ...]
+) -> tuple[bool, ...]:
+    """Which ``EX`` cards, in deck order, NEC-5's budget holds at a network end
+    rather than counting as feeding the structure (momwire#2274).
+
+    Licensed NEC-5, black box, on the invented decks of
+    ``scratch/2274-power-budget/``: an ``EX 0`` is held exactly when its
+    address is a network connection point; an ``EX 4`` is held exactly when
+    the nearest ``EX 0`` card above it is held, wherever the ``EX 4`` itself
+    sits (an ``EX 4`` alone at a ``TL`` end is NOT held, which is capture
+    0027's 200 % budget).  EZNEC's gyrator current source is an ``EX 0`` on
+    an ``NT`` end of its parked wire, so it is held, and NEC-5 prints
+    ``tests/fixtures/eznec_gyrator_1134/gyrator_current`` at 100 %, not
+    200 %.  Swapping the order of an off-network ``EX 4`` and a
+    ``TL``-end probe moves NEC-5's ``NETWORK LOSS`` by the ``EX 4``'s whole
+    input power.  A held card's row watts go to ``NETWORK LOSS``
+    (:func:`_finish_run`).
+    """
+    network_at = {mesh.sites[index].at for index in points}
+    held = False
+    out: list[bool] = []
+    for source in deck.sources:
+        if source.kind == 0:
+            held = source.at in network_at
+        out.append(held)
+    return tuple(out)
+
+
 def _reducer_for(
     cards: tuple[_Card, ...],
     n_sites: int,
@@ -5779,6 +5824,31 @@ def _in_stage(name: str, build):
         return build()
 
 
+def _advise_r_resolution(deck, solver, solution, mesh, state, by_address, gyrators):
+    """momwire#1101: hand an H-matrix solve its served drive, so it can say
+    when its own error estimate is as large as the R it served
+    (`HMatrixSolver.advise_r_resolution`). One voltage source only, where the
+    served drive is its own adjoint. True when the solver asks for the dense
+    fallback, which the caller then answers from."""
+    advise = getattr(solver, "advise_r_resolution", None)
+    if advise is None or len(deck.sources) != 1:
+        return False
+    (source,) = deck.sources
+    if source.at in gyrators:
+        return False
+    index = by_address[source.at].index
+    current = complex(state.i_source[index])
+    if current == 0:
+        return False
+    advise(
+        _lapack.matmul(_transform(mesh), state.v_gap),
+        current,
+        complex(state.v_applied[index]) / current,
+        coeffs=solution.coeffs,
+    )
+    return solver.r_dense_fallback_due
+
+
 def _finish_run(deck: Nec5Deck, prepared: _Prepared) -> RunData:
     structure = prepared.structure
     mesh = prepared.mesh
@@ -5816,6 +5886,12 @@ def _finish_run(deck: Nec5Deck, prepared: _Prepared) -> RunData:
         for source in deck.sources
     )
     p_in = float(sum(row.power for row in source_rows))
+    if _advise_r_resolution(deck, solver, solution, mesh, state, by_address, gyrators):
+        # momwire#1101: the run again, from the dense solution, which the
+        # preparation keeps for every later run on it. Judged once, since a
+        # dense solve leaves nothing to judge.
+        prepared.solution = solver.dense_port_solution()
+        return _finish_run(deck, prepared)
     # Every wire was a perfect conductor at this seam through momwire#1082
     # (the dialect had no LD 5 and no IS), so the budget's WIRE LOSS line
     # used to carry the LD loads' watts and nothing else — which is where
@@ -5825,7 +5901,8 @@ def _finish_run(deck: Nec5Deck, prepared: _Prepared) -> RunData:
     # wire from the same `coeffs` the current/charge tables read — 0.0 when
     # `deck.wire_conductivity` is empty, so every captured printout keeps
     # its identity untouched.
-    p_load = 0.5 * float(np.sum(np.real(state.z_load) * np.abs(state.i_port) ** 2))
+    # The loads' watts through the one shared definition (momwire#1340).
+    p_load = lumped_load_power(state.z_load, state.i_port)[0]
     if deck.wire_conductivity:
         p_load += solver.wire_loss_power(coeffs, omega)[0]
     points = _connection_points(cards)
@@ -5835,8 +5912,16 @@ def _finish_run(deck: Nec5Deck, prepared: _Prepared) -> RunData:
     # what the connection points delivered, less the load's watts, and the
     # NETWORK LOSS line is the negative of the first sum — printed only when
     # it clears the presence floor (``_NETWORK_LOSS_DUST``), which is 4 of
-    # the 6 captured network budgets.
-    p_network = -sum(row.power for row in connections)
+    # the 6 captured network budgets.  A source held at a network end adds
+    # its own row's watts to the loss (momwire#2274, :func:`_held_sources`);
+    # with none held the expression is the one it always was.
+    held = _held_sources(deck, mesh, points)
+    if any(held):
+        p_network = sum(
+            row.power for row, h in zip(source_rows, held, strict=True) if h
+        ) - sum(row.power for row in connections)
+    else:
+        p_network = -sum(row.power for row in connections)
     p_radiated = p_in - p_network - p_load
 
     centres, lengths, tags = _element_geometry(structure, wavelength)

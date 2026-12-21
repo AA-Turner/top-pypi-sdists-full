@@ -1,7 +1,7 @@
 r'''
 # `aws_codepipeline`
 
-Refer to the Terraform Registry for docs: [`aws_codepipeline`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline).
+Refer to the Terraform Registry for docs: [`aws_codepipeline`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class Codepipeline(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.codepipeline.Codepipeline",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline aws_codepipeline}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline aws_codepipeline}.'''
 
     def __init__(
         self,
@@ -75,22 +75,22 @@ class Codepipeline(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline aws_codepipeline} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline aws_codepipeline} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param artifact_store: artifact_store block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#artifact_store Codepipeline#artifact_store}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
-        :param stage: stage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#stage Codepipeline#stage}
-        :param execution_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#execution_mode Codepipeline#execution_mode}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#id Codepipeline#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param pipeline_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#pipeline_type Codepipeline#pipeline_type}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#tags Codepipeline#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#tags_all Codepipeline#tags_all}.
-        :param trigger: trigger block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#trigger Codepipeline#trigger}
-        :param variable: variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#variable Codepipeline#variable}
+        :param artifact_store: artifact_store block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#artifact_store Codepipeline#artifact_store}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
+        :param stage: stage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#stage Codepipeline#stage}
+        :param execution_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#execution_mode Codepipeline#execution_mode}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#id Codepipeline#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param pipeline_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#pipeline_type Codepipeline#pipeline_type}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#tags Codepipeline#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#tags_all Codepipeline#tags_all}.
+        :param trigger: trigger block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#trigger Codepipeline#trigger}
+        :param variable: variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#variable Codepipeline#variable}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -140,7 +140,7 @@ class Codepipeline(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the Codepipeline to import.
-        :param import_from_id: The id of the existing Codepipeline that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing Codepipeline that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the Codepipeline to import is found.
         '''
         if __debug__:
@@ -466,10 +466,10 @@ class CodepipelineArtifactStore:
         region: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#location Codepipeline#location}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#type Codepipeline#type}.
-        :param encryption_key: encryption_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#encryption_key Codepipeline#encryption_key}
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.
+        :param location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#location Codepipeline#location}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#type Codepipeline#type}.
+        :param encryption_key: encryption_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#encryption_key Codepipeline#encryption_key}
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.
         '''
         if isinstance(encryption_key, dict):
             encryption_key = CodepipelineArtifactStoreEncryptionKey(**encryption_key)
@@ -490,14 +490,14 @@ class CodepipelineArtifactStore:
 
     @builtins.property
     def location(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#location Codepipeline#location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#location Codepipeline#location}.'''
         result = self._values.get("location")
         assert result is not None, "Required property 'location' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#type Codepipeline#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#type Codepipeline#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -508,14 +508,14 @@ class CodepipelineArtifactStore:
     ) -> typing.Optional["CodepipelineArtifactStoreEncryptionKey"]:
         '''encryption_key block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#encryption_key Codepipeline#encryption_key}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#encryption_key Codepipeline#encryption_key}
         '''
         result = self._values.get("encryption_key")
         return typing.cast(typing.Optional["CodepipelineArtifactStoreEncryptionKey"], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -539,8 +539,8 @@ class CodepipelineArtifactStore:
 class CodepipelineArtifactStoreEncryptionKey:
     def __init__(self, *, id: builtins.str, type: builtins.str) -> None:
         '''
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#id Codepipeline#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#type Codepipeline#type}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#id Codepipeline#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#type Codepipeline#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d28a62922bbf4a453c93adb3e3fe8252d056887b8c92acb72dbfe0ba6d3f1122)
@@ -553,7 +553,7 @@ class CodepipelineArtifactStoreEncryptionKey:
 
     @builtins.property
     def id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#id Codepipeline#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#id Codepipeline#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -564,7 +564,7 @@ class CodepipelineArtifactStoreEncryptionKey:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#type Codepipeline#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#type Codepipeline#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -733,8 +733,8 @@ class CodepipelineArtifactStoreOutputReference(
     @jsii.member(jsii_name="putEncryptionKey")
     def put_encryption_key(self, *, id: builtins.str, type: builtins.str) -> None:
         '''
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#id Codepipeline#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#type Codepipeline#type}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#id Codepipeline#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#type Codepipeline#type}.
         '''
         value = CodepipelineArtifactStoreEncryptionKey(id=id, type=type)
 
@@ -886,18 +886,18 @@ class CodepipelineConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param artifact_store: artifact_store block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#artifact_store Codepipeline#artifact_store}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
-        :param stage: stage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#stage Codepipeline#stage}
-        :param execution_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#execution_mode Codepipeline#execution_mode}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#id Codepipeline#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param pipeline_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#pipeline_type Codepipeline#pipeline_type}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#tags Codepipeline#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#tags_all Codepipeline#tags_all}.
-        :param trigger: trigger block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#trigger Codepipeline#trigger}
-        :param variable: variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#variable Codepipeline#variable}
+        :param artifact_store: artifact_store block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#artifact_store Codepipeline#artifact_store}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
+        :param stage: stage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#stage Codepipeline#stage}
+        :param execution_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#execution_mode Codepipeline#execution_mode}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#id Codepipeline#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param pipeline_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#pipeline_type Codepipeline#pipeline_type}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#tags Codepipeline#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#tags_all Codepipeline#tags_all}.
+        :param trigger: trigger block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#trigger Codepipeline#trigger}
+        :param variable: variable block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#variable Codepipeline#variable}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1031,7 +1031,7 @@ class CodepipelineConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineArtifactStore"]]:
         '''artifact_store block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#artifact_store Codepipeline#artifact_store}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#artifact_store Codepipeline#artifact_store}
         '''
         result = self._values.get("artifact_store")
         assert result is not None, "Required property 'artifact_store' is missing"
@@ -1039,14 +1039,14 @@ class CodepipelineConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1057,7 +1057,7 @@ class CodepipelineConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStage"]]:
         '''stage block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#stage Codepipeline#stage}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#stage Codepipeline#stage}
         '''
         result = self._values.get("stage")
         assert result is not None, "Required property 'stage' is missing"
@@ -1065,13 +1065,13 @@ class CodepipelineConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def execution_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#execution_mode Codepipeline#execution_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#execution_mode Codepipeline#execution_mode}.'''
         result = self._values.get("execution_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#id Codepipeline#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#id Codepipeline#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1081,7 +1081,7 @@ class CodepipelineConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def pipeline_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#pipeline_type Codepipeline#pipeline_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#pipeline_type Codepipeline#pipeline_type}.'''
         result = self._values.get("pipeline_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1089,20 +1089,20 @@ class CodepipelineConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#tags Codepipeline#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#tags Codepipeline#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#tags_all Codepipeline#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#tags_all Codepipeline#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1112,7 +1112,7 @@ class CodepipelineConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineTrigger"]]]:
         '''trigger block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#trigger Codepipeline#trigger}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#trigger Codepipeline#trigger}
         '''
         result = self._values.get("trigger")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineTrigger"]]], result)
@@ -1123,7 +1123,7 @@ class CodepipelineConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineVariable"]]]:
         '''variable block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#variable Codepipeline#variable}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#variable Codepipeline#variable}
         '''
         result = self._values.get("variable")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineVariable"]]], result)
@@ -1162,11 +1162,11 @@ class CodepipelineStage:
         on_success: typing.Optional[typing.Union["CodepipelineStageOnSuccess", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#action Codepipeline#action}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.
-        :param before_entry: before_entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#before_entry Codepipeline#before_entry}
-        :param on_failure: on_failure block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#on_failure Codepipeline#on_failure}
-        :param on_success: on_success block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#on_success Codepipeline#on_success}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#action Codepipeline#action}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.
+        :param before_entry: before_entry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#before_entry Codepipeline#before_entry}
+        :param on_failure: on_failure block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#on_failure Codepipeline#on_failure}
+        :param on_success: on_success block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#on_success Codepipeline#on_success}
         '''
         if isinstance(before_entry, dict):
             before_entry = CodepipelineStageBeforeEntry(**before_entry)
@@ -1198,7 +1198,7 @@ class CodepipelineStage:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageAction"]]:
         '''action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#action Codepipeline#action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#action Codepipeline#action}
         '''
         result = self._values.get("action")
         assert result is not None, "Required property 'action' is missing"
@@ -1206,7 +1206,7 @@ class CodepipelineStage:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -1215,7 +1215,7 @@ class CodepipelineStage:
     def before_entry(self) -> typing.Optional["CodepipelineStageBeforeEntry"]:
         '''before_entry block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#before_entry Codepipeline#before_entry}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#before_entry Codepipeline#before_entry}
         '''
         result = self._values.get("before_entry")
         return typing.cast(typing.Optional["CodepipelineStageBeforeEntry"], result)
@@ -1224,7 +1224,7 @@ class CodepipelineStage:
     def on_failure(self) -> typing.Optional["CodepipelineStageOnFailure"]:
         '''on_failure block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#on_failure Codepipeline#on_failure}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#on_failure Codepipeline#on_failure}
         '''
         result = self._values.get("on_failure")
         return typing.cast(typing.Optional["CodepipelineStageOnFailure"], result)
@@ -1233,7 +1233,7 @@ class CodepipelineStage:
     def on_success(self) -> typing.Optional["CodepipelineStageOnSuccess"]:
         '''on_success block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#on_success Codepipeline#on_success}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#on_success Codepipeline#on_success}
         '''
         result = self._values.get("on_success")
         return typing.cast(typing.Optional["CodepipelineStageOnSuccess"], result)
@@ -1294,22 +1294,22 @@ class CodepipelineStageAction:
         timeout_in_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.
-        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.
-        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.
-        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.
-        :param commands: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#commands Codepipeline#commands}.
-        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.
-        :param input_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.
-        :param namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#namespace Codepipeline#namespace}.
-        :param output_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#output_artifacts Codepipeline#output_artifacts}.
-        :param output_artifacts_for_compute_action: output_artifacts_for_compute_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#output_artifacts_for_compute_action Codepipeline#output_artifacts_for_compute_action}
-        :param output_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#output_variables Codepipeline#output_variables}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
-        :param run_order: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#run_order Codepipeline#run_order}.
-        :param timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.
+        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#category Codepipeline#category}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.
+        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#owner Codepipeline#owner}.
+        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider Codepipeline#provider}.
+        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#version Codepipeline#version}.
+        :param commands: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#commands Codepipeline#commands}.
+        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.
+        :param input_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.
+        :param namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#namespace Codepipeline#namespace}.
+        :param output_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#output_artifacts Codepipeline#output_artifacts}.
+        :param output_artifacts_for_compute_action: output_artifacts_for_compute_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#output_artifacts_for_compute_action Codepipeline#output_artifacts_for_compute_action}
+        :param output_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#output_variables Codepipeline#output_variables}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
+        :param run_order: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#run_order Codepipeline#run_order}.
+        :param timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__26758331e0cd3fd71548225f586830230c534e714c7a8c8132dd87eebe8760c5)
@@ -1361,42 +1361,42 @@ class CodepipelineStageAction:
 
     @builtins.property
     def category(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#category Codepipeline#category}.'''
         result = self._values.get("category")
         assert result is not None, "Required property 'category' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def owner(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#owner Codepipeline#owner}.'''
         result = self._values.get("owner")
         assert result is not None, "Required property 'owner' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def provider(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider Codepipeline#provider}.'''
         result = self._values.get("provider")
         assert result is not None, "Required property 'provider' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def version(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#version Codepipeline#version}.'''
         result = self._values.get("version")
         assert result is not None, "Required property 'version' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def commands(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#commands Codepipeline#commands}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#commands Codepipeline#commands}.'''
         result = self._values.get("commands")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1404,25 +1404,25 @@ class CodepipelineStageAction:
     def configuration(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.'''
         result = self._values.get("configuration")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def input_artifacts(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.'''
         result = self._values.get("input_artifacts")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def namespace(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#namespace Codepipeline#namespace}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#namespace Codepipeline#namespace}.'''
         result = self._values.get("namespace")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def output_artifacts(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#output_artifacts Codepipeline#output_artifacts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#output_artifacts Codepipeline#output_artifacts}.'''
         result = self._values.get("output_artifacts")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1432,38 +1432,38 @@ class CodepipelineStageAction:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageActionOutputArtifactsForComputeAction"]]]:
         '''output_artifacts_for_compute_action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#output_artifacts_for_compute_action Codepipeline#output_artifacts_for_compute_action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#output_artifacts_for_compute_action Codepipeline#output_artifacts_for_compute_action}
         '''
         result = self._values.get("output_artifacts_for_compute_action")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageActionOutputArtifactsForComputeAction"]]], result)
 
     @builtins.property
     def output_variables(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#output_variables Codepipeline#output_variables}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#output_variables Codepipeline#output_variables}.'''
         result = self._values.get("output_variables")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
         result = self._values.get("role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def run_order(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#run_order Codepipeline#run_order}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#run_order Codepipeline#run_order}.'''
         result = self._values.get("run_order")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def timeout_in_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.'''
         result = self._values.get("timeout_in_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1543,8 +1543,8 @@ class CodepipelineStageActionOutputArtifactsForComputeAction:
         files: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.
-        :param files: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#files Codepipeline#files}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.
+        :param files: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#files Codepipeline#files}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9dee4bf67b18b750f73617e03bdaa33cba1517ae395bb72a3f123f27b276af77)
@@ -1558,14 +1558,14 @@ class CodepipelineStageActionOutputArtifactsForComputeAction:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def files(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#files Codepipeline#files}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#files Codepipeline#files}.'''
         result = self._values.get("files")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2101,7 +2101,7 @@ class CodepipelineStageBeforeEntry:
         condition: typing.Union["CodepipelineStageBeforeEntryCondition", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#condition Codepipeline#condition}
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#condition Codepipeline#condition}
         '''
         if isinstance(condition, dict):
             condition = CodepipelineStageBeforeEntryCondition(**condition)
@@ -2116,7 +2116,7 @@ class CodepipelineStageBeforeEntry:
     def condition(self) -> "CodepipelineStageBeforeEntryCondition":
         '''condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#condition Codepipeline#condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#condition Codepipeline#condition}
         '''
         result = self._values.get("condition")
         assert result is not None, "Required property 'condition' is missing"
@@ -2147,8 +2147,8 @@ class CodepipelineStageBeforeEntryCondition:
         result: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule Codepipeline#rule}
-        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule Codepipeline#rule}
+        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ea9cebc228f24b1341b1edefb69782c350561165ca07806e844969ed73f7a22a)
@@ -2166,7 +2166,7 @@ class CodepipelineStageBeforeEntryCondition:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageBeforeEntryConditionRule"]]:
         '''rule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule Codepipeline#rule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule Codepipeline#rule}
         '''
         result = self._values.get("rule")
         assert result is not None, "Required property 'rule' is missing"
@@ -2174,7 +2174,7 @@ class CodepipelineStageBeforeEntryCondition:
 
     @builtins.property
     def result(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.'''
         result = self._values.get("result")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2188,90 +2188,6 @@ class CodepipelineStageBeforeEntryCondition:
         return "CodepipelineStageBeforeEntryCondition(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineStageBeforeEntryConditionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineStageBeforeEntryConditionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0da2b3896f1e4c3595c63bef1a81d4b42aabeb103fce9a3bb2231ce0e8859326)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putRule")
-    def put_rule(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CodepipelineStageBeforeEntryConditionRule", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d2c8f85a25454c7af63002a988ee1560a6968afa2e0993acd58d9d13f3f61d00)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putRule", [value]))
-
-    @jsii.member(jsii_name="resetResult")
-    def reset_result(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetResult", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="rule")
-    def rule(self) -> "CodepipelineStageBeforeEntryConditionRuleList":
-        return typing.cast("CodepipelineStageBeforeEntryConditionRuleList", jsii.get(self, "rule"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resultInput")
-    def result_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resultInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ruleInput")
-    def rule_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageBeforeEntryConditionRule"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageBeforeEntryConditionRule"]]], jsii.get(self, "ruleInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="result")
-    def result(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "result"))
-
-    @result.setter
-    def result(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c994a35e34aaffabc53facbe83657ba3bd76e748c1daf4a932dc49f5885484c6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "result", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineStageBeforeEntryCondition"]:
-        return typing.cast(typing.Optional["CodepipelineStageBeforeEntryCondition"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineStageBeforeEntryCondition"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0baeffb41c309419dda539b1c5f6236960707ea78350daf414785ba0931b53f8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2302,14 +2218,14 @@ class CodepipelineStageBeforeEntryConditionRule:
         timeout_in_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.
-        :param rule_type_id: rule_type_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
-        :param commands: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#commands Codepipeline#commands}.
-        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.
-        :param input_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
-        :param timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.
+        :param rule_type_id: rule_type_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
+        :param commands: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#commands Codepipeline#commands}.
+        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.
+        :param input_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
+        :param timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.
         '''
         if isinstance(rule_type_id, dict):
             rule_type_id = CodepipelineStageBeforeEntryConditionRuleRuleTypeId(**rule_type_id)
@@ -2342,7 +2258,7 @@ class CodepipelineStageBeforeEntryConditionRule:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -2351,7 +2267,7 @@ class CodepipelineStageBeforeEntryConditionRule:
     def rule_type_id(self) -> "CodepipelineStageBeforeEntryConditionRuleRuleTypeId":
         '''rule_type_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
         '''
         result = self._values.get("rule_type_id")
         assert result is not None, "Required property 'rule_type_id' is missing"
@@ -2359,7 +2275,7 @@ class CodepipelineStageBeforeEntryConditionRule:
 
     @builtins.property
     def commands(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#commands Codepipeline#commands}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#commands Codepipeline#commands}.'''
         result = self._values.get("commands")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2367,31 +2283,31 @@ class CodepipelineStageBeforeEntryConditionRule:
     def configuration(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.'''
         result = self._values.get("configuration")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def input_artifacts(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.'''
         result = self._values.get("input_artifacts")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
         result = self._values.get("role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def timeout_in_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.'''
         result = self._values.get("timeout_in_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2405,284 +2321,6 @@ class CodepipelineStageBeforeEntryConditionRule:
         return "CodepipelineStageBeforeEntryConditionRule(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineStageBeforeEntryConditionRuleList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineStageBeforeEntryConditionRuleList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d0467d1ffde5a8136fc62289429367c84d3f372460cba0d43f139693df5fef9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CodepipelineStageBeforeEntryConditionRuleOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d934b5e1a34a1e59e0999f83544b09c7558790637cc9c71045b1bc90a4ba13a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CodepipelineStageBeforeEntryConditionRuleOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageBeforeEntryConditionRule"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageBeforeEntryConditionRule"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageBeforeEntryConditionRule"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ec083e68380ad661bd55fc6119b570239f23b1dea1a92564f98a063ef85496f9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CodepipelineStageBeforeEntryConditionRuleOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineStageBeforeEntryConditionRuleOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a3c3943bb76d09be9fee70629b4c941029e0f87473652d61b0002f03afac39d6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putRuleTypeId")
-    def put_rule_type_id(
-        self,
-        *,
-        category: builtins.str,
-        provider: builtins.str,
-        owner: typing.Optional[builtins.str] = None,
-        version: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.
-        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.
-        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.
-        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.
-        '''
-        value = CodepipelineStageBeforeEntryConditionRuleRuleTypeId(
-            category=category, provider=provider, owner=owner, version=version
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putRuleTypeId", [value]))
-
-    @jsii.member(jsii_name="resetCommands")
-    def reset_commands(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCommands", []))
-
-    @jsii.member(jsii_name="resetConfiguration")
-    def reset_configuration(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetConfiguration", []))
-
-    @jsii.member(jsii_name="resetInputArtifacts")
-    def reset_input_artifacts(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInputArtifacts", []))
-
-    @jsii.member(jsii_name="resetRegion")
-    def reset_region(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRegion", []))
-
-    @jsii.member(jsii_name="resetRoleArn")
-    def reset_role_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRoleArn", []))
-
-    @jsii.member(jsii_name="resetTimeoutInMinutes")
-    def reset_timeout_in_minutes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTimeoutInMinutes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="ruleTypeId")
-    def rule_type_id(
-        self,
-    ) -> "CodepipelineStageBeforeEntryConditionRuleRuleTypeIdOutputReference":
-        return typing.cast("CodepipelineStageBeforeEntryConditionRuleRuleTypeIdOutputReference", jsii.get(self, "ruleTypeId"))
-
-    @builtins.property
-    @jsii.member(jsii_name="commandsInput")
-    def commands_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "commandsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="configurationInput")
-    def configuration_input(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "configurationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="inputArtifactsInput")
-    def input_artifacts_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "inputArtifactsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="regionInput")
-    def region_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "regionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArnInput")
-    def role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "roleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ruleTypeIdInput")
-    def rule_type_id_input(
-        self,
-    ) -> typing.Optional["CodepipelineStageBeforeEntryConditionRuleRuleTypeId"]:
-        return typing.cast(typing.Optional["CodepipelineStageBeforeEntryConditionRuleRuleTypeId"], jsii.get(self, "ruleTypeIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutInMinutesInput")
-    def timeout_in_minutes_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "timeoutInMinutesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="commands")
-    def commands(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "commands"))
-
-    @commands.setter
-    def commands(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5f1ed7601b0cb0cbe204c161291f0693fa9389282ef06861a872f980e76e9104)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "commands", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="configuration")
-    def configuration(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "configuration"))
-
-    @configuration.setter
-    def configuration(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a188a7ae69bcbf966c0069845fe9fbda44db03aa539b35424a4a5c3ca153cbaa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "configuration", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="inputArtifacts")
-    def input_artifacts(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "inputArtifacts"))
-
-    @input_artifacts.setter
-    def input_artifacts(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4a63b11bbaaaf56c49102f9259e86ddf1a148bb49b7ea221dc3c6c39cc59c814)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "inputArtifacts", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f92a287e7ca635240cddb6db289a9e0b5c4de98e7f408865e396b8d70e553196)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="region")
-    def region(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "region"))
-
-    @region.setter
-    def region(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78a8f74666b3447cc5ac7078fde2be622c308f659119520c4201d9ca96d24d0c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "region", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArn")
-    def role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "roleArn"))
-
-    @role_arn.setter
-    def role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fe0f1bb72c075a5be1c29bddbce4067f9d96cd37df1baa70f82f7562f6abbd59)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "roleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutInMinutes")
-    def timeout_in_minutes(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "timeoutInMinutes"))
-
-    @timeout_in_minutes.setter
-    def timeout_in_minutes(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__96314a34768c51cd7a0b01e9104c432b89158d8135192240bed7c2605b9f7fe1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "timeoutInMinutes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CodepipelineStageBeforeEntryConditionRule"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CodepipelineStageBeforeEntryConditionRule"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CodepipelineStageBeforeEntryConditionRule"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e0122a558c841c72bff13b16c6fd6f4c487b2a36608acce39bb869b6724eb33b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2705,10 +2343,10 @@ class CodepipelineStageBeforeEntryConditionRuleRuleTypeId:
         version: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.
-        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.
-        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.
-        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.
+        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#category Codepipeline#category}.
+        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider Codepipeline#provider}.
+        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#owner Codepipeline#owner}.
+        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#version Codepipeline#version}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__81572ebe1e1c8816755857830038abc17c330e8d14b45b2eb0ce98a4bb3dacfa)
@@ -2727,27 +2365,27 @@ class CodepipelineStageBeforeEntryConditionRuleRuleTypeId:
 
     @builtins.property
     def category(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#category Codepipeline#category}.'''
         result = self._values.get("category")
         assert result is not None, "Required property 'category' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def provider(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider Codepipeline#provider}.'''
         result = self._values.get("provider")
         assert result is not None, "Required property 'provider' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#owner Codepipeline#owner}.'''
         result = self._values.get("owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#version Codepipeline#version}.'''
         result = self._values.get("version")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2761,183 +2399,6 @@ class CodepipelineStageBeforeEntryConditionRuleRuleTypeId:
         return "CodepipelineStageBeforeEntryConditionRuleRuleTypeId(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineStageBeforeEntryConditionRuleRuleTypeIdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineStageBeforeEntryConditionRuleRuleTypeIdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e3cdd18942353af3b02d5ad648afa719124281cd9b9fd5dbfe7f3ab4e8ee4c4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetOwner")
-    def reset_owner(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOwner", []))
-
-    @jsii.member(jsii_name="resetVersion")
-    def reset_version(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVersion", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="categoryInput")
-    def category_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "categoryInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ownerInput")
-    def owner_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ownerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="providerInput")
-    def provider_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "providerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="versionInput")
-    def version_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "versionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="category")
-    def category(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "category"))
-
-    @category.setter
-    def category(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__054b3b487eab58025ae8591c8f31883097ea9ca0ae36156ea0fd788a8d64badc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "category", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="owner")
-    def owner(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "owner"))
-
-    @owner.setter
-    def owner(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8340f13710a8a82334c93744c987f28e3b6f40f5b0b3667de3a5770c015f789c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "owner", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="provider")
-    def provider(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "provider"))
-
-    @provider.setter
-    def provider(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f282c77f5793df37ed60814c4c74fc552cbd4fafc3bc9a89e167151633cb17e5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "provider", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="version")
-    def version(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "version"))
-
-    @version.setter
-    def version(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__282e4dfe3e0d61de2d91bdb4fe0e7060cb5789af2f9617b5482fbd8ec30b4ad2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "version", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineStageBeforeEntryConditionRuleRuleTypeId"]:
-        return typing.cast(typing.Optional["CodepipelineStageBeforeEntryConditionRuleRuleTypeId"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineStageBeforeEntryConditionRuleRuleTypeId"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5f51d24e1fba95dd0f5297519b74991c6469dfff1d88c8d3fb91b7165e5c23a0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CodepipelineStageBeforeEntryOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineStageBeforeEntryOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a727bb78f88d21fd1d657aa244e62e0a70ac3cee411c1ed232b1f8b44197815)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putCondition")
-    def put_condition(
-        self,
-        *,
-        rule: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CodepipelineStageBeforeEntryConditionRule", typing.Dict[builtins.str, typing.Any]]]],
-        result: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule Codepipeline#rule}
-        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.
-        '''
-        value = CodepipelineStageBeforeEntryCondition(rule=rule, result=result)
-
-        return typing.cast(None, jsii.invoke(self, "putCondition", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="condition")
-    def condition(self) -> "CodepipelineStageBeforeEntryConditionOutputReference":
-        return typing.cast("CodepipelineStageBeforeEntryConditionOutputReference", jsii.get(self, "condition"))
-
-    @builtins.property
-    @jsii.member(jsii_name="conditionInput")
-    def condition_input(
-        self,
-    ) -> typing.Optional["CodepipelineStageBeforeEntryCondition"]:
-        return typing.cast(typing.Optional["CodepipelineStageBeforeEntryCondition"], jsii.get(self, "conditionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["CodepipelineStageBeforeEntry"]:
-        return typing.cast(typing.Optional["CodepipelineStageBeforeEntry"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineStageBeforeEntry"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2ce1328982ce504a3bf6908fe87be1b64b7d12bbf82621ada3e4378d086e4ee1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class CodepipelineStageList(
@@ -3009,9 +2470,9 @@ class CodepipelineStageOnFailure:
         retry_configuration: typing.Optional[typing.Union["CodepipelineStageOnFailureRetryConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#condition Codepipeline#condition}
-        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.
-        :param retry_configuration: retry_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#retry_configuration Codepipeline#retry_configuration}
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#condition Codepipeline#condition}
+        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.
+        :param retry_configuration: retry_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#retry_configuration Codepipeline#retry_configuration}
         '''
         if isinstance(condition, dict):
             condition = CodepipelineStageOnFailureCondition(**condition)
@@ -3034,14 +2495,14 @@ class CodepipelineStageOnFailure:
     def condition(self) -> typing.Optional["CodepipelineStageOnFailureCondition"]:
         '''condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#condition Codepipeline#condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#condition Codepipeline#condition}
         '''
         result = self._values.get("condition")
         return typing.cast(typing.Optional["CodepipelineStageOnFailureCondition"], result)
 
     @builtins.property
     def result(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.'''
         result = self._values.get("result")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3051,7 +2512,7 @@ class CodepipelineStageOnFailure:
     ) -> typing.Optional["CodepipelineStageOnFailureRetryConfiguration"]:
         '''retry_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#retry_configuration Codepipeline#retry_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#retry_configuration Codepipeline#retry_configuration}
         '''
         result = self._values.get("retry_configuration")
         return typing.cast(typing.Optional["CodepipelineStageOnFailureRetryConfiguration"], result)
@@ -3081,8 +2542,8 @@ class CodepipelineStageOnFailureCondition:
         result: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule Codepipeline#rule}
-        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule Codepipeline#rule}
+        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b3f1cb225695821dbcb1d99c2a75933d6a3a4c99c4755f34081e71cc5469e1a6)
@@ -3100,7 +2561,7 @@ class CodepipelineStageOnFailureCondition:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageOnFailureConditionRule"]]:
         '''rule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule Codepipeline#rule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule Codepipeline#rule}
         '''
         result = self._values.get("rule")
         assert result is not None, "Required property 'rule' is missing"
@@ -3108,7 +2569,7 @@ class CodepipelineStageOnFailureCondition:
 
     @builtins.property
     def result(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.'''
         result = self._values.get("result")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3234,14 +2695,14 @@ class CodepipelineStageOnFailureConditionRule:
         timeout_in_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.
-        :param rule_type_id: rule_type_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
-        :param commands: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#commands Codepipeline#commands}.
-        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.
-        :param input_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
-        :param timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.
+        :param rule_type_id: rule_type_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
+        :param commands: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#commands Codepipeline#commands}.
+        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.
+        :param input_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
+        :param timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.
         '''
         if isinstance(rule_type_id, dict):
             rule_type_id = CodepipelineStageOnFailureConditionRuleRuleTypeId(**rule_type_id)
@@ -3274,7 +2735,7 @@ class CodepipelineStageOnFailureConditionRule:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -3283,7 +2744,7 @@ class CodepipelineStageOnFailureConditionRule:
     def rule_type_id(self) -> "CodepipelineStageOnFailureConditionRuleRuleTypeId":
         '''rule_type_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
         '''
         result = self._values.get("rule_type_id")
         assert result is not None, "Required property 'rule_type_id' is missing"
@@ -3291,7 +2752,7 @@ class CodepipelineStageOnFailureConditionRule:
 
     @builtins.property
     def commands(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#commands Codepipeline#commands}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#commands Codepipeline#commands}.'''
         result = self._values.get("commands")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -3299,31 +2760,31 @@ class CodepipelineStageOnFailureConditionRule:
     def configuration(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.'''
         result = self._values.get("configuration")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def input_artifacts(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.'''
         result = self._values.get("input_artifacts")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
         result = self._values.get("role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def timeout_in_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.'''
         result = self._values.get("timeout_in_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3429,10 +2890,10 @@ class CodepipelineStageOnFailureConditionRuleOutputReference(
         version: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.
-        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.
-        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.
-        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.
+        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#category Codepipeline#category}.
+        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider Codepipeline#provider}.
+        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#owner Codepipeline#owner}.
+        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#version Codepipeline#version}.
         '''
         value = CodepipelineStageOnFailureConditionRuleRuleTypeId(
             category=category, provider=provider, owner=owner, version=version
@@ -3637,10 +3098,10 @@ class CodepipelineStageOnFailureConditionRuleRuleTypeId:
         version: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.
-        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.
-        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.
-        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.
+        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#category Codepipeline#category}.
+        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider Codepipeline#provider}.
+        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#owner Codepipeline#owner}.
+        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#version Codepipeline#version}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__426cf8023bf3420d5ad1f73a1c9abf004cf6870bf7cc27b7f08ed4b790dc3300)
@@ -3659,27 +3120,27 @@ class CodepipelineStageOnFailureConditionRuleRuleTypeId:
 
     @builtins.property
     def category(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#category Codepipeline#category}.'''
         result = self._values.get("category")
         assert result is not None, "Required property 'category' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def provider(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider Codepipeline#provider}.'''
         result = self._values.get("provider")
         assert result is not None, "Required property 'provider' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#owner Codepipeline#owner}.'''
         result = self._values.get("owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#version Codepipeline#version}.'''
         result = self._values.get("version")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3837,8 +3298,8 @@ class CodepipelineStageOnFailureOutputReference(
         result: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule Codepipeline#rule}
-        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule Codepipeline#rule}
+        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.
         '''
         value = CodepipelineStageOnFailureCondition(rule=rule, result=result)
 
@@ -3851,7 +3312,7 @@ class CodepipelineStageOnFailureOutputReference(
         retry_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param retry_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#retry_mode Codepipeline#retry_mode}.
+        :param retry_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#retry_mode Codepipeline#retry_mode}.
         '''
         value = CodepipelineStageOnFailureRetryConfiguration(retry_mode=retry_mode)
 
@@ -3934,7 +3395,7 @@ class CodepipelineStageOnFailureOutputReference(
 class CodepipelineStageOnFailureRetryConfiguration:
     def __init__(self, *, retry_mode: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param retry_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#retry_mode Codepipeline#retry_mode}.
+        :param retry_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#retry_mode Codepipeline#retry_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b75034ffafd7a55938ba135d4f7668c9b85fb7b9857fc949526d058f71d2e74f)
@@ -3945,7 +3406,7 @@ class CodepipelineStageOnFailureRetryConfiguration:
 
     @builtins.property
     def retry_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#retry_mode Codepipeline#retry_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#retry_mode Codepipeline#retry_mode}.'''
         result = self._values.get("retry_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4032,7 +3493,7 @@ class CodepipelineStageOnSuccess:
         condition: typing.Union["CodepipelineStageOnSuccessCondition", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#condition Codepipeline#condition}
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#condition Codepipeline#condition}
         '''
         if isinstance(condition, dict):
             condition = CodepipelineStageOnSuccessCondition(**condition)
@@ -4047,7 +3508,7 @@ class CodepipelineStageOnSuccess:
     def condition(self) -> "CodepipelineStageOnSuccessCondition":
         '''condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#condition Codepipeline#condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#condition Codepipeline#condition}
         '''
         result = self._values.get("condition")
         assert result is not None, "Required property 'condition' is missing"
@@ -4078,8 +3539,8 @@ class CodepipelineStageOnSuccessCondition:
         result: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule Codepipeline#rule}
-        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule Codepipeline#rule}
+        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cc53a785750e6ea1903b262d4f737fe73364fbcedd6da991726cf0ebad9a3d0c)
@@ -4097,7 +3558,7 @@ class CodepipelineStageOnSuccessCondition:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageOnSuccessConditionRule"]]:
         '''rule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule Codepipeline#rule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule Codepipeline#rule}
         '''
         result = self._values.get("rule")
         assert result is not None, "Required property 'rule' is missing"
@@ -4105,7 +3566,7 @@ class CodepipelineStageOnSuccessCondition:
 
     @builtins.property
     def result(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.'''
         result = self._values.get("result")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4119,88 +3580,6 @@ class CodepipelineStageOnSuccessCondition:
         return "CodepipelineStageOnSuccessCondition(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineStageOnSuccessConditionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineStageOnSuccessConditionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__086254891059a39c78b73c0187211ca0a7e3e133a8a75e5ec5ed5e2d2261d584)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putRule")
-    def put_rule(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CodepipelineStageOnSuccessConditionRule", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2081711712120c4fc8a315d13d44a6fa1dde7c11b10eaa3b4c3e2d45689bf18d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putRule", [value]))
-
-    @jsii.member(jsii_name="resetResult")
-    def reset_result(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetResult", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="rule")
-    def rule(self) -> "CodepipelineStageOnSuccessConditionRuleList":
-        return typing.cast("CodepipelineStageOnSuccessConditionRuleList", jsii.get(self, "rule"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resultInput")
-    def result_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "resultInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ruleInput")
-    def rule_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageOnSuccessConditionRule"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageOnSuccessConditionRule"]]], jsii.get(self, "ruleInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="result")
-    def result(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "result"))
-
-    @result.setter
-    def result(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7a022e0d9210a12611e409fb23b2c630e2dbb6afdf70d90dda6ca24d1693fc95)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "result", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["CodepipelineStageOnSuccessCondition"]:
-        return typing.cast(typing.Optional["CodepipelineStageOnSuccessCondition"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineStageOnSuccessCondition"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__08b4f5ef5228a546b26f85a837fea42d59695c10883e4aaef24c855cb3de3883)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4231,14 +3610,14 @@ class CodepipelineStageOnSuccessConditionRule:
         timeout_in_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.
-        :param rule_type_id: rule_type_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
-        :param commands: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#commands Codepipeline#commands}.
-        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.
-        :param input_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
-        :param timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.
+        :param rule_type_id: rule_type_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
+        :param commands: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#commands Codepipeline#commands}.
+        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.
+        :param input_artifacts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.
+        :param timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.
         '''
         if isinstance(rule_type_id, dict):
             rule_type_id = CodepipelineStageOnSuccessConditionRuleRuleTypeId(**rule_type_id)
@@ -4271,7 +3650,7 @@ class CodepipelineStageOnSuccessConditionRule:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -4280,7 +3659,7 @@ class CodepipelineStageOnSuccessConditionRule:
     def rule_type_id(self) -> "CodepipelineStageOnSuccessConditionRuleRuleTypeId":
         '''rule_type_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule_type_id Codepipeline#rule_type_id}
         '''
         result = self._values.get("rule_type_id")
         assert result is not None, "Required property 'rule_type_id' is missing"
@@ -4288,7 +3667,7 @@ class CodepipelineStageOnSuccessConditionRule:
 
     @builtins.property
     def commands(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#commands Codepipeline#commands}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#commands Codepipeline#commands}.'''
         result = self._values.get("commands")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -4296,31 +3675,31 @@ class CodepipelineStageOnSuccessConditionRule:
     def configuration(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#configuration Codepipeline#configuration}.'''
         result = self._values.get("configuration")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def input_artifacts(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#input_artifacts Codepipeline#input_artifacts}.'''
         result = self._values.get("input_artifacts")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#region Codepipeline#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#region Codepipeline#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#role_arn Codepipeline#role_arn}.'''
         result = self._values.get("role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def timeout_in_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#timeout_in_minutes Codepipeline#timeout_in_minutes}.'''
         result = self._values.get("timeout_in_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4334,284 +3713,6 @@ class CodepipelineStageOnSuccessConditionRule:
         return "CodepipelineStageOnSuccessConditionRule(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineStageOnSuccessConditionRuleList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineStageOnSuccessConditionRuleList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bd40b16d82a90d694d75eee9760bdf8273a3733e3b72c29f95f872de449968b7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CodepipelineStageOnSuccessConditionRuleOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__599a75d57ba9e822fbfd7cc8960ccec5f935c593aeff1562f500e96c8108d05e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CodepipelineStageOnSuccessConditionRuleOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageOnSuccessConditionRule"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageOnSuccessConditionRule"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineStageOnSuccessConditionRule"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cc65e4199fae91e6b35c38c6d3c02cfba747fb4f01803a3f4626f2a7f9642714)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class CodepipelineStageOnSuccessConditionRuleOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineStageOnSuccessConditionRuleOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db9c8e86b6745ef1224ffaa33ac60edc4dd4e021392b8d57de9ca39190bc7bf0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putRuleTypeId")
-    def put_rule_type_id(
-        self,
-        *,
-        category: builtins.str,
-        provider: builtins.str,
-        owner: typing.Optional[builtins.str] = None,
-        version: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.
-        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.
-        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.
-        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.
-        '''
-        value = CodepipelineStageOnSuccessConditionRuleRuleTypeId(
-            category=category, provider=provider, owner=owner, version=version
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putRuleTypeId", [value]))
-
-    @jsii.member(jsii_name="resetCommands")
-    def reset_commands(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCommands", []))
-
-    @jsii.member(jsii_name="resetConfiguration")
-    def reset_configuration(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetConfiguration", []))
-
-    @jsii.member(jsii_name="resetInputArtifacts")
-    def reset_input_artifacts(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInputArtifacts", []))
-
-    @jsii.member(jsii_name="resetRegion")
-    def reset_region(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRegion", []))
-
-    @jsii.member(jsii_name="resetRoleArn")
-    def reset_role_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRoleArn", []))
-
-    @jsii.member(jsii_name="resetTimeoutInMinutes")
-    def reset_timeout_in_minutes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTimeoutInMinutes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="ruleTypeId")
-    def rule_type_id(
-        self,
-    ) -> "CodepipelineStageOnSuccessConditionRuleRuleTypeIdOutputReference":
-        return typing.cast("CodepipelineStageOnSuccessConditionRuleRuleTypeIdOutputReference", jsii.get(self, "ruleTypeId"))
-
-    @builtins.property
-    @jsii.member(jsii_name="commandsInput")
-    def commands_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "commandsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="configurationInput")
-    def configuration_input(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "configurationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="inputArtifactsInput")
-    def input_artifacts_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "inputArtifactsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="regionInput")
-    def region_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "regionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArnInput")
-    def role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "roleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ruleTypeIdInput")
-    def rule_type_id_input(
-        self,
-    ) -> typing.Optional["CodepipelineStageOnSuccessConditionRuleRuleTypeId"]:
-        return typing.cast(typing.Optional["CodepipelineStageOnSuccessConditionRuleRuleTypeId"], jsii.get(self, "ruleTypeIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutInMinutesInput")
-    def timeout_in_minutes_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "timeoutInMinutesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="commands")
-    def commands(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "commands"))
-
-    @commands.setter
-    def commands(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b9fffcc442c0942cd482421cd49a1f4fe53663004883c1b9f4ff5435e44d6ad8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "commands", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="configuration")
-    def configuration(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "configuration"))
-
-    @configuration.setter
-    def configuration(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ecb743f1f7834b44b528d359df629df04d0f4dd794bc8c91e163f92d66b87c96)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "configuration", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="inputArtifacts")
-    def input_artifacts(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "inputArtifacts"))
-
-    @input_artifacts.setter
-    def input_artifacts(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__990a1ac674ede941b0b3fc7077c38f8c53bc782fdea8c0d6ea78aa69e9abd401)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "inputArtifacts", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fcab809a8629d763e39aaea8bd3b8265f8e3407dfb728a28bee0b5dedffa0068)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="region")
-    def region(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "region"))
-
-    @region.setter
-    def region(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__61a3034b1f2a22299ecb728769698bfee696ca2dff3509e8220411ea27bbe7e7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "region", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="roleArn")
-    def role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "roleArn"))
-
-    @role_arn.setter
-    def role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__62222bf31a88da32c73f9474420ad9c0de37d71471f6df8e57a9c5ac79efbc9a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "roleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutInMinutes")
-    def timeout_in_minutes(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "timeoutInMinutes"))
-
-    @timeout_in_minutes.setter
-    def timeout_in_minutes(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b0874353bf36fafb2453a8467610077debf625088e4acb52df17102e78c79df8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "timeoutInMinutes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CodepipelineStageOnSuccessConditionRule"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CodepipelineStageOnSuccessConditionRule"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "CodepipelineStageOnSuccessConditionRule"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc1361e1765d49be169e2ea7e928a6d272a485d5dcb15bdf99fc292f6cd84c38)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4634,10 +3735,10 @@ class CodepipelineStageOnSuccessConditionRuleRuleTypeId:
         version: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.
-        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.
-        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.
-        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.
+        :param category: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#category Codepipeline#category}.
+        :param provider: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider Codepipeline#provider}.
+        :param owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#owner Codepipeline#owner}.
+        :param version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#version Codepipeline#version}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2810a7f1c128e52c665abd9b1d50e0730542bf383e750e7192b203ed677587a1)
@@ -4656,27 +3757,27 @@ class CodepipelineStageOnSuccessConditionRuleRuleTypeId:
 
     @builtins.property
     def category(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#category Codepipeline#category}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#category Codepipeline#category}.'''
         result = self._values.get("category")
         assert result is not None, "Required property 'category' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def provider(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider Codepipeline#provider}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider Codepipeline#provider}.'''
         result = self._values.get("provider")
         assert result is not None, "Required property 'provider' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#owner Codepipeline#owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#owner Codepipeline#owner}.'''
         result = self._values.get("owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#version Codepipeline#version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#version Codepipeline#version}.'''
         result = self._values.get("version")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4690,120 +3791,6 @@ class CodepipelineStageOnSuccessConditionRuleRuleTypeId:
         return "CodepipelineStageOnSuccessConditionRuleRuleTypeId(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineStageOnSuccessConditionRuleRuleTypeIdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineStageOnSuccessConditionRuleRuleTypeIdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__939658f60e5acfc015c32ae9b80b3e077b204beb4a2f06b9dc8281c9984cc179)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetOwner")
-    def reset_owner(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOwner", []))
-
-    @jsii.member(jsii_name="resetVersion")
-    def reset_version(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVersion", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="categoryInput")
-    def category_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "categoryInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ownerInput")
-    def owner_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ownerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="providerInput")
-    def provider_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "providerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="versionInput")
-    def version_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "versionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="category")
-    def category(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "category"))
-
-    @category.setter
-    def category(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__81659f073a934a31ee97cefe60f90e842a3d1a6facceb2fc9ddf1f3ece44b5f1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "category", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="owner")
-    def owner(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "owner"))
-
-    @owner.setter
-    def owner(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ec1b859ded99229e11e51e98e08db5e980dc4734ce05a7731b1fb8c87491f72d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "owner", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="provider")
-    def provider(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "provider"))
-
-    @provider.setter
-    def provider(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5310b6a775238a2dcad25df4def66ee9e85e1c6af85c8f35c2eabb3d0cbb37b2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "provider", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="version")
-    def version(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "version"))
-
-    @version.setter
-    def version(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__745ecbd089aec22789ac711e942df6db119c7d61f6629db0fdbff8fea615e4ba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "version", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineStageOnSuccessConditionRuleRuleTypeId"]:
-        return typing.cast(typing.Optional["CodepipelineStageOnSuccessConditionRuleRuleTypeId"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineStageOnSuccessConditionRuleRuleTypeId"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5bd4bbf00b602f1a55722755ad2a80964b062c2afc929758b19731533d7b59f4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class CodepipelineStageOnSuccessOutputReference(
@@ -4834,8 +3821,8 @@ class CodepipelineStageOnSuccessOutputReference(
         result: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#rule Codepipeline#rule}
-        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#rule Codepipeline#rule}
+        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.
         '''
         value = CodepipelineStageOnSuccessCondition(rule=rule, result=result)
 
@@ -4843,8 +3830,8 @@ class CodepipelineStageOnSuccessOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="condition")
-    def condition(self) -> "CodepipelineStageOnSuccessConditionOutputReference":
-        return typing.cast("CodepipelineStageOnSuccessConditionOutputReference", jsii.get(self, "condition"))
+    def condition(self) -> "CodepipelineStageOnFailureConditionOutputReference":
+        return typing.cast("CodepipelineStageOnFailureConditionOutputReference", jsii.get(self, "condition"))
 
     @builtins.property
     @jsii.member(jsii_name="conditionInput")
@@ -4913,7 +3900,7 @@ class CodepipelineStageOutputReference(
         condition: typing.Union["CodepipelineStageBeforeEntryCondition", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#condition Codepipeline#condition}
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#condition Codepipeline#condition}
         '''
         value = CodepipelineStageBeforeEntry(condition=condition)
 
@@ -4928,9 +3915,9 @@ class CodepipelineStageOutputReference(
         retry_configuration: typing.Optional[typing.Union["CodepipelineStageOnFailureRetryConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#condition Codepipeline#condition}
-        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#result Codepipeline#result}.
-        :param retry_configuration: retry_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#retry_configuration Codepipeline#retry_configuration}
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#condition Codepipeline#condition}
+        :param result: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#result Codepipeline#result}.
+        :param retry_configuration: retry_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#retry_configuration Codepipeline#retry_configuration}
         '''
         value = CodepipelineStageOnFailure(
             condition=condition, result=result, retry_configuration=retry_configuration
@@ -4945,7 +3932,7 @@ class CodepipelineStageOutputReference(
         condition: typing.Union["CodepipelineStageOnSuccessCondition", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#condition Codepipeline#condition}
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#condition Codepipeline#condition}
         '''
         value = CodepipelineStageOnSuccess(condition=condition)
 
@@ -4970,8 +3957,8 @@ class CodepipelineStageOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="beforeEntry")
-    def before_entry(self) -> "CodepipelineStageBeforeEntryOutputReference":
-        return typing.cast("CodepipelineStageBeforeEntryOutputReference", jsii.get(self, "beforeEntry"))
+    def before_entry(self) -> "CodepipelineStageOnSuccessOutputReference":
+        return typing.cast("CodepipelineStageOnSuccessOutputReference", jsii.get(self, "beforeEntry"))
 
     @builtins.property
     @jsii.member(jsii_name="onFailure")
@@ -5056,8 +4043,8 @@ class CodepipelineTrigger:
         provider_type: builtins.str,
     ) -> None:
         '''
-        :param git_configuration: git_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#git_configuration Codepipeline#git_configuration}
-        :param provider_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider_type Codepipeline#provider_type}.
+        :param git_configuration: git_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#git_configuration Codepipeline#git_configuration}
+        :param provider_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider_type Codepipeline#provider_type}.
         '''
         if isinstance(git_configuration, dict):
             git_configuration = CodepipelineTriggerGitConfiguration(**git_configuration)
@@ -5074,7 +4061,7 @@ class CodepipelineTrigger:
     def git_configuration(self) -> "CodepipelineTriggerGitConfiguration":
         '''git_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#git_configuration Codepipeline#git_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#git_configuration Codepipeline#git_configuration}
         '''
         result = self._values.get("git_configuration")
         assert result is not None, "Required property 'git_configuration' is missing"
@@ -5082,7 +4069,7 @@ class CodepipelineTrigger:
 
     @builtins.property
     def provider_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#provider_type Codepipeline#provider_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#provider_type Codepipeline#provider_type}.'''
         result = self._values.get("provider_type")
         assert result is not None, "Required property 'provider_type' is missing"
         return typing.cast(builtins.str, result)
@@ -5279,97 +4266,6 @@ class CodepipelineTriggerAllGitConfigurationPullRequestBranches:
         )
 
 
-class CodepipelineTriggerAllGitConfigurationPullRequestBranchesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPullRequestBranchesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3027f5e23bb70663399eac68cb0ea68e91076fb84456a0191bd678bed8ca0775)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CodepipelineTriggerAllGitConfigurationPullRequestBranchesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__544f1f12566ea4b78245ebbe6b537c5fe61615769f71d544e9b582c747cc18e2)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CodepipelineTriggerAllGitConfigurationPullRequestBranchesOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class CodepipelineTriggerAllGitConfigurationPullRequestBranchesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPullRequestBranchesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30fe1b73168e776952c348b70ce22183e2511e988dbf969a887c355848a0f98b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="excludes")
-    def excludes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "excludes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includes")
-    def includes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "includes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineTriggerAllGitConfigurationPullRequestBranches"]:
-        return typing.cast(typing.Optional["CodepipelineTriggerAllGitConfigurationPullRequestBranches"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineTriggerAllGitConfigurationPullRequestBranches"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__47efb4f7cefb96d83202152d06f2c11bf77389bd8335190210edee38e5a2e9cc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPullRequestFilePaths",
     jsii_struct_bases=[],
@@ -5389,97 +4285,6 @@ class CodepipelineTriggerAllGitConfigurationPullRequestFilePaths:
         return "CodepipelineTriggerAllGitConfigurationPullRequestFilePaths(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineTriggerAllGitConfigurationPullRequestFilePathsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPullRequestFilePathsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2db7c084fa96edfbd61d940d6ed7f2fee33dbf0db052ccb3d4597a0d99d902e6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CodepipelineTriggerAllGitConfigurationPullRequestFilePathsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b7aa66d4e2046a9908a9b5fe00855cebc3bb5275058e73aa54cf54445782e844)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CodepipelineTriggerAllGitConfigurationPullRequestFilePathsOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class CodepipelineTriggerAllGitConfigurationPullRequestFilePathsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPullRequestFilePathsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__66ed1c447c97410d81947feb08ce015986ff4c95053d7f8d75593a2249ce5ce4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="excludes")
-    def excludes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "excludes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includes")
-    def includes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "includes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineTriggerAllGitConfigurationPullRequestFilePaths"]:
-        return typing.cast(typing.Optional["CodepipelineTriggerAllGitConfigurationPullRequestFilePaths"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineTriggerAllGitConfigurationPullRequestFilePaths"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__346e14e2f9e1666f9279da5dae7b2bd42b7179f45bbeade68124e59d06bd8e88)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class CodepipelineTriggerAllGitConfigurationPullRequestList(
@@ -5547,10 +4352,8 @@ class CodepipelineTriggerAllGitConfigurationPullRequestOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="branches")
-    def branches(
-        self,
-    ) -> "CodepipelineTriggerAllGitConfigurationPullRequestBranchesList":
-        return typing.cast("CodepipelineTriggerAllGitConfigurationPullRequestBranchesList", jsii.get(self, "branches"))
+    def branches(self) -> "CodepipelineTriggerAllGitConfigurationPushTagsList":
+        return typing.cast("CodepipelineTriggerAllGitConfigurationPushTagsList", jsii.get(self, "branches"))
 
     @builtins.property
     @jsii.member(jsii_name="events")
@@ -5559,10 +4362,8 @@ class CodepipelineTriggerAllGitConfigurationPullRequestOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="filePaths")
-    def file_paths(
-        self,
-    ) -> "CodepipelineTriggerAllGitConfigurationPullRequestFilePathsList":
-        return typing.cast("CodepipelineTriggerAllGitConfigurationPullRequestFilePathsList", jsii.get(self, "filePaths"))
+    def file_paths(self) -> "CodepipelineTriggerAllGitConfigurationPushTagsList":
+        return typing.cast("CodepipelineTriggerAllGitConfigurationPushTagsList", jsii.get(self, "filePaths"))
 
     @builtins.property
     @jsii.member(jsii_name="internalValue")
@@ -5624,97 +4425,6 @@ class CodepipelineTriggerAllGitConfigurationPushBranches:
         )
 
 
-class CodepipelineTriggerAllGitConfigurationPushBranchesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPushBranchesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e188170e6f84cd623be1d67e4aa003223abfed6d6f4750ef793b1d7c9452a70e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CodepipelineTriggerAllGitConfigurationPushBranchesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6dcc92124686b48ece411d98db35be3e4ea1303ad9ca069b4415151a6f38d01c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CodepipelineTriggerAllGitConfigurationPushBranchesOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class CodepipelineTriggerAllGitConfigurationPushBranchesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPushBranchesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6b41a5cd1c8fdb88e56045b5e878e40c8c9594ec98ac351fac7bc2ddd26e7e50)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="excludes")
-    def excludes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "excludes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includes")
-    def includes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "includes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineTriggerAllGitConfigurationPushBranches"]:
-        return typing.cast(typing.Optional["CodepipelineTriggerAllGitConfigurationPushBranches"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineTriggerAllGitConfigurationPushBranches"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eddd00c8723f8919ea49304a585105f3dc1f74c29a8506a6c9a988d2980a148b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPushFilePaths",
     jsii_struct_bases=[],
@@ -5734,97 +4444,6 @@ class CodepipelineTriggerAllGitConfigurationPushFilePaths:
         return "CodepipelineTriggerAllGitConfigurationPushFilePaths(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineTriggerAllGitConfigurationPushFilePathsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPushFilePathsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94d34d520c13b1f7f7d03d55796bd789f3510a1b1635803d18750ea4a486c2ab)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "CodepipelineTriggerAllGitConfigurationPushFilePathsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fbb13a72eff7f01388ad382ccb7b2b8438be5a37b06bd88e1b04ccd4a9a8391f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("CodepipelineTriggerAllGitConfigurationPushFilePathsOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class CodepipelineTriggerAllGitConfigurationPushFilePathsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerAllGitConfigurationPushFilePathsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c4df6333a749e4ba071539a35e99e81f0dd6565eed5aa5745cd32d151aa9a870)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="excludes")
-    def excludes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "excludes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includes")
-    def includes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "includes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineTriggerAllGitConfigurationPushFilePaths"]:
-        return typing.cast(typing.Optional["CodepipelineTriggerAllGitConfigurationPushFilePaths"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineTriggerAllGitConfigurationPushFilePaths"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d117f8c21b1c78c6a4b9475af6e1b6ea8e699a32c38e4b9732dfd610315aea39)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class CodepipelineTriggerAllGitConfigurationPushList(
@@ -5892,13 +4511,13 @@ class CodepipelineTriggerAllGitConfigurationPushOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="branches")
-    def branches(self) -> "CodepipelineTriggerAllGitConfigurationPushBranchesList":
-        return typing.cast("CodepipelineTriggerAllGitConfigurationPushBranchesList", jsii.get(self, "branches"))
+    def branches(self) -> "CodepipelineTriggerAllGitConfigurationPushTagsList":
+        return typing.cast("CodepipelineTriggerAllGitConfigurationPushTagsList", jsii.get(self, "branches"))
 
     @builtins.property
     @jsii.member(jsii_name="filePaths")
-    def file_paths(self) -> "CodepipelineTriggerAllGitConfigurationPushFilePathsList":
-        return typing.cast("CodepipelineTriggerAllGitConfigurationPushFilePathsList", jsii.get(self, "filePaths"))
+    def file_paths(self) -> "CodepipelineTriggerAllGitConfigurationPushTagsList":
+        return typing.cast("CodepipelineTriggerAllGitConfigurationPushTagsList", jsii.get(self, "filePaths"))
 
     @builtins.property
     @jsii.member(jsii_name="tags")
@@ -6136,9 +4755,9 @@ class CodepipelineTriggerGitConfiguration:
         push: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CodepipelineTriggerGitConfigurationPush", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param source_action_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#source_action_name Codepipeline#source_action_name}.
-        :param pull_request: pull_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#pull_request Codepipeline#pull_request}
-        :param push: push block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#push Codepipeline#push}
+        :param source_action_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#source_action_name Codepipeline#source_action_name}.
+        :param pull_request: pull_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#pull_request Codepipeline#pull_request}
+        :param push: push block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#push Codepipeline#push}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a2a3b035399fc067ec83cc591c4a607ea65ca05973cd8056206e26e89b8dd803)
@@ -6155,7 +4774,7 @@ class CodepipelineTriggerGitConfiguration:
 
     @builtins.property
     def source_action_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#source_action_name Codepipeline#source_action_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#source_action_name Codepipeline#source_action_name}.'''
         result = self._values.get("source_action_name")
         assert result is not None, "Required property 'source_action_name' is missing"
         return typing.cast(builtins.str, result)
@@ -6166,7 +4785,7 @@ class CodepipelineTriggerGitConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineTriggerGitConfigurationPullRequest"]]]:
         '''pull_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#pull_request Codepipeline#pull_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#pull_request Codepipeline#pull_request}
         '''
         result = self._values.get("pull_request")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineTriggerGitConfigurationPullRequest"]]], result)
@@ -6177,7 +4796,7 @@ class CodepipelineTriggerGitConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineTriggerGitConfigurationPush"]]]:
         '''push block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#push Codepipeline#push}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#push Codepipeline#push}
         '''
         result = self._values.get("push")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["CodepipelineTriggerGitConfigurationPush"]]], result)
@@ -6323,9 +4942,9 @@ class CodepipelineTriggerGitConfigurationPullRequest:
         file_paths: typing.Optional[typing.Union["CodepipelineTriggerGitConfigurationPullRequestFilePaths", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param branches: branches block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#branches Codepipeline#branches}
-        :param events: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#events Codepipeline#events}.
-        :param file_paths: file_paths block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#file_paths Codepipeline#file_paths}
+        :param branches: branches block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#branches Codepipeline#branches}
+        :param events: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#events Codepipeline#events}.
+        :param file_paths: file_paths block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#file_paths Codepipeline#file_paths}
         '''
         if isinstance(branches, dict):
             branches = CodepipelineTriggerGitConfigurationPullRequestBranches(**branches)
@@ -6350,14 +4969,14 @@ class CodepipelineTriggerGitConfigurationPullRequest:
     ) -> typing.Optional["CodepipelineTriggerGitConfigurationPullRequestBranches"]:
         '''branches block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#branches Codepipeline#branches}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#branches Codepipeline#branches}
         '''
         result = self._values.get("branches")
         return typing.cast(typing.Optional["CodepipelineTriggerGitConfigurationPullRequestBranches"], result)
 
     @builtins.property
     def events(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#events Codepipeline#events}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#events Codepipeline#events}.'''
         result = self._values.get("events")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -6367,7 +4986,7 @@ class CodepipelineTriggerGitConfigurationPullRequest:
     ) -> typing.Optional["CodepipelineTriggerGitConfigurationPullRequestFilePaths"]:
         '''file_paths block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#file_paths Codepipeline#file_paths}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#file_paths Codepipeline#file_paths}
         '''
         result = self._values.get("file_paths")
         return typing.cast(typing.Optional["CodepipelineTriggerGitConfigurationPullRequestFilePaths"], result)
@@ -6397,8 +5016,8 @@ class CodepipelineTriggerGitConfigurationPullRequestBranches:
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ee52a7250d48b36c91c56fdc93f8ce5bb7e0d6c16af30d926cbde7f345deab18)
@@ -6412,13 +5031,13 @@ class CodepipelineTriggerGitConfigurationPullRequestBranches:
 
     @builtins.property
     def excludes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
         result = self._values.get("excludes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def includes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
         result = self._values.get("includes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -6434,86 +5053,6 @@ class CodepipelineTriggerGitConfigurationPullRequestBranches:
         )
 
 
-class CodepipelineTriggerGitConfigurationPullRequestBranchesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerGitConfigurationPullRequestBranchesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__046e8800a33efb2d08c9cd52d28bece4e6543bac1b3589a36db37e87d7be9753)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetExcludes")
-    def reset_excludes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExcludes", []))
-
-    @jsii.member(jsii_name="resetIncludes")
-    def reset_includes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="excludesInput")
-    def excludes_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "excludesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includesInput")
-    def includes_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "includesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="excludes")
-    def excludes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "excludes"))
-
-    @excludes.setter
-    def excludes(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94dc2bf56ec4cdf25d1ce5290fe23115e6eb837d412641953fc46405cd5af774)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "excludes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="includes")
-    def includes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "includes"))
-
-    @includes.setter
-    def includes(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6ee2c7f2d94f9a08aa6997e285a646be2f1ac07841e71d53a5f105bfa412e056)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineTriggerGitConfigurationPullRequestBranches"]:
-        return typing.cast(typing.Optional["CodepipelineTriggerGitConfigurationPullRequestBranches"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineTriggerGitConfigurationPullRequestBranches"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2e664137a2e570b1e21390ae53c1c080b7e500e8ca522d6ecc66e673d37cc9d2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerGitConfigurationPullRequestFilePaths",
     jsii_struct_bases=[],
@@ -6527,8 +5066,8 @@ class CodepipelineTriggerGitConfigurationPullRequestFilePaths:
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2ab73934b63ff300fbf70210f82d4184a449a468eeb232a684593e88ae5f6cb9)
@@ -6542,13 +5081,13 @@ class CodepipelineTriggerGitConfigurationPullRequestFilePaths:
 
     @builtins.property
     def excludes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
         result = self._values.get("excludes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def includes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
         result = self._values.get("includes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -6562,86 +5101,6 @@ class CodepipelineTriggerGitConfigurationPullRequestFilePaths:
         return "CodepipelineTriggerGitConfigurationPullRequestFilePaths(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineTriggerGitConfigurationPullRequestFilePathsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerGitConfigurationPullRequestFilePathsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3c0de5a6252e77c5fb447eccae6ce96e200856bd9dd16c12099cddd4d938b28c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetExcludes")
-    def reset_excludes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExcludes", []))
-
-    @jsii.member(jsii_name="resetIncludes")
-    def reset_includes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="excludesInput")
-    def excludes_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "excludesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includesInput")
-    def includes_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "includesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="excludes")
-    def excludes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "excludes"))
-
-    @excludes.setter
-    def excludes(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6682ff63042dace31a3cc977f7d8178d59a04cdd22dac4aa9bc838231353c09)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "excludes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="includes")
-    def includes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "includes"))
-
-    @includes.setter
-    def includes(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bcbc38963f255a16352d0a65866641c0b18c770da6219af84c85ecd6b6baa9f7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineTriggerGitConfigurationPullRequestFilePaths"]:
-        return typing.cast(typing.Optional["CodepipelineTriggerGitConfigurationPullRequestFilePaths"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineTriggerGitConfigurationPullRequestFilePaths"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9aec0f39a7538e6d8e5a092ddd0dcf6cf048cd8c378393a6a93cfb2bdc985050)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class CodepipelineTriggerGitConfigurationPullRequestList(
@@ -6732,8 +5191,8 @@ class CodepipelineTriggerGitConfigurationPullRequestOutputReference(
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         value = CodepipelineTriggerGitConfigurationPullRequestBranches(
             excludes=excludes, includes=includes
@@ -6749,8 +5208,8 @@ class CodepipelineTriggerGitConfigurationPullRequestOutputReference(
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         value = CodepipelineTriggerGitConfigurationPullRequestFilePaths(
             excludes=excludes, includes=includes
@@ -6772,17 +5231,15 @@ class CodepipelineTriggerGitConfigurationPullRequestOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="branches")
-    def branches(
-        self,
-    ) -> "CodepipelineTriggerGitConfigurationPullRequestBranchesOutputReference":
-        return typing.cast("CodepipelineTriggerGitConfigurationPullRequestBranchesOutputReference", jsii.get(self, "branches"))
+    def branches(self) -> "CodepipelineTriggerGitConfigurationPushTagsOutputReference":
+        return typing.cast("CodepipelineTriggerGitConfigurationPushTagsOutputReference", jsii.get(self, "branches"))
 
     @builtins.property
     @jsii.member(jsii_name="filePaths")
     def file_paths(
         self,
-    ) -> "CodepipelineTriggerGitConfigurationPullRequestFilePathsOutputReference":
-        return typing.cast("CodepipelineTriggerGitConfigurationPullRequestFilePathsOutputReference", jsii.get(self, "filePaths"))
+    ) -> "CodepipelineTriggerGitConfigurationPushTagsOutputReference":
+        return typing.cast("CodepipelineTriggerGitConfigurationPushTagsOutputReference", jsii.get(self, "filePaths"))
 
     @builtins.property
     @jsii.member(jsii_name="branchesInput")
@@ -6847,9 +5304,9 @@ class CodepipelineTriggerGitConfigurationPush:
         tags: typing.Optional[typing.Union["CodepipelineTriggerGitConfigurationPushTags", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param branches: branches block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#branches Codepipeline#branches}
-        :param file_paths: file_paths block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#file_paths Codepipeline#file_paths}
-        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#tags Codepipeline#tags}
+        :param branches: branches block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#branches Codepipeline#branches}
+        :param file_paths: file_paths block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#file_paths Codepipeline#file_paths}
+        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#tags Codepipeline#tags}
         '''
         if isinstance(branches, dict):
             branches = CodepipelineTriggerGitConfigurationPushBranches(**branches)
@@ -6876,7 +5333,7 @@ class CodepipelineTriggerGitConfigurationPush:
     ) -> typing.Optional["CodepipelineTriggerGitConfigurationPushBranches"]:
         '''branches block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#branches Codepipeline#branches}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#branches Codepipeline#branches}
         '''
         result = self._values.get("branches")
         return typing.cast(typing.Optional["CodepipelineTriggerGitConfigurationPushBranches"], result)
@@ -6887,7 +5344,7 @@ class CodepipelineTriggerGitConfigurationPush:
     ) -> typing.Optional["CodepipelineTriggerGitConfigurationPushFilePaths"]:
         '''file_paths block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#file_paths Codepipeline#file_paths}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#file_paths Codepipeline#file_paths}
         '''
         result = self._values.get("file_paths")
         return typing.cast(typing.Optional["CodepipelineTriggerGitConfigurationPushFilePaths"], result)
@@ -6896,7 +5353,7 @@ class CodepipelineTriggerGitConfigurationPush:
     def tags(self) -> typing.Optional["CodepipelineTriggerGitConfigurationPushTags"]:
         '''tags block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#tags Codepipeline#tags}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#tags Codepipeline#tags}
         '''
         result = self._values.get("tags")
         return typing.cast(typing.Optional["CodepipelineTriggerGitConfigurationPushTags"], result)
@@ -6926,8 +5383,8 @@ class CodepipelineTriggerGitConfigurationPushBranches:
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f621ffcd2d120f9c3a98b38305b8daf6d42dbba1b8b47464f236cb6b66780367)
@@ -6941,13 +5398,13 @@ class CodepipelineTriggerGitConfigurationPushBranches:
 
     @builtins.property
     def excludes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
         result = self._values.get("excludes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def includes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
         result = self._values.get("includes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -6963,86 +5420,6 @@ class CodepipelineTriggerGitConfigurationPushBranches:
         )
 
 
-class CodepipelineTriggerGitConfigurationPushBranchesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerGitConfigurationPushBranchesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f5b3645ddb32fdc003fcad387bac6f7a05622207031d6fe34007999e07a3e0a8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetExcludes")
-    def reset_excludes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExcludes", []))
-
-    @jsii.member(jsii_name="resetIncludes")
-    def reset_includes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="excludesInput")
-    def excludes_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "excludesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includesInput")
-    def includes_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "includesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="excludes")
-    def excludes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "excludes"))
-
-    @excludes.setter
-    def excludes(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__48fe61ace74ae64bb568ddb115b40e9308b43a5fcae10413d4ecf6a2303e0d46)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "excludes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="includes")
-    def includes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "includes"))
-
-    @includes.setter
-    def includes(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b264069722548d9998340596c01fb38d0b6be0b9eee9e26a2b26dbba6302e2e1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineTriggerGitConfigurationPushBranches"]:
-        return typing.cast(typing.Optional["CodepipelineTriggerGitConfigurationPushBranches"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineTriggerGitConfigurationPushBranches"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d05aeb92902b7076f52e8e3c24dfee66c67dbfac462a7ff0e70e75e8351c1fb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerGitConfigurationPushFilePaths",
     jsii_struct_bases=[],
@@ -7056,8 +5433,8 @@ class CodepipelineTriggerGitConfigurationPushFilePaths:
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__14cb8a35f610aa41c8011e4a10e9e8944c44515dabb003531ebf022731511f8a)
@@ -7071,13 +5448,13 @@ class CodepipelineTriggerGitConfigurationPushFilePaths:
 
     @builtins.property
     def excludes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
         result = self._values.get("excludes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def includes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
         result = self._values.get("includes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -7091,86 +5468,6 @@ class CodepipelineTriggerGitConfigurationPushFilePaths:
         return "CodepipelineTriggerGitConfigurationPushFilePaths(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class CodepipelineTriggerGitConfigurationPushFilePathsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.codepipeline.CodepipelineTriggerGitConfigurationPushFilePathsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2740bb15fb182b17d88d65d7a258303ad0c4cc7986b93cee12acde1438a0037f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetExcludes")
-    def reset_excludes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExcludes", []))
-
-    @jsii.member(jsii_name="resetIncludes")
-    def reset_includes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="excludesInput")
-    def excludes_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "excludesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includesInput")
-    def includes_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "includesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="excludes")
-    def excludes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "excludes"))
-
-    @excludes.setter
-    def excludes(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__905cfabc02349a6ae6c40981768c8bae013fada0e51012b350b955cda6dda402)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "excludes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="includes")
-    def includes(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "includes"))
-
-    @includes.setter
-    def includes(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c306aa709b55fcb8c8cdae73f12da7fa2df2dea64ea016fa315fd1a65dbcdb3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["CodepipelineTriggerGitConfigurationPushFilePaths"]:
-        return typing.cast(typing.Optional["CodepipelineTriggerGitConfigurationPushFilePaths"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["CodepipelineTriggerGitConfigurationPushFilePaths"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6ed76548e0504b4a3686aaeff97f21aa4de9c59538832115b85402862e84e873)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class CodepipelineTriggerGitConfigurationPushList(
@@ -7261,8 +5558,8 @@ class CodepipelineTriggerGitConfigurationPushOutputReference(
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         value = CodepipelineTriggerGitConfigurationPushBranches(
             excludes=excludes, includes=includes
@@ -7278,8 +5575,8 @@ class CodepipelineTriggerGitConfigurationPushOutputReference(
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         value = CodepipelineTriggerGitConfigurationPushFilePaths(
             excludes=excludes, includes=includes
@@ -7295,8 +5592,8 @@ class CodepipelineTriggerGitConfigurationPushOutputReference(
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         value = CodepipelineTriggerGitConfigurationPushTags(
             excludes=excludes, includes=includes
@@ -7318,17 +5615,15 @@ class CodepipelineTriggerGitConfigurationPushOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="branches")
-    def branches(
-        self,
-    ) -> "CodepipelineTriggerGitConfigurationPushBranchesOutputReference":
-        return typing.cast("CodepipelineTriggerGitConfigurationPushBranchesOutputReference", jsii.get(self, "branches"))
+    def branches(self) -> "CodepipelineTriggerGitConfigurationPushTagsOutputReference":
+        return typing.cast("CodepipelineTriggerGitConfigurationPushTagsOutputReference", jsii.get(self, "branches"))
 
     @builtins.property
     @jsii.member(jsii_name="filePaths")
     def file_paths(
         self,
-    ) -> "CodepipelineTriggerGitConfigurationPushFilePathsOutputReference":
-        return typing.cast("CodepipelineTriggerGitConfigurationPushFilePathsOutputReference", jsii.get(self, "filePaths"))
+    ) -> "CodepipelineTriggerGitConfigurationPushTagsOutputReference":
+        return typing.cast("CodepipelineTriggerGitConfigurationPushTagsOutputReference", jsii.get(self, "filePaths"))
 
     @builtins.property
     @jsii.member(jsii_name="tags")
@@ -7387,8 +5682,8 @@ class CodepipelineTriggerGitConfigurationPushTags:
         includes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
-        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.
+        :param excludes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.
+        :param includes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f10d32ccc49f81b9d3ff6e221b292549a06bed4edad2e69922fd2425890b67d2)
@@ -7402,13 +5697,13 @@ class CodepipelineTriggerGitConfigurationPushTags:
 
     @builtins.property
     def excludes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#excludes Codepipeline#excludes}.'''
         result = self._values.get("excludes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def includes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#includes Codepipeline#includes}.'''
         result = self._values.get("includes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -7590,9 +5885,9 @@ class CodepipelineTriggerOutputReference(
         push: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["CodepipelineTriggerGitConfigurationPush", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param source_action_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#source_action_name Codepipeline#source_action_name}.
-        :param pull_request: pull_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#pull_request Codepipeline#pull_request}
-        :param push: push block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#push Codepipeline#push}
+        :param source_action_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#source_action_name Codepipeline#source_action_name}.
+        :param pull_request: pull_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#pull_request Codepipeline#pull_request}
+        :param push: push block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#push Codepipeline#push}
         '''
         value = CodepipelineTriggerGitConfiguration(
             source_action_name=source_action_name, pull_request=pull_request, push=push
@@ -7665,9 +5960,9 @@ class CodepipelineVariable:
         description: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.
-        :param default_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#default_value Codepipeline#default_value}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#description Codepipeline#description}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.
+        :param default_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#default_value Codepipeline#default_value}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#description Codepipeline#description}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4d04300248e545ddca44f95165b9dacec5d7fa5020ea53d7bdcb5cced25a7415)
@@ -7684,20 +5979,20 @@ class CodepipelineVariable:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#name Codepipeline#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#name Codepipeline#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def default_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#default_value Codepipeline#default_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#default_value Codepipeline#default_value}.'''
         result = self._values.get("default_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/codepipeline#description Codepipeline#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/codepipeline#description Codepipeline#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7884,13 +6179,8 @@ __all__ = [
     "CodepipelineStageActionOutputReference",
     "CodepipelineStageBeforeEntry",
     "CodepipelineStageBeforeEntryCondition",
-    "CodepipelineStageBeforeEntryConditionOutputReference",
     "CodepipelineStageBeforeEntryConditionRule",
-    "CodepipelineStageBeforeEntryConditionRuleList",
-    "CodepipelineStageBeforeEntryConditionRuleOutputReference",
     "CodepipelineStageBeforeEntryConditionRuleRuleTypeId",
-    "CodepipelineStageBeforeEntryConditionRuleRuleTypeIdOutputReference",
-    "CodepipelineStageBeforeEntryOutputReference",
     "CodepipelineStageList",
     "CodepipelineStageOnFailure",
     "CodepipelineStageOnFailureCondition",
@@ -7905,12 +6195,8 @@ __all__ = [
     "CodepipelineStageOnFailureRetryConfigurationOutputReference",
     "CodepipelineStageOnSuccess",
     "CodepipelineStageOnSuccessCondition",
-    "CodepipelineStageOnSuccessConditionOutputReference",
     "CodepipelineStageOnSuccessConditionRule",
-    "CodepipelineStageOnSuccessConditionRuleList",
-    "CodepipelineStageOnSuccessConditionRuleOutputReference",
     "CodepipelineStageOnSuccessConditionRuleRuleTypeId",
-    "CodepipelineStageOnSuccessConditionRuleRuleTypeIdOutputReference",
     "CodepipelineStageOnSuccessOutputReference",
     "CodepipelineStageOutputReference",
     "CodepipelineTrigger",
@@ -7920,20 +6206,12 @@ __all__ = [
     "CodepipelineTriggerAllGitConfigurationOutputReference",
     "CodepipelineTriggerAllGitConfigurationPullRequest",
     "CodepipelineTriggerAllGitConfigurationPullRequestBranches",
-    "CodepipelineTriggerAllGitConfigurationPullRequestBranchesList",
-    "CodepipelineTriggerAllGitConfigurationPullRequestBranchesOutputReference",
     "CodepipelineTriggerAllGitConfigurationPullRequestFilePaths",
-    "CodepipelineTriggerAllGitConfigurationPullRequestFilePathsList",
-    "CodepipelineTriggerAllGitConfigurationPullRequestFilePathsOutputReference",
     "CodepipelineTriggerAllGitConfigurationPullRequestList",
     "CodepipelineTriggerAllGitConfigurationPullRequestOutputReference",
     "CodepipelineTriggerAllGitConfigurationPush",
     "CodepipelineTriggerAllGitConfigurationPushBranches",
-    "CodepipelineTriggerAllGitConfigurationPushBranchesList",
-    "CodepipelineTriggerAllGitConfigurationPushBranchesOutputReference",
     "CodepipelineTriggerAllGitConfigurationPushFilePaths",
-    "CodepipelineTriggerAllGitConfigurationPushFilePathsList",
-    "CodepipelineTriggerAllGitConfigurationPushFilePathsOutputReference",
     "CodepipelineTriggerAllGitConfigurationPushList",
     "CodepipelineTriggerAllGitConfigurationPushOutputReference",
     "CodepipelineTriggerAllGitConfigurationPushTags",
@@ -7945,16 +6223,12 @@ __all__ = [
     "CodepipelineTriggerGitConfigurationOutputReference",
     "CodepipelineTriggerGitConfigurationPullRequest",
     "CodepipelineTriggerGitConfigurationPullRequestBranches",
-    "CodepipelineTriggerGitConfigurationPullRequestBranchesOutputReference",
     "CodepipelineTriggerGitConfigurationPullRequestFilePaths",
-    "CodepipelineTriggerGitConfigurationPullRequestFilePathsOutputReference",
     "CodepipelineTriggerGitConfigurationPullRequestList",
     "CodepipelineTriggerGitConfigurationPullRequestOutputReference",
     "CodepipelineTriggerGitConfigurationPush",
     "CodepipelineTriggerGitConfigurationPushBranches",
-    "CodepipelineTriggerGitConfigurationPushBranchesOutputReference",
     "CodepipelineTriggerGitConfigurationPushFilePaths",
-    "CodepipelineTriggerGitConfigurationPushFilePathsOutputReference",
     "CodepipelineTriggerGitConfigurationPushList",
     "CodepipelineTriggerGitConfigurationPushOutputReference",
     "CodepipelineTriggerGitConfigurationPushTags",
@@ -8431,31 +6705,6 @@ def _typecheckingstub__ea9cebc228f24b1341b1edefb69782c350561165ca07806e844969ed7
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__0da2b3896f1e4c3595c63bef1a81d4b42aabeb103fce9a3bb2231ce0e8859326(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d2c8f85a25454c7af63002a988ee1560a6968afa2e0993acd58d9d13f3f61d00(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[CodepipelineStageBeforeEntryConditionRule, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c994a35e34aaffabc53facbe83657ba3bd76e748c1daf4a932dc49f5885484c6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0baeffb41c309419dda539b1c5f6236960707ea78350daf414785ba0931b53f8(
-    value: typing.Optional[CodepipelineStageBeforeEntryCondition],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__74ff1cf86e2a71041a0122d0cd8892a4dad04d4f09ce8b58d61991cf8d54b0ae(
     *,
     name: builtins.str,
@@ -8470,139 +6719,12 @@ def _typecheckingstub__74ff1cf86e2a71041a0122d0cd8892a4dad04d4f09ce8b58d61991cf8
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3d0467d1ffde5a8136fc62289429367c84d3f372460cba0d43f139693df5fef9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d934b5e1a34a1e59e0999f83544b09c7558790637cc9c71045b1bc90a4ba13a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ec083e68380ad661bd55fc6119b570239f23b1dea1a92564f98a063ef85496f9(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CodepipelineStageBeforeEntryConditionRule]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a3c3943bb76d09be9fee70629b4c941029e0f87473652d61b0002f03afac39d6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5f1ed7601b0cb0cbe204c161291f0693fa9389282ef06861a872f980e76e9104(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a188a7ae69bcbf966c0069845fe9fbda44db03aa539b35424a4a5c3ca153cbaa(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4a63b11bbaaaf56c49102f9259e86ddf1a148bb49b7ea221dc3c6c39cc59c814(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f92a287e7ca635240cddb6db289a9e0b5c4de98e7f408865e396b8d70e553196(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__78a8f74666b3447cc5ac7078fde2be622c308f659119520c4201d9ca96d24d0c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fe0f1bb72c075a5be1c29bddbce4067f9d96cd37df1baa70f82f7562f6abbd59(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__96314a34768c51cd7a0b01e9104c432b89158d8135192240bed7c2605b9f7fe1(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e0122a558c841c72bff13b16c6fd6f4c487b2a36608acce39bb869b6724eb33b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CodepipelineStageBeforeEntryConditionRule]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__81572ebe1e1c8816755857830038abc17c330e8d14b45b2eb0ce98a4bb3dacfa(
     *,
     category: builtins.str,
     provider: builtins.str,
     owner: typing.Optional[builtins.str] = None,
     version: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e3cdd18942353af3b02d5ad648afa719124281cd9b9fd5dbfe7f3ab4e8ee4c4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__054b3b487eab58025ae8591c8f31883097ea9ca0ae36156ea0fd788a8d64badc(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8340f13710a8a82334c93744c987f28e3b6f40f5b0b3667de3a5770c015f789c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f282c77f5793df37ed60814c4c74fc552cbd4fafc3bc9a89e167151633cb17e5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__282e4dfe3e0d61de2d91bdb4fe0e7060cb5789af2f9617b5482fbd8ec30b4ad2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5f51d24e1fba95dd0f5297519b74991c6469dfff1d88c8d3fb91b7165e5c23a0(
-    value: typing.Optional[CodepipelineStageBeforeEntryConditionRuleRuleTypeId],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a727bb78f88d21fd1d657aa244e62e0a70ac3cee411c1ed232b1f8b44197815(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2ce1328982ce504a3bf6908fe87be1b64b7d12bbf82621ada3e4378d086e4ee1(
-    value: typing.Optional[CodepipelineStageBeforeEntry],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -8867,31 +6989,6 @@ def _typecheckingstub__cc53a785750e6ea1903b262d4f737fe73364fbcedd6da991726cf0eba
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__086254891059a39c78b73c0187211ca0a7e3e133a8a75e5ec5ed5e2d2261d584(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2081711712120c4fc8a315d13d44a6fa1dde7c11b10eaa3b4c3e2d45689bf18d(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[CodepipelineStageOnSuccessConditionRule, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7a022e0d9210a12611e409fb23b2c630e2dbb6afdf70d90dda6ca24d1693fc95(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__08b4f5ef5228a546b26f85a837fea42d59695c10883e4aaef24c855cb3de3883(
-    value: typing.Optional[CodepipelineStageOnSuccessCondition],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__77029aa6e4020faf0410cbf8877a5273b8d4d540f253edf93d45e471dc97d563(
     *,
     name: builtins.str,
@@ -8906,126 +7003,12 @@ def _typecheckingstub__77029aa6e4020faf0410cbf8877a5273b8d4d540f253edf93d45e471d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__bd40b16d82a90d694d75eee9760bdf8273a3733e3b72c29f95f872de449968b7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__599a75d57ba9e822fbfd7cc8960ccec5f935c593aeff1562f500e96c8108d05e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cc65e4199fae91e6b35c38c6d3c02cfba747fb4f01803a3f4626f2a7f9642714(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[CodepipelineStageOnSuccessConditionRule]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db9c8e86b6745ef1224ffaa33ac60edc4dd4e021392b8d57de9ca39190bc7bf0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b9fffcc442c0942cd482421cd49a1f4fe53663004883c1b9f4ff5435e44d6ad8(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ecb743f1f7834b44b528d359df629df04d0f4dd794bc8c91e163f92d66b87c96(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__990a1ac674ede941b0b3fc7077c38f8c53bc782fdea8c0d6ea78aa69e9abd401(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fcab809a8629d763e39aaea8bd3b8265f8e3407dfb728a28bee0b5dedffa0068(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__61a3034b1f2a22299ecb728769698bfee696ca2dff3509e8220411ea27bbe7e7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__62222bf31a88da32c73f9474420ad9c0de37d71471f6df8e57a9c5ac79efbc9a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b0874353bf36fafb2453a8467610077debf625088e4acb52df17102e78c79df8(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dc1361e1765d49be169e2ea7e928a6d272a485d5dcb15bdf99fc292f6cd84c38(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, CodepipelineStageOnSuccessConditionRule]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2810a7f1c128e52c665abd9b1d50e0730542bf383e750e7192b203ed677587a1(
     *,
     category: builtins.str,
     provider: builtins.str,
     owner: typing.Optional[builtins.str] = None,
     version: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__939658f60e5acfc015c32ae9b80b3e077b204beb4a2f06b9dc8281c9984cc179(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__81659f073a934a31ee97cefe60f90e842a3d1a6facceb2fc9ddf1f3ece44b5f1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ec1b859ded99229e11e51e98e08db5e980dc4734ce05a7731b1fb8c87491f72d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5310b6a775238a2dcad25df4def66ee9e85e1c6af85c8f35c2eabb3d0cbb37b2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__745ecbd089aec22789ac711e942df6db119c7d61f6629db0fdbff8fea615e4ba(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5bd4bbf00b602f1a55722755ad2a80964b062c2afc929758b19731533d7b59f4(
-    value: typing.Optional[CodepipelineStageOnSuccessConditionRuleRuleTypeId],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -9107,64 +7090,6 @@ def _typecheckingstub__fbe5e7d15f4970b39e09a0c347d67a31056f85d9631da12e5a913a4d2
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3027f5e23bb70663399eac68cb0ea68e91076fb84456a0191bd678bed8ca0775(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__544f1f12566ea4b78245ebbe6b537c5fe61615769f71d544e9b582c747cc18e2(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30fe1b73168e776952c348b70ce22183e2511e988dbf969a887c355848a0f98b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__47efb4f7cefb96d83202152d06f2c11bf77389bd8335190210edee38e5a2e9cc(
-    value: typing.Optional[CodepipelineTriggerAllGitConfigurationPullRequestBranches],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2db7c084fa96edfbd61d940d6ed7f2fee33dbf0db052ccb3d4597a0d99d902e6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b7aa66d4e2046a9908a9b5fe00855cebc3bb5275058e73aa54cf54445782e844(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__66ed1c447c97410d81947feb08ce015986ff4c95053d7f8d75593a2249ce5ce4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__346e14e2f9e1666f9279da5dae7b2bd42b7179f45bbeade68124e59d06bd8e88(
-    value: typing.Optional[CodepipelineTriggerAllGitConfigurationPullRequestFilePaths],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3812ad32e383bdd491c93ce9051a38c681f06b14e05b42f319592fda5568176e(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -9190,64 +7115,6 @@ def _typecheckingstub__60b09193afb1a35afa62b0f04c72a4bc8598fefc70a5fe3b23692beb6
 
 def _typecheckingstub__35f9675b4ac7cda19f06ddee4e6f8f66db66f8bbfd4bc7d63d9478c3f100a07b(
     value: typing.Optional[CodepipelineTriggerAllGitConfigurationPullRequest],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e188170e6f84cd623be1d67e4aa003223abfed6d6f4750ef793b1d7c9452a70e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6dcc92124686b48ece411d98db35be3e4ea1303ad9ca069b4415151a6f38d01c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6b41a5cd1c8fdb88e56045b5e878e40c8c9594ec98ac351fac7bc2ddd26e7e50(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eddd00c8723f8919ea49304a585105f3dc1f74c29a8506a6c9a988d2980a148b(
-    value: typing.Optional[CodepipelineTriggerAllGitConfigurationPushBranches],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94d34d520c13b1f7f7d03d55796bd789f3510a1b1635803d18750ea4a486c2ab(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fbb13a72eff7f01388ad382ccb7b2b8438be5a37b06bd88e1b04ccd4a9a8391f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c4df6333a749e4ba071539a35e99e81f0dd6565eed5aa5745cd32d151aa9a870(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d117f8c21b1c78c6a4b9475af6e1b6ea8e699a32c38e4b9732dfd610315aea39(
-    value: typing.Optional[CodepipelineTriggerAllGitConfigurationPushFilePaths],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -9396,60 +7263,10 @@ def _typecheckingstub__ee52a7250d48b36c91c56fdc93f8ce5bb7e0d6c16af30d926cbde7f34
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__046e8800a33efb2d08c9cd52d28bece4e6543bac1b3589a36db37e87d7be9753(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94dc2bf56ec4cdf25d1ce5290fe23115e6eb837d412641953fc46405cd5af774(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6ee2c7f2d94f9a08aa6997e285a646be2f1ac07841e71d53a5f105bfa412e056(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2e664137a2e570b1e21390ae53c1c080b7e500e8ca522d6ecc66e673d37cc9d2(
-    value: typing.Optional[CodepipelineTriggerGitConfigurationPullRequestBranches],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2ab73934b63ff300fbf70210f82d4184a449a468eeb232a684593e88ae5f6cb9(
     *,
     excludes: typing.Optional[typing.Sequence[builtins.str]] = None,
     includes: typing.Optional[typing.Sequence[builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3c0de5a6252e77c5fb447eccae6ce96e200856bd9dd16c12099cddd4d938b28c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6682ff63042dace31a3cc977f7d8178d59a04cdd22dac4aa9bc838231353c09(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bcbc38963f255a16352d0a65866641c0b18c770da6219af84c85ecd6b6baa9f7(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9aec0f39a7538e6d8e5a092ddd0dcf6cf048cd8c378393a6a93cfb2bdc985050(
-    value: typing.Optional[CodepipelineTriggerGitConfigurationPullRequestFilePaths],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -9512,60 +7329,10 @@ def _typecheckingstub__f621ffcd2d120f9c3a98b38305b8daf6d42dbba1b8b47464f236cb6b6
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__f5b3645ddb32fdc003fcad387bac6f7a05622207031d6fe34007999e07a3e0a8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__48fe61ace74ae64bb568ddb115b40e9308b43a5fcae10413d4ecf6a2303e0d46(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b264069722548d9998340596c01fb38d0b6be0b9eee9e26a2b26dbba6302e2e1(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4d05aeb92902b7076f52e8e3c24dfee66c67dbfac462a7ff0e70e75e8351c1fb(
-    value: typing.Optional[CodepipelineTriggerGitConfigurationPushBranches],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__14cb8a35f610aa41c8011e4a10e9e8944c44515dabb003531ebf022731511f8a(
     *,
     excludes: typing.Optional[typing.Sequence[builtins.str]] = None,
     includes: typing.Optional[typing.Sequence[builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2740bb15fb182b17d88d65d7a258303ad0c4cc7986b93cee12acde1438a0037f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__905cfabc02349a6ae6c40981768c8bae013fada0e51012b350b955cda6dda402(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c306aa709b55fcb8c8cdae73f12da7fa2df2dea64ea016fa315fd1a65dbcdb3(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6ed76548e0504b4a3686aaeff97f21aa4de9c59538832115b85402862e84e873(
-    value: typing.Optional[CodepipelineTriggerGitConfigurationPushFilePaths],
 ) -> None:
     """Type checking stubs"""
     pass

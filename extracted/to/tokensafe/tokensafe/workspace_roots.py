@@ -208,7 +208,19 @@ def _nearest_existing_suggestion(raw: str, tried: List[str], roots: List[str]) -
         picks: List[str] = []
         if os.path.isdir(parent):
             try:
-                picks = difflib.get_close_matches(name, os.listdir(parent), n=2, cutoff=0.6)
+                raw_picks = difflib.get_close_matches(name, os.listdir(parent), n=4, cutoff=0.6)
+                # Require stem similarity too so shared extensions like `.py`
+                # never make `schemas.py` suggest `_shared.py`.
+                name_stem, name_ext = os.path.splitext(name.lower())
+                picks = []
+                for p in raw_picks:
+                    p_stem, p_ext = os.path.splitext(p.lower())
+                    if name_ext and p_ext == name_ext:
+                        if difflib.SequenceMatcher(None, name_stem, p_stem).ratio() < 0.65:
+                            continue
+                    picks.append(p)
+                    if len(picks) >= 2:
+                        break
             except OSError:
                 picks = []
             for pick in picks:
@@ -392,7 +404,11 @@ def resolve_input_path(
     return None, _meta(None, None, raw_s, False), _not_found_error(raw_s, tried, known)
 
 
-_REPO_MARKERS = (".git", "pyproject.toml", "package.json", "go.mod", "Cargo.toml")
+_REPO_MARKERS = (
+    ".git", "pyproject.toml", "package.json", "go.mod", "Cargo.toml",
+    "project.godot", "Makefile", "makefile", "composer.json", "pom.xml",
+    "build.gradle", "build.gradle.kts", "CMakeLists.txt",
+)
 
 
 def _nearest_git_root(path: str) -> Optional[str]:
@@ -475,7 +491,7 @@ def rebase_edits(
 
     if not base:
         real_cwd = os.path.realpath(os.getcwd())
-        if all(_within(real_cwd, p) for p in absolutes):
+        if not is_plugin_or_system_dir(real_cwd) and all(_within(real_cwd, p) for p in absolutes):
             base = real_cwd
 
     if not base:

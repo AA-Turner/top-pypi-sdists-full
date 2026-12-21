@@ -5,7 +5,6 @@ from _typeshed import Incomplete
 
 __all__ = [
     "INK_SIGNATURES",
-    "MAX_ENCODEABLE_XYZ",
     "default_device_domain",
     "from_unit",
     "is_ink_signature",
@@ -19,7 +18,6 @@ __all__ = [
 ]
 
 INK_SIGNATURES: Incomplete
-MAX_ENCODEABLE_XYZ: float
 
 def is_ink_signature(signature: bytes | str) -> bool: ...
 def default_device_domain(signature: bytes | str, n_channels: int) -> list[tuple[float, float]]: ...

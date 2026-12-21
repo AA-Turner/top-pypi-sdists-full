@@ -1,39 +1,39 @@
 use super::*;
 
 #[derive(Debug)]
-pub(crate) enum Error<'src> {
+pub(crate) enum Error {
   AliasDisabled {
     alias: Modulepath,
     modules: BTreeSet<Modulepath>,
   },
   AmbiguousModuleFile {
-    module: Name<'src>,
+    module: Name,
     found: Vec<Utf8PathBuf>,
   },
   ArgumentPatternMismatch {
     argument: String,
-    parameter: &'src str,
+    parameter: String,
     pattern: Box<Pattern>,
-    recipe: &'src str,
+    recipe: String,
   },
   ArgumentTooFewValues {
-    recipe: &'src str,
-    parameter: &'src str,
+    recipe: String,
+    parameter: String,
     found: usize,
     min: u64,
   },
   ArgumentTooManyValues {
-    recipe: &'src str,
-    parameter: &'src str,
+    recipe: String,
+    parameter: String,
     found: usize,
     max: u64,
   },
   Assert {
     message: String,
-    name: Name<'src>,
+    name: Name,
   },
   Backtick {
-    token: Token<'src>,
+    token: Token,
     output_error: OutputError,
   },
   CacheEntryRead {
@@ -54,14 +54,14 @@ pub(crate) enum Error<'src> {
     source: serde_json::Error,
   },
   CacheOutputMissing {
-    recipe: &'src str,
+    recipe: String,
     output: String,
   },
   ChooserInvoke {
     shell_binary: String,
     shell_arguments: String,
     chooser: String,
-    io_error: io::Error,
+    spawn_error: SpawnError,
   },
   ChooserRead {
     chooser: String,
@@ -80,7 +80,7 @@ pub(crate) enum Error<'src> {
     import: Utf8PathBuf,
   },
   Code {
-    recipe: &'src str,
+    recipe: String,
     line_number: Option<usize>,
     code: i32,
     print_message: bool,
@@ -88,7 +88,7 @@ pub(crate) enum Error<'src> {
   CommandInvoke {
     binary: String,
     arguments: Vec<String>,
-    io_error: io::Error,
+    spawn_error: SpawnError,
   },
   CommandStatus {
     binary: String,
@@ -96,51 +96,55 @@ pub(crate) enum Error<'src> {
     status: ExitStatus,
   },
   Compile {
-    compile_error: CompileError<'src>,
+    compile_error: CompileError,
   },
   Config {
     config_error: ConfigError,
   },
   Const {
-    const_error: ConstError<'src>,
+    const_error: ConstError,
   },
   Cygpath {
-    recipe: &'src str,
+    recipe: String,
     output_error: OutputError,
   },
   DatetimeFormat(DatetimeFormatError),
   DefaultRecipeRequiresArguments {
-    recipe: &'src str,
+    recipe: String,
     min_arguments: usize,
-  },
-  Dotenv {
-    dotenv_error: dotenvy::Error,
-    path: Utf8PathBuf,
   },
   DotenvArgumentsRequireLists,
   DotenvCommand {
     command: String,
     output_error: OutputError,
   },
+  DotenvParseCommand {
+    command: String,
+    source: dotenv::ParseError,
+  },
+  DotenvParseFile {
+    path: Utf8PathBuf,
+    source: dotenv::ParseError,
+  },
   DotenvRequired,
   DumpJson {
     source: serde_json::Error,
   },
   DuplicateOption {
-    recipe: &'src str,
+    recipe: String,
     switch: Switch,
   },
   EditorInvoke {
     editor: String,
-    io_error: io::Error,
+    spawn_error: SpawnError,
   },
   EditorStatus {
     editor: String,
     status: ExitStatus,
   },
   EmptyListArgument {
-    parameter: &'src str,
-    recipe: &'src str,
+    parameter: String,
+    recipe: String,
   },
   EnvVarUnicode {
     name: String,
@@ -148,11 +152,11 @@ pub(crate) enum Error<'src> {
   },
   EvalUnknownSubmodule {
     component: String,
-    suggestion: Option<Suggestion<'src>>,
+    suggestion: Option<Suggestion>,
   },
   EvalUnknownSubmoduleOrVariable {
     component: String,
-    suggestion: Option<Suggestion<'src>>,
+    suggestion: Option<Suggestion>,
   },
   ExcessInvocations {
     invocations: usize,
@@ -165,21 +169,36 @@ pub(crate) enum Error<'src> {
     path: Utf8PathBuf,
   },
   FlagWithValue {
-    recipe: &'src str,
+    recipe: String,
     switch: Switch,
   },
-  FormatCheckFoundDiff,
+  FormatDiff {
+    file: Option<Utf8PathBuf>,
+  },
+  FormatDroppedComment {
+    token: Token,
+  },
+  FormatFiles {
+    count: usize,
+  },
   FunctionCall {
-    function: Name<'src>,
+    function: Name,
     message: String,
   },
   GetConfirmation {
     io_error: io::Error,
   },
+  GlobImportNotFile {
+    path: Utf8PathBuf,
+    pattern: Token,
+  },
   GuardCode {
-    recipe: &'src str,
+    recipe: String,
     line_number: usize,
     code: i32,
+  },
+  Help {
+    recipe: Box<Recipe>,
   },
   InitExists {
     justfile: Utf8PathBuf,
@@ -194,31 +213,31 @@ pub(crate) enum Error<'src> {
     argument: String,
   },
   InvalidShebang {
-    recipe: Name<'src>,
+    recipe: Name,
     shebang: String,
   },
   ListInStringContext {
-    context: StringContext<'src>,
+    context: StringContext,
     value: Value,
   },
   ListOperation {
     lhs: Value,
     operator: ListOperator,
     rhs: Value,
-    token: Box<Token<'src>>,
+    token: Box<Token>,
   },
   Load {
     path: Utf8PathBuf,
     io_error: io::Error,
   },
   MissingImportFile {
-    path: Token<'src>,
+    path: Token,
   },
   MissingModuleFile {
-    module: Name<'src>,
+    module: Name,
   },
   MissingOption {
-    recipe: &'src str,
+    recipe: String,
     switch: Switch,
   },
   ModuleAbsent {
@@ -228,21 +247,21 @@ pub(crate) enum Error<'src> {
   NoDefaultRecipe,
   NoRecipes,
   NonFinalOptionWithValue {
-    recipe: &'src str,
+    recipe: String,
     switch: Switch,
   },
   NotConfirmed {
-    recipe: &'src str,
+    recipe: String,
   },
   OptionMissingValue {
-    recipe: &'src str,
+    recipe: String,
     switch: Switch,
   },
   Path {
     source: PathError,
   },
   PositionalArgumentCountMismatch {
-    recipe: Box<Recipe<'src>>,
+    recipe: Box<Recipe>,
     found: usize,
     min: usize,
     max: usize,
@@ -255,11 +274,11 @@ pub(crate) enum Error<'src> {
     subcommand: &'static str,
   },
   RecursionLimit {
-    last: Name<'src>,
+    last: Name,
   },
   RegexCompile {
     source: regex::Error,
-    token: Token<'src>,
+    token: Token,
   },
   RuntimeDirIo {
     io_error: io::Error,
@@ -267,8 +286,8 @@ pub(crate) enum Error<'src> {
   },
   Script {
     command: String,
-    io_error: io::Error,
-    recipe: &'src str,
+    recipe: String,
+    spawn_error: SpawnError,
   },
   Search {
     search_error: SearchError,
@@ -276,18 +295,18 @@ pub(crate) enum Error<'src> {
   Shebang {
     argument: Option<String>,
     command: String,
-    io_error: io::Error,
-    recipe: &'src str,
+    recipe: String,
+    spawn_error: SpawnError,
   },
   ShellIo {
-    io_error: io::Error,
-    recipe: &'src str,
+    recipe: String,
     shell: String,
+    spawn_error: SpawnError,
   },
   Signal {
     line_number: Option<usize>,
     print_message: bool,
-    recipe: &'src str,
+    recipe: String,
     signal: i32,
   },
   #[cfg(windows)]
@@ -315,19 +334,19 @@ pub(crate) enum Error<'src> {
     io_error: io::Error,
   },
   TempdirIo {
-    recipe: &'src str,
+    recipe: String,
     io_error: io::Error,
   },
   Unknown {
     line_number: Option<usize>,
     print_message: bool,
-    recipe: &'src str,
+    recipe: String,
   },
   UnknownGroup {
     group: String,
   },
   UnknownOption {
-    recipe: &'src str,
+    recipe: String,
     switch: Switch,
   },
   UnknownOverrides {
@@ -335,11 +354,11 @@ pub(crate) enum Error<'src> {
   },
   UnknownRecipe {
     recipe: String,
-    suggestion: Option<Suggestion<'src>>,
+    suggestion: Option<Suggestion>,
   },
   UnknownSubmodule {
     path: String,
-    suggestion: Option<Suggestion<'src>>,
+    suggestion: Option<Suggestion>,
   },
   UnstableFeature {
     unstable_feature: UnstableFeature,
@@ -350,7 +369,7 @@ pub(crate) enum Error<'src> {
   },
 }
 
-impl<'src> Error<'src> {
+impl Error {
   pub(crate) fn code(&self) -> Option<i32> {
     match self {
       Self::Backtick {
@@ -386,19 +405,22 @@ impl<'src> Error<'src> {
     }
   }
 
-  fn context(&self) -> Option<Token<'src>> {
+  fn context(&self) -> Option<&Token> {
     match self {
       Self::AmbiguousModuleFile { module, .. } | Self::MissingModuleFile { module, .. } => {
-        Some(module.token)
+        Some(&module.token)
       }
-      Self::Assert { name, .. } => Some(**name),
-      Self::Backtick { token, .. } | Self::RegexCompile { token, .. } => Some(*token),
+      Self::Assert { name, .. } => Some(name),
+      Self::Backtick { token, .. }
+      | Self::FormatDroppedComment { token }
+      | Self::RegexCompile { token, .. } => Some(token),
       Self::Compile { compile_error } => Some(compile_error.context()),
       Self::Const { const_error } => Some(const_error.context()),
-      Self::FunctionCall { function, .. } => Some(function.token),
+      Self::FunctionCall { function, .. } => Some(&function.token),
+      Self::GlobImportNotFile { pattern, .. } => Some(pattern),
       Self::ListInStringContext { context, .. } => Some(context.token()),
-      Self::ListOperation { token, .. } => Some(**token),
-      Self::MissingImportFile { path } => Some(*path),
+      Self::ListOperation { token, .. } => Some(token),
+      Self::MissingImportFile { path } => Some(path),
       _ => None,
     }
   }
@@ -409,8 +431,9 @@ impl<'src> Error<'src> {
     exit_status: ExitStatus,
     line_number: Option<usize>,
     print_message: bool,
-    recipe: &'src str,
+    recipe: &str,
   ) -> Self {
+    let recipe = recipe.into();
     match Platform::signal_from_exit_status(exit_status) {
       Some(signal) => Self::Signal {
         line_number,
@@ -441,6 +464,10 @@ impl<'src> Error<'src> {
     }
   }
 
+  pub(crate) fn is_help(&self) -> bool {
+    matches!(self, Self::Help { .. })
+  }
+
   fn source(&self) -> Option<&dyn std::error::Error> {
     match self {
       Self::Compile { compile_error } => compile_error.source(),
@@ -458,7 +485,7 @@ impl<'src> Error<'src> {
     }
   }
 
-  pub(crate) fn unwrap_const(self) -> ConstEvalError<'src> {
+  pub(crate) fn unwrap_const(self) -> ConstEvalError {
     match self {
       Self::Assert { message, name } => ConstEvalError::Assert { message, name },
       Self::Const { const_error } => ConstEvalError::Const(const_error),
@@ -485,37 +512,39 @@ impl<'src> Error<'src> {
   }
 }
 
-impl<'src> From<CompileError<'src>> for Error<'src> {
-  fn from(compile_error: CompileError<'src>) -> Self {
+impl From<CompileError> for Error {
+  fn from(compile_error: CompileError) -> Self {
     Self::Compile { compile_error }
   }
 }
 
-impl From<ConfigError> for Error<'_> {
+impl From<ConfigError> for Error {
   fn from(config_error: ConfigError) -> Self {
     Self::Config { config_error }
   }
 }
 
-impl<'src> From<ConstError<'src>> for Error<'src> {
-  fn from(const_error: ConstError<'src>) -> Self {
+impl From<ConstError> for Error {
+  fn from(const_error: ConstError) -> Self {
     Self::Const { const_error }
   }
 }
 
-impl From<SearchError> for Error<'_> {
+impl From<SearchError> for Error {
   fn from(search_error: SearchError) -> Self {
     Self::Search { search_error }
   }
 }
 
-impl ColorDisplay for Error<'_> {
+impl ColorDisplay for Error {
   fn fmt(&self, f: &mut Formatter, color: Color) -> fmt::Result {
     use Error::*;
 
-    let error = color.error().paint("error");
-    let message = color.message().prefix();
-    write!(f, "{error}: {message}")?;
+    if !self.is_help() {
+      let error = color.error().paint("error");
+      let message = color.message().prefix();
+      write!(f, "{error}: {message}")?;
+    }
 
     match self {
       AliasDisabled { alias, modules } => {
@@ -578,19 +607,27 @@ impl ColorDisplay for Error<'_> {
           f,
           "backtick succeeded but `just` was interrupted by signal {signal}",
         )?,
-        OutputError::Io(io_error) => match io_error.kind() {
-          io::ErrorKind::NotFound => write!(
-            f,
-            "backtick could not be run because just could not find the shell:\n{io_error}",
-          ),
-          io::ErrorKind::PermissionDenied => write!(
-            f,
-            "backtick could not be run because just could not run the shell:\n{io_error}",
-          ),
-          _ => write!(
-            f,
-            "backtick could not be run because of an IO error while launching the shell:\n{io_error}",
-          ),
+        OutputError::Spawn {
+          program,
+          spawn_error,
+        } => match spawn_error {
+          SpawnError::Io(io_error) => match io_error.kind() {
+            io::ErrorKind::NotFound => write!(
+              f,
+              "backtick could not be run because just could not find the shell `{program}`:\n{io_error}",
+            ),
+            io::ErrorKind::PermissionDenied => write!(
+              f,
+              "backtick could not be run because just could not run the shell `{program}`:\n{io_error}",
+            ),
+            _ => write!(
+              f,
+              "backtick could not be run because of an IO error while launching the shell `{program}`:\n{io_error}",
+            ),
+          },
+          SpawnError::WorkingDirectory { .. } => {
+            write!(f, "backtick could not be run: {spawn_error}")
+          }
         }?,
         OutputError::Utf8(utf8_error) => write!(
           f,
@@ -620,11 +657,11 @@ impl ColorDisplay for Error<'_> {
         shell_binary,
         shell_arguments,
         chooser,
-        io_error,
+        spawn_error,
       } => {
         write!(
           f,
-          "chooser `{shell_binary} {shell_arguments} {chooser}` invocation failed: {io_error}",
+          "chooser `{shell_binary} {shell_arguments} {chooser}` invocation failed: {spawn_error}",
         )?;
       }
       ChooserRead { chooser, io_error } => {
@@ -660,10 +697,10 @@ impl ColorDisplay for Error<'_> {
       CommandInvoke {
         binary,
         arguments,
-        io_error,
+        spawn_error,
       } => {
         let cmd = format_cmd(binary, arguments);
-        write!(f, "failed to invoke {cmd}: {io_error}")?;
+        write!(f, "failed to invoke {cmd}: {spawn_error}")?;
       }
       CommandStatus {
         binary,
@@ -696,8 +733,8 @@ impl ColorDisplay for Error<'_> {
           f,
           "cygpath succeeded but `just` was interrupted by {signal}",
         )?,
-        OutputError::Io(io_error) => {
-          match io_error.kind() {
+        OutputError::Spawn { spawn_error, .. } => match spawn_error {
+          SpawnError::Io(io_error) => match io_error.kind() {
             io::ErrorKind::NotFound => write!(
               f,
               "could not find `cygpath` executable to translate recipe `{recipe}` shebang interpreter path:\n{io_error}",
@@ -707,8 +744,11 @@ impl ColorDisplay for Error<'_> {
               "could not run `cygpath` executable to translate recipe `{recipe}` shebang interpreter path:\n{io_error}",
             ),
             _ => write!(f, "could not run `cygpath` executable:\n{io_error}"),
-          }?;
-        }
+          },
+          SpawnError::WorkingDirectory { .. } => {
+            write!(f, "recipe `{recipe}` could not be run: {spawn_error}")
+          }
+        }?,
         OutputError::Utf8(utf8_error) => write!(
           f,
           "cygpath successfully translated recipe `{recipe}` shebang interpreter path, but output was not utf8: {utf8_error}",
@@ -725,12 +765,6 @@ impl ColorDisplay for Error<'_> {
           Count::numbered("argument", min_arguments),
         )?;
       }
-      Dotenv { dotenv_error, path } => {
-        write!(
-          f,
-          "failed to load environment file from `{path}`: {dotenv_error}",
-        )?;
-      }
       DotenvArgumentsRequireLists => {
         write!(
           f,
@@ -742,6 +776,16 @@ impl ColorDisplay for Error<'_> {
         output_error,
       } => {
         write!(f, "dotenv command `{command}` failed: {output_error}")?;
+      }
+      DotenvParseCommand { command, source } => {
+        write!(
+          f,
+          "failed to parse output of dotenv command `{command}`: {}",
+          source.kind,
+        )?;
+      }
+      DotenvParseFile { source, path } => {
+        write!(f, "failed to parse dotenv file `{path}`: {}", source.kind)?;
       }
       DotenvRequired => {
         write!(f, "dotenv file not found")?;
@@ -755,8 +799,11 @@ impl ColorDisplay for Error<'_> {
           "recipe `{recipe}` option `{switch}` cannot be passed more than once",
         )?;
       }
-      EditorInvoke { editor, io_error } => {
-        write!(f, "editor `{editor}` invocation failed: {io_error}")?;
+      EditorInvoke {
+        editor,
+        spawn_error,
+      } => {
+        write!(f, "editor `{editor}` invocation failed: {spawn_error}")?;
       }
       EditorStatus { editor, status } => {
         write!(f, "editor `{editor}` failed: {status}")?;
@@ -798,14 +845,31 @@ impl ColorDisplay for Error<'_> {
       FlagWithValue { recipe, switch } => {
         write!(f, "recipe `{recipe}` flag `{switch}` does not take value")?;
       }
-      FormatCheckFoundDiff => {
-        write!(f, "formatted justfile differs from original")?;
+      FormatDiff { file } => {
+        if let Some(file) = file {
+          write!(f, "formatted file `{file}` differs from original")?;
+        } else {
+          write!(f, "formatted justfile differs from original")?;
+        }
+      }
+      FormatDroppedComment { .. } => {
+        write!(f, "formatting would drop comment")?;
+      }
+      FormatFiles { count } => {
+        write!(
+          f,
+          "formatting failed for {}",
+          Count::numbered("file", count)
+        )?;
       }
       FunctionCall { message, .. } => {
         write!(f, "{message}")?;
       }
       GetConfirmation { io_error } => {
         write!(f, "failed to read confirmation from stdin: {io_error}")?;
+      }
+      GlobImportNotFile { path, .. } => {
+        write!(f, "glob import matched non-file `{path}`")?;
       }
       GuardCode {
         recipe,
@@ -815,6 +879,21 @@ impl ColorDisplay for Error<'_> {
         write!(
           f,
           "guard line in recipe `{recipe}` on line {line_number} returned reserved exit code {code}",
+        )?;
+      }
+      Help { recipe } => {
+        write!(
+          f,
+          "{}",
+          Usage {
+            mode: usage::Mode::Recipe,
+            path: &Modulepath {
+              spaced: true,
+              ..recipe.recipe_path().clone()
+            },
+            recipe,
+          }
+          .color_display(color),
         )?;
       }
       InitExists { justfile } => {
@@ -839,7 +918,7 @@ impl ColorDisplay for Error<'_> {
       ListInStringContext { context, value, .. } => {
         write!(f, "list value {} {context}", value.color_display(color))?;
 
-        if matches!(context, StringContext::Function { .. }) {
+        if context.kind == StringContextKind::Function {
           write!(
             f,
             "\nthe behavior of lists with many built-in functions is undecided\n\
@@ -863,10 +942,10 @@ impl ColorDisplay for Error<'_> {
       }
       ShellIo {
         recipe,
-        io_error,
         shell,
-      } => {
-        match io_error.kind() {
+        spawn_error,
+      } => match spawn_error {
+        SpawnError::Io(io_error) => match io_error.kind() {
           io::ErrorKind::NotFound => write!(
             f,
             "recipe `{recipe}` could not be run because just could not find the shell `{shell}`: \
@@ -882,8 +961,11 @@ impl ColorDisplay for Error<'_> {
             "recipe `{recipe}` could not be run because of an IO error while launching the shell \
             `{shell}`: {io_error}",
           ),
-        }?;
-      }
+        },
+        SpawnError::WorkingDirectory { .. } => {
+          write!(f, "recipe `{recipe}` could not be run: {spawn_error}")
+        }
+      }?,
       Load { io_error, path } => {
         write!(f, "failed to read justfile at `{path}`: {io_error}")?;
       }
@@ -966,12 +1048,12 @@ impl ColorDisplay for Error<'_> {
       }
       Script {
         command,
-        io_error,
         recipe,
+        spawn_error,
       } => {
         write!(
           f,
-          "recipe `{recipe}` with command `{command}` execution error: {io_error}",
+          "recipe `{recipe}` with command `{command}` execution error: {spawn_error}",
         )?;
       }
       Search { search_error } => Display::fmt(search_error, f)?,
@@ -979,17 +1061,17 @@ impl ColorDisplay for Error<'_> {
         recipe,
         command,
         argument,
-        io_error,
+        spawn_error,
       } => {
         if let Some(argument) = argument {
           write!(
             f,
-            "recipe `{recipe}` with shebang `#!{command} {argument}` execution error: {io_error}",
+            "recipe `{recipe}` with shebang `#!{command} {argument}` execution error: {spawn_error}",
           )?;
         } else {
           write!(
             f,
-            "recipe `{recipe}` with shebang `#!{command}` execution error: {io_error}",
+            "recipe `{recipe}` with shebang `#!{command}` execution error: {spawn_error}",
           )?;
         }
       }
@@ -1093,7 +1175,9 @@ impl ColorDisplay for Error<'_> {
       write!(f, "\n{suggestion}")?;
     }
 
-    write!(f, "{}", color.message().suffix())?;
+    if !self.is_help() {
+      write!(f, "{}", color.message().suffix())?;
+    }
 
     if let PositionalArgumentCountMismatch { recipe, .. } = self {
       writeln!(f)?;
@@ -1111,7 +1195,12 @@ impl ColorDisplay for Error<'_> {
 
     if let Some(token) = self.context() {
       writeln!(f)?;
-      write!(f, "{}", token.color_display(color.error()))?;
+      token.fmt_context(f, color.error())?;
+    }
+
+    if let DotenvParseCommand { source, .. } | DotenvParseFile { source, .. } = self {
+      writeln!(f)?;
+      source.fmt_context(f, color.error())?;
     }
 
     if let Some(source) = self.source() {
@@ -1131,7 +1220,7 @@ fn format_cmd(binary: &String, arguments: &Vec<String>) -> String {
     .join(" ")
 }
 
-impl From<PathError> for Error<'_> {
+impl From<PathError> for Error {
   fn from(source: PathError) -> Self {
     Self::Path { source }
   }

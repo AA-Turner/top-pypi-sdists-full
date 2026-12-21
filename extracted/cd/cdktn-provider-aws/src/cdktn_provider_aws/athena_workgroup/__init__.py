@@ -1,7 +1,7 @@
 r'''
 # `aws_athena_workgroup`
 
-Refer to the Terraform Registry for docs: [`aws_athena_workgroup`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup).
+Refer to the Terraform Registry for docs: [`aws_athena_workgroup`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class AthenaWorkgroup(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.athenaWorkgroup.AthenaWorkgroup",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup aws_athena_workgroup}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup aws_athena_workgroup}.'''
 
     def __init__(
         self,
@@ -72,19 +72,19 @@ class AthenaWorkgroup(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup aws_athena_workgroup} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup aws_athena_workgroup} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#name AthenaWorkgroup#name}.
-        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#configuration AthenaWorkgroup#configuration}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#description AthenaWorkgroup#description}.
-        :param force_destroy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#force_destroy AthenaWorkgroup#force_destroy}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#id AthenaWorkgroup#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#region AthenaWorkgroup#region}
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#state AthenaWorkgroup#state}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#tags AthenaWorkgroup#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#tags_all AthenaWorkgroup#tags_all}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#name AthenaWorkgroup#name}.
+        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#configuration AthenaWorkgroup#configuration}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#description AthenaWorkgroup#description}.
+        :param force_destroy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#force_destroy AthenaWorkgroup#force_destroy}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#id AthenaWorkgroup#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#region AthenaWorkgroup#region}
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#state AthenaWorkgroup#state}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#tags AthenaWorkgroup#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#tags_all AthenaWorkgroup#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -131,7 +131,7 @@ class AthenaWorkgroup(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the AthenaWorkgroup to import.
-        :param import_from_id: The id of the existing AthenaWorkgroup that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing AthenaWorkgroup that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the AthenaWorkgroup to import is found.
         '''
         if __debug__:
@@ -161,19 +161,19 @@ class AthenaWorkgroup(
         result_configuration: typing.Optional[typing.Union["AthenaWorkgroupConfigurationResultConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param bytes_scanned_cutoff_per_query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#bytes_scanned_cutoff_per_query AthenaWorkgroup#bytes_scanned_cutoff_per_query}.
-        :param customer_content_encryption_configuration: customer_content_encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#customer_content_encryption_configuration AthenaWorkgroup#customer_content_encryption_configuration}
-        :param enable_minimum_encryption_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enable_minimum_encryption_configuration AthenaWorkgroup#enable_minimum_encryption_configuration}.
-        :param enforce_workgroup_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enforce_workgroup_configuration AthenaWorkgroup#enforce_workgroup_configuration}.
-        :param engine_version: engine_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#engine_version AthenaWorkgroup#engine_version}
-        :param execution_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#execution_role AthenaWorkgroup#execution_role}.
-        :param identity_center_configuration: identity_center_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#identity_center_configuration AthenaWorkgroup#identity_center_configuration}
-        :param managed_query_results_configuration: managed_query_results_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#managed_query_results_configuration AthenaWorkgroup#managed_query_results_configuration}
-        :param monitoring_configuration: monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#monitoring_configuration AthenaWorkgroup#monitoring_configuration}
-        :param publish_cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#publish_cloudwatch_metrics_enabled AthenaWorkgroup#publish_cloudwatch_metrics_enabled}.
-        :param query_results_s3_access_grants_configuration: query_results_s3_access_grants_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#query_results_s3_access_grants_configuration AthenaWorkgroup#query_results_s3_access_grants_configuration}
-        :param requester_pays_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#requester_pays_enabled AthenaWorkgroup#requester_pays_enabled}.
-        :param result_configuration: result_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#result_configuration AthenaWorkgroup#result_configuration}
+        :param bytes_scanned_cutoff_per_query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#bytes_scanned_cutoff_per_query AthenaWorkgroup#bytes_scanned_cutoff_per_query}.
+        :param customer_content_encryption_configuration: customer_content_encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#customer_content_encryption_configuration AthenaWorkgroup#customer_content_encryption_configuration}
+        :param enable_minimum_encryption_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enable_minimum_encryption_configuration AthenaWorkgroup#enable_minimum_encryption_configuration}.
+        :param enforce_workgroup_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enforce_workgroup_configuration AthenaWorkgroup#enforce_workgroup_configuration}.
+        :param engine_version: engine_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#engine_version AthenaWorkgroup#engine_version}
+        :param execution_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#execution_role AthenaWorkgroup#execution_role}.
+        :param identity_center_configuration: identity_center_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#identity_center_configuration AthenaWorkgroup#identity_center_configuration}
+        :param managed_query_results_configuration: managed_query_results_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#managed_query_results_configuration AthenaWorkgroup#managed_query_results_configuration}
+        :param monitoring_configuration: monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#monitoring_configuration AthenaWorkgroup#monitoring_configuration}
+        :param publish_cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#publish_cloudwatch_metrics_enabled AthenaWorkgroup#publish_cloudwatch_metrics_enabled}.
+        :param query_results_s3_access_grants_configuration: query_results_s3_access_grants_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#query_results_s3_access_grants_configuration AthenaWorkgroup#query_results_s3_access_grants_configuration}
+        :param requester_pays_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#requester_pays_enabled AthenaWorkgroup#requester_pays_enabled}.
+        :param result_configuration: result_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#result_configuration AthenaWorkgroup#result_configuration}
         '''
         value = AthenaWorkgroupConfiguration(
             bytes_scanned_cutoff_per_query=bytes_scanned_cutoff_per_query,
@@ -451,15 +451,15 @@ class AthenaWorkgroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#name AthenaWorkgroup#name}.
-        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#configuration AthenaWorkgroup#configuration}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#description AthenaWorkgroup#description}.
-        :param force_destroy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#force_destroy AthenaWorkgroup#force_destroy}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#id AthenaWorkgroup#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#region AthenaWorkgroup#region}
-        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#state AthenaWorkgroup#state}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#tags AthenaWorkgroup#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#tags_all AthenaWorkgroup#tags_all}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#name AthenaWorkgroup#name}.
+        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#configuration AthenaWorkgroup#configuration}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#description AthenaWorkgroup#description}.
+        :param force_destroy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#force_destroy AthenaWorkgroup#force_destroy}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#id AthenaWorkgroup#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#region AthenaWorkgroup#region}
+        :param state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#state AthenaWorkgroup#state}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#tags AthenaWorkgroup#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#tags_all AthenaWorkgroup#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -585,7 +585,7 @@ class AthenaWorkgroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#name AthenaWorkgroup#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#name AthenaWorkgroup#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -594,14 +594,14 @@ class AthenaWorkgroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def configuration(self) -> typing.Optional["AthenaWorkgroupConfiguration"]:
         '''configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#configuration AthenaWorkgroup#configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#configuration AthenaWorkgroup#configuration}
         '''
         result = self._values.get("configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfiguration"], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#description AthenaWorkgroup#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#description AthenaWorkgroup#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -609,13 +609,13 @@ class AthenaWorkgroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def force_destroy(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#force_destroy AthenaWorkgroup#force_destroy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#force_destroy AthenaWorkgroup#force_destroy}.'''
         result = self._values.get("force_destroy")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#id AthenaWorkgroup#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#id AthenaWorkgroup#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -627,26 +627,26 @@ class AthenaWorkgroupConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#region AthenaWorkgroup#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#region AthenaWorkgroup#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def state(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#state AthenaWorkgroup#state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#state AthenaWorkgroup#state}.'''
         result = self._values.get("state")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#tags AthenaWorkgroup#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#tags AthenaWorkgroup#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#tags_all AthenaWorkgroup#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#tags_all AthenaWorkgroup#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -700,19 +700,19 @@ class AthenaWorkgroupConfiguration:
         result_configuration: typing.Optional[typing.Union["AthenaWorkgroupConfigurationResultConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param bytes_scanned_cutoff_per_query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#bytes_scanned_cutoff_per_query AthenaWorkgroup#bytes_scanned_cutoff_per_query}.
-        :param customer_content_encryption_configuration: customer_content_encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#customer_content_encryption_configuration AthenaWorkgroup#customer_content_encryption_configuration}
-        :param enable_minimum_encryption_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enable_minimum_encryption_configuration AthenaWorkgroup#enable_minimum_encryption_configuration}.
-        :param enforce_workgroup_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enforce_workgroup_configuration AthenaWorkgroup#enforce_workgroup_configuration}.
-        :param engine_version: engine_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#engine_version AthenaWorkgroup#engine_version}
-        :param execution_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#execution_role AthenaWorkgroup#execution_role}.
-        :param identity_center_configuration: identity_center_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#identity_center_configuration AthenaWorkgroup#identity_center_configuration}
-        :param managed_query_results_configuration: managed_query_results_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#managed_query_results_configuration AthenaWorkgroup#managed_query_results_configuration}
-        :param monitoring_configuration: monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#monitoring_configuration AthenaWorkgroup#monitoring_configuration}
-        :param publish_cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#publish_cloudwatch_metrics_enabled AthenaWorkgroup#publish_cloudwatch_metrics_enabled}.
-        :param query_results_s3_access_grants_configuration: query_results_s3_access_grants_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#query_results_s3_access_grants_configuration AthenaWorkgroup#query_results_s3_access_grants_configuration}
-        :param requester_pays_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#requester_pays_enabled AthenaWorkgroup#requester_pays_enabled}.
-        :param result_configuration: result_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#result_configuration AthenaWorkgroup#result_configuration}
+        :param bytes_scanned_cutoff_per_query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#bytes_scanned_cutoff_per_query AthenaWorkgroup#bytes_scanned_cutoff_per_query}.
+        :param customer_content_encryption_configuration: customer_content_encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#customer_content_encryption_configuration AthenaWorkgroup#customer_content_encryption_configuration}
+        :param enable_minimum_encryption_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enable_minimum_encryption_configuration AthenaWorkgroup#enable_minimum_encryption_configuration}.
+        :param enforce_workgroup_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enforce_workgroup_configuration AthenaWorkgroup#enforce_workgroup_configuration}.
+        :param engine_version: engine_version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#engine_version AthenaWorkgroup#engine_version}
+        :param execution_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#execution_role AthenaWorkgroup#execution_role}.
+        :param identity_center_configuration: identity_center_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#identity_center_configuration AthenaWorkgroup#identity_center_configuration}
+        :param managed_query_results_configuration: managed_query_results_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#managed_query_results_configuration AthenaWorkgroup#managed_query_results_configuration}
+        :param monitoring_configuration: monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#monitoring_configuration AthenaWorkgroup#monitoring_configuration}
+        :param publish_cloudwatch_metrics_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#publish_cloudwatch_metrics_enabled AthenaWorkgroup#publish_cloudwatch_metrics_enabled}.
+        :param query_results_s3_access_grants_configuration: query_results_s3_access_grants_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#query_results_s3_access_grants_configuration AthenaWorkgroup#query_results_s3_access_grants_configuration}
+        :param requester_pays_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#requester_pays_enabled AthenaWorkgroup#requester_pays_enabled}.
+        :param result_configuration: result_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#result_configuration AthenaWorkgroup#result_configuration}
         '''
         if isinstance(customer_content_encryption_configuration, dict):
             customer_content_encryption_configuration = AthenaWorkgroupConfigurationCustomerContentEncryptionConfiguration(**customer_content_encryption_configuration)
@@ -773,7 +773,7 @@ class AthenaWorkgroupConfiguration:
 
     @builtins.property
     def bytes_scanned_cutoff_per_query(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#bytes_scanned_cutoff_per_query AthenaWorkgroup#bytes_scanned_cutoff_per_query}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#bytes_scanned_cutoff_per_query AthenaWorkgroup#bytes_scanned_cutoff_per_query}.'''
         result = self._values.get("bytes_scanned_cutoff_per_query")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -783,7 +783,7 @@ class AthenaWorkgroupConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationCustomerContentEncryptionConfiguration"]:
         '''customer_content_encryption_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#customer_content_encryption_configuration AthenaWorkgroup#customer_content_encryption_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#customer_content_encryption_configuration AthenaWorkgroup#customer_content_encryption_configuration}
         '''
         result = self._values.get("customer_content_encryption_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationCustomerContentEncryptionConfiguration"], result)
@@ -792,7 +792,7 @@ class AthenaWorkgroupConfiguration:
     def enable_minimum_encryption_configuration(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enable_minimum_encryption_configuration AthenaWorkgroup#enable_minimum_encryption_configuration}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enable_minimum_encryption_configuration AthenaWorkgroup#enable_minimum_encryption_configuration}.'''
         result = self._values.get("enable_minimum_encryption_configuration")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -800,7 +800,7 @@ class AthenaWorkgroupConfiguration:
     def enforce_workgroup_configuration(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enforce_workgroup_configuration AthenaWorkgroup#enforce_workgroup_configuration}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enforce_workgroup_configuration AthenaWorkgroup#enforce_workgroup_configuration}.'''
         result = self._values.get("enforce_workgroup_configuration")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -810,14 +810,14 @@ class AthenaWorkgroupConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationEngineVersion"]:
         '''engine_version block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#engine_version AthenaWorkgroup#engine_version}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#engine_version AthenaWorkgroup#engine_version}
         '''
         result = self._values.get("engine_version")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationEngineVersion"], result)
 
     @builtins.property
     def execution_role(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#execution_role AthenaWorkgroup#execution_role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#execution_role AthenaWorkgroup#execution_role}.'''
         result = self._values.get("execution_role")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -827,7 +827,7 @@ class AthenaWorkgroupConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationIdentityCenterConfiguration"]:
         '''identity_center_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#identity_center_configuration AthenaWorkgroup#identity_center_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#identity_center_configuration AthenaWorkgroup#identity_center_configuration}
         '''
         result = self._values.get("identity_center_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationIdentityCenterConfiguration"], result)
@@ -838,7 +838,7 @@ class AthenaWorkgroupConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationManagedQueryResultsConfiguration"]:
         '''managed_query_results_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#managed_query_results_configuration AthenaWorkgroup#managed_query_results_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#managed_query_results_configuration AthenaWorkgroup#managed_query_results_configuration}
         '''
         result = self._values.get("managed_query_results_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationManagedQueryResultsConfiguration"], result)
@@ -849,7 +849,7 @@ class AthenaWorkgroupConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationMonitoringConfiguration"]:
         '''monitoring_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#monitoring_configuration AthenaWorkgroup#monitoring_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#monitoring_configuration AthenaWorkgroup#monitoring_configuration}
         '''
         result = self._values.get("monitoring_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationMonitoringConfiguration"], result)
@@ -858,7 +858,7 @@ class AthenaWorkgroupConfiguration:
     def publish_cloudwatch_metrics_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#publish_cloudwatch_metrics_enabled AthenaWorkgroup#publish_cloudwatch_metrics_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#publish_cloudwatch_metrics_enabled AthenaWorkgroup#publish_cloudwatch_metrics_enabled}.'''
         result = self._values.get("publish_cloudwatch_metrics_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -868,7 +868,7 @@ class AthenaWorkgroupConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationQueryResultsS3AccessGrantsConfiguration"]:
         '''query_results_s3_access_grants_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#query_results_s3_access_grants_configuration AthenaWorkgroup#query_results_s3_access_grants_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#query_results_s3_access_grants_configuration AthenaWorkgroup#query_results_s3_access_grants_configuration}
         '''
         result = self._values.get("query_results_s3_access_grants_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationQueryResultsS3AccessGrantsConfiguration"], result)
@@ -877,7 +877,7 @@ class AthenaWorkgroupConfiguration:
     def requester_pays_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#requester_pays_enabled AthenaWorkgroup#requester_pays_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#requester_pays_enabled AthenaWorkgroup#requester_pays_enabled}.'''
         result = self._values.get("requester_pays_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -887,7 +887,7 @@ class AthenaWorkgroupConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationResultConfiguration"]:
         '''result_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#result_configuration AthenaWorkgroup#result_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#result_configuration AthenaWorkgroup#result_configuration}
         '''
         result = self._values.get("result_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationResultConfiguration"], result)
@@ -912,7 +912,7 @@ class AthenaWorkgroupConfiguration:
 class AthenaWorkgroupConfigurationCustomerContentEncryptionConfiguration:
     def __init__(self, *, kms_key: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ff80ce886896191ba1f492f6f63860b3cf28a58b33171312a2764fdde12ea540)
@@ -923,7 +923,7 @@ class AthenaWorkgroupConfigurationCustomerContentEncryptionConfiguration:
 
     @builtins.property
     def kms_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.'''
         result = self._values.get("kms_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1010,7 +1010,7 @@ class AthenaWorkgroupConfigurationEngineVersion:
         selected_engine_version: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param selected_engine_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#selected_engine_version AthenaWorkgroup#selected_engine_version}.
+        :param selected_engine_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#selected_engine_version AthenaWorkgroup#selected_engine_version}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b58849dfbeaac619d23e36850ecd7672963be82a6b0e9f01f3ed4080d8e9ad7d)
@@ -1021,7 +1021,7 @@ class AthenaWorkgroupConfigurationEngineVersion:
 
     @builtins.property
     def selected_engine_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#selected_engine_version AthenaWorkgroup#selected_engine_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#selected_engine_version AthenaWorkgroup#selected_engine_version}.'''
         result = self._values.get("selected_engine_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1117,8 +1117,8 @@ class AthenaWorkgroupConfigurationIdentityCenterConfiguration:
         identity_center_instance_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enable_identity_center: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enable_identity_center AthenaWorkgroup#enable_identity_center}.
-        :param identity_center_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#identity_center_instance_arn AthenaWorkgroup#identity_center_instance_arn}.
+        :param enable_identity_center: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enable_identity_center AthenaWorkgroup#enable_identity_center}.
+        :param identity_center_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#identity_center_instance_arn AthenaWorkgroup#identity_center_instance_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ad68224f9a0a30f41d3d6212e38717cbb0ed0b739cef5861c5ce1e77d776be64)
@@ -1134,13 +1134,13 @@ class AthenaWorkgroupConfigurationIdentityCenterConfiguration:
     def enable_identity_center(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enable_identity_center AthenaWorkgroup#enable_identity_center}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enable_identity_center AthenaWorkgroup#enable_identity_center}.'''
         result = self._values.get("enable_identity_center")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def identity_center_instance_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#identity_center_instance_arn AthenaWorkgroup#identity_center_instance_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#identity_center_instance_arn AthenaWorkgroup#identity_center_instance_arn}.'''
         result = self._values.get("identity_center_instance_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1259,8 +1259,8 @@ class AthenaWorkgroupConfigurationManagedQueryResultsConfiguration:
         encryption_configuration: typing.Optional[typing.Union["AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
         '''
         if isinstance(encryption_configuration, dict):
             encryption_configuration = AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration(**encryption_configuration)
@@ -1278,7 +1278,7 @@ class AthenaWorkgroupConfigurationManagedQueryResultsConfiguration:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1288,7 +1288,7 @@ class AthenaWorkgroupConfigurationManagedQueryResultsConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration"]:
         '''encryption_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
         '''
         result = self._values.get("encryption_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration"], result)
@@ -1313,7 +1313,7 @@ class AthenaWorkgroupConfigurationManagedQueryResultsConfiguration:
 class AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration:
     def __init__(self, *, kms_key: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1ce65eb1d36cbee34385639bfcbd8c1f4a9d51af9e92b452dfa0b038149a830e)
@@ -1324,7 +1324,7 @@ class AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConf
 
     @builtins.property
     def kms_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.'''
         result = self._values.get("kms_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1338,65 +1338,6 @@ class AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConf
         return "AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.athenaWorkgroup.AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bc4145e7d3c99b6eda2045b2b2ae0683406817fb5d1c4bdb3694dfddf6af6864)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetKmsKey")
-    def reset_kms_key(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetKmsKey", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="kmsKeyInput")
-    def kms_key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "kmsKeyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="kmsKey")
-    def kms_key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "kmsKey"))
-
-    @kms_key.setter
-    def kms_key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eba0d14e14fa9dfcf6048d4549ee1df50bfe31412f0cf62d721713bf05e305e9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "kmsKey", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration"]:
-        return typing.cast(typing.Optional["AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aad59695abb918cc19eccee687a2bf3545de4afbae08c2f80c6f13f00529c7de)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AthenaWorkgroupConfigurationManagedQueryResultsConfigurationOutputReference(
@@ -1426,7 +1367,7 @@ class AthenaWorkgroupConfigurationManagedQueryResultsConfigurationOutputReferenc
         kms_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
         '''
         value = AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration(
             kms_key=kms_key
@@ -1446,8 +1387,8 @@ class AthenaWorkgroupConfigurationManagedQueryResultsConfigurationOutputReferenc
     @jsii.member(jsii_name="encryptionConfiguration")
     def encryption_configuration(
         self,
-    ) -> "AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfigurationOutputReference":
-        return typing.cast("AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfigurationOutputReference", jsii.get(self, "encryptionConfiguration"))
+    ) -> "AthenaWorkgroupConfigurationCustomerContentEncryptionConfigurationOutputReference":
+        return typing.cast("AthenaWorkgroupConfigurationCustomerContentEncryptionConfigurationOutputReference", jsii.get(self, "encryptionConfiguration"))
 
     @builtins.property
     @jsii.member(jsii_name="enabledInput")
@@ -1514,9 +1455,9 @@ class AthenaWorkgroupConfigurationMonitoringConfiguration:
         s3_logging_configuration: typing.Optional[typing.Union["AthenaWorkgroupConfigurationMonitoringConfigurationS3LoggingConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloud_watch_logging_configuration: cloud_watch_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#cloud_watch_logging_configuration AthenaWorkgroup#cloud_watch_logging_configuration}
-        :param managed_logging_configuration: managed_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#managed_logging_configuration AthenaWorkgroup#managed_logging_configuration}
-        :param s3_logging_configuration: s3_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#s3_logging_configuration AthenaWorkgroup#s3_logging_configuration}
+        :param cloud_watch_logging_configuration: cloud_watch_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#cloud_watch_logging_configuration AthenaWorkgroup#cloud_watch_logging_configuration}
+        :param managed_logging_configuration: managed_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#managed_logging_configuration AthenaWorkgroup#managed_logging_configuration}
+        :param s3_logging_configuration: s3_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#s3_logging_configuration AthenaWorkgroup#s3_logging_configuration}
         '''
         if isinstance(cloud_watch_logging_configuration, dict):
             cloud_watch_logging_configuration = AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfiguration(**cloud_watch_logging_configuration)
@@ -1543,7 +1484,7 @@ class AthenaWorkgroupConfigurationMonitoringConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfiguration"]:
         '''cloud_watch_logging_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#cloud_watch_logging_configuration AthenaWorkgroup#cloud_watch_logging_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#cloud_watch_logging_configuration AthenaWorkgroup#cloud_watch_logging_configuration}
         '''
         result = self._values.get("cloud_watch_logging_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfiguration"], result)
@@ -1554,7 +1495,7 @@ class AthenaWorkgroupConfigurationMonitoringConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationMonitoringConfigurationManagedLoggingConfiguration"]:
         '''managed_logging_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#managed_logging_configuration AthenaWorkgroup#managed_logging_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#managed_logging_configuration AthenaWorkgroup#managed_logging_configuration}
         '''
         result = self._values.get("managed_logging_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationMonitoringConfigurationManagedLoggingConfiguration"], result)
@@ -1565,7 +1506,7 @@ class AthenaWorkgroupConfigurationMonitoringConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationMonitoringConfigurationS3LoggingConfiguration"]:
         '''s3_logging_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#s3_logging_configuration AthenaWorkgroup#s3_logging_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#s3_logging_configuration AthenaWorkgroup#s3_logging_configuration}
         '''
         result = self._values.get("s3_logging_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationMonitoringConfigurationS3LoggingConfiguration"], result)
@@ -1602,10 +1543,10 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfig
         log_type: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfigurationLogType", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
-        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_group AthenaWorkgroup#log_group}.
-        :param log_stream_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_stream_name_prefix AthenaWorkgroup#log_stream_name_prefix}.
-        :param log_type: log_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_type AthenaWorkgroup#log_type}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
+        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_group AthenaWorkgroup#log_group}.
+        :param log_stream_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_stream_name_prefix AthenaWorkgroup#log_stream_name_prefix}.
+        :param log_type: log_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_type AthenaWorkgroup#log_type}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c437e488793a8b33c583bba02f569c089e0d599909e1e4e55cd14bc3806511fc)
@@ -1625,20 +1566,20 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfig
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def log_group(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_group AthenaWorkgroup#log_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_group AthenaWorkgroup#log_group}.'''
         result = self._values.get("log_group")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def log_stream_name_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_stream_name_prefix AthenaWorkgroup#log_stream_name_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_stream_name_prefix AthenaWorkgroup#log_stream_name_prefix}.'''
         result = self._values.get("log_stream_name_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1648,7 +1589,7 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfig
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfigurationLogType"]]]:
         '''log_type block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_type AthenaWorkgroup#log_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_type AthenaWorkgroup#log_type}
         '''
         result = self._values.get("log_type")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfigurationLogType"]]], result)
@@ -1678,8 +1619,8 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfig
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#key AthenaWorkgroup#key}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#values AthenaWorkgroup#values}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#key AthenaWorkgroup#key}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#values AthenaWorkgroup#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1402e2fd32678623c88a7c1e9de8e9c72c172a20506fd574aae6c7a38c86ec9e)
@@ -1692,14 +1633,14 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfig
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#key AthenaWorkgroup#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#key AthenaWorkgroup#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#values AthenaWorkgroup#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#values AthenaWorkgroup#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -1994,8 +1935,8 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationManagedLoggingConfigura
         kms_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__30cfb4c6a5c4f190f5772bc078743036a8c0a304633fed06fd332585f41ed3dd)
@@ -2009,14 +1950,14 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationManagedLoggingConfigura
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def kms_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.'''
         result = self._values.get("kms_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2143,10 +2084,10 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationOutputReference(
         log_type: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfigurationLogType", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
-        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_group AthenaWorkgroup#log_group}.
-        :param log_stream_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_stream_name_prefix AthenaWorkgroup#log_stream_name_prefix}.
-        :param log_type: log_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_type AthenaWorkgroup#log_type}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
+        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_group AthenaWorkgroup#log_group}.
+        :param log_stream_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_stream_name_prefix AthenaWorkgroup#log_stream_name_prefix}.
+        :param log_type: log_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_type AthenaWorkgroup#log_type}
         '''
         value = AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfiguration(
             enabled=enabled,
@@ -2165,8 +2106,8 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationOutputReference(
         kms_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
         '''
         value = AthenaWorkgroupConfigurationMonitoringConfigurationManagedLoggingConfiguration(
             enabled=enabled, kms_key=kms_key
@@ -2183,9 +2124,9 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationOutputReference(
         log_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
-        :param log_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_location AthenaWorkgroup#log_location}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
+        :param log_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_location AthenaWorkgroup#log_location}.
         '''
         value = AthenaWorkgroupConfigurationMonitoringConfigurationS3LoggingConfiguration(
             enabled=enabled, kms_key=kms_key, log_location=log_location
@@ -2283,9 +2224,9 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationS3LoggingConfiguration:
         log_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
-        :param log_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_location AthenaWorkgroup#log_location}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
+        :param log_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_location AthenaWorkgroup#log_location}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7cf93aff8c9c7fa572e0e3b85a2d9f91109df4ba25195da146534ed710cdf568)
@@ -2302,20 +2243,20 @@ class AthenaWorkgroupConfigurationMonitoringConfigurationS3LoggingConfiguration:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def kms_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.'''
         result = self._values.get("kms_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def log_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#log_location AthenaWorkgroup#log_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#log_location AthenaWorkgroup#log_location}.'''
         result = self._values.get("log_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2460,7 +2401,7 @@ class AthenaWorkgroupConfigurationOutputReference(
         kms_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key AthenaWorkgroup#kms_key}.
         '''
         value = AthenaWorkgroupConfigurationCustomerContentEncryptionConfiguration(
             kms_key=kms_key
@@ -2475,7 +2416,7 @@ class AthenaWorkgroupConfigurationOutputReference(
         selected_engine_version: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param selected_engine_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#selected_engine_version AthenaWorkgroup#selected_engine_version}.
+        :param selected_engine_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#selected_engine_version AthenaWorkgroup#selected_engine_version}.
         '''
         value = AthenaWorkgroupConfigurationEngineVersion(
             selected_engine_version=selected_engine_version
@@ -2491,8 +2432,8 @@ class AthenaWorkgroupConfigurationOutputReference(
         identity_center_instance_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enable_identity_center: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enable_identity_center AthenaWorkgroup#enable_identity_center}.
-        :param identity_center_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#identity_center_instance_arn AthenaWorkgroup#identity_center_instance_arn}.
+        :param enable_identity_center: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enable_identity_center AthenaWorkgroup#enable_identity_center}.
+        :param identity_center_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#identity_center_instance_arn AthenaWorkgroup#identity_center_instance_arn}.
         '''
         value = AthenaWorkgroupConfigurationIdentityCenterConfiguration(
             enable_identity_center=enable_identity_center,
@@ -2509,8 +2450,8 @@ class AthenaWorkgroupConfigurationOutputReference(
         encryption_configuration: typing.Optional[typing.Union["AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enabled AthenaWorkgroup#enabled}.
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
         '''
         value = AthenaWorkgroupConfigurationManagedQueryResultsConfiguration(
             enabled=enabled, encryption_configuration=encryption_configuration
@@ -2527,9 +2468,9 @@ class AthenaWorkgroupConfigurationOutputReference(
         s3_logging_configuration: typing.Optional[typing.Union["AthenaWorkgroupConfigurationMonitoringConfigurationS3LoggingConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloud_watch_logging_configuration: cloud_watch_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#cloud_watch_logging_configuration AthenaWorkgroup#cloud_watch_logging_configuration}
-        :param managed_logging_configuration: managed_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#managed_logging_configuration AthenaWorkgroup#managed_logging_configuration}
-        :param s3_logging_configuration: s3_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#s3_logging_configuration AthenaWorkgroup#s3_logging_configuration}
+        :param cloud_watch_logging_configuration: cloud_watch_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#cloud_watch_logging_configuration AthenaWorkgroup#cloud_watch_logging_configuration}
+        :param managed_logging_configuration: managed_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#managed_logging_configuration AthenaWorkgroup#managed_logging_configuration}
+        :param s3_logging_configuration: s3_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#s3_logging_configuration AthenaWorkgroup#s3_logging_configuration}
         '''
         value = AthenaWorkgroupConfigurationMonitoringConfiguration(
             cloud_watch_logging_configuration=cloud_watch_logging_configuration,
@@ -2548,9 +2489,9 @@ class AthenaWorkgroupConfigurationOutputReference(
         create_user_level_prefix: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#authentication_type AthenaWorkgroup#authentication_type}.
-        :param enable_s3_access_grants: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enable_s3_access_grants AthenaWorkgroup#enable_s3_access_grants}.
-        :param create_user_level_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#create_user_level_prefix AthenaWorkgroup#create_user_level_prefix}.
+        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#authentication_type AthenaWorkgroup#authentication_type}.
+        :param enable_s3_access_grants: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enable_s3_access_grants AthenaWorkgroup#enable_s3_access_grants}.
+        :param create_user_level_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#create_user_level_prefix AthenaWorkgroup#create_user_level_prefix}.
         '''
         value = AthenaWorkgroupConfigurationQueryResultsS3AccessGrantsConfiguration(
             authentication_type=authentication_type,
@@ -2570,10 +2511,10 @@ class AthenaWorkgroupConfigurationOutputReference(
         output_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param acl_configuration: acl_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#acl_configuration AthenaWorkgroup#acl_configuration}
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
-        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#expected_bucket_owner AthenaWorkgroup#expected_bucket_owner}.
-        :param output_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#output_location AthenaWorkgroup#output_location}.
+        :param acl_configuration: acl_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#acl_configuration AthenaWorkgroup#acl_configuration}
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
+        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#expected_bucket_owner AthenaWorkgroup#expected_bucket_owner}.
+        :param output_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#output_location AthenaWorkgroup#output_location}.
         '''
         value = AthenaWorkgroupConfigurationResultConfiguration(
             acl_configuration=acl_configuration,
@@ -2898,9 +2839,9 @@ class AthenaWorkgroupConfigurationQueryResultsS3AccessGrantsConfiguration:
         create_user_level_prefix: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#authentication_type AthenaWorkgroup#authentication_type}.
-        :param enable_s3_access_grants: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enable_s3_access_grants AthenaWorkgroup#enable_s3_access_grants}.
-        :param create_user_level_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#create_user_level_prefix AthenaWorkgroup#create_user_level_prefix}.
+        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#authentication_type AthenaWorkgroup#authentication_type}.
+        :param enable_s3_access_grants: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enable_s3_access_grants AthenaWorkgroup#enable_s3_access_grants}.
+        :param create_user_level_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#create_user_level_prefix AthenaWorkgroup#create_user_level_prefix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5bc26e061e4c23a6c24e2c777829a847ae059b429a892f2f38ceadf418d3cf6d)
@@ -2916,7 +2857,7 @@ class AthenaWorkgroupConfigurationQueryResultsS3AccessGrantsConfiguration:
 
     @builtins.property
     def authentication_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#authentication_type AthenaWorkgroup#authentication_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#authentication_type AthenaWorkgroup#authentication_type}.'''
         result = self._values.get("authentication_type")
         assert result is not None, "Required property 'authentication_type' is missing"
         return typing.cast(builtins.str, result)
@@ -2925,7 +2866,7 @@ class AthenaWorkgroupConfigurationQueryResultsS3AccessGrantsConfiguration:
     def enable_s3_access_grants(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#enable_s3_access_grants AthenaWorkgroup#enable_s3_access_grants}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#enable_s3_access_grants AthenaWorkgroup#enable_s3_access_grants}.'''
         result = self._values.get("enable_s3_access_grants")
         assert result is not None, "Required property 'enable_s3_access_grants' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -2934,7 +2875,7 @@ class AthenaWorkgroupConfigurationQueryResultsS3AccessGrantsConfiguration:
     def create_user_level_prefix(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#create_user_level_prefix AthenaWorkgroup#create_user_level_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#create_user_level_prefix AthenaWorkgroup#create_user_level_prefix}.'''
         result = self._values.get("create_user_level_prefix")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3077,10 +3018,10 @@ class AthenaWorkgroupConfigurationResultConfiguration:
         output_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param acl_configuration: acl_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#acl_configuration AthenaWorkgroup#acl_configuration}
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
-        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#expected_bucket_owner AthenaWorkgroup#expected_bucket_owner}.
-        :param output_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#output_location AthenaWorkgroup#output_location}.
+        :param acl_configuration: acl_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#acl_configuration AthenaWorkgroup#acl_configuration}
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
+        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#expected_bucket_owner AthenaWorkgroup#expected_bucket_owner}.
+        :param output_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#output_location AthenaWorkgroup#output_location}.
         '''
         if isinstance(acl_configuration, dict):
             acl_configuration = AthenaWorkgroupConfigurationResultConfigurationAclConfiguration(**acl_configuration)
@@ -3108,7 +3049,7 @@ class AthenaWorkgroupConfigurationResultConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationResultConfigurationAclConfiguration"]:
         '''acl_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#acl_configuration AthenaWorkgroup#acl_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#acl_configuration AthenaWorkgroup#acl_configuration}
         '''
         result = self._values.get("acl_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationResultConfigurationAclConfiguration"], result)
@@ -3119,20 +3060,20 @@ class AthenaWorkgroupConfigurationResultConfiguration:
     ) -> typing.Optional["AthenaWorkgroupConfigurationResultConfigurationEncryptionConfiguration"]:
         '''encryption_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#encryption_configuration AthenaWorkgroup#encryption_configuration}
         '''
         result = self._values.get("encryption_configuration")
         return typing.cast(typing.Optional["AthenaWorkgroupConfigurationResultConfigurationEncryptionConfiguration"], result)
 
     @builtins.property
     def expected_bucket_owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#expected_bucket_owner AthenaWorkgroup#expected_bucket_owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#expected_bucket_owner AthenaWorkgroup#expected_bucket_owner}.'''
         result = self._values.get("expected_bucket_owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def output_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#output_location AthenaWorkgroup#output_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#output_location AthenaWorkgroup#output_location}.'''
         result = self._values.get("output_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3156,7 +3097,7 @@ class AthenaWorkgroupConfigurationResultConfiguration:
 class AthenaWorkgroupConfigurationResultConfigurationAclConfiguration:
     def __init__(self, *, s3_acl_option: builtins.str) -> None:
         '''
-        :param s3_acl_option: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#s3_acl_option AthenaWorkgroup#s3_acl_option}.
+        :param s3_acl_option: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#s3_acl_option AthenaWorkgroup#s3_acl_option}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a0814ccacc0f924260c4e0059dd9e57ff3beddc1c66cda05ff83664f2061b5e6)
@@ -3167,7 +3108,7 @@ class AthenaWorkgroupConfigurationResultConfigurationAclConfiguration:
 
     @builtins.property
     def s3_acl_option(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#s3_acl_option AthenaWorkgroup#s3_acl_option}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#s3_acl_option AthenaWorkgroup#s3_acl_option}.'''
         result = self._values.get("s3_acl_option")
         assert result is not None, "Required property 's3_acl_option' is missing"
         return typing.cast(builtins.str, result)
@@ -3252,8 +3193,8 @@ class AthenaWorkgroupConfigurationResultConfigurationEncryptionConfiguration:
         kms_key_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param encryption_option: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#encryption_option AthenaWorkgroup#encryption_option}.
-        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key_arn AthenaWorkgroup#kms_key_arn}.
+        :param encryption_option: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#encryption_option AthenaWorkgroup#encryption_option}.
+        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key_arn AthenaWorkgroup#kms_key_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3a71c0e1c544df3ab0072bb98fa7730418db0f87868c1b7ef5d3803373051238)
@@ -3267,13 +3208,13 @@ class AthenaWorkgroupConfigurationResultConfigurationEncryptionConfiguration:
 
     @builtins.property
     def encryption_option(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#encryption_option AthenaWorkgroup#encryption_option}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#encryption_option AthenaWorkgroup#encryption_option}.'''
         result = self._values.get("encryption_option")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def kms_key_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key_arn AthenaWorkgroup#kms_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key_arn AthenaWorkgroup#kms_key_arn}.'''
         result = self._values.get("kms_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3392,7 +3333,7 @@ class AthenaWorkgroupConfigurationResultConfigurationOutputReference(
     @jsii.member(jsii_name="putAclConfiguration")
     def put_acl_configuration(self, *, s3_acl_option: builtins.str) -> None:
         '''
-        :param s3_acl_option: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#s3_acl_option AthenaWorkgroup#s3_acl_option}.
+        :param s3_acl_option: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#s3_acl_option AthenaWorkgroup#s3_acl_option}.
         '''
         value = AthenaWorkgroupConfigurationResultConfigurationAclConfiguration(
             s3_acl_option=s3_acl_option
@@ -3408,8 +3349,8 @@ class AthenaWorkgroupConfigurationResultConfigurationOutputReference(
         kms_key_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param encryption_option: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#encryption_option AthenaWorkgroup#encryption_option}.
-        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/athena_workgroup#kms_key_arn AthenaWorkgroup#kms_key_arn}.
+        :param encryption_option: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#encryption_option AthenaWorkgroup#encryption_option}.
+        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/athena_workgroup#kms_key_arn AthenaWorkgroup#kms_key_arn}.
         '''
         value = AthenaWorkgroupConfigurationResultConfigurationEncryptionConfiguration(
             encryption_option=encryption_option, kms_key_arn=kms_key_arn
@@ -3525,7 +3466,6 @@ __all__ = [
     "AthenaWorkgroupConfigurationIdentityCenterConfigurationOutputReference",
     "AthenaWorkgroupConfigurationManagedQueryResultsConfiguration",
     "AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration",
-    "AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfigurationOutputReference",
     "AthenaWorkgroupConfigurationManagedQueryResultsConfigurationOutputReference",
     "AthenaWorkgroupConfigurationMonitoringConfiguration",
     "AthenaWorkgroupConfigurationMonitoringConfigurationCloudWatchLoggingConfiguration",
@@ -3769,25 +3709,6 @@ def _typecheckingstub__c762f86fc7d8f742e9a4aa9385de50498d198a9c039a670b11a001ba7
 def _typecheckingstub__1ce65eb1d36cbee34385639bfcbd8c1f4a9d51af9e92b452dfa0b038149a830e(
     *,
     kms_key: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bc4145e7d3c99b6eda2045b2b2ae0683406817fb5d1c4bdb3694dfddf6af6864(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eba0d14e14fa9dfcf6048d4549ee1df50bfe31412f0cf62d721713bf05e305e9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aad59695abb918cc19eccee687a2bf3545de4afbae08c2f80c6f13f00529c7de(
-    value: typing.Optional[AthenaWorkgroupConfigurationManagedQueryResultsConfigurationEncryptionConfiguration],
 ) -> None:
     """Type checking stubs"""
     pass

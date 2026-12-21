@@ -2,6 +2,7 @@ import gzip
 import sys
 import zlib
 
+import pytest
 from icecream import ic
 
 if sys.version_info >= (3, 14):
@@ -17,6 +18,7 @@ from asgi_webdav.constants import (
     DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DAVCompressLevel,
     DAVRangeType,
+    DAVResponseContentEncoding,
     DAVResponseContentRange,
 )
 from asgi_webdav.response import (
@@ -28,6 +30,7 @@ from asgi_webdav.response import (
     DAVSenderRaw,
     DAVSenderZstd,
 )
+from asgi_webdav.response.compression import compression_level_for
 
 from .kits.asgi import ASGIFakeSend
 from .kits.common import get_bytes, get_generate_random_bytes
@@ -60,9 +63,10 @@ class TestDAVSenderRaw(BaseTestSender):
 
         assert fake_send.status == 200
         headers = dict(fake_send.headers)
-        assert headers[b"Content-Type"] == b"text/html"
-        assert headers[b"Content-Length"] == b"0"
-        assert fake_send.trailers is True
+        assert headers[b"content-type"] == b"text/html"
+        assert headers[b"content-length"] == b"0"
+        assert fake_send.start_event is not None
+        assert "trailers" not in fake_send.start_event
         assert fake_send.bodys == [b""]
         assert fake_send.body_content_length == 0
 
@@ -81,9 +85,10 @@ class TestDAVSenderRaw(BaseTestSender):
 
         assert fake_send.status == 200
         headers = dict(fake_send.headers)
-        assert headers[b"Content-Type"] == b"text/html"
-        assert headers[b"Content-Length"] == f"{body_content_lenght}".encode()
-        assert fake_send.trailers is True
+        assert headers[b"content-type"] == b"text/html"
+        assert headers[b"content-length"] == f"{body_content_lenght}".encode()
+        assert fake_send.start_event is not None
+        assert "trailers" not in fake_send.start_event
         assert fake_send.bodys != [b""]
         assert fake_send.body_content_length == body_content_lenght
 
@@ -111,9 +116,9 @@ class TestDAVSenderRaw(BaseTestSender):
 
         headers = dict(fake_send.headers)
         assert (
-            headers[b"Content-Range"] == f"bytes 0-100/{body_content_lenght}".encode()
+            headers[b"content-range"] == f"bytes 0-100/{body_content_lenght}".encode()
         )
-        assert headers[b"Content-Length"] == b"101"
+        assert headers[b"content-length"] == b"101"
 
 
 class BaseTestCompressionSender(BaseTestSender):
@@ -136,8 +141,9 @@ class BaseTestCompressionSender(BaseTestSender):
 
         assert fake_send.status == 200
         headers = dict(fake_send.headers)
-        assert headers[b"Content-Type"] == b"text/html"
-        assert fake_send.trailers is True
+        assert headers[b"content-type"] == b"text/html"
+        assert fake_send.start_event is not None
+        assert "trailers" not in fake_send.start_event
         # --- magic token
         ic(fake_send.bodys)
         assert fake_send.body_content_length >= self.minimum_magic_block_size
@@ -153,14 +159,16 @@ class BaseTestCompressionSender(BaseTestSender):
 
         assert fake_send.status == 200
         headers = dict(fake_send.headers)
-        assert headers[b"Content-Type"] == b"text/html"
-        assert headers[b"Content-Encoding"] == self.sender_name
-        assert b"Content-Length" not in headers
+        assert headers[b"content-type"] == b"text/html"
+        assert headers[b"content-encoding"] == self.sender_name
+        assert int(headers[b"content-length"]) == fake_send.body_content_length
+        assert b"transfer-encoding" not in headers
         assert (
-            headers[b"X-Uncompressed-Content-Length"]
+            headers[b"x-uncompressed-content-length"]
             == f"{body_content_lenght}".encode()
         )
-        assert fake_send.trailers is True
+        assert fake_send.start_event is not None
+        assert "trailers" not in fake_send.start_event
         assert fake_send.bodys != [b""]
 
         # --- uncompressed content
@@ -216,11 +224,7 @@ class TestCompressionSenderZstd(BaseTestCompressionSender):
         return DAVSenderZstd(config, response)
 
     def get_decompress_content(self, bodys: list[bytes]) -> bytes:
-        decompress_content = b""
-        for body in bodys:
-            decompress_content += zstd.decompress(body)
-
-        return decompress_content
+        return zstd.decompress(b"".join(bodys))
 
 
 class TestCompressionSenderDeflate(BaseTestCompressionSender):
@@ -233,11 +237,7 @@ class TestCompressionSenderDeflate(BaseTestCompressionSender):
         return DAVSenderDeflate(config, response)
 
     def get_decompress_content(self, bodys: list[bytes]) -> bytes:
-        decompress_content = b""
-        for body in bodys:
-            decompress_content += zlib.decompress(body)
-
-        return decompress_content
+        return zlib.decompress(b"".join(bodys))
 
 
 class TestCompressionSenderGzip(BaseTestCompressionSender):
@@ -250,9 +250,47 @@ class TestCompressionSenderGzip(BaseTestCompressionSender):
         return DAVSenderGzip(config, response)
 
     def get_decompress_content(self, bodys: list[bytes]) -> bytes:
-        compressed_data = b""
-        for body in bodys:
-            compressed_data += body
+        return gzip.decompress(b"".join(bodys))
 
-        decompress_content = gzip.decompress(compressed_data)
-        return decompress_content
+
+def test_compression_level_mapping() -> None:
+    expected = {
+        DAVCompressLevel.FAST: {
+            DAVResponseContentEncoding.GZIP: 1,
+            DAVResponseContentEncoding.DEFLATE: zlib.Z_BEST_SPEED,
+            DAVResponseContentEncoding.ZSTD: 1,
+        },
+        DAVCompressLevel.RECOMMEND: {
+            DAVResponseContentEncoding.GZIP: 4,
+            DAVResponseContentEncoding.DEFLATE: zlib.Z_DEFAULT_COMPRESSION,
+            DAVResponseContentEncoding.ZSTD: zstd.COMPRESSION_LEVEL_DEFAULT,
+        },
+        DAVCompressLevel.BEST: {
+            DAVResponseContentEncoding.GZIP: 9,
+            DAVResponseContentEncoding.DEFLATE: zlib.Z_BEST_COMPRESSION,
+            DAVResponseContentEncoding.ZSTD: 19,
+        },
+    }
+    for level, encodings in expected.items():
+        config = Config()
+        config.compression.level = level
+        response = DAVResponse(200, content=DECOMPRESS_CONTENT_1)
+        senders = (
+            DAVSenderGzip(config, response),
+            DAVSenderDeflate(config, response),
+            DAVSenderZstd(config, response),
+        )
+        actual = {
+            DAVResponseContentEncoding.GZIP: senders[0].compress_level,
+            DAVResponseContentEncoding.DEFLATE: senders[1].compress_level,
+            DAVResponseContentEncoding.ZSTD: senders[2].compress_level,
+        }
+        assert actual == encodings
+
+
+def test_compression_level_mapping_rejects_unsupported_encoding() -> None:
+    with pytest.raises(ValueError):
+        compression_level_for(
+            DAVCompressLevel.FAST,
+            DAVResponseContentEncoding.IDENTITY,
+        )

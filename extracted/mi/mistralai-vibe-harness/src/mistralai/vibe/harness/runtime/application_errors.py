@@ -19,6 +19,7 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, cast
 
 from .errors import ApplicationFailure
+from .sandbox_loss import sandbox_loss_details
 
 if TYPE_CHECKING:
     from temporalio.exceptions import ApplicationError
@@ -79,11 +80,15 @@ def application_error(failure: ApplicationFailure) -> ApplicationError:
     frame that caught ``failure``: out of an activity, or out of an Update handler, which it fails.
 
     It takes ``failure``'s cause, or the error it was raised while handling, and its traceback, so
-    the failure recorded in history keeps the same chain and frames.
+    the failure recorded in history keeps the same chain and frames. A Sandbox loss that cannot
+    start commands keeps that in the error's details, so the Workflow deletes that Sandbox.
     """
 
     mapped = _application_error_type()(
-        failure.message, type=failure.type, non_retryable=not failure.retryable
+        failure.message,
+        *sandbox_loss_details(failure),
+        type=failure.type,
+        non_retryable=not failure.retryable,
     )
     return _chained_as(mapped, failure)
 

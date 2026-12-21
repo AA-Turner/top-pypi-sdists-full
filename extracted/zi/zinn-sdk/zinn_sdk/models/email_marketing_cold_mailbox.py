@@ -13,6 +13,7 @@ from ..models.email_marketing_cold_mailbox_status import EmailMarketingColdMailb
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.email_marketing_cold_mailbox_send_ramp import EmailMarketingColdMailboxSendRamp
     from ..models.email_marketing_cold_mailbox_warmup import EmailMarketingColdMailboxWarmup
     from ..models.email_marketing_sender_health import EmailMarketingSenderHealth
 
@@ -49,6 +50,9 @@ class EmailMarketingColdMailbox:
         status_code (str | Unset): Why the last check failed, as a refusal key (`refusal.campaigns.cold*` or a
             connection refusal) the dashboard translates, or empty.
         verified_at (datetime.datetime | None | Unset):
+        send_ramp (EmailMarketingColdMailboxSendRamp | Unset): The new-box send ramp. today_limit is today's prospect
+            limit (daily_cap once the ramp is over or off); full_on is the UTC day the box reaches daily_cap, null when it
+            already has or the ramp is off.
         warmup (EmailMarketingColdMailboxWarmup | Unset): Warm-up at a glance; the full panel is `GET …/warmup`.
         dns_health (EmailMarketingSenderHealth | None | Unset): The newest SPF / DKIM / DMARC reading of the mailbox's
             domain, taken by every check (on connect and "Check"), with the exact record to publish for anything missing;
@@ -75,6 +79,7 @@ class EmailMarketingColdMailbox:
     auth_mode: EmailMarketingColdMailboxAuthMode | Unset = UNSET
     status_code: str | Unset = UNSET
     verified_at: datetime.datetime | None | Unset = UNSET
+    send_ramp: EmailMarketingColdMailboxSendRamp | Unset = UNSET
     warmup: EmailMarketingColdMailboxWarmup | Unset = UNSET
     dns_health: EmailMarketingSenderHealth | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -128,6 +133,10 @@ class EmailMarketingColdMailbox:
         else:
             verified_at = self.verified_at
 
+        send_ramp: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.send_ramp, Unset):
+            send_ramp = self.send_ramp.to_dict()
+
         warmup: dict[str, Any] | Unset = UNSET
         if not isinstance(self.warmup, Unset):
             warmup = self.warmup.to_dict()
@@ -175,6 +184,8 @@ class EmailMarketingColdMailbox:
             field_dict["status_code"] = status_code
         if verified_at is not UNSET:
             field_dict["verified_at"] = verified_at
+        if send_ramp is not UNSET:
+            field_dict["send_ramp"] = send_ramp
         if warmup is not UNSET:
             field_dict["warmup"] = warmup
         if dns_health is not UNSET:
@@ -184,6 +195,7 @@ class EmailMarketingColdMailbox:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.email_marketing_cold_mailbox_send_ramp import EmailMarketingColdMailboxSendRamp  # noqa: PLC0415
         from ..models.email_marketing_cold_mailbox_warmup import EmailMarketingColdMailboxWarmup  # noqa: PLC0415
         from ..models.email_marketing_sender_health import EmailMarketingSenderHealth  # noqa: PLC0415
 
@@ -246,6 +258,13 @@ class EmailMarketingColdMailbox:
 
         verified_at = _parse_verified_at(d.pop("verified_at", UNSET))
 
+        _send_ramp = d.pop("send_ramp", UNSET)
+        send_ramp: EmailMarketingColdMailboxSendRamp | Unset
+        if isinstance(_send_ramp, Unset):
+            send_ramp = UNSET
+        else:
+            send_ramp = EmailMarketingColdMailboxSendRamp.from_dict(_send_ramp)
+
         _warmup = d.pop("warmup", UNSET)
         warmup: EmailMarketingColdMailboxWarmup | Unset
         if isinstance(_warmup, Unset):
@@ -290,6 +309,7 @@ class EmailMarketingColdMailbox:
             auth_mode=auth_mode,
             status_code=status_code,
             verified_at=verified_at,
+            send_ramp=send_ramp,
             warmup=warmup,
             dns_health=dns_health,
         )

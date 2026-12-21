@@ -1,7 +1,7 @@
 r'''
 # `aws_appsync_resolver`
 
-Refer to the Terraform Registry for docs: [`aws_appsync_resolver`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver).
+Refer to the Terraform Registry for docs: [`aws_appsync_resolver`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class AppsyncResolver(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.appsyncResolver.AppsyncResolver",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver aws_appsync_resolver}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver aws_appsync_resolver}.'''
 
     def __init__(
         self,
@@ -78,25 +78,25 @@ class AppsyncResolver(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver aws_appsync_resolver} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver aws_appsync_resolver} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#api_id AppsyncResolver#api_id}.
-        :param field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#field AppsyncResolver#field}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#type AppsyncResolver#type}.
-        :param caching_config: caching_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#caching_config AppsyncResolver#caching_config}
-        :param code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#code AppsyncResolver#code}.
-        :param data_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#data_source AppsyncResolver#data_source}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#id AppsyncResolver#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kind: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#kind AppsyncResolver#kind}.
-        :param max_batch_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#max_batch_size AppsyncResolver#max_batch_size}.
-        :param pipeline_config: pipeline_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#pipeline_config AppsyncResolver#pipeline_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#region AppsyncResolver#region}
-        :param request_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#request_template AppsyncResolver#request_template}.
-        :param response_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#response_template AppsyncResolver#response_template}.
-        :param runtime: runtime block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#runtime AppsyncResolver#runtime}
-        :param sync_config: sync_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#sync_config AppsyncResolver#sync_config}
+        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#api_id AppsyncResolver#api_id}.
+        :param field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#field AppsyncResolver#field}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#type AppsyncResolver#type}.
+        :param caching_config: caching_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#caching_config AppsyncResolver#caching_config}
+        :param code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#code AppsyncResolver#code}.
+        :param data_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#data_source AppsyncResolver#data_source}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#id AppsyncResolver#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kind: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#kind AppsyncResolver#kind}.
+        :param max_batch_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#max_batch_size AppsyncResolver#max_batch_size}.
+        :param pipeline_config: pipeline_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#pipeline_config AppsyncResolver#pipeline_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#region AppsyncResolver#region}
+        :param request_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#request_template AppsyncResolver#request_template}.
+        :param response_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#response_template AppsyncResolver#response_template}.
+        :param runtime: runtime block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#runtime AppsyncResolver#runtime}
+        :param sync_config: sync_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#sync_config AppsyncResolver#sync_config}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -149,7 +149,7 @@ class AppsyncResolver(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the AppsyncResolver to import.
-        :param import_from_id: The id of the existing AppsyncResolver that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing AppsyncResolver that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the AppsyncResolver to import is found.
         '''
         if __debug__:
@@ -168,8 +168,8 @@ class AppsyncResolver(
         ttl: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param caching_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#caching_keys AppsyncResolver#caching_keys}.
-        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#ttl AppsyncResolver#ttl}.
+        :param caching_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#caching_keys AppsyncResolver#caching_keys}.
+        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#ttl AppsyncResolver#ttl}.
         '''
         value = AppsyncResolverCachingConfig(caching_keys=caching_keys, ttl=ttl)
 
@@ -182,7 +182,7 @@ class AppsyncResolver(
         functions: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param functions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#functions AppsyncResolver#functions}.
+        :param functions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#functions AppsyncResolver#functions}.
         '''
         value = AppsyncResolverPipelineConfig(functions=functions)
 
@@ -191,8 +191,8 @@ class AppsyncResolver(
     @jsii.member(jsii_name="putRuntime")
     def put_runtime(self, *, name: builtins.str, runtime_version: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#name AppsyncResolver#name}.
-        :param runtime_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#runtime_version AppsyncResolver#runtime_version}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#name AppsyncResolver#name}.
+        :param runtime_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#runtime_version AppsyncResolver#runtime_version}.
         '''
         value = AppsyncResolverRuntime(name=name, runtime_version=runtime_version)
 
@@ -207,9 +207,9 @@ class AppsyncResolver(
         lambda_conflict_handler_config: typing.Optional[typing.Union["AppsyncResolverSyncConfigLambdaConflictHandlerConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param conflict_detection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#conflict_detection AppsyncResolver#conflict_detection}.
-        :param conflict_handler: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#conflict_handler AppsyncResolver#conflict_handler}.
-        :param lambda_conflict_handler_config: lambda_conflict_handler_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#lambda_conflict_handler_config AppsyncResolver#lambda_conflict_handler_config}
+        :param conflict_detection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#conflict_detection AppsyncResolver#conflict_detection}.
+        :param conflict_handler: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#conflict_handler AppsyncResolver#conflict_handler}.
+        :param lambda_conflict_handler_config: lambda_conflict_handler_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#lambda_conflict_handler_config AppsyncResolver#lambda_conflict_handler_config}
         '''
         value = AppsyncResolverSyncConfig(
             conflict_detection=conflict_detection,
@@ -527,8 +527,8 @@ class AppsyncResolverCachingConfig:
         ttl: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param caching_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#caching_keys AppsyncResolver#caching_keys}.
-        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#ttl AppsyncResolver#ttl}.
+        :param caching_keys: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#caching_keys AppsyncResolver#caching_keys}.
+        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#ttl AppsyncResolver#ttl}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__38ece6b39db88e0befaf6e4707138efca3dde2493a300230666c873c0254b839)
@@ -542,13 +542,13 @@ class AppsyncResolverCachingConfig:
 
     @builtins.property
     def caching_keys(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#caching_keys AppsyncResolver#caching_keys}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#caching_keys AppsyncResolver#caching_keys}.'''
         result = self._values.get("caching_keys")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def ttl(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#ttl AppsyncResolver#ttl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#ttl AppsyncResolver#ttl}.'''
         result = self._values.get("ttl")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -705,21 +705,21 @@ class AppsyncResolverConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#api_id AppsyncResolver#api_id}.
-        :param field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#field AppsyncResolver#field}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#type AppsyncResolver#type}.
-        :param caching_config: caching_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#caching_config AppsyncResolver#caching_config}
-        :param code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#code AppsyncResolver#code}.
-        :param data_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#data_source AppsyncResolver#data_source}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#id AppsyncResolver#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kind: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#kind AppsyncResolver#kind}.
-        :param max_batch_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#max_batch_size AppsyncResolver#max_batch_size}.
-        :param pipeline_config: pipeline_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#pipeline_config AppsyncResolver#pipeline_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#region AppsyncResolver#region}
-        :param request_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#request_template AppsyncResolver#request_template}.
-        :param response_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#response_template AppsyncResolver#response_template}.
-        :param runtime: runtime block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#runtime AppsyncResolver#runtime}
-        :param sync_config: sync_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#sync_config AppsyncResolver#sync_config}
+        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#api_id AppsyncResolver#api_id}.
+        :param field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#field AppsyncResolver#field}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#type AppsyncResolver#type}.
+        :param caching_config: caching_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#caching_config AppsyncResolver#caching_config}
+        :param code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#code AppsyncResolver#code}.
+        :param data_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#data_source AppsyncResolver#data_source}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#id AppsyncResolver#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kind: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#kind AppsyncResolver#kind}.
+        :param max_batch_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#max_batch_size AppsyncResolver#max_batch_size}.
+        :param pipeline_config: pipeline_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#pipeline_config AppsyncResolver#pipeline_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#region AppsyncResolver#region}
+        :param request_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#request_template AppsyncResolver#request_template}.
+        :param response_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#response_template AppsyncResolver#response_template}.
+        :param runtime: runtime block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#runtime AppsyncResolver#runtime}
+        :param sync_config: sync_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#sync_config AppsyncResolver#sync_config}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -867,21 +867,21 @@ class AppsyncResolverConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def api_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#api_id AppsyncResolver#api_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#api_id AppsyncResolver#api_id}.'''
         result = self._values.get("api_id")
         assert result is not None, "Required property 'api_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#field AppsyncResolver#field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#field AppsyncResolver#field}.'''
         result = self._values.get("field")
         assert result is not None, "Required property 'field' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#type AppsyncResolver#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#type AppsyncResolver#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -890,26 +890,26 @@ class AppsyncResolverConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def caching_config(self) -> typing.Optional["AppsyncResolverCachingConfig"]:
         '''caching_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#caching_config AppsyncResolver#caching_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#caching_config AppsyncResolver#caching_config}
         '''
         result = self._values.get("caching_config")
         return typing.cast(typing.Optional["AppsyncResolverCachingConfig"], result)
 
     @builtins.property
     def code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#code AppsyncResolver#code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#code AppsyncResolver#code}.'''
         result = self._values.get("code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def data_source(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#data_source AppsyncResolver#data_source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#data_source AppsyncResolver#data_source}.'''
         result = self._values.get("data_source")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#id AppsyncResolver#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#id AppsyncResolver#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -919,13 +919,13 @@ class AppsyncResolverConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def kind(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#kind AppsyncResolver#kind}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#kind AppsyncResolver#kind}.'''
         result = self._values.get("kind")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def max_batch_size(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#max_batch_size AppsyncResolver#max_batch_size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#max_batch_size AppsyncResolver#max_batch_size}.'''
         result = self._values.get("max_batch_size")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -933,7 +933,7 @@ class AppsyncResolverConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def pipeline_config(self) -> typing.Optional["AppsyncResolverPipelineConfig"]:
         '''pipeline_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#pipeline_config AppsyncResolver#pipeline_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#pipeline_config AppsyncResolver#pipeline_config}
         '''
         result = self._values.get("pipeline_config")
         return typing.cast(typing.Optional["AppsyncResolverPipelineConfig"], result)
@@ -942,20 +942,20 @@ class AppsyncResolverConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#region AppsyncResolver#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#region AppsyncResolver#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def request_template(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#request_template AppsyncResolver#request_template}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#request_template AppsyncResolver#request_template}.'''
         result = self._values.get("request_template")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def response_template(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#response_template AppsyncResolver#response_template}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#response_template AppsyncResolver#response_template}.'''
         result = self._values.get("response_template")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -963,7 +963,7 @@ class AppsyncResolverConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def runtime(self) -> typing.Optional["AppsyncResolverRuntime"]:
         '''runtime block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#runtime AppsyncResolver#runtime}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#runtime AppsyncResolver#runtime}
         '''
         result = self._values.get("runtime")
         return typing.cast(typing.Optional["AppsyncResolverRuntime"], result)
@@ -972,7 +972,7 @@ class AppsyncResolverConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def sync_config(self) -> typing.Optional["AppsyncResolverSyncConfig"]:
         '''sync_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#sync_config AppsyncResolver#sync_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#sync_config AppsyncResolver#sync_config}
         '''
         result = self._values.get("sync_config")
         return typing.cast(typing.Optional["AppsyncResolverSyncConfig"], result)
@@ -1001,7 +1001,7 @@ class AppsyncResolverPipelineConfig:
         functions: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param functions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#functions AppsyncResolver#functions}.
+        :param functions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#functions AppsyncResolver#functions}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fcb8f98bd7d9139e8dee8bacb538261e4b555ef8ba0f52f1894663742c05e286)
@@ -1012,7 +1012,7 @@ class AppsyncResolverPipelineConfig:
 
     @builtins.property
     def functions(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#functions AppsyncResolver#functions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#functions AppsyncResolver#functions}.'''
         result = self._values.get("functions")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1093,8 +1093,8 @@ class AppsyncResolverPipelineConfigOutputReference(
 class AppsyncResolverRuntime:
     def __init__(self, *, name: builtins.str, runtime_version: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#name AppsyncResolver#name}.
-        :param runtime_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#runtime_version AppsyncResolver#runtime_version}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#name AppsyncResolver#name}.
+        :param runtime_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#runtime_version AppsyncResolver#runtime_version}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__56896bcd309b51db7110a18461690bcd1737f9eb8cfc64f88e4ca6a5f7e63db4)
@@ -1107,14 +1107,14 @@ class AppsyncResolverRuntime:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#name AppsyncResolver#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#name AppsyncResolver#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def runtime_version(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#runtime_version AppsyncResolver#runtime_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#runtime_version AppsyncResolver#runtime_version}.'''
         result = self._values.get("runtime_version")
         assert result is not None, "Required property 'runtime_version' is missing"
         return typing.cast(builtins.str, result)
@@ -1216,9 +1216,9 @@ class AppsyncResolverSyncConfig:
         lambda_conflict_handler_config: typing.Optional[typing.Union["AppsyncResolverSyncConfigLambdaConflictHandlerConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param conflict_detection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#conflict_detection AppsyncResolver#conflict_detection}.
-        :param conflict_handler: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#conflict_handler AppsyncResolver#conflict_handler}.
-        :param lambda_conflict_handler_config: lambda_conflict_handler_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#lambda_conflict_handler_config AppsyncResolver#lambda_conflict_handler_config}
+        :param conflict_detection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#conflict_detection AppsyncResolver#conflict_detection}.
+        :param conflict_handler: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#conflict_handler AppsyncResolver#conflict_handler}.
+        :param lambda_conflict_handler_config: lambda_conflict_handler_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#lambda_conflict_handler_config AppsyncResolver#lambda_conflict_handler_config}
         '''
         if isinstance(lambda_conflict_handler_config, dict):
             lambda_conflict_handler_config = AppsyncResolverSyncConfigLambdaConflictHandlerConfig(**lambda_conflict_handler_config)
@@ -1237,13 +1237,13 @@ class AppsyncResolverSyncConfig:
 
     @builtins.property
     def conflict_detection(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#conflict_detection AppsyncResolver#conflict_detection}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#conflict_detection AppsyncResolver#conflict_detection}.'''
         result = self._values.get("conflict_detection")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def conflict_handler(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#conflict_handler AppsyncResolver#conflict_handler}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#conflict_handler AppsyncResolver#conflict_handler}.'''
         result = self._values.get("conflict_handler")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1253,7 +1253,7 @@ class AppsyncResolverSyncConfig:
     ) -> typing.Optional["AppsyncResolverSyncConfigLambdaConflictHandlerConfig"]:
         '''lambda_conflict_handler_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#lambda_conflict_handler_config AppsyncResolver#lambda_conflict_handler_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#lambda_conflict_handler_config AppsyncResolver#lambda_conflict_handler_config}
         '''
         result = self._values.get("lambda_conflict_handler_config")
         return typing.cast(typing.Optional["AppsyncResolverSyncConfigLambdaConflictHandlerConfig"], result)
@@ -1282,7 +1282,7 @@ class AppsyncResolverSyncConfigLambdaConflictHandlerConfig:
         lambda_conflict_handler_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param lambda_conflict_handler_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#lambda_conflict_handler_arn AppsyncResolver#lambda_conflict_handler_arn}.
+        :param lambda_conflict_handler_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#lambda_conflict_handler_arn AppsyncResolver#lambda_conflict_handler_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__572205d7cd392b3a81a39369edf4358d5c27d4e6e4ec28586aa92186e49cc05b)
@@ -1293,7 +1293,7 @@ class AppsyncResolverSyncConfigLambdaConflictHandlerConfig:
 
     @builtins.property
     def lambda_conflict_handler_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#lambda_conflict_handler_arn AppsyncResolver#lambda_conflict_handler_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#lambda_conflict_handler_arn AppsyncResolver#lambda_conflict_handler_arn}.'''
         result = self._values.get("lambda_conflict_handler_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1395,7 +1395,7 @@ class AppsyncResolverSyncConfigOutputReference(
         lambda_conflict_handler_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param lambda_conflict_handler_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_resolver#lambda_conflict_handler_arn AppsyncResolver#lambda_conflict_handler_arn}.
+        :param lambda_conflict_handler_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_resolver#lambda_conflict_handler_arn AppsyncResolver#lambda_conflict_handler_arn}.
         '''
         value = AppsyncResolverSyncConfigLambdaConflictHandlerConfig(
             lambda_conflict_handler_arn=lambda_conflict_handler_arn

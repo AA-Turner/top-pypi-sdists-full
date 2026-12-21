@@ -1,7 +1,7 @@
 r'''
 # `aws_arczonalshift_zonal_autoshift_configuration`
 
-Refer to the Terraform Registry for docs: [`aws_arczonalshift_zonal_autoshift_configuration`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration).
+Refer to the Terraform Registry for docs: [`aws_arczonalshift_zonal_autoshift_configuration`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class ArczonalshiftZonalAutoshiftConfiguration(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.arczonalshiftZonalAutoshiftConfiguration.ArczonalshiftZonalAutoshiftConfiguration",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration aws_arczonalshift_zonal_autoshift_configuration}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration aws_arczonalshift_zonal_autoshift_configuration}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class ArczonalshiftZonalAutoshiftConfiguration(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration aws_arczonalshift_zonal_autoshift_configuration} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration aws_arczonalshift_zonal_autoshift_configuration} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param resource_arn: The ARN of the managed resource to configure zonal autoshift for (e.g., an Application Load Balancer). Changing this creates a new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#resource_arn ArczonalshiftZonalAutoshiftConfiguration#resource_arn}
-        :param zonal_autoshift_status: The status of zonal autoshift. Valid values: ``ENABLED``, ``DISABLED``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#zonal_autoshift_status ArczonalshiftZonalAutoshiftConfiguration#zonal_autoshift_status}
-        :param allowed_windows: List of time windows during which practice runs are allowed, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:09:00-Mon:17:00``). Cannot be used together with ``blocked_windows``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#allowed_windows ArczonalshiftZonalAutoshiftConfiguration#allowed_windows}
-        :param blocked_dates: List of dates when practice runs should not be started, in the format ``YYYY-MM-DD``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_dates ArczonalshiftZonalAutoshiftConfiguration#blocked_dates}
-        :param blocked_windows: List of time windows during which practice runs should not be started, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:00:00-Mon:08:00``). Cannot be used together with ``allowed_windows``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_windows ArczonalshiftZonalAutoshiftConfiguration#blocked_windows}
-        :param blocking_alarms: blocking_alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocking_alarms ArczonalshiftZonalAutoshiftConfiguration#blocking_alarms}
-        :param outcome_alarms: outcome_alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#outcome_alarms ArczonalshiftZonalAutoshiftConfiguration#outcome_alarms}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#region ArczonalshiftZonalAutoshiftConfiguration#region}
+        :param resource_arn: The ARN of the managed resource to configure zonal autoshift for (e.g., an Application Load Balancer). Changing this creates a new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#resource_arn ArczonalshiftZonalAutoshiftConfiguration#resource_arn}
+        :param zonal_autoshift_status: The status of zonal autoshift. Valid values: ``ENABLED``, ``DISABLED``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#zonal_autoshift_status ArczonalshiftZonalAutoshiftConfiguration#zonal_autoshift_status}
+        :param allowed_windows: List of time windows during which practice runs are allowed, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:09:00-Mon:17:00``). Cannot be used together with ``blocked_windows``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#allowed_windows ArczonalshiftZonalAutoshiftConfiguration#allowed_windows}
+        :param blocked_dates: List of dates when practice runs should not be started, in the format ``YYYY-MM-DD``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_dates ArczonalshiftZonalAutoshiftConfiguration#blocked_dates}
+        :param blocked_windows: List of time windows during which practice runs should not be started, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:00:00-Mon:08:00``). Cannot be used together with ``allowed_windows``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_windows ArczonalshiftZonalAutoshiftConfiguration#blocked_windows}
+        :param blocking_alarms: blocking_alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocking_alarms ArczonalshiftZonalAutoshiftConfiguration#blocking_alarms}
+        :param outcome_alarms: outcome_alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#outcome_alarms ArczonalshiftZonalAutoshiftConfiguration#outcome_alarms}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#region ArczonalshiftZonalAutoshiftConfiguration#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class ArczonalshiftZonalAutoshiftConfiguration(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the ArczonalshiftZonalAutoshiftConfiguration to import.
-        :param import_from_id: The id of the existing ArczonalshiftZonalAutoshiftConfiguration that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing ArczonalshiftZonalAutoshiftConfiguration that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the ArczonalshiftZonalAutoshiftConfiguration to import is found.
         '''
         if __debug__:
@@ -207,8 +207,8 @@ class ArczonalshiftZonalAutoshiftConfiguration(
     @jsii.member(jsii_name="blockingAlarms")
     def blocking_alarms(
         self,
-    ) -> "ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsList":
-        return typing.cast("ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsList", jsii.get(self, "blockingAlarms"))
+    ) -> "ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarmsList":
+        return typing.cast("ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarmsList", jsii.get(self, "blockingAlarms"))
 
     @builtins.property
     @jsii.member(jsii_name="outcomeAlarms")
@@ -342,8 +342,8 @@ class ArczonalshiftZonalAutoshiftConfiguration(
 class ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms:
     def __init__(self, *, alarm_identifier: builtins.str, type: builtins.str) -> None:
         '''
-        :param alarm_identifier: ARN of the CloudWatch alarm. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#alarm_identifier ArczonalshiftZonalAutoshiftConfiguration#alarm_identifier}
-        :param type: Type of control condition. Valid value: ``CLOUDWATCH``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#type ArczonalshiftZonalAutoshiftConfiguration#type}
+        :param alarm_identifier: ARN of the CloudWatch alarm. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#alarm_identifier ArczonalshiftZonalAutoshiftConfiguration#alarm_identifier}
+        :param type: Type of control condition. Valid value: ``CLOUDWATCH``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#type ArczonalshiftZonalAutoshiftConfiguration#type}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0138f6a0e395a9ed5d9df7a0b5d5187e12f198f9f772463bd886b3f57d44591f)
@@ -358,7 +358,7 @@ class ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms:
     def alarm_identifier(self) -> builtins.str:
         '''ARN of the CloudWatch alarm.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#alarm_identifier ArczonalshiftZonalAutoshiftConfiguration#alarm_identifier}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#alarm_identifier ArczonalshiftZonalAutoshiftConfiguration#alarm_identifier}
         '''
         result = self._values.get("alarm_identifier")
         assert result is not None, "Required property 'alarm_identifier' is missing"
@@ -368,7 +368,7 @@ class ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms:
     def type(self) -> builtins.str:
         '''Type of control condition. Valid value: ``CLOUDWATCH``.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#type ArczonalshiftZonalAutoshiftConfiguration#type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#type ArczonalshiftZonalAutoshiftConfiguration#type}
         '''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
@@ -384,138 +384,6 @@ class ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms:
         return "ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.arczonalshiftZonalAutoshiftConfiguration.ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d2812f1d1e059cceeac53dd3ffc79d96b2f21b9977ee5e23005fbedc392cb7b5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__534f357de36918deef221a1a32b9ec7f4f13d12066ecd3e85790722d35b71049)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cc80516a2ff9007fe415aaf6c382960a0524f818178408f639a4712ac21f6e8e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.arczonalshiftZonalAutoshiftConfiguration.ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2e8b396b013bea47c48a77e47384421a50d882806fcc4fe6fbf0f6b578e964d0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="alarmIdentifierInput")
-    def alarm_identifier_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "alarmIdentifierInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="alarmIdentifier")
-    def alarm_identifier(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "alarmIdentifier"))
-
-    @alarm_identifier.setter
-    def alarm_identifier(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__60ec9d437d336b1e22e41f659a5a5927b9583c5c3717f2bf8c12f8588c11dd40)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "alarmIdentifier", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__494553a53b823294c498a10cf9edb80bc8360300b29ffa318e1a90bde00058b2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0dd14210a2a403a36a2dd653f93af1d122eb078b2bbf90250281d97d4dd5cd7e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -569,14 +437,14 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param resource_arn: The ARN of the managed resource to configure zonal autoshift for (e.g., an Application Load Balancer). Changing this creates a new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#resource_arn ArczonalshiftZonalAutoshiftConfiguration#resource_arn}
-        :param zonal_autoshift_status: The status of zonal autoshift. Valid values: ``ENABLED``, ``DISABLED``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#zonal_autoshift_status ArczonalshiftZonalAutoshiftConfiguration#zonal_autoshift_status}
-        :param allowed_windows: List of time windows during which practice runs are allowed, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:09:00-Mon:17:00``). Cannot be used together with ``blocked_windows``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#allowed_windows ArczonalshiftZonalAutoshiftConfiguration#allowed_windows}
-        :param blocked_dates: List of dates when practice runs should not be started, in the format ``YYYY-MM-DD``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_dates ArczonalshiftZonalAutoshiftConfiguration#blocked_dates}
-        :param blocked_windows: List of time windows during which practice runs should not be started, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:00:00-Mon:08:00``). Cannot be used together with ``allowed_windows``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_windows ArczonalshiftZonalAutoshiftConfiguration#blocked_windows}
-        :param blocking_alarms: blocking_alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocking_alarms ArczonalshiftZonalAutoshiftConfiguration#blocking_alarms}
-        :param outcome_alarms: outcome_alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#outcome_alarms ArczonalshiftZonalAutoshiftConfiguration#outcome_alarms}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#region ArczonalshiftZonalAutoshiftConfiguration#region}
+        :param resource_arn: The ARN of the managed resource to configure zonal autoshift for (e.g., an Application Load Balancer). Changing this creates a new resource. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#resource_arn ArczonalshiftZonalAutoshiftConfiguration#resource_arn}
+        :param zonal_autoshift_status: The status of zonal autoshift. Valid values: ``ENABLED``, ``DISABLED``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#zonal_autoshift_status ArczonalshiftZonalAutoshiftConfiguration#zonal_autoshift_status}
+        :param allowed_windows: List of time windows during which practice runs are allowed, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:09:00-Mon:17:00``). Cannot be used together with ``blocked_windows``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#allowed_windows ArczonalshiftZonalAutoshiftConfiguration#allowed_windows}
+        :param blocked_dates: List of dates when practice runs should not be started, in the format ``YYYY-MM-DD``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_dates ArczonalshiftZonalAutoshiftConfiguration#blocked_dates}
+        :param blocked_windows: List of time windows during which practice runs should not be started, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:00:00-Mon:08:00``). Cannot be used together with ``allowed_windows``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_windows ArczonalshiftZonalAutoshiftConfiguration#blocked_windows}
+        :param blocking_alarms: blocking_alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocking_alarms ArczonalshiftZonalAutoshiftConfiguration#blocking_alarms}
+        :param outcome_alarms: outcome_alarms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#outcome_alarms ArczonalshiftZonalAutoshiftConfiguration#outcome_alarms}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#region ArczonalshiftZonalAutoshiftConfiguration#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -698,7 +566,7 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
     def resource_arn(self) -> builtins.str:
         '''The ARN of the managed resource to configure zonal autoshift for (e.g., an Application Load Balancer). Changing this creates a new resource.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#resource_arn ArczonalshiftZonalAutoshiftConfiguration#resource_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#resource_arn ArczonalshiftZonalAutoshiftConfiguration#resource_arn}
         '''
         result = self._values.get("resource_arn")
         assert result is not None, "Required property 'resource_arn' is missing"
@@ -708,7 +576,7 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
     def zonal_autoshift_status(self) -> builtins.str:
         '''The status of zonal autoshift. Valid values: ``ENABLED``, ``DISABLED``.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#zonal_autoshift_status ArczonalshiftZonalAutoshiftConfiguration#zonal_autoshift_status}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#zonal_autoshift_status ArczonalshiftZonalAutoshiftConfiguration#zonal_autoshift_status}
         '''
         result = self._values.get("zonal_autoshift_status")
         assert result is not None, "Required property 'zonal_autoshift_status' is missing"
@@ -718,7 +586,7 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
     def allowed_windows(self) -> typing.Optional[typing.List[builtins.str]]:
         '''List of time windows during which practice runs are allowed, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:09:00-Mon:17:00``). Cannot be used together with ``blocked_windows``.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#allowed_windows ArczonalshiftZonalAutoshiftConfiguration#allowed_windows}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#allowed_windows ArczonalshiftZonalAutoshiftConfiguration#allowed_windows}
         '''
         result = self._values.get("allowed_windows")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
@@ -727,7 +595,7 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
     def blocked_dates(self) -> typing.Optional[typing.List[builtins.str]]:
         '''List of dates when practice runs should not be started, in the format ``YYYY-MM-DD``.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_dates ArczonalshiftZonalAutoshiftConfiguration#blocked_dates}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_dates ArczonalshiftZonalAutoshiftConfiguration#blocked_dates}
         '''
         result = self._values.get("blocked_dates")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
@@ -736,7 +604,7 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
     def blocked_windows(self) -> typing.Optional[typing.List[builtins.str]]:
         '''List of time windows during which practice runs should not be started, in the format ``Day:HH:MM-Day:HH:MM`` (e.g., ``Mon:00:00-Mon:08:00``). Cannot be used together with ``allowed_windows``.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_windows ArczonalshiftZonalAutoshiftConfiguration#blocked_windows}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocked_windows ArczonalshiftZonalAutoshiftConfiguration#blocked_windows}
         '''
         result = self._values.get("blocked_windows")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
@@ -747,7 +615,7 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms"]]]:
         '''blocking_alarms block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocking_alarms ArczonalshiftZonalAutoshiftConfiguration#blocking_alarms}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#blocking_alarms ArczonalshiftZonalAutoshiftConfiguration#blocking_alarms}
         '''
         result = self._values.get("blocking_alarms")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms"]]], result)
@@ -758,7 +626,7 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarms"]]]:
         '''outcome_alarms block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#outcome_alarms ArczonalshiftZonalAutoshiftConfiguration#outcome_alarms}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#outcome_alarms ArczonalshiftZonalAutoshiftConfiguration#outcome_alarms}
         '''
         result = self._values.get("outcome_alarms")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarms"]]], result)
@@ -767,7 +635,7 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#region ArczonalshiftZonalAutoshiftConfiguration#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#region ArczonalshiftZonalAutoshiftConfiguration#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -792,8 +660,8 @@ class ArczonalshiftZonalAutoshiftConfigurationConfig(
 class ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarms:
     def __init__(self, *, alarm_identifier: builtins.str, type: builtins.str) -> None:
         '''
-        :param alarm_identifier: ARN of the CloudWatch alarm. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#alarm_identifier ArczonalshiftZonalAutoshiftConfiguration#alarm_identifier}
-        :param type: Type of control condition. Valid value: ``CLOUDWATCH``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#type ArczonalshiftZonalAutoshiftConfiguration#type}
+        :param alarm_identifier: ARN of the CloudWatch alarm. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#alarm_identifier ArczonalshiftZonalAutoshiftConfiguration#alarm_identifier}
+        :param type: Type of control condition. Valid value: ``CLOUDWATCH``. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#type ArczonalshiftZonalAutoshiftConfiguration#type}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c34d349cc9df82268536e06124b851d8575331516eb9f97a1dd9b29997f798f5)
@@ -808,7 +676,7 @@ class ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarms:
     def alarm_identifier(self) -> builtins.str:
         '''ARN of the CloudWatch alarm.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#alarm_identifier ArczonalshiftZonalAutoshiftConfiguration#alarm_identifier}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#alarm_identifier ArczonalshiftZonalAutoshiftConfiguration#alarm_identifier}
         '''
         result = self._values.get("alarm_identifier")
         assert result is not None, "Required property 'alarm_identifier' is missing"
@@ -818,7 +686,7 @@ class ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarms:
     def type(self) -> builtins.str:
         '''Type of control condition. Valid value: ``CLOUDWATCH``.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/arczonalshift_zonal_autoshift_configuration#type ArczonalshiftZonalAutoshiftConfiguration#type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/arczonalshift_zonal_autoshift_configuration#type ArczonalshiftZonalAutoshiftConfiguration#type}
         '''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
@@ -971,8 +839,6 @@ class ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarmsOutputReference(
 __all__ = [
     "ArczonalshiftZonalAutoshiftConfiguration",
     "ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms",
-    "ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsList",
-    "ArczonalshiftZonalAutoshiftConfigurationBlockingAlarmsOutputReference",
     "ArczonalshiftZonalAutoshiftConfigurationConfig",
     "ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarms",
     "ArczonalshiftZonalAutoshiftConfigurationOutcomeAlarmsList",
@@ -1065,53 +931,6 @@ def _typecheckingstub__0138f6a0e395a9ed5d9df7a0b5d5187e12f198f9f772463bd886b3f57
     *,
     alarm_identifier: builtins.str,
     type: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d2812f1d1e059cceeac53dd3ffc79d96b2f21b9977ee5e23005fbedc392cb7b5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__534f357de36918deef221a1a32b9ec7f4f13d12066ecd3e85790722d35b71049(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cc80516a2ff9007fe415aaf6c382960a0524f818178408f639a4712ac21f6e8e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2e8b396b013bea47c48a77e47384421a50d882806fcc4fe6fbf0f6b578e964d0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__60ec9d437d336b1e22e41f659a5a5927b9583c5c3717f2bf8c12f8588c11dd40(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__494553a53b823294c498a10cf9edb80bc8360300b29ffa318e1a90bde00058b2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0dd14210a2a403a36a2dd653f93af1d122eb078b2bbf90250281d97d4dd5cd7e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, ArczonalshiftZonalAutoshiftConfigurationBlockingAlarms]],
 ) -> None:
     """Type checking stubs"""
     pass

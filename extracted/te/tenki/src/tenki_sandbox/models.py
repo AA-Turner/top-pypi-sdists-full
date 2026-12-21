@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, Mapping, Sequence, TypedDict
+from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping, Sequence, TypedDict
 
 from .disk import DiskUsage
 from .errors import CommandFailedError
@@ -313,6 +313,25 @@ class TailnetAttachment:
 
 
 @dataclass(frozen=True)
+class CreateContainerImage:
+    """A container image to create a sandbox from, such as ``python:3.12-slim``.
+
+    The first create for an image and size waits while Luxor prepares it, even
+    with ``wait=False``; later creates restore it in seconds. ``credential`` is
+    the registry credential (or its ID) to pull a private image with; omitted
+    uses the workspace's credential for the image's registry, if any.
+    ``fail_if_not_ready`` raises ``ContainerImageNotReadyError`` instead of
+    waiting; the create still starts preparing the image. ``on_build_event``
+    receives the preparation build's events while the create waits.
+    """
+
+    ref: str
+    credential: Any = None
+    fail_if_not_ready: bool = False
+    on_build_event: Callable[[TemplateBuildEvent], Any] | None = None
+
+
+@dataclass(frozen=True)
 class TailnetStatus:
     state: TailnetState
     node_id: str = ""
@@ -365,6 +384,7 @@ class SandboxInfo:
     # "NEVER_PURCHASED" when the workspace has not purchased credits; "UNSPECIFIED" unless restricted.
     network_restriction_reason: str = "UNSPECIFIED"
     guest_control_denied: bool = False
+    zero_data_retention: bool = False
 
 
 # Numeric durations use seconds, matching Python timeout and TTL APIs.
@@ -627,6 +647,10 @@ class TemplateBuildProvenance:
     build_secret_keys: tuple[str, ...] = ()
     # The default user the build recorded for sessions from its image.
     default_user: str | None = None
+    # Normalized container image reference, e.g. index.docker.io/library/ubuntu:24.04.
+    container_image_ref: str | None = None
+    # linux/amd64 manifest digest the build pulled for container_image_ref.
+    container_image_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -691,6 +715,19 @@ class Template:
     spec_hash: str | None = None
     # Returned by the create or update call that produced this value.
     warnings: tuple[SandboxWarning, ...] = ()
+
+
+@dataclass(frozen=True)
+class TemplateContextArchive:
+    """An uploaded build context, reusable by its SHA-256 until it expires."""
+
+    sha256: str
+    workspace_id: str
+    size_bytes: int
+    created_at: datetime | None = None
+    expires_at: datetime | None = None
+    # False when the workspace already had this archive and no bytes were sent.
+    uploaded: bool = False
 
 
 @dataclass(frozen=True)

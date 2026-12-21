@@ -33,6 +33,8 @@ from cayu.connectors.github.credentials import (
     connections_from_environment as connections_from_environment,
 )
 from cayu.connectors.github.credentials import token_connections as token_connections
+from cayu.connectors.github.issues import ensure_label as ensure_label
+from cayu.connectors.github.issues import link_sub_issue as link_sub_issue
 from cayu.connectors.github.markers import MAX_BODY_BYTES as MAX_BODY_BYTES
 from cayu.connectors.github.markers import LegacyReader as LegacyReader
 from cayu.connectors.github.markers import MarkedComment as MarkedComment
@@ -43,6 +45,7 @@ from cayu.connectors.github.markers import comment_once as comment_once
 from cayu.connectors.github.markers import file_issue_once as file_issue_once
 from cayu.connectors.github.markers import marker_of as marker_of
 from cayu.connectors.github.markers import markers_of as markers_of
+from cayu.connectors.github.markers import open_pull_request_once as open_pull_request_once
 from cayu.connectors.github.markers import plain_text as plain_text
 from cayu.connectors.github.markers import trusted_markers as trusted_markers
 from cayu.connectors.github.markers import with_marker as with_marker

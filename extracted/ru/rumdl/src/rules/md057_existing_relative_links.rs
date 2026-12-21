@@ -17,6 +17,7 @@ use std::cell::{LazyCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
@@ -29,8 +30,8 @@ mod md057_config;
 use crate::utils::mkdocs_config::resolve_docs_dir;
 use crate::utils::obsidian_config::resolve_attachment_folder;
 use crate::utils::project_root::project_root;
-pub(crate) use link_candidates::contribute_link_targets;
-use link_candidates::{CandidateKind, link_candidates};
+use link_candidates::CandidateKind;
+pub(crate) use link_candidates::{contribute_link_targets, link_candidates};
 #[cfg(test)]
 use link_resolver::is_external_url;
 pub use link_resolver::{DocumentLinks, LinkResolution, LinkResolver, TargetOrigin};
@@ -83,6 +84,17 @@ static DIRECTORY_LISTING_CACHE: LazyLock<DirectoryListingCache> =
 /// lookup rather than a read of the whole directory per file checked.
 fn reset_file_existence_cache() {
     FILE_EXISTENCE_CACHE.with_borrow_mut(HashMap::clear);
+}
+
+/// Starts a fresh view of the filesystem for the next link resolutions on this
+/// thread. Then they do not read what an earlier document learned. The view
+/// lasts until the returned guard is dropped.
+///
+/// MD057 `check` calls it, and so must any other rule that resolves the links
+/// of a document.
+pub(crate) fn begin_resolution_scope() -> impl Drop {
+    reset_file_existence_cache();
+    DirectoryCheck::begin()
 }
 
 /// The entry names of one directory, in the spelling the filesystem stores,
@@ -431,6 +443,9 @@ pub struct MD057ExistingRelativeLinks {
     base_path: Arc<Mutex<Option<PathBuf>>>,
     /// Configuration for the rule
     config: MD057Config,
+    /// `config.ignore_patterns`, compiled once; a pattern that does not
+    /// compile is left out.
+    ignore_patterns: Vec<Regex>,
 }
 
 impl Default for MD057ExistingRelativeLinks {
@@ -438,6 +453,7 @@ impl Default for MD057ExistingRelativeLinks {
         Self {
             base_path: Arc::new(Mutex::new(None)),
             config: MD057Config::default(),
+            ignore_patterns: Vec::new(),
         }
     }
 }
@@ -464,10 +480,36 @@ impl MD057ExistingRelativeLinks {
     }
 
     pub fn from_config_struct(config: MD057Config) -> Self {
+        Self::build(config, false)
+    }
+
+    /// The shared constructor. `values_withheld` says whether a message about
+    /// `ignore-patterns` may quote a pattern. See
+    /// [`crate::rule_config_serde::compile_config_regex`].
+    fn build(config: MD057Config, values_withheld: bool) -> Self {
+        let ignore_patterns = config
+            .ignore_patterns
+            .iter()
+            .filter_map(|pattern| {
+                crate::rule_config_serde::compile_config_regex(pattern, "MD057", "ignore-patterns", values_withheld)
+            })
+            .collect();
         Self {
             base_path: Arc::new(Mutex::new(None)),
             config,
+            ignore_patterns,
         }
+    }
+
+    /// Whether `ignore-patterns` exempts the candidate from validation.
+    fn is_ignored(&self, candidate: &link_candidates::LinkCandidate<'_>) -> bool {
+        if self.ignore_patterns.is_empty() {
+            return false;
+        }
+        let destination = candidate.destination();
+        self.ignore_patterns
+            .iter()
+            .any(|pattern| pattern.is_match(&destination))
     }
 
     /// Resolve a config-supplied path string (from `roots` or `search-paths`)
@@ -492,24 +534,9 @@ impl MD057ExistingRelativeLinks {
     /// URLs like `path/to/image.png?raw=true` or `file.md#section` should check
     /// for `path/to/image.png` or `file.md` respectively.
     ///
-    /// Note: In standard URLs, query parameters (`?`) come before fragments (`#`),
-    /// so we check for `?` first. If a URL has both, only the query is stripped here
-    /// (fragments are handled separately by the regex in `contribute_to_index`).
+    /// The suffix begins at the first delimiter, even if a fragment contains `?`.
     fn strip_query_and_fragment(url: &str) -> &str {
-        // Find the first occurrence of '?' or '#', whichever comes first
-        // This handles both standard URLs (? before #) and edge cases (# before ?)
-        let query_pos = url.find('?');
-        let fragment_pos = url.find('#');
-
-        match (query_pos, fragment_pos) {
-            (Some(q), Some(f)) => {
-                // Both exist - strip at whichever comes first
-                &url[..q.min(f)]
-            }
-            (Some(q), None) => &url[..q],
-            (None, Some(f)) => &url[..f],
-            (None, None) => url,
-        }
+        url.split_once(['?', '#']).map_or(url, |(path, _)| path)
     }
 
     /// Resolve a relative link against a provided base path
@@ -605,28 +632,85 @@ impl MD057ExistingRelativeLinks {
         }
     }
 
-    /// Check if a relative link can be compacted and return the simplified form.
-    ///
-    /// Returns `None` if compact-paths is disabled, the link has no traversal,
-    /// or the link is already the shortest form.
-    /// Returns `Some(suggestion)` with the full compacted URL (including fragment/query suffix).
-    fn compact_path_suggestion(&self, url: &str, base_path: &Path) -> Option<String> {
+    /// Return the shorter URL and its source range when known. Locate the
+    /// destination only when the path can actually be shortened.
+    fn compact_path_suggestion(
+        &self,
+        url: &str,
+        base_path: &Path,
+        content: &str,
+        locate: impl FnOnce() -> Option<Range<usize>>,
+    ) -> Option<(String, Option<Range<usize>>)> {
         if !self.config.compact_paths {
             return None;
         }
 
-        // Split URL into path and suffix (fragment/query)
-        let path_end = url
-            .find('?')
-            .unwrap_or(url.len())
-            .min(url.find('#').unwrap_or(url.len()));
-        let path_part = &url[..path_end];
-        let suffix = &url[path_end..];
+        let path = Self::strip_query_and_fragment(url);
+        let suffix = &url[path.len()..];
+        if path.contains('\\') {
+            return None;
+        }
+        // Keep URL escapes in the replacement. Decoding can introduce spaces,
+        // query delimiters or fragments that change how the document reads.
+        let mut compact = compute_compact_path(base_path, path)?;
+        if path.contains('%') {
+            // An encoded separator or dot segment can change which component
+            // a parent traversal removes. Both readings must agree.
+            let target = |spelling: &str| normalize_relative_path(&base_path.join(url_decode(spelling)));
+            if target(&compact) != target(path) {
+                return None;
+            }
+        }
+        if path.ends_with('/') {
+            compact.push('/');
+        }
+        compact.push_str(suffix);
+        // A relative path can require its leading dot to avoid a URL scheme.
+        if Self::is_absolute_path(&compact) || link_resolver::is_external_url(&compact) {
+            return None;
+        }
+        let range = locate();
+        if let Some(range) = &range
+            && !Self::preserves_destination_syntax(content, range, &compact)
+        {
+            return None;
+        }
+        Some((compact, range))
+    }
 
-        // URL-decode the path portion for filesystem resolution
-        let decoded_path = url_decode(path_part);
+    /// Keep a bare destination bare. A removed directory can contain the
+    /// opening parenthesis that balances a later one. At the start of a
+    /// continuation line the shortened path can also open a Markdown block.
+    fn preserves_destination_syntax(content: &str, range: &Range<usize>, suggestion: &str) -> bool {
+        use pulldown_cmark::{Event, Parser, Tag};
 
-        compute_compact_path(base_path, &decoded_path).map(|compact| format!("{compact}{suffix}"))
+        let before = &content[..range.start];
+        let (prefix, opener) = before.strip_suffix('<').map_or((before, ""), |prefix| (prefix, "<"));
+        if !prefix.trim_end_matches([' ', '\t']).ends_with(['(', ':']) {
+            // A title or even the closing ')' and following text can complete
+            // a list marker. The whole line must still continue the paragraph.
+            let tail = &content[range.end..];
+            let rest = tail.split_once(['\r', '\n']).map_or(tail, |(line, _)| line);
+            // A lazy continuation of a quote can break even on "2) caption".
+            for start in ["x\n", "> x\n"] {
+                let probe = format!("{start}{opener}{suggestion}{rest}");
+                if !Parser::new(&probe).into_offset_iter().any(|(event, span)| {
+                    matches!(event, Event::Start(Tag::Paragraph)) && span.start < start.len() && span.end > start.len()
+                }) {
+                    return false;
+                }
+            }
+        }
+        if opener.is_empty() && suggestion.contains(['<', '(', ')']) {
+            let probe = format!("[x]({suggestion})");
+            if !Parser::new(&probe).into_offset_iter().any(|(event, span)| {
+                span == (0..probe.len())
+                    && matches!(event, Event::Start(Tag::Link { dest_url, .. }) if dest_url.as_ref() == suggestion)
+            }) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Classify a relative link that points back at the file it is written in.
@@ -799,7 +883,9 @@ impl MD057ExistingRelativeLinks {
             return;
         }
 
-        if let Some(suggestion) = self.compact_path_suggestion(&full_url, &anchor.base_path) {
+        if let Some((suggestion, _)) = self.compact_path_suggestion(&full_url, &anchor.base_path, ctx.content, || {
+            destination.written_range()
+        }) {
             let (line, column) = position(destination.url_range.start);
             warnings.push(LintWarning {
                 rule_name: Some(self.name().to_string()),
@@ -815,7 +901,7 @@ impl MD057ExistingRelativeLinks {
                 .1,
                 message: format!("Relative link '{full_url}' can be simplified to '{suggestion}'"),
                 severity: Severity::Warning,
-                fix: destination.fix_range.clone().map(|range| Fix::new(range, suggestion)),
+                fix: destination.fix_range.clone().map(|r| Fix::new(r, suggestion)),
             });
         }
 
@@ -841,13 +927,13 @@ impl MD057ExistingRelativeLinks {
     fn check_image(
         &self,
         ctx: &crate::lint_context::LintContext,
-        image: &crate::lint_context::ParsedImage<'_>,
+        image: &link_candidates::ImageDestination<'_>,
         anchor: &LazyAnchor<'_>,
         project_root: &Path,
+        position: &mut dyn FnMut(usize) -> (usize, usize),
         warnings: &mut Vec<LintWarning>,
     ) {
-        let content = ctx.content;
-        let url = image.url.as_ref();
+        let url = image.url;
 
         // Handle absolute paths based on config
         if Self::is_absolute_path(url) {
@@ -866,32 +952,33 @@ impl MD057ExistingRelativeLinks {
             return;
         }
 
-        // Check for unnecessary path traversal (compact-paths)
-        if let Some(suggestion) = self.compact_path_suggestion(url, &anchor.base_path) {
-            // Find the URL position within the image syntax using document byte offsets.
-            // Search from image.byte_offset (the `!` character) to locate the URL string.
-            let fix = content[image.byte_offset..image.byte_end].find(url).map(|url_offset| {
-                let fix_byte_start = image.byte_offset + url_offset;
-                let fix_byte_end = fix_byte_start + url.len();
-                Fix::new(fix_byte_start..fix_byte_end, suggestion.clone())
-            });
-
-            let image_line = ctx.raw_lines().get(image.line - 1).copied().unwrap_or("");
-            let img_line_start_byte = ctx.line_start_byte(image.line).unwrap_or(0);
-            // The fix range is a document byte offset; the displayed column is
-            // the corresponding character offset within the line.
-            let url_col = fix.as_ref().map_or(image.start_col + 1, |f| {
-                byte_to_char_count(image_line, f.range.start - img_line_start_byte)
-            });
+        // A reference image's path is written and compacted at its definition.
+        if !image.is_reference
+            && let Some((suggestion, range)) = self.compact_path_suggestion(url, &anchor.base_path, ctx.content, || {
+                image.source.and_then(|source| ctx.image_destination_range(source))
+            })
+        {
+            let (line, column, end_column) = if let Some(range) = &range {
+                let (line, column) = position(range.start);
+                (line, column, position(range.end).1)
+            } else {
+                (
+                    image.line,
+                    image.start_col + 1,
+                    image.start_col + 1 + url.chars().count(),
+                )
+            };
             warnings.push(LintWarning {
                 rule_name: Some(self.name().to_string()),
-                line: image.line,
-                column: url_col,
-                end_line: image.line,
-                end_column: url_col + url.chars().count(),
+                line,
+                column,
+                end_line: line,
+                end_column,
                 message: format!("Relative link '{url}' can be simplified to '{suggestion}'"),
                 severity: Severity::Warning,
-                fix,
+                fix: range
+                    .filter(|r| &ctx.content[r.clone()] == url)
+                    .map(|r| Fix::new(r, suggestion)),
             });
         }
 
@@ -984,7 +1071,9 @@ impl MD057ExistingRelativeLinks {
         }
 
         // Check for unnecessary path traversal (compact-paths)
-        if let Some(suggestion) = self.compact_path_suggestion(url, &anchor.base_path) {
+        if let Some((suggestion, _)) =
+            self.compact_path_suggestion(url, &anchor.base_path, ctx.content, || definition.destination.clone())
+        {
             warnings.push(LintWarning {
                 rule_name: Some(self.name().to_string()),
                 line,
@@ -993,7 +1082,7 @@ impl MD057ExistingRelativeLinks {
                 end_column: end_col,
                 message: format!("Relative link '{url}' can be simplified to '{suggestion}'"),
                 severity: Severity::Warning,
-                fix: url_range.clone().map(|range| Fix::new(range, suggestion)),
+                fix: url_range.clone().map(|r| Fix::new(r, suggestion)),
             });
         }
 
@@ -1723,9 +1812,7 @@ impl Rule for MD057ExistingRelativeLinks {
             return Ok(Vec::new());
         }
 
-        // Reset the filesystem caches for a fresh run
-        reset_file_existence_cache();
-        let _directory_check = DirectoryCheck::begin();
+        let _resolution_scope = begin_resolution_scope();
 
         let mut warnings = Vec::new();
 
@@ -1755,7 +1842,7 @@ impl Rule for MD057ExistingRelativeLinks {
         let mut position = |offset| Self::diagnostic_position(ctx, &mut positions, offset);
 
         for candidate in link_candidates(ctx) {
-            if !self.config.admits(&candidate) {
+            if !self.config.admits(&candidate) || self.is_ignored(&candidate) {
                 continue;
             }
             match candidate.kind {
@@ -1763,7 +1850,7 @@ impl Rule for MD057ExistingRelativeLinks {
                     self.check_body_link(ctx, &destination, &anchor, &project_root, &mut position, &mut warnings);
                 }
                 CandidateKind::Image(image) => {
-                    self.check_image(ctx, image, &anchor, &project_root, &mut warnings);
+                    self.check_image(ctx, &image, &anchor, &project_root, &mut position, &mut warnings);
                 }
                 CandidateKind::Reference(definition) => {
                     self.check_reference(ctx, &definition, &anchor, &project_root, &mut position, &mut warnings);
@@ -1844,7 +1931,7 @@ impl Rule for MD057ExistingRelativeLinks {
         // The flavor is deliberately not captured here: Obsidian attachment-folder
         // detection reads `ctx.flavor`, which resolves per file, so a rule built
         // once for a workspace still honors a per-file flavor override.
-        Box::new(Self::from_config_struct(rule_config))
+        Box::new(Self::build(rule_config, config.withheld_rule_values.contains("MD057")))
     }
 
     #[cfg(feature = "blake3")]
@@ -1909,11 +1996,18 @@ fn shortest_relative_path(from_dir: &Path, to_path: &Path) -> PathBuf {
     let from_components: Vec<_> = from_dir.components().collect();
     let to_components: Vec<_> = to_path.components().collect();
 
-    // Find common prefix length
+    // The source is a filesystem path. A component of the destination can
+    // name the same directory using URL escapes. Keep the written spelling
+    // of the remaining components for the replacement.
     let common_len = from_components
         .iter()
         .zip(to_components.iter())
-        .take_while(|(a, b)| a == b)
+        .take_while(|(a, b)| {
+            a == b
+                || b.as_os_str()
+                    .to_str()
+                    .is_some_and(|s| s.contains('%') && a.as_os_str() == OsStr::new(&url_decode(s)))
+        })
         .count();
 
     let mut result = PathBuf::new();
@@ -5487,6 +5581,36 @@ mod destination_boundary_tests {
         assert_eq!(result[0].column, 1);
     }
 
+    #[test]
+    fn path_compaction_requires_a_complete_image_span() {
+        let root = tempdir().unwrap();
+        let dir = root.path().join("sub");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("present.png"), "x").unwrap();
+        let content = "[[a ![x|y](../sub/present.png)]]\n\n![ok](../sub/present.png)\n";
+        let config = MD057Config {
+            compact_paths: true,
+            ..Default::default()
+        };
+        let warnings = check_as_file(&dir, "test.md", content, config);
+        assert_eq!(warnings.len(), 2);
+        let clipped = warnings.iter().find(|w| w.line == 1).unwrap();
+        let complete = warnings.iter().find(|w| w.line == 3).unwrap();
+        assert!(clipped.fix.is_none());
+        assert_eq!(complete.fix.as_ref().unwrap().replacement, "present.png");
+    }
+
+    #[test]
+    fn wiki_separator_in_an_image_preserves_the_destination_check() {
+        let temp_dir = tempdir().unwrap();
+        std::fs::write(temp_dir.path().join("exists.png"), "x").unwrap();
+        let content = "[[a ![x|y](missing.png)]]\n\n[[b ![x|y](exists.png)]]\n";
+        let warnings = check_as_file(temp_dir.path(), "test.md", content, MD057Config::default());
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].line, 1);
+        assert_eq!(warnings[0].message, "Relative link 'missing.png' does not exist");
+    }
+
     /// The third control. An image used as a link's text leaves the link
     /// itself outside the image, so the link's own destination is still read.
     #[test]
@@ -6225,5 +6349,129 @@ mod cached_position_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod ignore_patterns_tests {
+    use super::self_referential_links_tests::check_as_file;
+    use super::*;
+    use tempfile::tempdir;
+
+    fn with_ignore_patterns(patterns: &[&str]) -> MD057Config {
+        MD057Config {
+            ignore_patterns: patterns.iter().map(|p| (*p).to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    const TABLEAU: &str = r"^\$(site|ref):";
+
+    #[test]
+    fn ignore_patterns_skip_matching_inline_links_images_and_definitions() {
+        let temp_dir = tempdir().unwrap();
+        let content = "[a]($site:posts/index.html)\n\n[b]($ref:2024-01-20-second-post.md#top)\n\n![c]($site:img/x.png)\n\n[d][ref]\n\n[ref]: $ref:other.md\n";
+
+        let without = check_as_file(temp_dir.path(), "test.md", content, MD057Config::default());
+        assert_eq!(
+            without.len(),
+            4,
+            "Every destination is missing by default. Got: {without:?}"
+        );
+
+        let with = check_as_file(temp_dir.path(), "test.md", content, with_ignore_patterns(&[TABLEAU]));
+        assert!(with.is_empty(), "Matching destinations are skipped. Got: {with:?}");
+    }
+
+    #[test]
+    fn ignore_patterns_still_report_non_matching_links() {
+        let temp_dir = tempdir().unwrap();
+        let content = "[a]($site:posts/index.html)\n\n[b](missing.md)\n\n[c]($other:x.md)\n";
+        let result = check_as_file(temp_dir.path(), "test.md", content, with_ignore_patterns(&[TABLEAU]));
+
+        assert_eq!(result.len(), 2, "Only the non-matching links remain. Got: {result:?}");
+        assert!(result[0].message.contains("missing.md"));
+        assert!(result[1].message.contains("$other:x.md"));
+    }
+
+    #[test]
+    fn ignore_patterns_match_the_destination_with_its_fragment_and_query() {
+        let temp_dir = tempdir().unwrap();
+        let content = "[a](gone.md#section)\n\n[b](gone.md?raw=true)\n";
+
+        let fragment = check_as_file(
+            temp_dir.path(),
+            "test.md",
+            content,
+            with_ignore_patterns(&[r"\.md#section$"]),
+        );
+        assert_eq!(fragment.len(), 1, "Only the fragment link matches. Got: {fragment:?}");
+        assert!(fragment[0].message.contains("gone.md?raw=true"));
+
+        let query = check_as_file(
+            temp_dir.path(),
+            "test.md",
+            content,
+            with_ignore_patterns(&[r"\?raw=true$"]),
+        );
+        assert_eq!(query.len(), 1, "Only the query link matches. Got: {query:?}");
+    }
+
+    #[test]
+    fn ignore_patterns_match_before_percent_decoding() {
+        let temp_dir = tempdir().unwrap();
+        let content = "[a](my%20file.md)\n";
+
+        let encoded = check_as_file(
+            temp_dir.path(),
+            "test.md",
+            content,
+            with_ignore_patterns(&["my%20file"]),
+        );
+        assert!(encoded.is_empty(), "The written form matches. Got: {encoded:?}");
+
+        let decoded = check_as_file(temp_dir.path(), "test.md", content, with_ignore_patterns(&["my file"]));
+        assert_eq!(decoded.len(), 1, "The decoded form does not. Got: {decoded:?}");
+    }
+
+    #[test]
+    fn ignore_patterns_apply_to_frontmatter_and_html_comment_links() {
+        let temp_dir = tempdir().unwrap();
+        let content =
+            "---\ntemplate: ./$ref:a.md\nother: ./gone.md\n---\n\n<!-- [x](./$ref:b.md) [y](./gone2.md) -->\n";
+        let config = MD057Config {
+            check_frontmatter: true,
+            html_comments: true,
+            ignore_patterns: vec![r"\$ref:".to_string()],
+            ..Default::default()
+        };
+        let result = check_as_file(temp_dir.path(), "test.md", content, config);
+
+        assert_eq!(result.len(), 2, "Only the non-matching ones remain. Got: {result:?}");
+        let messages: Vec<&str> = result.iter().map(|w| w.message.as_str()).collect();
+        assert!(messages.iter().any(|m| m.contains("./gone.md")), "Got: {messages:?}");
+        assert!(messages.iter().any(|m| m.contains("./gone2.md")), "Got: {messages:?}");
+    }
+
+    #[test]
+    fn an_invalid_ignore_pattern_is_skipped_and_valid_ones_still_apply() {
+        let temp_dir = tempdir().unwrap();
+        let content = "[a]($site:x.md)\n\n[b](missing.md)\n";
+        let result = check_as_file(
+            temp_dir.path(),
+            "test.md",
+            content,
+            with_ignore_patterns(&["[", TABLEAU]),
+        );
+
+        assert_eq!(result.len(), 1, "The invalid pattern hides nothing. Got: {result:?}");
+        assert!(result[0].message.contains("missing.md"));
+    }
+
+    #[test]
+    fn ignore_patterns_is_read_from_config() {
+        let config: MD057Config = toml::from_str(r"ignore-patterns = ['^\$ref:']").unwrap();
+        assert_eq!(config.ignore_patterns, vec![r"^\$ref:".to_string()]);
+        assert!(MD057Config::default().ignore_patterns.is_empty());
     }
 }

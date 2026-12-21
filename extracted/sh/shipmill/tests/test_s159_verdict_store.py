@@ -808,7 +808,7 @@ def test_s159_13_the_list_read_reads_the_default_branch_head_in_its_own_query() 
 
 def test_s159_14_landing_reads_a_stored_verdict_through_items_show_json() -> None:
     text = (ROOT / "skills" / "github-pr-triage" / "references" / "landing.md").read_text(encoding="utf-8")
-    assert "items show <n> --fresh --json" in text and "never with SQL" in text
+    assert "items show <n> --json" in text and "never with SQL" in text  # the cached read, D-217
     assert "The merge always judges fresh" in text
 
 
@@ -864,7 +864,7 @@ def test_s159_16_every_column_is_verdict_rows_and_a_verdict_round_trips(cache: C
     with pytest.raises(ReleaseError):
         verdict_row.decode({**row, "judged_at": "yesterday"})
     for path in source_tree.files():
-        if path.name in ("verdict_row.py", "item_cache.py"):
+        if path.name in ("verdict_row.py", "item_cache.py") or path == SRC / "store" / "cache.py":  # spec 166
             continue
         assert "INTO verdicts" not in source_tree.source(path), path.name
 

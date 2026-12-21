@@ -1,10 +1,12 @@
 Metadata-Version: 2.4
 Name: django-widget-tweaks
-Version: 1.6.0
+Version: 1.7.0
 Summary: Tweak the form field rendering in templates, not in python-level form definitions.
 Author-email: Mikhail Korobov <kmike84@gmail.com>
 License-Expression: MIT
 Project-URL: Homepage, https://github.com/django-commons/django-widget-tweaks
+Project-URL: Changelog, https://github.com/django-commons/django-widget-tweaks/blob/master/CHANGES.rst
+Project-URL: Issues, https://github.com/django-commons/django-widget-tweaks/issues
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Framework :: Django
 Classifier: Framework :: Django :: 5.2
@@ -30,6 +32,10 @@ Dynamic: license-file
 ====================
 django-widget-tweaks
 ====================
+
+.. image:: https://img.shields.io/badge/Django%20Commons-Project-blue.svg
+   :target: https://github.com/django-commons/
+   :alt: Django Commons
 
 .. image:: https://img.shields.io/pypi/v/django-widget-tweaks.svg
    :target: https://pypi.org/project/django-widget-tweaks/
@@ -104,8 +110,17 @@ Example:
     <!-- template variables can be used as attribute values -->
     {% render_field form.text placeholder=form.text.label %}
 
+    <!-- filters and translations can be used as well -->
+    {% render_field form.text placeholder=_("Your message") value=day|date:"Y-m-d" %}
+
     <!-- double colon -->
     {% render_field form.search_query v-bind::class="{active:isActive}" %}
+
+    <!-- quotes of the other kind can be used inside a quoted value -->
+    {% render_field form.search_query v-bind::class="{'active': isActive}" %}
+
+    <!-- True renders the attribute without a value and False leaves it out -->
+    {% render_field form.accept checked=is_accepted %}
 
 
 For fields rendered with ``{% render_field %}`` tag it is possible
@@ -207,6 +222,12 @@ Example:
 
     <!-- removes autofocus attribute from field element -->
     {{ form.title|remove_attr:"autofocus" }}
+
+    <!-- removes the required attribute that Django adds to a required field -->
+    {{ form.title|remove_attr:"required" }}
+
+The attribute is removed from what the filter returns. The form field itself
+is not changed, so ``{{ form.title }}`` still renders the attribute.
 
 add_label_class
 ---------------
@@ -459,6 +480,44 @@ from the source checkout.
 
 Changes
 =======
+
+1.7.0 (2026-12-20)
+------------------
+
+* ``render_field`` accepts every value that the Django template language
+  does: quotes inside a quoted value (#160), filters with a quoted argument
+  such as ``value=day|date:"Y-m-d"`` (#99) and translated strings such as
+  ``placeholder=_("Name")`` (#23).
+  [Fire162]
+* ``render_field`` renders an attribute that is ``True`` without a value and
+  leaves out an attribute that is ``False``, so ``checked=False`` no longer
+  renders ``checked="False"`` (#104). Quoted values such as ``"False"`` are
+  rendered as before.
+  [juneja-varun]
+* Changing the input type with ``render_field`` or ``attr`` no longer changes
+  the type in later renderings of the same field (#41).
+* A field that was changed with a filter keeps the change when it is rendered
+  more than once, for example when it is passed to an included template that
+  another tool renders first (#48).
+* The hidden input of a field with ``show_hidden_initial`` is rendered as it
+  is. With chained filters it could get the attributes of the field, such as
+  the same ``id``.
+* Filters on one choice of a field, such as a radio button, no longer change
+  the choice in later renderings, and ``attr:"type:..."`` replaces its type
+  instead of adding a second ``type`` attribute.
+* ``remove_attr`` removes the ``required`` attribute that Django adds to
+  required fields (#105), and it works on one choice of a field.
+
+Changes that can need a template update:
+
+* ``remove_attr`` no longer deletes the attribute from the widget of the form.
+  It is removed from the field that the filter returns, as with the other
+  filters; a later ``{{ form.field }}`` renders the attribute again.
+* ``render_field`` raises ``TemplateSyntaxError`` for text after the closing
+  quote of a value, such as ``title="a"b``. It was silently dropped.
+* ``render_field`` with an unquoted ``True`` or ``False``, or a variable that
+  is one, used to render ``attr="True"`` and ``attr="False"``. Quote the value
+  to keep that.
 
 1.6.0 (2026-11-21)
 ------------------

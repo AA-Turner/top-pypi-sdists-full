@@ -1,240 +1,310 @@
-"""Nonempty envd credentials reach existing HTTP/RPC clients and URL signing."""
-import json
-from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit
+"""Class connect creates fresh clients; instance operations adopt reported tokens."""
 
-import httpcore
+import json
+from http import HTTPStatus
+from types import SimpleNamespace
+
 import httpx
 import pytest
-import pytest_asyncio
 from packaging.version import Version
 
 from novita_sandbox.core import AsyncSandbox, Sandbox
+from novita_sandbox.core.api.client.models import Sandbox as ClientSandbox
 from novita_sandbox.core.connection_config import ConnectionConfig
-from novita_sandbox.core.sandbox_async import (
-    main as async_main,
-    sandbox_api as async_api,
-)
-from novita_sandbox.core.sandbox_sync import main as sync_main, sandbox_api as sync_api
-
-SIGNATURES = {
-    "old-envd-token": (
-        "v1_tOW25oTiSUctS/ZDMYJQ4D0/P1yEhDqnZY1xFpuIE7M",
-        "v1_ZQ2F8xtjtclinpcyGrppQTOPNr8gNgPW4bcC1VwkNpI",
-    ),
-    "rotated-envd-token": (
-        "v1_TKHQxZGDZl1X3VUJKxsrSWNgq0xyrK0hbNeysxgCjN4",
-        "v1_nYmuNbhF42X36TwFJ9RTFR7+ZyC7NXawfDE4kkGpSKk",
-    ),
-}
+from novita_sandbox.core.sandbox_async import sandbox_api as async_api
+from novita_sandbox.core.sandbox_sync import sandbox_api as sync_api
 
 
-@pytest_asyncio.fixture
-async def offline_backend(monkeypatch, asynchronous):
-    seen = []
-    response_body = {}
-
-    def handle_http(request):
-        seen.append(("http", request.headers.get("X-Access-Token", "")))
-        return httpx.Response(200, text="content")
-
-    def handle_rpc(method, url, headers, **kwargs):
-        assert method == "POST"
-        assert url.endswith("/filesystem.Filesystem/ListDir")
-        seen.append(("rpc", headers.get("X-Access-Token", "")))
-        response = httpcore.Response(200, content=b'{"entries":[]}')
-        response.read()
-        return response
-
-    async def handle_async_rpc(**kwargs):
-        return handle_rpc(**kwargs)
-
-    transport = httpx.MockTransport(handle_http)
-    transport.pool = SimpleNamespace(
-        request=handle_async_rpc if asynchronous else handle_rpc
-    )
-    main = async_main if asynchronous else sync_main
-    module = async_api if asynchronous else sync_api
-    monkeypatch.setattr(main, "get_transport", lambda config: transport)
-
-    def handle_api(request):
-        if request.url.path.endswith("/connect"):
-            return httpx.Response(
-                200,
-                json={
-                    "clientID": "",
-                    "envdVersion": "0.5.7",
-                    "sandboxID": "sandbox-id",
-                    "templateID": "t",
-                    "trafficAccessToken": "t2",
-                    **response_body,
-                },
-            )
-        assert request.url.path.endswith("/reset")
-        return (
-            httpx.Response(200, json=response_body)
-            if response_body is not None
-            else httpx.Response(200)
-        )
-
-    api_transport = httpx.MockTransport(handle_api)
-    with httpx.Client(
-        base_url="https://api.example.test", transport=api_transport
-    ) as client:
-        async with httpx.AsyncClient(
-            base_url="https://api.example.test", transport=api_transport
-        ) as async_client:
-            monkeypatch.setattr(
-                module,
-                "get_api_client",
-                lambda config, **kwargs: SimpleNamespace(
-                    get_httpx_client=lambda: client,
-                    get_async_httpx_client=lambda: async_client,
-                ),
-            )
-
-            def set_response(body):
-                nonlocal response_body
-                response_body = body
-
-            yield seen, set_response
-
-
-def _make(asynchronous, envd_token):
+def _make(asynchronous):
     config = ConnectionConfig(
         api_key="k",
-        domain="sandbox.novita.ai",
-        extra_sandbox_headers={"X-Access-Token": envd_token} if envd_token else {},
+        domain="us-phx-1.sandbox.novita.ai",
+        extra_sandbox_headers={"X-Access-Token": "old-envd-token"},
     )
     cls = AsyncSandbox if asynchronous else Sandbox
     return cls(
         sandbox_id="sandbox-id",
         sandbox_domain=None,
         envd_version=Version("0.5.7"),
-        envd_access_token=envd_token,
+        envd_access_token="old-envd-token",
         traffic_access_token="t1",
         connection_config=config,
     )
 
 
-async def _exercise_clients(sandbox, asynchronous):
-    if asynchronous:
-        assert await sandbox.files.read("/home/user/a.txt") == "content"
-        assert await sandbox.files.list("/home/user") == []
-    else:
-        assert sandbox.files.read("/home/user/a.txt") == "content"
-        assert sandbox.files.list("/home/user") == []
+def _rpc_headers(sandbox):
+    # The RPC clients were built from connection_config.sandbox_headers; find
+    # the header dict wherever the generated client keeps it.
+    def find(obj, depth=0):
+        for value in vars(obj).values():
+            if isinstance(value, dict) and "X-Access-Token" in value:
+                return value
+            if depth < 2 and hasattr(value, "__dict__"):
+                found = find(value, depth + 1)
+                if found is not None:
+                    return found
+        return None
+
+    headers = find(sandbox._filesystem._rpc)
+    assert headers is not None, "RPC client header dict not found"
+    return headers
+
+
+def _connect_response(sandbox_id):
+    return ClientSandbox.from_dict(
+        {
+            "clientID": "",
+            "envdVersion": "0.5.7",
+            "sandboxID": sandbox_id,
+            "templateID": "t",
+            "envdAccessToken": "rotated-envd-token",
+            "trafficAccessToken": "t2",
+        }
+    )
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
-@pytest.mark.parametrize("initial_token", [None, "old-envd-token"])
-@pytest.mark.parametrize("operation", ["connect", "reset"])
+async def test_class_connect_creates_fresh_authenticated_clients(
+    monkeypatch, asynchronous
+):
+    module = async_api if asynchronous else sync_api
+    monkeypatch.setattr(
+        module, "get_api_client", lambda config, **kw: SimpleNamespace()
+    )
+    if asynchronous:
+
+        async def fake(sandbox_id, client, body):
+            return SimpleNamespace(
+                status_code=HTTPStatus.OK, parsed=_connect_response(sandbox_id)
+            )
+
+        monkeypatch.setattr(
+            module.post_sandboxes_sandbox_id_connect, "asyncio_detailed", fake
+        )
+        sandbox = await AsyncSandbox.connect("sandbox-id", api_key="k")
+    else:
+
+        def fake(sandbox_id, client, body):
+            return SimpleNamespace(
+                status_code=HTTPStatus.OK, parsed=_connect_response(sandbox_id)
+            )
+
+        monkeypatch.setattr(
+            module.post_sandboxes_sandbox_id_connect, "sync_detailed", fake
+        )
+        sandbox = Sandbox.connect("sandbox-id", api_key="k")
+
+    assert sandbox._envd_access_token == "rotated-envd-token"
+    assert _rpc_headers(sandbox)["X-Access-Token"] == "rotated-envd-token"
+    assert sandbox._envd_api.headers["X-Access-Token"] == "rotated-envd-token"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_instance_connect_adopts_envd_authentication(
+    monkeypatch, asynchronous
+):
+    sandbox = _make(asynchronous)
+    assert _rpc_headers(sandbox)["X-Access-Token"] == "old-envd-token"
+    module = async_api if asynchronous else sync_api
+    monkeypatch.setattr(
+        module, "get_api_client", lambda config, **kw: SimpleNamespace()
+    )
+    if asynchronous:
+
+        async def fake(sandbox_id, client, body):
+            return SimpleNamespace(
+                status_code=HTTPStatus.OK, parsed=_connect_response(sandbox_id)
+            )
+
+        monkeypatch.setattr(
+            module.post_sandboxes_sandbox_id_connect, "asyncio_detailed", fake
+        )
+        await sandbox.connect()
+    else:
+
+        def fake(sandbox_id, client, body):
+            return SimpleNamespace(
+                status_code=HTTPStatus.OK, parsed=_connect_response(sandbox_id)
+            )
+
+        monkeypatch.setattr(
+            module.post_sandboxes_sandbox_id_connect, "sync_detailed", fake
+        )
+        sandbox.connect()
+
+    assert sandbox._envd_access_token == "rotated-envd-token"
+    assert sandbox.traffic_access_token == "t2"
+    assert _rpc_headers(sandbox)["X-Access-Token"] == "rotated-envd-token"
+    assert (
+        sandbox.connection_config.sandbox_headers["X-Access-Token"]
+        == "rotated-envd-token"
+    )
+    assert sandbox._envd_api.headers["X-Access-Token"] == "rotated-envd-token"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
 @pytest.mark.parametrize(
-    "token_fields",
+    "body",
     [
-        {"envdAccessToken": "rotated-envd-token"},
-        {"envdAccessToken": ""},
-        {"envdAccessToken": None},
-        {"envdAccessToken": 123},
-        {},
+        {"trafficAccessToken": "t2", "envdAccessToken": "rotated-envd-token"},
+        {"trafficAccessToken": "t2", "envdAccessToken": ""},
+        {"trafficAccessToken": "t2", "envdAccessToken": None},
+        {"trafficAccessToken": "t2"},
+        None,
     ],
 )
-async def test_instance_adopts_only_nonempty_envd_credentials(
-    offline_backend, asynchronous, initial_token, operation, token_fields
+async def test_instance_reset_adopts_envd_authentication(
+    monkeypatch, asynchronous, body
 ):
-    seen, set_response = offline_backend
-    set_response({"trafficAccessToken": "t2", **token_fields})
-    sandbox = _make(asynchronous, initial_token)
-    try:
-        await _exercise_clients(sandbox, asynchronous)
-        result = getattr(sandbox, operation)()
-        if asynchronous:
-            result = await result
-        if operation == "connect":
-            assert result is sandbox
-        else:
-            assert result is True
-        await _exercise_clients(sandbox, asynchronous)
-        returned_token = token_fields.get("envdAccessToken")
-        expected = (
-            returned_token
-            if isinstance(returned_token, str) and returned_token
-            else initial_token
+    sandbox = _make(asynchronous)
+    module = async_api if asynchronous else sync_api
+    content = json.dumps(body).encode() if body is not None else b""
+
+    class Http:
+        def post(self, path, json, timeout=None):
+            return httpx.Response(
+                200,
+                content=content,
+                headers={"Content-Type": "application/json"} if body else {},
+            )
+
+        async def apost(self, path, json, timeout=None):
+            return self.post(path, json)
+
+    http = Http()
+    if asynchronous:
+        monkeypatch.setattr(
+            module,
+            "get_api_client",
+            lambda config, **kw: SimpleNamespace(
+                get_async_httpx_client=lambda: SimpleNamespace(post=http.apost)
+            ),
         )
-        assert seen == [
-            ("http", initial_token or ""),
-            ("rpc", initial_token or ""),
-            ("http", expected or ""),
-            ("rpc", expected or ""),
-        ]
-        assert sandbox.traffic_access_token == "t2"
-        download = parse_qs(urlsplit(sandbox.download_url("/home/user/a.txt")).query)
-        upload = parse_qs(urlsplit(sandbox.upload_url("/home/user/a.txt")).query)
-        assert download.get("signature") == (
-            [SIGNATURES[expected][0]] if expected else None
+        assert await sandbox.reset() is True
+    else:
+        monkeypatch.setattr(
+            module,
+            "get_api_client",
+            lambda config, **kw: SimpleNamespace(get_httpx_client=lambda: http),
         )
-        assert upload.get("signature") == (
-            [SIGNATURES[expected][1]] if expected else None
-        )
-    finally:
-        if asynchronous:
-            await sandbox._envd_api.aclose()
-        else:
-            sandbox._envd_api.close()
+        assert sandbox.reset() is True
+
+    # A reported token is adopted; an empty, null or absent one keeps the current.
+    reported = (body or {}).get("envdAccessToken")
+    expected = reported if reported else "old-envd-token"
+    assert sandbox._envd_access_token == expected
+    assert _rpc_headers(sandbox)["X-Access-Token"] == expected
+    assert sandbox._envd_api.headers["X-Access-Token"] == expected
+    assert sandbox.traffic_access_token == ("t2" if body else "t1")
+
+
+def test_reset_with_token_wrapper_keeps_two_tuple_contract(monkeypatch):
+    class Http:
+        def post(self, path, json, timeout=None):
+            return httpx.Response(
+                200, json={"trafficAccessToken": "t", "envdAccessToken": "e"}
+            )
+
+    monkeypatch.setattr(
+        sync_api,
+        "get_api_client",
+        lambda config, **kw: SimpleNamespace(get_httpx_client=lambda: Http()),
+    )
+    assert sync_api.SandboxApi._cls_reset_with_token("sandbox-id", api_key="k") == (
+        True,
+        "t",
+    )
+
+
+def _make_open(asynchronous):
+    """A sandbox created while envd access and public traffic were both open."""
+    config = ConnectionConfig(api_key="k", domain="us-phx-1.sandbox.novita.ai")
+    cls = AsyncSandbox if asynchronous else Sandbox
+    return cls(
+        sandbox_id="sandbox-id",
+        sandbox_domain=None,
+        envd_version=Version("0.5.7"),
+        envd_access_token=None,
+        traffic_access_token=None,
+        connection_config=config,
+    )
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
-async def test_static_connect_creates_authenticated_clients(
-    offline_backend, asynchronous
+async def test_resume_turns_security_on_for_an_open_sandbox(monkeypatch, asynchronous):
+    """The backend may secure a sandbox that was created without it."""
+    sandbox = _make_open(asynchronous)
+    assert sandbox._envd_access_token is None
+    assert sandbox.traffic_access_token is None
+
+    module = async_api if asynchronous else sync_api
+    parsed = ClientSandbox(
+        sandbox_id="sandbox-id",
+        template_id="base",
+        client_id="client-id",
+        envd_version="0.5.7",
+    )
+    parsed.envd_access_token = "forced-envd-token"
+    parsed.traffic_access_token = "forced-traffic-token"
+
+    if asynchronous:
+
+        async def fake(sandbox_id, client, body):
+            return SimpleNamespace(status_code=HTTPStatus.OK, parsed=parsed)
+
+        monkeypatch.setattr(
+            module.post_sandboxes_sandbox_id_connect, "asyncio_detailed", fake
+        )
+        await sandbox.connect()
+    else:
+
+        def fake(sandbox_id, client, body):
+            return SimpleNamespace(status_code=HTTPStatus.OK, parsed=parsed)
+
+        monkeypatch.setattr(
+            module.post_sandboxes_sandbox_id_connect, "sync_detailed", fake
+        )
+        sandbox.connect()
+
+    assert sandbox._envd_access_token == "forced-envd-token"
+    assert sandbox.traffic_access_token == "forced-traffic-token"
+    assert _rpc_headers(sandbox)["X-Access-Token"] == "forced-envd-token"
+    assert sandbox._envd_api.headers["X-Access-Token"] == "forced-envd-token"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_connect_without_reported_tokens_keeps_the_current_ones(
+    monkeypatch, asynchronous
 ):
-    seen, set_response = offline_backend
-    set_response({"envdAccessToken": "rotated-envd-token"})
-    sandbox = (
-        await AsyncSandbox.connect(
-            "sandbox-id", api_key="k", domain="sandbox.novita.ai"
-        )
-        if asynchronous
-        else Sandbox.connect("sandbox-id", api_key="k", domain="sandbox.novita.ai")
+    """A response that omits a token is not a report that there is none."""
+    sandbox = _make(asynchronous)
+    module = async_api if asynchronous else sync_api
+    parsed = ClientSandbox(
+        sandbox_id="sandbox-id",
+        template_id="base",
+        client_id="client-id",
+        envd_version="0.5.7",
     )
-    try:
-        await _exercise_clients(sandbox, asynchronous)
-        assert seen == [("http", "rotated-envd-token"), ("rpc", "rotated-envd-token")]
-        assert sandbox.traffic_access_token == "t2"
-    finally:
-        if asynchronous:
-            await sandbox._envd_api.aclose()
-        else:
-            sandbox._envd_api.close()
 
+    if asynchronous:
 
-@pytest.mark.parametrize("asynchronous", [False, True])
-async def test_empty_reset_retains_both_credentials(offline_backend, asynchronous):
-    seen, set_response = offline_backend
-    sandbox = _make(asynchronous, "old-envd-token")
-    try:
-        set_response(
-            {"envdAccessToken": "rotated-envd-token", "trafficAccessToken": "t2"}
+        async def fake(sandbox_id, client, body):
+            return SimpleNamespace(status_code=HTTPStatus.OK, parsed=parsed)
+
+        monkeypatch.setattr(
+            module.post_sandboxes_sandbox_id_connect, "asyncio_detailed", fake
         )
-        assert (await sandbox.reset() if asynchronous else sandbox.reset()) is True
-        set_response(None)
-        assert (await sandbox.reset() if asynchronous else sandbox.reset()) is True
-        await _exercise_clients(sandbox, asynchronous)
-        assert seen == [("http", "rotated-envd-token"), ("rpc", "rotated-envd-token")]
-        assert sandbox.traffic_access_token == "t2"
-    finally:
-        if asynchronous:
-            await sandbox._envd_api.aclose()
-        else:
-            sandbox._envd_api.close()
+        await sandbox.connect()
+    else:
 
+        def fake(sandbox_id, client, body):
+            return SimpleNamespace(status_code=HTTPStatus.OK, parsed=parsed)
 
-@pytest.mark.parametrize("asynchronous", [False, True])
-async def test_reset_with_token_keeps_two_tuple_contract(offline_backend, asynchronous):
-    _, set_response = offline_backend
-    set_response({"trafficAccessToken": "t", "envdAccessToken": "e"})
-    result = (
-        await async_api.SandboxApi._cls_reset_with_token("sandbox-id", api_key="k")
-        if asynchronous
-        else sync_api.SandboxApi._cls_reset_with_token("sandbox-id", api_key="k")
-    )
-    assert result == (True, "t")
+        monkeypatch.setattr(
+            module.post_sandboxes_sandbox_id_connect, "sync_detailed", fake
+        )
+        sandbox.connect()
+
+    assert sandbox._envd_access_token == "old-envd-token"
+    assert sandbox.traffic_access_token == "t1"
+    assert _rpc_headers(sandbox)["X-Access-Token"] == "old-envd-token"

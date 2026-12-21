@@ -122,7 +122,7 @@ class TextToSpeechClient:
         dict_id : typing.Optional[str]
             The ID of a pronunciation dictionary to apply. Matching words in the text are replaced with their custom pronunciations before synthesis. Format: `p_` followed by 8 hex characters. An unknown ID returns a `404`.
 
-            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create). Supported on both models.
+            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create). Supported on both models.
 
         enable_cached_responses : typing.Optional[bool]
             Beta. Requests caching for identical requests. Behavior is not guaranteed, and identical requests can still return newly generated audio. Default: false.
@@ -206,7 +206,7 @@ class TextToSpeechClient:
         | Sample rates | 8000, 16000, 22050, 24000 Hz | Also 32000, 44100, 48000 Hz |
         | `output_audio_bitrate` | Supported | Not supported |
 
-        Only `text` is required. Supports the `dict_id` parameter to apply a [pronunciation dictionary](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create).
+        Only `text` is required. Supports the `dict_id` parameter to apply a [pronunciation dictionary](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create).
 
         Parameters
         ----------
@@ -253,7 +253,7 @@ class TextToSpeechClient:
         dict_id : typing.Optional[str]
             The ID of a pronunciation dictionary to apply. Matching words in the text are replaced with their custom pronunciations before synthesis. Format: `p_` followed by 8 hex characters. Supported on both models.
 
-            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create). On this endpoint an unknown ID returns a `500` ("error preprocessing input text"), so confirm the ID exists before you stream.
+            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create). On this endpoint an unknown ID returns a `500` ("error preprocessing input text"), so confirm the ID exists before you stream.
 
         output_audio_codec : typing.Optional[SpeechStreamCodec]
             The audio format of the streamed response. Default: `mp3`. Content types: `mp3` `audio/mpeg`, `wav` `audio/wav`, `aac` `audio/aac`, `flac` `audio/flac`, `linear16` `audio/pcm`, `mulaw` `audio/mulaw`, `alaw` `audio/alaw`, `opus` `audio/opus`.
@@ -404,7 +404,7 @@ class AsyncTextToSpeechClient:
         dict_id : typing.Optional[str]
             The ID of a pronunciation dictionary to apply. Matching words in the text are replaced with their custom pronunciations before synthesis. Format: `p_` followed by 8 hex characters. An unknown ID returns a `404`.
 
-            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create). Supported on both models.
+            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create). Supported on both models.
 
         enable_cached_responses : typing.Optional[bool]
             Beta. Requests caching for identical requests. Behavior is not guaranteed, and identical requests can still return newly generated audio. Default: false.
@@ -496,7 +496,7 @@ class AsyncTextToSpeechClient:
         | Sample rates | 8000, 16000, 22050, 24000 Hz | Also 32000, 44100, 48000 Hz |
         | `output_audio_bitrate` | Supported | Not supported |
 
-        Only `text` is required. Supports the `dict_id` parameter to apply a [pronunciation dictionary](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create).
+        Only `text` is required. Supports the `dict_id` parameter to apply a [pronunciation dictionary](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create).
 
         Parameters
         ----------
@@ -543,7 +543,7 @@ class AsyncTextToSpeechClient:
         dict_id : typing.Optional[str]
             The ID of a pronunciation dictionary to apply. Matching words in the text are replaced with their custom pronunciations before synthesis. Format: `p_` followed by 8 hex characters. Supported on both models.
 
-            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference-docs/pronunciation-dictionary/create). On this endpoint an unknown ID returns a `500` ("error preprocessing input text"), so confirm the ID exists before you stream.
+            Create and manage dictionaries with the [Pronunciation Dictionary API](https://docs.sarvam.ai/api-reference/pronunciation-dictionary/create). On this endpoint an unknown ID returns a `500` ("error preprocessing input text"), so confirm the ID exists before you stream.
 
         output_audio_codec : typing.Optional[SpeechStreamCodec]
             The audio format of the streamed response. Default: `mp3`. Content types: `mp3` `audio/mpeg`, `wav` `audio/wav`, `aac` `audio/aac`, `flac` `audio/flac`, `linear16` `audio/pcm`, `mulaw` `audio/mulaw`, `alaw` `audio/alaw`, `opus` `audio/opus`.

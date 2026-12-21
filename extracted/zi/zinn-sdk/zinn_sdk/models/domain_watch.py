@@ -9,6 +9,9 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.domain_watch_source import DomainWatchSource
+from ..models.domain_watch_unregistrable_reason_type_1 import DomainWatchUnregistrableReasonType1
+from ..models.domain_watch_unregistrable_reason_type_2_type_1 import DomainWatchUnregistrableReasonType2Type1
+from ..models.domain_watch_unregistrable_reason_type_3_type_1 import DomainWatchUnregistrableReasonType3Type1
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="DomainWatch")
@@ -44,6 +47,16 @@ class DomainWatch:
             is a snapshot of the outside world taken at this instant, so it is never rendered without this beside it.
         check_failing (bool | Unset): True when the most recent attempt to read the registry failed. Every registry
             value above is then a stale snapshot, and the domain is shown as "cannot check", never as healthy.
+        not_registered (bool | Unset): True when the last reading was a definite "no such registration": the registry
+            answered that it holds no record of the name (RDAP 404 or a port-43 "no match"), or the name's ending does not
+            exist. Shown as "Not registered", never as "cannot check"; cleared by the next successful read (PLAN-P5B r63).
+        unregistrable_reason (DomainWatchUnregistrableReasonType1 | DomainWatchUnregistrableReasonType2Type1 |
+            DomainWatchUnregistrableReasonType3Type1 | None | Unset): Why the name can never be registered, from the name
+            alone (no registry call), or `null` when it could be. `no_such_tld` is a typo on an ending that does not exist
+            (`shop.mybrand` instead of `shop.mybrand.com`): the customer is told so, so they can fix it (PLAN-P5B r63).
+        registry_restricted (bool | Unset): The registry for this name answers only checkers it has approved (`.es`) and
+            runs no RDAP service, so it cannot be read by us: `check_failing` stays true and is the registry's policy, not a
+            fault. Shown as "Registry restricts checks" (PLAN-P5B r69).
     """
 
     id: UUID
@@ -62,6 +75,15 @@ class DomainWatch:
     status: list[str] | Unset = UNSET
     last_checked_at: datetime.datetime | None | Unset = UNSET
     check_failing: bool | Unset = UNSET
+    not_registered: bool | Unset = UNSET
+    unregistrable_reason: (
+        DomainWatchUnregistrableReasonType1
+        | DomainWatchUnregistrableReasonType2Type1
+        | DomainWatchUnregistrableReasonType3Type1
+        | None
+        | Unset
+    ) = UNSET
+    registry_restricted: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -141,6 +163,22 @@ class DomainWatch:
 
         check_failing = self.check_failing
 
+        not_registered = self.not_registered
+
+        unregistrable_reason: None | str | Unset
+        if isinstance(self.unregistrable_reason, Unset):
+            unregistrable_reason = UNSET
+        elif isinstance(self.unregistrable_reason, DomainWatchUnregistrableReasonType1):
+            unregistrable_reason = self.unregistrable_reason.value
+        elif isinstance(self.unregistrable_reason, DomainWatchUnregistrableReasonType2Type1):
+            unregistrable_reason = self.unregistrable_reason.value
+        elif isinstance(self.unregistrable_reason, DomainWatchUnregistrableReasonType3Type1):
+            unregistrable_reason = self.unregistrable_reason.value
+        else:
+            unregistrable_reason = self.unregistrable_reason
+
+        registry_restricted = self.registry_restricted
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -174,6 +212,12 @@ class DomainWatch:
             field_dict["last_checked_at"] = last_checked_at
         if check_failing is not UNSET:
             field_dict["check_failing"] = check_failing
+        if not_registered is not UNSET:
+            field_dict["not_registered"] = not_registered
+        if unregistrable_reason is not UNSET:
+            field_dict["unregistrable_reason"] = unregistrable_reason
+        if registry_restricted is not UNSET:
+            field_dict["registry_restricted"] = registry_restricted
 
         return field_dict
 
@@ -309,6 +353,58 @@ class DomainWatch:
 
         check_failing = d.pop("check_failing", UNSET)
 
+        not_registered = d.pop("not_registered", UNSET)
+
+        def _parse_unregistrable_reason(
+            data: object,
+        ) -> (
+            DomainWatchUnregistrableReasonType1
+            | DomainWatchUnregistrableReasonType2Type1
+            | DomainWatchUnregistrableReasonType3Type1
+            | None
+            | Unset
+        ):
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                unregistrable_reason_type_1 = DomainWatchUnregistrableReasonType1(data)
+
+                return unregistrable_reason_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                unregistrable_reason_type_2_type_1 = DomainWatchUnregistrableReasonType2Type1(data)
+
+                return unregistrable_reason_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                unregistrable_reason_type_3_type_1 = DomainWatchUnregistrableReasonType3Type1(data)
+
+                return unregistrable_reason_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                DomainWatchUnregistrableReasonType1
+                | DomainWatchUnregistrableReasonType2Type1
+                | DomainWatchUnregistrableReasonType3Type1
+                | None
+                | Unset,
+                data,
+            )
+
+        unregistrable_reason = _parse_unregistrable_reason(d.pop("unregistrable_reason", UNSET))
+
+        registry_restricted = d.pop("registry_restricted", UNSET)
+
         domain_watch = cls(
             id=id,
             fqdn=fqdn,
@@ -326,6 +422,9 @@ class DomainWatch:
             status=status,
             last_checked_at=last_checked_at,
             check_failing=check_failing,
+            not_registered=not_registered,
+            unregistrable_reason=unregistrable_reason,
+            registry_restricted=registry_restricted,
         )
 
         domain_watch.additional_properties = d

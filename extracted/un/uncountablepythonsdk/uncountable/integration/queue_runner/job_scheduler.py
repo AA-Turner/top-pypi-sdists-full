@@ -36,6 +36,7 @@ from uncountable.integration.queue_runner.job_dispatcher import JobDispatcher
 from uncountable.integration.queue_runner.job_locks import JobLocks
 from uncountable.integration.queue_runner.job_process import (
     preloaded_job_process_context,
+    start_job_forkserver,
 )
 from uncountable.integration.queue_runner.running_job import (
     RunningJob,
@@ -73,6 +74,7 @@ class JobScheduler(Protocol):
         shutdown_event: asyncio.Event,
         scheduler_stopped: asyncio.Event,
         job_locks: JobLocks,
+        scheduler_ready: asyncio.Event,
     ) -> None: ...
 
 
@@ -269,6 +271,7 @@ async def start_scheduler(
     shutdown_event: asyncio.Event,
     scheduler_stopped: asyncio.Event,
     job_locks: JobLocks,
+    scheduler_ready: asyncio.Event,
 ) -> None:
     await _start_scheduler(
         command_queue=command_queue,
@@ -279,6 +282,7 @@ async def start_scheduler(
             job_ref_names=_list_dedicated_job_ref_names(),
         ),
         job_locks=job_locks,
+        scheduler_ready=scheduler_ready,
     )
 
 
@@ -289,6 +293,7 @@ async def start_dedicated_scheduler(
     shutdown_event: asyncio.Event,
     scheduler_stopped: asyncio.Event,
     job_locks: JobLocks,
+    scheduler_ready: asyncio.Event,
 ) -> None:
     await _start_scheduler(
         command_queue=command_queue,
@@ -299,6 +304,7 @@ async def start_dedicated_scheduler(
             job_ref_names=_list_dedicated_job_ref_names(),
         ),
         job_locks=job_locks,
+        scheduler_ready=scheduler_ready,
     )
 
 
@@ -310,6 +316,7 @@ async def _start_scheduler(
     scheduler_stopped: asyncio.Event,
     job_ref_name_selection: JobRefNameSelection,
     job_locks: JobLocks,
+    scheduler_ready: asyncio.Event,
 ) -> None:
     logger = Logger(get_current_span())
     result_queue: ResultQueue = asyncio.Queue()
@@ -324,8 +331,12 @@ async def _start_scheduler(
     )
     try:
         job_state_lock = asyncio.Lock()
+        process_context = preloaded_job_process_context()
+        await run_blocking_operation(
+            operation=partial(start_job_forkserver, context=process_context)
+        )
         job_worker_lookup = _start_workers(
-            process_context=preloaded_job_process_context(),
+            process_context=process_context,
             process_slots=asyncio.Semaphore(max_job_workers),
             process_exit_waiter=process_exit_waiter,
             result_queue=result_queue,
@@ -352,6 +363,7 @@ async def _start_scheduler(
         command_task: CommandTask = asyncio.create_task(command_queue.get())
         poll_task = asyncio.create_task(asyncio.sleep(QUEUED_JOB_POLL_INTERVAL_SECS))
         shutdown_task = asyncio.create_task(shutdown_event.wait())
+        scheduler_ready.set()
 
         while True:
             finished, _ = await asyncio.wait(

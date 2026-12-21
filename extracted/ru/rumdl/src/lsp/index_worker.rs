@@ -45,14 +45,15 @@ pub(super) fn index_walk_options(config: &Config) -> MarkdownWalkOptions {
 ///
 /// The membership is `CrossFileScope::Workspace`, but the scope is a method on
 /// a constructed rule, so deriving it means building all of them and discarding
-/// all but these two. The index resolves its rules once per directory, and once
+/// all but these three. The index resolves its rules once per directory, and once
 /// per file under `.editorconfig`, which made that discard the dominant cost of
 /// a scan. `cross_file_rules_match_the_workspace_scope` pins the list against
-/// the scope every rule declares, so a third one cannot join unnoticed.
+/// the scope every rule declares, so another one cannot join unnoticed.
 pub(super) fn cross_file_rules(config: &Config) -> Vec<Box<dyn Rule>> {
     vec![
         crate::rules::MD051LinkFragments::from_config(config),
         crate::rules::MD057ExistingRelativeLinks::from_config(config),
+        crate::rules::MD102LinkBoundaries::from_config(config),
     ]
 }
 
@@ -71,8 +72,10 @@ impl IndexConfiguration {
     }
 
     fn build_file_index(&self, content: &str, path: &Path) -> FileIndex {
+        // Cross-file diagnostics are projected onto the editor's lines too.
+        let document = super::line_endings::EditorText::new(content);
         crate::build_file_index_only_with_config(
-            content,
+            &document.text,
             &self.rules,
             self.config.get_flavor_for_file(path),
             Some(path.to_path_buf()),

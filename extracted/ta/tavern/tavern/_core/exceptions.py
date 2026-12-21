@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
     from tavern._core.pytest.config import TestConfig
@@ -13,11 +13,13 @@ class TavernException(Exception):
         is_final: whether this exception came from a 'finally' block
         stage: stage that caused this issue
         test_block_config: config for stage
+        response: the response from the stage, if one was received before the failure
     """
 
     stage: Optional[dict]
     test_block_config: Optional["TestConfig"]
     is_final: bool = False
+    response: Optional[Any] = None
 
 
 class BadSchemaError(TavernException):
@@ -34,6 +36,13 @@ class TestFailError(TavernException):
     def __init__(self, msg, failures=None) -> None:
         super().__init__(msg)
         self.failures = failures or []
+
+
+class FailIfError(TestFailError):
+    """A stage's 'fail_if' expression was true
+
+    This is separate from a normal test failure because it should never be retried
+    """
 
 
 class KeyMismatchError(TavernException):
@@ -182,6 +191,14 @@ class IncludedFileNotFoundError(TavernException, FileNotFoundError):
 class UnexpectedExceptionError(TavernException):
     """We expected a certain kind of exception in check_exception_raised but it was something
     else"""
+
+
+class StarlarkError(TavernException):
+    """Exception when running a starlark stage, should only ever wrap another TavernException."""
+
+
+class DependencyMissingError(TavernException):
+    """Tried to use some functionality for which the 'extra' had not been installed."""
 
 
 class TinctureError(TavernException):

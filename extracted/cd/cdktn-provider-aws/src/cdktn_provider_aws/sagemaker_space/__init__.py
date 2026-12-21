@@ -1,7 +1,7 @@
 r'''
 # `aws_sagemaker_space`
 
-Refer to the Terraform Registry for docs: [`aws_sagemaker_space`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space).
+Refer to the Terraform Registry for docs: [`aws_sagemaker_space`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SagemakerSpace(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.sagemakerSpace.SagemakerSpace",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space aws_sagemaker_space}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space aws_sagemaker_space}.'''
 
     def __init__(
         self,
@@ -73,20 +73,20 @@ class SagemakerSpace(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space aws_sagemaker_space} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space aws_sagemaker_space} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param domain_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#domain_id SagemakerSpace#domain_id}.
-        :param space_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_name SagemakerSpace#space_name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#id SagemakerSpace#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param ownership_settings: ownership_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#ownership_settings SagemakerSpace#ownership_settings}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#region SagemakerSpace#region}
-        :param space_display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_display_name SagemakerSpace#space_display_name}.
-        :param space_settings: space_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_settings SagemakerSpace#space_settings}
-        :param space_sharing_settings: space_sharing_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_sharing_settings SagemakerSpace#space_sharing_settings}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#tags SagemakerSpace#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#tags_all SagemakerSpace#tags_all}.
+        :param domain_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#domain_id SagemakerSpace#domain_id}.
+        :param space_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_name SagemakerSpace#space_name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#id SagemakerSpace#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param ownership_settings: ownership_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#ownership_settings SagemakerSpace#ownership_settings}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#region SagemakerSpace#region}
+        :param space_display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_display_name SagemakerSpace#space_display_name}.
+        :param space_settings: space_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_settings SagemakerSpace#space_settings}
+        :param space_sharing_settings: space_sharing_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_sharing_settings SagemakerSpace#space_sharing_settings}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#tags SagemakerSpace#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#tags_all SagemakerSpace#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -134,7 +134,7 @@ class SagemakerSpace(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the SagemakerSpace to import.
-        :param import_from_id: The id of the existing SagemakerSpace that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing SagemakerSpace that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the SagemakerSpace to import is found.
         '''
         if __debug__:
@@ -148,7 +148,7 @@ class SagemakerSpace(
     @jsii.member(jsii_name="putOwnershipSettings")
     def put_ownership_settings(self, *, owner_user_profile_name: builtins.str) -> None:
         '''
-        :param owner_user_profile_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#owner_user_profile_name SagemakerSpace#owner_user_profile_name}.
+        :param owner_user_profile_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#owner_user_profile_name SagemakerSpace#owner_user_profile_name}.
         '''
         value = SagemakerSpaceOwnershipSettings(
             owner_user_profile_name=owner_user_profile_name
@@ -169,13 +169,13 @@ class SagemakerSpace(
         space_storage_settings: typing.Optional[typing.Union["SagemakerSpaceSpaceSettingsSpaceStorageSettings", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param app_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_type SagemakerSpace#app_type}.
-        :param code_editor_app_settings: code_editor_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#code_editor_app_settings SagemakerSpace#code_editor_app_settings}
-        :param custom_file_system: custom_file_system block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#custom_file_system SagemakerSpace#custom_file_system}
-        :param jupyter_lab_app_settings: jupyter_lab_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#jupyter_lab_app_settings SagemakerSpace#jupyter_lab_app_settings}
-        :param jupyter_server_app_settings: jupyter_server_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#jupyter_server_app_settings SagemakerSpace#jupyter_server_app_settings}
-        :param kernel_gateway_app_settings: kernel_gateway_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#kernel_gateway_app_settings SagemakerSpace#kernel_gateway_app_settings}
-        :param space_storage_settings: space_storage_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_storage_settings SagemakerSpace#space_storage_settings}
+        :param app_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_type SagemakerSpace#app_type}.
+        :param code_editor_app_settings: code_editor_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#code_editor_app_settings SagemakerSpace#code_editor_app_settings}
+        :param custom_file_system: custom_file_system block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#custom_file_system SagemakerSpace#custom_file_system}
+        :param jupyter_lab_app_settings: jupyter_lab_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#jupyter_lab_app_settings SagemakerSpace#jupyter_lab_app_settings}
+        :param jupyter_server_app_settings: jupyter_server_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#jupyter_server_app_settings SagemakerSpace#jupyter_server_app_settings}
+        :param kernel_gateway_app_settings: kernel_gateway_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#kernel_gateway_app_settings SagemakerSpace#kernel_gateway_app_settings}
+        :param space_storage_settings: space_storage_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_storage_settings SagemakerSpace#space_storage_settings}
         '''
         value = SagemakerSpaceSpaceSettings(
             app_type=app_type,
@@ -192,7 +192,7 @@ class SagemakerSpace(
     @jsii.member(jsii_name="putSpaceSharingSettings")
     def put_space_sharing_settings(self, *, sharing_type: builtins.str) -> None:
         '''
-        :param sharing_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sharing_type SagemakerSpace#sharing_type}.
+        :param sharing_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sharing_type SagemakerSpace#sharing_type}.
         '''
         value = SagemakerSpaceSpaceSharingSettings(sharing_type=sharing_type)
 
@@ -470,16 +470,16 @@ class SagemakerSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param domain_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#domain_id SagemakerSpace#domain_id}.
-        :param space_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_name SagemakerSpace#space_name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#id SagemakerSpace#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param ownership_settings: ownership_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#ownership_settings SagemakerSpace#ownership_settings}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#region SagemakerSpace#region}
-        :param space_display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_display_name SagemakerSpace#space_display_name}.
-        :param space_settings: space_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_settings SagemakerSpace#space_settings}
-        :param space_sharing_settings: space_sharing_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_sharing_settings SagemakerSpace#space_sharing_settings}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#tags SagemakerSpace#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#tags_all SagemakerSpace#tags_all}.
+        :param domain_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#domain_id SagemakerSpace#domain_id}.
+        :param space_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_name SagemakerSpace#space_name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#id SagemakerSpace#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param ownership_settings: ownership_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#ownership_settings SagemakerSpace#ownership_settings}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#region SagemakerSpace#region}
+        :param space_display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_display_name SagemakerSpace#space_display_name}.
+        :param space_settings: space_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_settings SagemakerSpace#space_settings}
+        :param space_sharing_settings: space_sharing_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_sharing_settings SagemakerSpace#space_sharing_settings}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#tags SagemakerSpace#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#tags_all SagemakerSpace#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -611,21 +611,21 @@ class SagemakerSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def domain_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#domain_id SagemakerSpace#domain_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#domain_id SagemakerSpace#domain_id}.'''
         result = self._values.get("domain_id")
         assert result is not None, "Required property 'domain_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def space_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_name SagemakerSpace#space_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_name SagemakerSpace#space_name}.'''
         result = self._values.get("space_name")
         assert result is not None, "Required property 'space_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#id SagemakerSpace#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#id SagemakerSpace#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -637,7 +637,7 @@ class SagemakerSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ownership_settings(self) -> typing.Optional["SagemakerSpaceOwnershipSettings"]:
         '''ownership_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#ownership_settings SagemakerSpace#ownership_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#ownership_settings SagemakerSpace#ownership_settings}
         '''
         result = self._values.get("ownership_settings")
         return typing.cast(typing.Optional["SagemakerSpaceOwnershipSettings"], result)
@@ -646,14 +646,14 @@ class SagemakerSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#region SagemakerSpace#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#region SagemakerSpace#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def space_display_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_display_name SagemakerSpace#space_display_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_display_name SagemakerSpace#space_display_name}.'''
         result = self._values.get("space_display_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -661,7 +661,7 @@ class SagemakerSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def space_settings(self) -> typing.Optional["SagemakerSpaceSpaceSettings"]:
         '''space_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_settings SagemakerSpace#space_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_settings SagemakerSpace#space_settings}
         '''
         result = self._values.get("space_settings")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettings"], result)
@@ -672,20 +672,20 @@ class SagemakerSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["SagemakerSpaceSpaceSharingSettings"]:
         '''space_sharing_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_sharing_settings SagemakerSpace#space_sharing_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_sharing_settings SagemakerSpace#space_sharing_settings}
         '''
         result = self._values.get("space_sharing_settings")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSharingSettings"], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#tags SagemakerSpace#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#tags SagemakerSpace#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#tags_all SagemakerSpace#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#tags_all SagemakerSpace#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -709,7 +709,7 @@ class SagemakerSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class SagemakerSpaceOwnershipSettings:
     def __init__(self, *, owner_user_profile_name: builtins.str) -> None:
         '''
-        :param owner_user_profile_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#owner_user_profile_name SagemakerSpace#owner_user_profile_name}.
+        :param owner_user_profile_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#owner_user_profile_name SagemakerSpace#owner_user_profile_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dc95671c8e9edca32d2174ae6e98b2ecd929e58d5b2513ebd9fbded9c17275ff)
@@ -720,7 +720,7 @@ class SagemakerSpaceOwnershipSettings:
 
     @builtins.property
     def owner_user_profile_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#owner_user_profile_name SagemakerSpace#owner_user_profile_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#owner_user_profile_name SagemakerSpace#owner_user_profile_name}.'''
         result = self._values.get("owner_user_profile_name")
         assert result is not None, "Required property 'owner_user_profile_name' is missing"
         return typing.cast(builtins.str, result)
@@ -816,13 +816,13 @@ class SagemakerSpaceSpaceSettings:
         space_storage_settings: typing.Optional[typing.Union["SagemakerSpaceSpaceSettingsSpaceStorageSettings", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param app_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_type SagemakerSpace#app_type}.
-        :param code_editor_app_settings: code_editor_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#code_editor_app_settings SagemakerSpace#code_editor_app_settings}
-        :param custom_file_system: custom_file_system block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#custom_file_system SagemakerSpace#custom_file_system}
-        :param jupyter_lab_app_settings: jupyter_lab_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#jupyter_lab_app_settings SagemakerSpace#jupyter_lab_app_settings}
-        :param jupyter_server_app_settings: jupyter_server_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#jupyter_server_app_settings SagemakerSpace#jupyter_server_app_settings}
-        :param kernel_gateway_app_settings: kernel_gateway_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#kernel_gateway_app_settings SagemakerSpace#kernel_gateway_app_settings}
-        :param space_storage_settings: space_storage_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_storage_settings SagemakerSpace#space_storage_settings}
+        :param app_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_type SagemakerSpace#app_type}.
+        :param code_editor_app_settings: code_editor_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#code_editor_app_settings SagemakerSpace#code_editor_app_settings}
+        :param custom_file_system: custom_file_system block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#custom_file_system SagemakerSpace#custom_file_system}
+        :param jupyter_lab_app_settings: jupyter_lab_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#jupyter_lab_app_settings SagemakerSpace#jupyter_lab_app_settings}
+        :param jupyter_server_app_settings: jupyter_server_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#jupyter_server_app_settings SagemakerSpace#jupyter_server_app_settings}
+        :param kernel_gateway_app_settings: kernel_gateway_app_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#kernel_gateway_app_settings SagemakerSpace#kernel_gateway_app_settings}
+        :param space_storage_settings: space_storage_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_storage_settings SagemakerSpace#space_storage_settings}
         '''
         if isinstance(code_editor_app_settings, dict):
             code_editor_app_settings = SagemakerSpaceSpaceSettingsCodeEditorAppSettings(**code_editor_app_settings)
@@ -861,7 +861,7 @@ class SagemakerSpaceSpaceSettings:
 
     @builtins.property
     def app_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_type SagemakerSpace#app_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_type SagemakerSpace#app_type}.'''
         result = self._values.get("app_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -871,7 +871,7 @@ class SagemakerSpaceSpaceSettings:
     ) -> typing.Optional["SagemakerSpaceSpaceSettingsCodeEditorAppSettings"]:
         '''code_editor_app_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#code_editor_app_settings SagemakerSpace#code_editor_app_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#code_editor_app_settings SagemakerSpace#code_editor_app_settings}
         '''
         result = self._values.get("code_editor_app_settings")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsCodeEditorAppSettings"], result)
@@ -882,7 +882,7 @@ class SagemakerSpaceSpaceSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsCustomFileSystem"]]]:
         '''custom_file_system block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#custom_file_system SagemakerSpace#custom_file_system}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#custom_file_system SagemakerSpace#custom_file_system}
         '''
         result = self._values.get("custom_file_system")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsCustomFileSystem"]]], result)
@@ -893,7 +893,7 @@ class SagemakerSpaceSpaceSettings:
     ) -> typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettings"]:
         '''jupyter_lab_app_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#jupyter_lab_app_settings SagemakerSpace#jupyter_lab_app_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#jupyter_lab_app_settings SagemakerSpace#jupyter_lab_app_settings}
         '''
         result = self._values.get("jupyter_lab_app_settings")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettings"], result)
@@ -904,7 +904,7 @@ class SagemakerSpaceSpaceSettings:
     ) -> typing.Optional["SagemakerSpaceSpaceSettingsJupyterServerAppSettings"]:
         '''jupyter_server_app_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#jupyter_server_app_settings SagemakerSpace#jupyter_server_app_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#jupyter_server_app_settings SagemakerSpace#jupyter_server_app_settings}
         '''
         result = self._values.get("jupyter_server_app_settings")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsJupyterServerAppSettings"], result)
@@ -915,7 +915,7 @@ class SagemakerSpaceSpaceSettings:
     ) -> typing.Optional["SagemakerSpaceSpaceSettingsKernelGatewayAppSettings"]:
         '''kernel_gateway_app_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#kernel_gateway_app_settings SagemakerSpace#kernel_gateway_app_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#kernel_gateway_app_settings SagemakerSpace#kernel_gateway_app_settings}
         '''
         result = self._values.get("kernel_gateway_app_settings")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsKernelGatewayAppSettings"], result)
@@ -926,7 +926,7 @@ class SagemakerSpaceSpaceSettings:
     ) -> typing.Optional["SagemakerSpaceSpaceSettingsSpaceStorageSettings"]:
         '''space_storage_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#space_storage_settings SagemakerSpace#space_storage_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#space_storage_settings SagemakerSpace#space_storage_settings}
         '''
         result = self._values.get("space_storage_settings")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsSpaceStorageSettings"], result)
@@ -959,8 +959,8 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettings:
         app_lifecycle_management: typing.Optional[typing.Union["SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagement", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
-        :param app_lifecycle_management: app_lifecycle_management block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
+        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        :param app_lifecycle_management: app_lifecycle_management block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
         '''
         if isinstance(default_resource_spec, dict):
             default_resource_spec = SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpec(**default_resource_spec)
@@ -982,7 +982,7 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettings:
     ) -> "SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpec":
         '''default_resource_spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
         '''
         result = self._values.get("default_resource_spec")
         assert result is not None, "Required property 'default_resource_spec' is missing"
@@ -994,7 +994,7 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettings:
     ) -> typing.Optional["SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagement"]:
         '''app_lifecycle_management block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
         '''
         result = self._values.get("app_lifecycle_management")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagement"], result)
@@ -1023,7 +1023,7 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagement:
         idle_settings: typing.Optional[typing.Union["SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementIdleSettings", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle_settings: idle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
+        :param idle_settings: idle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
         '''
         if isinstance(idle_settings, dict):
             idle_settings = SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementIdleSettings(**idle_settings)
@@ -1040,7 +1040,7 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagement:
     ) -> typing.Optional["SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementIdleSettings"]:
         '''idle_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
         '''
         result = self._values.get("idle_settings")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementIdleSettings"], result)
@@ -1069,7 +1069,7 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementIdle
         idle_timeout_in_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param idle_timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.
+        :param idle_timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7be1ba7b0bcf1b1b40d975dd8a243fcf08863ea24892092b9c7ba4b5cd1517d6)
@@ -1080,7 +1080,7 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementIdle
 
     @builtins.property
     def idle_timeout_in_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.'''
         result = self._values.get("idle_timeout_in_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1182,7 +1182,7 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementOutp
         idle_timeout_in_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param idle_timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.
+        :param idle_timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.
         '''
         value = SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementIdleSettings(
             idle_timeout_in_minutes=idle_timeout_in_minutes
@@ -1248,11 +1248,11 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpec:
         sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
-        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
-        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
-        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
-        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
+        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
+        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
+        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
+        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__20d4b3b3568f1d30eecd566cd48b15afcc7b51801c52c3a0f26d4a42e848c060)
@@ -1275,31 +1275,31 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpec:
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def lifecycle_config_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.'''
         result = self._values.get("lifecycle_config_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.'''
         result = self._values.get("sagemaker_image_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_version_alias(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.'''
         result = self._values.get("sagemaker_image_version_alias")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_version_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.'''
         result = self._values.get("sagemaker_image_version_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1485,7 +1485,7 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettingsOutputReference(
         idle_settings: typing.Optional[typing.Union["SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementIdleSettings", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle_settings: idle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
+        :param idle_settings: idle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
         '''
         value = SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagement(
             idle_settings=idle_settings
@@ -1504,11 +1504,11 @@ class SagemakerSpaceSpaceSettingsCodeEditorAppSettingsOutputReference(
         sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
-        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
-        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
-        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
-        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
+        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
+        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
+        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
+        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
         '''
         value = SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpec(
             instance_type=instance_type,
@@ -1582,7 +1582,7 @@ class SagemakerSpaceSpaceSettingsCustomFileSystem:
         efs_file_system: typing.Union["SagemakerSpaceSpaceSettingsCustomFileSystemEfsFileSystem", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param efs_file_system: efs_file_system block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#efs_file_system SagemakerSpace#efs_file_system}
+        :param efs_file_system: efs_file_system block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#efs_file_system SagemakerSpace#efs_file_system}
         '''
         if isinstance(efs_file_system, dict):
             efs_file_system = SagemakerSpaceSpaceSettingsCustomFileSystemEfsFileSystem(**efs_file_system)
@@ -1599,7 +1599,7 @@ class SagemakerSpaceSpaceSettingsCustomFileSystem:
     ) -> "SagemakerSpaceSpaceSettingsCustomFileSystemEfsFileSystem":
         '''efs_file_system block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#efs_file_system SagemakerSpace#efs_file_system}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#efs_file_system SagemakerSpace#efs_file_system}
         '''
         result = self._values.get("efs_file_system")
         assert result is not None, "Required property 'efs_file_system' is missing"
@@ -1625,7 +1625,7 @@ class SagemakerSpaceSpaceSettingsCustomFileSystem:
 class SagemakerSpaceSpaceSettingsCustomFileSystemEfsFileSystem:
     def __init__(self, *, file_system_id: builtins.str) -> None:
         '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#file_system_id SagemakerSpace#file_system_id}.
+        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#file_system_id SagemakerSpace#file_system_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f1a70a98ace5e90f54a1a791509fa59e124eba27f50bcb6f657cadd9c1887edc)
@@ -1636,7 +1636,7 @@ class SagemakerSpaceSpaceSettingsCustomFileSystemEfsFileSystem:
 
     @builtins.property
     def file_system_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#file_system_id SagemakerSpace#file_system_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#file_system_id SagemakerSpace#file_system_id}.'''
         result = self._values.get("file_system_id")
         assert result is not None, "Required property 'file_system_id' is missing"
         return typing.cast(builtins.str, result)
@@ -1791,7 +1791,7 @@ class SagemakerSpaceSpaceSettingsCustomFileSystemOutputReference(
     @jsii.member(jsii_name="putEfsFileSystem")
     def put_efs_file_system(self, *, file_system_id: builtins.str) -> None:
         '''
-        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#file_system_id SagemakerSpace#file_system_id}.
+        :param file_system_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#file_system_id SagemakerSpace#file_system_id}.
         '''
         value = SagemakerSpaceSpaceSettingsCustomFileSystemEfsFileSystem(
             file_system_id=file_system_id
@@ -1849,9 +1849,9 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettings:
         code_repository: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepository", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
-        :param app_lifecycle_management: app_lifecycle_management block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
-        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
+        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        :param app_lifecycle_management: app_lifecycle_management block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
+        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
         '''
         if isinstance(default_resource_spec, dict):
             default_resource_spec = SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec(**default_resource_spec)
@@ -1876,7 +1876,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettings:
     ) -> "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec":
         '''default_resource_spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
         '''
         result = self._values.get("default_resource_spec")
         assert result is not None, "Required property 'default_resource_spec' is missing"
@@ -1888,7 +1888,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettings:
     ) -> typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement"]:
         '''app_lifecycle_management block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
         '''
         result = self._values.get("app_lifecycle_management")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement"], result)
@@ -1899,7 +1899,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepository"]]]:
         '''code_repository block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
         '''
         result = self._values.get("code_repository")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepository"]]], result)
@@ -1928,7 +1928,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement:
         idle_settings: typing.Optional[typing.Union["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle_settings: idle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
+        :param idle_settings: idle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
         '''
         if isinstance(idle_settings, dict):
             idle_settings = SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings(**idle_settings)
@@ -1945,7 +1945,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement:
     ) -> typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings"]:
         '''idle_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
         '''
         result = self._values.get("idle_settings")
         return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings"], result)
@@ -1974,7 +1974,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdle
         idle_timeout_in_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param idle_timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.
+        :param idle_timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3e415329f06b09ea504f61118d129c947fb3b394e107178d223bc2d2bca02734)
@@ -1985,7 +1985,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdle
 
     @builtins.property
     def idle_timeout_in_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.'''
         result = self._values.get("idle_timeout_in_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2001,136 +2001,6 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdle
         )
 
 
-class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettingsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerSpace.SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettingsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e646110a5685ddaac34eb03546083f1fdb7f05deda0f99a9140df16e5e77713c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetIdleTimeoutInMinutes")
-    def reset_idle_timeout_in_minutes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIdleTimeoutInMinutes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="idleTimeoutInMinutesInput")
-    def idle_timeout_in_minutes_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "idleTimeoutInMinutesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="idleTimeoutInMinutes")
-    def idle_timeout_in_minutes(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "idleTimeoutInMinutes"))
-
-    @idle_timeout_in_minutes.setter
-    def idle_timeout_in_minutes(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b30403e76952ec94bb758507e4aaa56b7149cbdbd897c109069917ba3945e142)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "idleTimeoutInMinutes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings"]:
-        return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__29f82d0f389c75383a6f9b50a6d62557083620a53a0002129056a66f7505f872)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerSpace.SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7b91cc722811ade42ef8170611bc913050f46ba93ad7b5f5ecda8fbe42fbf1ab)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putIdleSettings")
-    def put_idle_settings(
-        self,
-        *,
-        idle_timeout_in_minutes: typing.Optional[jsii.Number] = None,
-    ) -> None:
-        '''
-        :param idle_timeout_in_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_timeout_in_minutes SagemakerSpace#idle_timeout_in_minutes}.
-        '''
-        value = SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings(
-            idle_timeout_in_minutes=idle_timeout_in_minutes
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putIdleSettings", [value]))
-
-    @jsii.member(jsii_name="resetIdleSettings")
-    def reset_idle_settings(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIdleSettings", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="idleSettings")
-    def idle_settings(
-        self,
-    ) -> "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettingsOutputReference":
-        return typing.cast("SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettingsOutputReference", jsii.get(self, "idleSettings"))
-
-    @builtins.property
-    @jsii.member(jsii_name="idleSettingsInput")
-    def idle_settings_input(
-        self,
-    ) -> typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings"]:
-        return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings"], jsii.get(self, "idleSettingsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement"]:
-        return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a536fe7acf74342badda99e1577bb5843ed2595f4bb8be3966f41117556af8b2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerSpace.SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepository",
     jsii_struct_bases=[],
@@ -2139,7 +2009,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementOutp
 class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepository:
     def __init__(self, *, repository_url: builtins.str) -> None:
         '''
-        :param repository_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#repository_url SagemakerSpace#repository_url}.
+        :param repository_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#repository_url SagemakerSpace#repository_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a108934fa7e5f4ea463a42d23fb49930039d37d1dfe29144ff4f38c352acb122)
@@ -2150,7 +2020,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepository:
 
     @builtins.property
     def repository_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#repository_url SagemakerSpace#repository_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#repository_url SagemakerSpace#repository_url}.'''
         result = self._values.get("repository_url")
         assert result is not None, "Required property 'repository_url' is missing"
         return typing.cast(builtins.str, result)
@@ -2304,11 +2174,11 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec:
         sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
-        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
-        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
-        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
-        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
+        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
+        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
+        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
+        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c2415ccbc328fc9ea9327eed0b7454bebb489b43e4844a0cad3b29725156bad4)
@@ -2331,31 +2201,31 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec:
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def lifecycle_config_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.'''
         result = self._values.get("lifecycle_config_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.'''
         result = self._values.get("sagemaker_image_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_version_alias(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.'''
         result = self._values.get("sagemaker_image_version_alias")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_version_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.'''
         result = self._values.get("sagemaker_image_version_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2369,149 +2239,6 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec:
         return "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpecOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerSpace.SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpecOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5ce1b952cc870a181a5735b9bacc2bf90b91101070859cdc5ff514d7988c8f63)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetInstanceType")
-    def reset_instance_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceType", []))
-
-    @jsii.member(jsii_name="resetLifecycleConfigArn")
-    def reset_lifecycle_config_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLifecycleConfigArn", []))
-
-    @jsii.member(jsii_name="resetSagemakerImageArn")
-    def reset_sagemaker_image_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSagemakerImageArn", []))
-
-    @jsii.member(jsii_name="resetSagemakerImageVersionAlias")
-    def reset_sagemaker_image_version_alias(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSagemakerImageVersionAlias", []))
-
-    @jsii.member(jsii_name="resetSagemakerImageVersionArn")
-    def reset_sagemaker_image_version_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSagemakerImageVersionArn", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeInput")
-    def instance_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lifecycleConfigArnInput")
-    def lifecycle_config_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "lifecycleConfigArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageArnInput")
-    def sagemaker_image_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sagemakerImageArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionAliasInput")
-    def sagemaker_image_version_alias_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sagemakerImageVersionAliasInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionArnInput")
-    def sagemaker_image_version_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sagemakerImageVersionArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceType")
-    def instance_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceType"))
-
-    @instance_type.setter
-    def instance_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4f9d6194efa7151c53a287fb4fac8acc0f616554934414965531e82f9b3af211)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="lifecycleConfigArn")
-    def lifecycle_config_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lifecycleConfigArn"))
-
-    @lifecycle_config_arn.setter
-    def lifecycle_config_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c6794b1accb4fefafed2ec4b3e7a8288e79b9cbe8ffdea58445bef3cbe29db1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "lifecycleConfigArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageArn")
-    def sagemaker_image_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sagemakerImageArn"))
-
-    @sagemaker_image_arn.setter
-    def sagemaker_image_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e7f7e19a1f39b07448a7c49c5596d23b1bd4c75fee050201e1cc9c8a888d862c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sagemakerImageArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionAlias")
-    def sagemaker_image_version_alias(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sagemakerImageVersionAlias"))
-
-    @sagemaker_image_version_alias.setter
-    def sagemaker_image_version_alias(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8da9e9c8ec3f53213d4a589586ed259267b304129874b6c94340c623daf8d532)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sagemakerImageVersionAlias", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionArn")
-    def sagemaker_image_version_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sagemakerImageVersionArn"))
-
-    @sagemaker_image_version_arn.setter
-    def sagemaker_image_version_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0872b5a85dcd7ae10ed4a19667b2ed2f8379cd1b38de6d83f56fc102f59e89c7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sagemakerImageVersionArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec"]:
-        return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4bbb104071e66773747217599eb3fc4a616742a171a04d78cd502ba872f7f048)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsOutputReference(
@@ -2541,7 +2268,7 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsOutputReference(
         idle_settings: typing.Optional[typing.Union["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle_settings: idle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
+        :param idle_settings: idle_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#idle_settings SagemakerSpace#idle_settings}
         '''
         value = SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement(
             idle_settings=idle_settings
@@ -2573,11 +2300,11 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsOutputReference(
         sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
-        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
-        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
-        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
-        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
+        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
+        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
+        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
+        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
         '''
         value = SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec(
             instance_type=instance_type,
@@ -2601,8 +2328,8 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsOutputReference(
     @jsii.member(jsii_name="appLifecycleManagement")
     def app_lifecycle_management(
         self,
-    ) -> "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementOutputReference":
-        return typing.cast("SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementOutputReference", jsii.get(self, "appLifecycleManagement"))
+    ) -> "SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementOutputReference":
+        return typing.cast("SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagementOutputReference", jsii.get(self, "appLifecycleManagement"))
 
     @builtins.property
     @jsii.member(jsii_name="codeRepository")
@@ -2615,8 +2342,8 @@ class SagemakerSpaceSpaceSettingsJupyterLabAppSettingsOutputReference(
     @jsii.member(jsii_name="defaultResourceSpec")
     def default_resource_spec(
         self,
-    ) -> "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpecOutputReference":
-        return typing.cast("SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpecOutputReference", jsii.get(self, "defaultResourceSpec"))
+    ) -> "SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpecOutputReference":
+        return typing.cast("SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpecOutputReference", jsii.get(self, "defaultResourceSpec"))
 
     @builtins.property
     @jsii.member(jsii_name="appLifecycleManagementInput")
@@ -2675,9 +2402,9 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettings:
         lifecycle_config_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
-        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
-        :param lifecycle_config_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.
+        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
+        :param lifecycle_config_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.
         '''
         if isinstance(default_resource_spec, dict):
             default_resource_spec = SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec(**default_resource_spec)
@@ -2700,7 +2427,7 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettings:
     ) -> "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec":
         '''default_resource_spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
         '''
         result = self._values.get("default_resource_spec")
         assert result is not None, "Required property 'default_resource_spec' is missing"
@@ -2712,14 +2439,14 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository"]]]:
         '''code_repository block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
         '''
         result = self._values.get("code_repository")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository"]]], result)
 
     @builtins.property
     def lifecycle_config_arns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.'''
         result = self._values.get("lifecycle_config_arns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2743,7 +2470,7 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettings:
 class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository:
     def __init__(self, *, repository_url: builtins.str) -> None:
         '''
-        :param repository_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#repository_url SagemakerSpace#repository_url}.
+        :param repository_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#repository_url SagemakerSpace#repository_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8772ea192d6f683b2c2b142a419d7af3e5945dfcfaab36a43b05378e32b08a05)
@@ -2754,7 +2481,7 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository:
 
     @builtins.property
     def repository_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#repository_url SagemakerSpace#repository_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#repository_url SagemakerSpace#repository_url}.'''
         result = self._values.get("repository_url")
         assert result is not None, "Required property 'repository_url' is missing"
         return typing.cast(builtins.str, result)
@@ -2769,121 +2496,6 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository:
         return "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerSpace.SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2cb2ca67236be4593eb159e947bc699869fbc016ea7ce8b2019183d812ea3fd0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1a51e09111474cc1db8f158ac707faf10d655530a9169512cf7a901fff86c203)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__12420ebe1753bec663ae8b9c491f447cc016dbc6e102046aa06aee04f0710e8f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerSpace.SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__164de4a5e7f4c2c1ae5856741e16cc6eee2a98310138133248bc107ec7087b2e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="repositoryUrlInput")
-    def repository_url_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "repositoryUrlInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="repositoryUrl")
-    def repository_url(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "repositoryUrl"))
-
-    @repository_url.setter
-    def repository_url(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1c768a383e0f8617da958eef2c81070976fa5c1b3d3ad92ba2d0d493c35570b4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "repositoryUrl", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c18e677fb3f69659267d1e6995f4d19831ffeb22ec1a7a8c9e120fc1ec8fdc2f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2908,11 +2520,11 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec:
         sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
-        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
-        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
-        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
-        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
+        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
+        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
+        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
+        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b5ad09edcc43fa8261b9c4be0277bdf17377c6ad735b4936d4ae9f4dcec40fae)
@@ -2935,31 +2547,31 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec:
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def lifecycle_config_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.'''
         result = self._values.get("lifecycle_config_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.'''
         result = self._values.get("sagemaker_image_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_version_alias(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.'''
         result = self._values.get("sagemaker_image_version_alias")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_version_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.'''
         result = self._values.get("sagemaker_image_version_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2973,149 +2585,6 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec:
         return "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpecOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerSpace.SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpecOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3b1021f9f65abc891ef397fbc2dfe5cfe42c3386c34ea1cbc2058ea0cfaff044)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetInstanceType")
-    def reset_instance_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceType", []))
-
-    @jsii.member(jsii_name="resetLifecycleConfigArn")
-    def reset_lifecycle_config_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLifecycleConfigArn", []))
-
-    @jsii.member(jsii_name="resetSagemakerImageArn")
-    def reset_sagemaker_image_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSagemakerImageArn", []))
-
-    @jsii.member(jsii_name="resetSagemakerImageVersionAlias")
-    def reset_sagemaker_image_version_alias(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSagemakerImageVersionAlias", []))
-
-    @jsii.member(jsii_name="resetSagemakerImageVersionArn")
-    def reset_sagemaker_image_version_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSagemakerImageVersionArn", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeInput")
-    def instance_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lifecycleConfigArnInput")
-    def lifecycle_config_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "lifecycleConfigArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageArnInput")
-    def sagemaker_image_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sagemakerImageArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionAliasInput")
-    def sagemaker_image_version_alias_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sagemakerImageVersionAliasInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionArnInput")
-    def sagemaker_image_version_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sagemakerImageVersionArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceType")
-    def instance_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceType"))
-
-    @instance_type.setter
-    def instance_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a783a71c300703842eb018d8abe709c719c3c47509bb93bf8fdda2625a4e0e43)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="lifecycleConfigArn")
-    def lifecycle_config_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lifecycleConfigArn"))
-
-    @lifecycle_config_arn.setter
-    def lifecycle_config_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__221c051cccff2d7985927ae6d70367ee7aaa9c36d43dfab28b518c737f0cff1c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "lifecycleConfigArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageArn")
-    def sagemaker_image_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sagemakerImageArn"))
-
-    @sagemaker_image_arn.setter
-    def sagemaker_image_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a7b333e04b476ba23055dc46410212aeb011d85669c7d1a6dd4cf1fd089bd736)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sagemakerImageArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionAlias")
-    def sagemaker_image_version_alias(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sagemakerImageVersionAlias"))
-
-    @sagemaker_image_version_alias.setter
-    def sagemaker_image_version_alias(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b196bdd02bdab342748fc715562addb4e1aa435b3a8c432507e3b4b27315f65b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sagemakerImageVersionAlias", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionArn")
-    def sagemaker_image_version_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sagemakerImageVersionArn"))
-
-    @sagemaker_image_version_arn.setter
-    def sagemaker_image_version_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__df5b6fd058bf137a3a43407a00f7af95b164b8489e5d8dc63dcd9d5c9368b012)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sagemakerImageVersionArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec"]:
-        return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cfec3eb4aa9ac0fc4dfde741c7dbe3e3322dee5d68c04732ffa0f86d12f9db49)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsOutputReference(
@@ -3162,11 +2631,11 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsOutputReference(
         sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
-        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
-        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
-        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
-        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
+        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
+        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
+        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
+        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
         '''
         value = SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec(
             instance_type=instance_type,
@@ -3190,15 +2659,15 @@ class SagemakerSpaceSpaceSettingsJupyterServerAppSettingsOutputReference(
     @jsii.member(jsii_name="codeRepository")
     def code_repository(
         self,
-    ) -> "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryList":
-        return typing.cast("SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryList", jsii.get(self, "codeRepository"))
+    ) -> "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepositoryList":
+        return typing.cast("SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepositoryList", jsii.get(self, "codeRepository"))
 
     @builtins.property
     @jsii.member(jsii_name="defaultResourceSpec")
     def default_resource_spec(
         self,
-    ) -> "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpecOutputReference":
-        return typing.cast("SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpecOutputReference", jsii.get(self, "defaultResourceSpec"))
+    ) -> "SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpecOutputReference":
+        return typing.cast("SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpecOutputReference", jsii.get(self, "defaultResourceSpec"))
 
     @builtins.property
     @jsii.member(jsii_name="codeRepositoryInput")
@@ -3267,9 +2736,9 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettings:
         lifecycle_config_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
-        :param custom_image: custom_image block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#custom_image SagemakerSpace#custom_image}
-        :param lifecycle_config_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.
+        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        :param custom_image: custom_image block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#custom_image SagemakerSpace#custom_image}
+        :param lifecycle_config_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.
         '''
         if isinstance(default_resource_spec, dict):
             default_resource_spec = SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec(**default_resource_spec)
@@ -3292,7 +2761,7 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettings:
     ) -> "SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec":
         '''default_resource_spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
         '''
         result = self._values.get("default_resource_spec")
         assert result is not None, "Required property 'default_resource_spec' is missing"
@@ -3304,14 +2773,14 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettings:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsCustomImage"]]]:
         '''custom_image block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#custom_image SagemakerSpace#custom_image}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#custom_image SagemakerSpace#custom_image}
         '''
         result = self._values.get("custom_image")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsCustomImage"]]], result)
 
     @builtins.property
     def lifecycle_config_arns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.'''
         result = self._values.get("lifecycle_config_arns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -3345,9 +2814,9 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsCustomImage:
         image_version_number: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param app_image_config_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_image_config_name SagemakerSpace#app_image_config_name}.
-        :param image_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#image_name SagemakerSpace#image_name}.
-        :param image_version_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#image_version_number SagemakerSpace#image_version_number}.
+        :param app_image_config_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_image_config_name SagemakerSpace#app_image_config_name}.
+        :param image_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#image_name SagemakerSpace#image_name}.
+        :param image_version_number: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#image_version_number SagemakerSpace#image_version_number}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f2916b8aead78e4f665630acbc7040b404ad6047c28762c12c62c70bdc49bb20)
@@ -3363,21 +2832,21 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsCustomImage:
 
     @builtins.property
     def app_image_config_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_image_config_name SagemakerSpace#app_image_config_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_image_config_name SagemakerSpace#app_image_config_name}.'''
         result = self._values.get("app_image_config_name")
         assert result is not None, "Required property 'app_image_config_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def image_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#image_name SagemakerSpace#image_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#image_name SagemakerSpace#image_name}.'''
         result = self._values.get("image_name")
         assert result is not None, "Required property 'image_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def image_version_number(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#image_version_number SagemakerSpace#image_version_number}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#image_version_number SagemakerSpace#image_version_number}.'''
         result = self._values.get("image_version_number")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3568,11 +3037,11 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec:
         sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
-        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
-        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
-        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
-        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
+        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
+        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
+        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
+        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__38c74ed1fbf02a1d802b08cbe9091c8d272483a90cd4701df611f0e463a2be76)
@@ -3595,31 +3064,31 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec:
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def lifecycle_config_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.'''
         result = self._values.get("lifecycle_config_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.'''
         result = self._values.get("sagemaker_image_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_version_alias(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.'''
         result = self._values.get("sagemaker_image_version_alias")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def sagemaker_image_version_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.'''
         result = self._values.get("sagemaker_image_version_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3633,149 +3102,6 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec:
         return "SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpecOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerSpace.SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpecOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5cf449533f71c1e1c4bc1b26e1910b53b8ab2a0221153982ffcadb61711615ca)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetInstanceType")
-    def reset_instance_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceType", []))
-
-    @jsii.member(jsii_name="resetLifecycleConfigArn")
-    def reset_lifecycle_config_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLifecycleConfigArn", []))
-
-    @jsii.member(jsii_name="resetSagemakerImageArn")
-    def reset_sagemaker_image_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSagemakerImageArn", []))
-
-    @jsii.member(jsii_name="resetSagemakerImageVersionAlias")
-    def reset_sagemaker_image_version_alias(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSagemakerImageVersionAlias", []))
-
-    @jsii.member(jsii_name="resetSagemakerImageVersionArn")
-    def reset_sagemaker_image_version_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSagemakerImageVersionArn", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeInput")
-    def instance_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lifecycleConfigArnInput")
-    def lifecycle_config_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "lifecycleConfigArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageArnInput")
-    def sagemaker_image_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sagemakerImageArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionAliasInput")
-    def sagemaker_image_version_alias_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sagemakerImageVersionAliasInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionArnInput")
-    def sagemaker_image_version_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "sagemakerImageVersionArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceType")
-    def instance_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceType"))
-
-    @instance_type.setter
-    def instance_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b10929cb00518456470c6caf0f8dffbe5ccb105530f9ca32300d89eb8cd50c3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="lifecycleConfigArn")
-    def lifecycle_config_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lifecycleConfigArn"))
-
-    @lifecycle_config_arn.setter
-    def lifecycle_config_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94664414420b9b5c023a27543845d5c0c3a9875ded0021a0bdd06a776fcab597)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "lifecycleConfigArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageArn")
-    def sagemaker_image_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sagemakerImageArn"))
-
-    @sagemaker_image_arn.setter
-    def sagemaker_image_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fb90771920fe30db3c40c3339478e20194922ec675fdee1251e06503c0865c1b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sagemakerImageArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionAlias")
-    def sagemaker_image_version_alias(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sagemakerImageVersionAlias"))
-
-    @sagemaker_image_version_alias.setter
-    def sagemaker_image_version_alias(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__53922be3ffa5c1fac4aed29ddc2ac25721b02c763b64244bb1fb2f4997cd2c06)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sagemakerImageVersionAlias", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="sagemakerImageVersionArn")
-    def sagemaker_image_version_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "sagemakerImageVersionArn"))
-
-    @sagemaker_image_version_arn.setter
-    def sagemaker_image_version_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bd7ac46949667332d00bb8fbdd07d70e2bd87d62d4b72f4317a33903950f0480)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "sagemakerImageVersionArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec"]:
-        return typing.cast(typing.Optional["SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__31ecec795d2e788bb9496aff38a90b5a3bf117dbe22c5448ca347b8e41108535)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsOutputReference(
@@ -3822,11 +3148,11 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsOutputReference(
         sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
-        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
-        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
-        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
-        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#instance_type SagemakerSpace#instance_type}.
+        :param lifecycle_config_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arn SagemakerSpace#lifecycle_config_arn}.
+        :param sagemaker_image_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_arn SagemakerSpace#sagemaker_image_arn}.
+        :param sagemaker_image_version_alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_alias SagemakerSpace#sagemaker_image_version_alias}.
+        :param sagemaker_image_version_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sagemaker_image_version_arn SagemakerSpace#sagemaker_image_version_arn}.
         '''
         value = SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec(
             instance_type=instance_type,
@@ -3857,8 +3183,8 @@ class SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsOutputReference(
     @jsii.member(jsii_name="defaultResourceSpec")
     def default_resource_spec(
         self,
-    ) -> "SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpecOutputReference":
-        return typing.cast("SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpecOutputReference", jsii.get(self, "defaultResourceSpec"))
+    ) -> "SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpecOutputReference":
+        return typing.cast("SagemakerSpaceSpaceSettingsCodeEditorAppSettingsDefaultResourceSpecOutputReference", jsii.get(self, "defaultResourceSpec"))
 
     @builtins.property
     @jsii.member(jsii_name="customImageInput")
@@ -3937,8 +3263,8 @@ class SagemakerSpaceSpaceSettingsOutputReference(
         app_lifecycle_management: typing.Optional[typing.Union["SagemakerSpaceSpaceSettingsCodeEditorAppSettingsAppLifecycleManagement", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
-        :param app_lifecycle_management: app_lifecycle_management block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
+        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        :param app_lifecycle_management: app_lifecycle_management block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
         '''
         value = SagemakerSpaceSpaceSettingsCodeEditorAppSettings(
             default_resource_spec=default_resource_spec,
@@ -3969,9 +3295,9 @@ class SagemakerSpaceSpaceSettingsOutputReference(
         code_repository: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepository", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
-        :param app_lifecycle_management: app_lifecycle_management block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
-        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
+        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        :param app_lifecycle_management: app_lifecycle_management block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#app_lifecycle_management SagemakerSpace#app_lifecycle_management}
+        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
         '''
         value = SagemakerSpaceSpaceSettingsJupyterLabAppSettings(
             default_resource_spec=default_resource_spec,
@@ -3990,9 +3316,9 @@ class SagemakerSpaceSpaceSettingsOutputReference(
         lifecycle_config_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
-        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
-        :param lifecycle_config_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.
+        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        :param code_repository: code_repository block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#code_repository SagemakerSpace#code_repository}
+        :param lifecycle_config_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.
         '''
         value = SagemakerSpaceSpaceSettingsJupyterServerAppSettings(
             default_resource_spec=default_resource_spec,
@@ -4011,9 +3337,9 @@ class SagemakerSpaceSpaceSettingsOutputReference(
         lifecycle_config_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
-        :param custom_image: custom_image block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#custom_image SagemakerSpace#custom_image}
-        :param lifecycle_config_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.
+        :param default_resource_spec: default_resource_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#default_resource_spec SagemakerSpace#default_resource_spec}
+        :param custom_image: custom_image block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#custom_image SagemakerSpace#custom_image}
+        :param lifecycle_config_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#lifecycle_config_arns SagemakerSpace#lifecycle_config_arns}.
         '''
         value = SagemakerSpaceSpaceSettingsKernelGatewayAppSettings(
             default_resource_spec=default_resource_spec,
@@ -4030,7 +3356,7 @@ class SagemakerSpaceSpaceSettingsOutputReference(
         ebs_storage_settings: typing.Union["SagemakerSpaceSpaceSettingsSpaceStorageSettingsEbsStorageSettings", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param ebs_storage_settings: ebs_storage_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#ebs_storage_settings SagemakerSpace#ebs_storage_settings}
+        :param ebs_storage_settings: ebs_storage_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#ebs_storage_settings SagemakerSpace#ebs_storage_settings}
         '''
         value = SagemakerSpaceSpaceSettingsSpaceStorageSettings(
             ebs_storage_settings=ebs_storage_settings
@@ -4193,7 +3519,7 @@ class SagemakerSpaceSpaceSettingsSpaceStorageSettings:
         ebs_storage_settings: typing.Union["SagemakerSpaceSpaceSettingsSpaceStorageSettingsEbsStorageSettings", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param ebs_storage_settings: ebs_storage_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#ebs_storage_settings SagemakerSpace#ebs_storage_settings}
+        :param ebs_storage_settings: ebs_storage_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#ebs_storage_settings SagemakerSpace#ebs_storage_settings}
         '''
         if isinstance(ebs_storage_settings, dict):
             ebs_storage_settings = SagemakerSpaceSpaceSettingsSpaceStorageSettingsEbsStorageSettings(**ebs_storage_settings)
@@ -4210,7 +3536,7 @@ class SagemakerSpaceSpaceSettingsSpaceStorageSettings:
     ) -> "SagemakerSpaceSpaceSettingsSpaceStorageSettingsEbsStorageSettings":
         '''ebs_storage_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#ebs_storage_settings SagemakerSpace#ebs_storage_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#ebs_storage_settings SagemakerSpace#ebs_storage_settings}
         '''
         result = self._values.get("ebs_storage_settings")
         assert result is not None, "Required property 'ebs_storage_settings' is missing"
@@ -4236,7 +3562,7 @@ class SagemakerSpaceSpaceSettingsSpaceStorageSettings:
 class SagemakerSpaceSpaceSettingsSpaceStorageSettingsEbsStorageSettings:
     def __init__(self, *, ebs_volume_size_in_gb: jsii.Number) -> None:
         '''
-        :param ebs_volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#ebs_volume_size_in_gb SagemakerSpace#ebs_volume_size_in_gb}.
+        :param ebs_volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#ebs_volume_size_in_gb SagemakerSpace#ebs_volume_size_in_gb}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5cb0fb57edae2e2d339f3fa7f9dfd100188d72736c6330b7409e3f4d6c5f0951)
@@ -4247,7 +3573,7 @@ class SagemakerSpaceSpaceSettingsSpaceStorageSettingsEbsStorageSettings:
 
     @builtins.property
     def ebs_volume_size_in_gb(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#ebs_volume_size_in_gb SagemakerSpace#ebs_volume_size_in_gb}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#ebs_volume_size_in_gb SagemakerSpace#ebs_volume_size_in_gb}.'''
         result = self._values.get("ebs_volume_size_in_gb")
         assert result is not None, "Required property 'ebs_volume_size_in_gb' is missing"
         return typing.cast(jsii.Number, result)
@@ -4342,7 +3668,7 @@ class SagemakerSpaceSpaceSettingsSpaceStorageSettingsOutputReference(
     @jsii.member(jsii_name="putEbsStorageSettings")
     def put_ebs_storage_settings(self, *, ebs_volume_size_in_gb: jsii.Number) -> None:
         '''
-        :param ebs_volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#ebs_volume_size_in_gb SagemakerSpace#ebs_volume_size_in_gb}.
+        :param ebs_volume_size_in_gb: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#ebs_volume_size_in_gb SagemakerSpace#ebs_volume_size_in_gb}.
         '''
         value = SagemakerSpaceSpaceSettingsSpaceStorageSettingsEbsStorageSettings(
             ebs_volume_size_in_gb=ebs_volume_size_in_gb
@@ -4390,7 +3716,7 @@ class SagemakerSpaceSpaceSettingsSpaceStorageSettingsOutputReference(
 class SagemakerSpaceSpaceSharingSettings:
     def __init__(self, *, sharing_type: builtins.str) -> None:
         '''
-        :param sharing_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sharing_type SagemakerSpace#sharing_type}.
+        :param sharing_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sharing_type SagemakerSpace#sharing_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4f7b7bf9188bc0da947e58f160756f81879caebf76054b03292fa3651213cb95)
@@ -4401,7 +3727,7 @@ class SagemakerSpaceSpaceSharingSettings:
 
     @builtins.property
     def sharing_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_space#sharing_type SagemakerSpace#sharing_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_space#sharing_type SagemakerSpace#sharing_type}.'''
         result = self._values.get("sharing_type")
         assert result is not None, "Required property 'sharing_type' is missing"
         return typing.cast(builtins.str, result)
@@ -4493,27 +3819,20 @@ __all__ = [
     "SagemakerSpaceSpaceSettingsJupyterLabAppSettings",
     "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement",
     "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings",
-    "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettingsOutputReference",
-    "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementOutputReference",
     "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepository",
     "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepositoryList",
     "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsCodeRepositoryOutputReference",
     "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec",
-    "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpecOutputReference",
     "SagemakerSpaceSpaceSettingsJupyterLabAppSettingsOutputReference",
     "SagemakerSpaceSpaceSettingsJupyterServerAppSettings",
     "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository",
-    "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryList",
-    "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepositoryOutputReference",
     "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec",
-    "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpecOutputReference",
     "SagemakerSpaceSpaceSettingsJupyterServerAppSettingsOutputReference",
     "SagemakerSpaceSpaceSettingsKernelGatewayAppSettings",
     "SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsCustomImage",
     "SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsCustomImageList",
     "SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsCustomImageOutputReference",
     "SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec",
-    "SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpecOutputReference",
     "SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsOutputReference",
     "SagemakerSpaceSpaceSettingsOutputReference",
     "SagemakerSpaceSpaceSettingsSpaceStorageSettings",
@@ -4876,38 +4195,6 @@ def _typecheckingstub__3e415329f06b09ea504f61118d129c947fb3b394e107178d223bc2d2b
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__e646110a5685ddaac34eb03546083f1fdb7f05deda0f99a9140df16e5e77713c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b30403e76952ec94bb758507e4aaa56b7149cbdbd897c109069917ba3945e142(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__29f82d0f389c75383a6f9b50a6d62557083620a53a0002129056a66f7505f872(
-    value: typing.Optional[SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagementIdleSettings],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7b91cc722811ade42ef8170611bc913050f46ba93ad7b5f5ecda8fbe42fbf1ab(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a536fe7acf74342badda99e1577bb5843ed2595f4bb8be3966f41117556af8b2(
-    value: typing.Optional[SagemakerSpaceSpaceSettingsJupyterLabAppSettingsAppLifecycleManagement],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__a108934fa7e5f4ea463a42d23fb49930039d37d1dfe29144ff4f38c352acb122(
     *,
     repository_url: builtins.str,
@@ -4967,49 +4254,6 @@ def _typecheckingstub__c2415ccbc328fc9ea9327eed0b7454bebb489b43e4844a0cad3b29725
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__5ce1b952cc870a181a5735b9bacc2bf90b91101070859cdc5ff514d7988c8f63(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4f9d6194efa7151c53a287fb4fac8acc0f616554934414965531e82f9b3af211(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c6794b1accb4fefafed2ec4b3e7a8288e79b9cbe8ffdea58445bef3cbe29db1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e7f7e19a1f39b07448a7c49c5596d23b1bd4c75fee050201e1cc9c8a888d862c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8da9e9c8ec3f53213d4a589586ed259267b304129874b6c94340c623daf8d532(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0872b5a85dcd7ae10ed4a19667b2ed2f8379cd1b38de6d83f56fc102f59e89c7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4bbb104071e66773747217599eb3fc4a616742a171a04d78cd502ba872f7f048(
-    value: typing.Optional[SagemakerSpaceSpaceSettingsJupyterLabAppSettingsDefaultResourceSpec],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3a2cda9bbfbb30199452a3978c3f3d7d6223bf04a7101bcc6b7d846f51999bda(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -5045,47 +4289,6 @@ def _typecheckingstub__8772ea192d6f683b2c2b142a419d7af3e5945dfcfaab36a43b05378e3
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__2cb2ca67236be4593eb159e947bc699869fbc016ea7ce8b2019183d812ea3fd0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1a51e09111474cc1db8f158ac707faf10d655530a9169512cf7a901fff86c203(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__12420ebe1753bec663ae8b9c491f447cc016dbc6e102046aa06aee04f0710e8f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__164de4a5e7f4c2c1ae5856741e16cc6eee2a98310138133248bc107ec7087b2e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1c768a383e0f8617da958eef2c81070976fa5c1b3d3ad92ba2d0d493c35570b4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c18e677fb3f69659267d1e6995f4d19831ffeb22ec1a7a8c9e120fc1ec8fdc2f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerSpaceSpaceSettingsJupyterServerAppSettingsCodeRepository]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__b5ad09edcc43fa8261b9c4be0277bdf17377c6ad735b4936d4ae9f4dcec40fae(
     *,
     instance_type: typing.Optional[builtins.str] = None,
@@ -5093,49 +4296,6 @@ def _typecheckingstub__b5ad09edcc43fa8261b9c4be0277bdf17377c6ad735b4936d4ae9f4dc
     sagemaker_image_arn: typing.Optional[builtins.str] = None,
     sagemaker_image_version_alias: typing.Optional[builtins.str] = None,
     sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3b1021f9f65abc891ef397fbc2dfe5cfe42c3386c34ea1cbc2058ea0cfaff044(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a783a71c300703842eb018d8abe709c719c3c47509bb93bf8fdda2625a4e0e43(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__221c051cccff2d7985927ae6d70367ee7aaa9c36d43dfab28b518c737f0cff1c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a7b333e04b476ba23055dc46410212aeb011d85669c7d1a6dd4cf1fd089bd736(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b196bdd02bdab342748fc715562addb4e1aa435b3a8c432507e3b4b27315f65b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__df5b6fd058bf137a3a43407a00f7af95b164b8489e5d8dc63dcd9d5c9368b012(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cfec3eb4aa9ac0fc4dfde741c7dbe3e3322dee5d68c04732ffa0f86d12f9db49(
-    value: typing.Optional[SagemakerSpaceSpaceSettingsJupyterServerAppSettingsDefaultResourceSpec],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5243,49 +4403,6 @@ def _typecheckingstub__38c74ed1fbf02a1d802b08cbe9091c8d272483a90cd4701df611f0e46
     sagemaker_image_arn: typing.Optional[builtins.str] = None,
     sagemaker_image_version_alias: typing.Optional[builtins.str] = None,
     sagemaker_image_version_arn: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5cf449533f71c1e1c4bc1b26e1910b53b8ab2a0221153982ffcadb61711615ca(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b10929cb00518456470c6caf0f8dffbe5ccb105530f9ca32300d89eb8cd50c3(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94664414420b9b5c023a27543845d5c0c3a9875ded0021a0bdd06a776fcab597(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fb90771920fe30db3c40c3339478e20194922ec675fdee1251e06503c0865c1b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__53922be3ffa5c1fac4aed29ddc2ac25721b02c763b64244bb1fb2f4997cd2c06(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bd7ac46949667332d00bb8fbdd07d70e2bd87d62d4b72f4317a33903950f0480(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__31ecec795d2e788bb9496aff38a90b5a3bf117dbe22c5448ca347b8e41108535(
-    value: typing.Optional[SagemakerSpaceSpaceSettingsKernelGatewayAppSettingsDefaultResourceSpec],
 ) -> None:
     """Type checking stubs"""
     pass

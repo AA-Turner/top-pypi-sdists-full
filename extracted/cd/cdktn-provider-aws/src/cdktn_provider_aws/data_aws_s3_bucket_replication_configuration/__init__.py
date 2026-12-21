@@ -1,7 +1,7 @@
 r'''
 # `data_aws_s3_bucket_replication_configuration`
 
-Refer to the Terraform Registry for docs: [`data_aws_s3_bucket_replication_configuration`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration).
+Refer to the Terraform Registry for docs: [`data_aws_s3_bucket_replication_configuration`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsS3BucketReplicationConfiguration(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfiguration",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration aws_s3_bucket_replication_configuration}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration aws_s3_bucket_replication_configuration}.'''
 
     def __init__(
         self,
@@ -65,12 +65,12 @@ class DataAwsS3BucketReplicationConfiguration(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration aws_s3_bucket_replication_configuration} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration aws_s3_bucket_replication_configuration} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration#bucket DataAwsS3BucketReplicationConfiguration#bucket}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration#region DataAwsS3BucketReplicationConfiguration#region}
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration#bucket DataAwsS3BucketReplicationConfiguration#bucket}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration#region DataAwsS3BucketReplicationConfiguration#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -110,7 +110,7 @@ class DataAwsS3BucketReplicationConfiguration(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsS3BucketReplicationConfiguration to import.
-        :param import_from_id: The id of the existing DataAwsS3BucketReplicationConfiguration that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsS3BucketReplicationConfiguration that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsS3BucketReplicationConfiguration to import is found.
         '''
         if __debug__:
@@ -223,8 +223,8 @@ class DataAwsS3BucketReplicationConfigurationConfig(
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration#bucket DataAwsS3BucketReplicationConfiguration#bucket}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration#region DataAwsS3BucketReplicationConfiguration#region}
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration#bucket DataAwsS3BucketReplicationConfiguration#bucket}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration#region DataAwsS3BucketReplicationConfiguration#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -327,7 +327,7 @@ class DataAwsS3BucketReplicationConfigurationConfig(
 
     @builtins.property
     def bucket(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration#bucket DataAwsS3BucketReplicationConfiguration#bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration#bucket DataAwsS3BucketReplicationConfiguration#bucket}.'''
         result = self._values.get("bucket")
         assert result is not None, "Required property 'bucket' is missing"
         return typing.cast(builtins.str, result)
@@ -336,7 +336,7 @@ class DataAwsS3BucketReplicationConfigurationConfig(
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/s3_bucket_replication_configuration#region DataAwsS3BucketReplicationConfiguration#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/s3_bucket_replication_configuration#region DataAwsS3BucketReplicationConfiguration#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -795,92 +795,6 @@ class DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThreshol
         )
 
 
-class DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b234c66cbab9cf5a4fc268d0b44dfa480fd5d3f7df2e1d24cb77514bcba58f6e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9b9ee967b435fbc121118276029b789af1ded3877da37b831ec2aa3d4fd896a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5ec8ca9c52c9a6e908896d3d0fd283b60274d9d18be59a464365047ed13f8e1b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="minutes")
-    def minutes(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "minutes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThreshold"]:
-        return typing.cast(typing.Optional["DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThreshold"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThreshold"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0eb21bfcabcf88948a14058647b089fdcdc1edefec4b4bf978df7c8f766e22cf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 class DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsList(
     _cdktn_78ede62e.ComplexList,
     metaclass=jsii.JSIIMeta,
@@ -948,8 +862,8 @@ class DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsOutputReferen
     @jsii.member(jsii_name="eventThreshold")
     def event_threshold(
         self,
-    ) -> "DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdList":
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdList", jsii.get(self, "eventThreshold"))
+    ) -> "DataAwsS3BucketReplicationConfigurationRuleDestinationReplicationTimeTimeList":
+        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleDestinationReplicationTimeTimeList", jsii.get(self, "eventThreshold"))
 
     @builtins.property
     @jsii.member(jsii_name="status")
@@ -1303,92 +1217,6 @@ class DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplication:
         )
 
 
-class DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e26b691837bfe23cc8f5b1a0de3d1e5c5c5afe5a91afcff997ea40dad95c107)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1323f80436b5594a38ae28b6bba62524b7182dc060ce3f2c9b33741341590ab8)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__486c54e6fea38682354084c45587317510f31431b092e1e5bc4d5a3aa51ed0c3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="status")
-    def status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "status"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplication"]:
-        return typing.cast(typing.Optional["DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplication"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplication"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__409a316616a09fd8c785ba80bfc86a14bad0f24d30f671ecc92165909b8126a7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleFilter",
     jsii_struct_bases=[],
@@ -1501,8 +1329,8 @@ class DataAwsS3BucketReplicationConfigurationRuleFilterAndOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="tag")
-    def tag(self) -> "DataAwsS3BucketReplicationConfigurationRuleFilterAndTagList":
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleFilterAndTagList", jsii.get(self, "tag"))
+    def tag(self) -> "DataAwsS3BucketReplicationConfigurationRuleFilterTagList":
+        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleFilterTagList", jsii.get(self, "tag"))
 
     @builtins.property
     @jsii.member(jsii_name="internalValue")
@@ -1541,97 +1369,6 @@ class DataAwsS3BucketReplicationConfigurationRuleFilterAndTag:
         return "DataAwsS3BucketReplicationConfigurationRuleFilterAndTag(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsS3BucketReplicationConfigurationRuleFilterAndTagList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleFilterAndTagList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e271c03890cd4ef2f60b5f2fe1a17a0865b561c59a7ee8139bf71d705579b4ef)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsS3BucketReplicationConfigurationRuleFilterAndTagOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c76ceaa15a586eaa4b80a007387db676ac3dbb8c5b4f0cb0084376b0f4130a7b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleFilterAndTagOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsS3BucketReplicationConfigurationRuleFilterAndTagOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleFilterAndTagOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__448784939c4ddd260837d447133061449d5cd3badd5bc908ba51ae17366273f5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="key")
-    def key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "key"))
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsS3BucketReplicationConfigurationRuleFilterAndTag"]:
-        return typing.cast(typing.Optional["DataAwsS3BucketReplicationConfigurationRuleFilterAndTag"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsS3BucketReplicationConfigurationRuleFilterAndTag"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4f3333f1acc6b8f32d946737c3efa3b696efbcbccfd2dae4f5a05fe1ed7d66e7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DataAwsS3BucketReplicationConfigurationRuleFilterList(
@@ -1923,8 +1660,8 @@ class DataAwsS3BucketReplicationConfigurationRuleOutputReference(
     @jsii.member(jsii_name="existingObjectReplication")
     def existing_object_replication(
         self,
-    ) -> "DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationList":
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationList", jsii.get(self, "existingObjectReplication"))
+    ) -> "DataAwsS3BucketReplicationConfigurationRuleDeleteMarkerReplicationList":
+        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleDeleteMarkerReplicationList", jsii.get(self, "existingObjectReplication"))
 
     @builtins.property
     @jsii.member(jsii_name="filter")
@@ -2064,15 +1801,15 @@ class DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaOutputRe
     @jsii.member(jsii_name="replicaModifications")
     def replica_modifications(
         self,
-    ) -> "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsList":
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsList", jsii.get(self, "replicaModifications"))
+    ) -> "DataAwsS3BucketReplicationConfigurationRuleDeleteMarkerReplicationList":
+        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleDeleteMarkerReplicationList", jsii.get(self, "replicaModifications"))
 
     @builtins.property
     @jsii.member(jsii_name="sseKmsEncryptedObjects")
     def sse_kms_encrypted_objects(
         self,
-    ) -> "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsList":
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsList", jsii.get(self, "sseKmsEncryptedObjects"))
+    ) -> "DataAwsS3BucketReplicationConfigurationRuleDeleteMarkerReplicationList":
+        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleDeleteMarkerReplicationList", jsii.get(self, "sseKmsEncryptedObjects"))
 
     @builtins.property
     @jsii.member(jsii_name="internalValue")
@@ -2113,92 +1850,6 @@ class DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaM
         )
 
 
-class DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6ac790c1a7a1ea2bb314159ab870a6fdf7c9a543b40d3c01b76ceec4fdb1fe72)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__34103e347793ca8d37a82014cddab39d9eeaa01a121035457b88eec045f6ae1d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__54d2bb6facd30a86f647f98e73849409a039ba8fa7d22c5d421bc4bee5b4051e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="status")
-    def status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "status"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModifications"]:
-        return typing.cast(typing.Optional["DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModifications"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModifications"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ac2aceee92021a72b7b09ec79f840ddacafe90103ed0982d68b53c7c44562cf3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjects",
     jsii_struct_bases=[],
@@ -2220,92 +1871,6 @@ class DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEn
         )
 
 
-class DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d0e91b8200a12ad9f109d84a907294d2b3ee071afb035cf98b000020247555e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d2ac51793d1b8785047cc89b8dc73c2c07dacd69adbc7802722f52ccb9798aea)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsS3BucketReplicationConfiguration.DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__714b947752753885712745fee6aeafa820b23db08a5434440f0063f6a93fdf2d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="status")
-    def status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "status"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjects"]:
-        return typing.cast(typing.Optional["DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjects"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjects"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30e0ea95845c4589d35d2588a89241f8a60aaf044f6fdf2030841f90c6a35838)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "DataAwsS3BucketReplicationConfiguration",
     "DataAwsS3BucketReplicationConfigurationConfig",
@@ -2323,8 +1888,6 @@ __all__ = [
     "DataAwsS3BucketReplicationConfigurationRuleDestinationList",
     "DataAwsS3BucketReplicationConfigurationRuleDestinationMetrics",
     "DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThreshold",
-    "DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdList",
-    "DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThresholdOutputReference",
     "DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsList",
     "DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsOutputReference",
     "DataAwsS3BucketReplicationConfigurationRuleDestinationOutputReference",
@@ -2335,15 +1898,11 @@ __all__ = [
     "DataAwsS3BucketReplicationConfigurationRuleDestinationReplicationTimeTimeList",
     "DataAwsS3BucketReplicationConfigurationRuleDestinationReplicationTimeTimeOutputReference",
     "DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplication",
-    "DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationList",
-    "DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplicationOutputReference",
     "DataAwsS3BucketReplicationConfigurationRuleFilter",
     "DataAwsS3BucketReplicationConfigurationRuleFilterAnd",
     "DataAwsS3BucketReplicationConfigurationRuleFilterAndList",
     "DataAwsS3BucketReplicationConfigurationRuleFilterAndOutputReference",
     "DataAwsS3BucketReplicationConfigurationRuleFilterAndTag",
-    "DataAwsS3BucketReplicationConfigurationRuleFilterAndTagList",
-    "DataAwsS3BucketReplicationConfigurationRuleFilterAndTagOutputReference",
     "DataAwsS3BucketReplicationConfigurationRuleFilterList",
     "DataAwsS3BucketReplicationConfigurationRuleFilterOutputReference",
     "DataAwsS3BucketReplicationConfigurationRuleFilterTag",
@@ -2355,11 +1914,7 @@ __all__ = [
     "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaList",
     "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaOutputReference",
     "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModifications",
-    "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsList",
-    "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModificationsOutputReference",
     "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjects",
-    "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsList",
-    "DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjectsOutputReference",
 ]
 
 publication.publish()
@@ -2518,35 +2073,6 @@ def _typecheckingstub__c27b01df73cd0b593db4774607620694bb6adbf489ef35da13fafd2da
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__b234c66cbab9cf5a4fc268d0b44dfa480fd5d3f7df2e1d24cb77514bcba58f6e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9b9ee967b435fbc121118276029b789af1ded3877da37b831ec2aa3d4fd896a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5ec8ca9c52c9a6e908896d3d0fd283b60274d9d18be59a464365047ed13f8e1b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0eb21bfcabcf88948a14058647b089fdcdc1edefec4b4bf978df7c8f766e22cf(
-    value: typing.Optional[DataAwsS3BucketReplicationConfigurationRuleDestinationMetricsEventThreshold],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__0073dddbadab59b4605b3276423cc00e82f9516addb797339ba8f46d5ccfe901(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -2649,35 +2175,6 @@ def _typecheckingstub__e16921f992356c0bcdd0c095d0fd19499f88e3996f2df6d478ef6ee3d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3e26b691837bfe23cc8f5b1a0de3d1e5c5c5afe5a91afcff997ea40dad95c107(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1323f80436b5594a38ae28b6bba62524b7182dc060ce3f2c9b33741341590ab8(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__486c54e6fea38682354084c45587317510f31431b092e1e5bc4d5a3aa51ed0c3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__409a316616a09fd8c785ba80bfc86a14bad0f24d30f671ecc92165909b8126a7(
-    value: typing.Optional[DataAwsS3BucketReplicationConfigurationRuleExistingObjectReplication],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d4be1a12ba10afe85e3cb2013f66547cff63e4e2c2e67dfeff0e22b5053079fc(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -2703,35 +2200,6 @@ def _typecheckingstub__5f7200a3545f5b13a324bd7500d1fe07579d4570b96f71ed5e19c0fd5
 
 def _typecheckingstub__4c0bfc0f0424c9c9773114e86f69dccdef619b93f145eda8242dc60409db7146(
     value: typing.Optional[DataAwsS3BucketReplicationConfigurationRuleFilterAnd],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e271c03890cd4ef2f60b5f2fe1a17a0865b561c59a7ee8139bf71d705579b4ef(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c76ceaa15a586eaa4b80a007387db676ac3dbb8c5b4f0cb0084376b0f4130a7b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__448784939c4ddd260837d447133061449d5cd3badd5bc908ba51ae17366273f5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4f3333f1acc6b8f32d946737c3efa3b696efbcbccfd2dae4f5a05fe1ed7d66e7(
-    value: typing.Optional[DataAwsS3BucketReplicationConfigurationRuleFilterAndTag],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -2848,64 +2316,6 @@ def _typecheckingstub__222862807a784b1113c12e997e24105ac3f4c3e7c45b2afd62b7932ee
 
 def _typecheckingstub__9df648cced1c60bd2855076a9178c37fdea5b952dd3726e08a80a88a14060e78(
     value: typing.Optional[DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteria],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6ac790c1a7a1ea2bb314159ab870a6fdf7c9a543b40d3c01b76ceec4fdb1fe72(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__34103e347793ca8d37a82014cddab39d9eeaa01a121035457b88eec045f6ae1d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__54d2bb6facd30a86f647f98e73849409a039ba8fa7d22c5d421bc4bee5b4051e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ac2aceee92021a72b7b09ec79f840ddacafe90103ed0982d68b53c7c44562cf3(
-    value: typing.Optional[DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaReplicaModifications],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3d0e91b8200a12ad9f109d84a907294d2b3ee071afb035cf98b000020247555e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d2ac51793d1b8785047cc89b8dc73c2c07dacd69adbc7802722f52ccb9798aea(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__714b947752753885712745fee6aeafa820b23db08a5434440f0063f6a93fdf2d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30e0ea95845c4589d35d2588a89241f8a60aaf044f6fdf2030841f90c6a35838(
-    value: typing.Optional[DataAwsS3BucketReplicationConfigurationRuleSourceSelectionCriteriaSseKmsEncryptedObjects],
 ) -> None:
     """Type checking stubs"""
     pass

@@ -1,7 +1,7 @@
 r'''
 # `aws_wafregional_web_acl`
 
-Refer to the Terraform Registry for docs: [`aws_wafregional_web_acl`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl).
+Refer to the Terraform Registry for docs: [`aws_wafregional_web_acl`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class WafregionalWebAcl(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.wafregionalWebAcl.WafregionalWebAcl",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl aws_wafregional_web_acl}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl aws_wafregional_web_acl}.'''
 
     def __init__(
         self,
@@ -72,19 +72,19 @@ class WafregionalWebAcl(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl aws_wafregional_web_acl} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl aws_wafregional_web_acl} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param default_action: default_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#default_action WafregionalWebAcl#default_action}
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#metric_name WafregionalWebAcl#metric_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#name WafregionalWebAcl#name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#id WafregionalWebAcl#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param logging_configuration: logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#logging_configuration WafregionalWebAcl#logging_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#region WafregionalWebAcl#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#rule WafregionalWebAcl#rule}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#tags WafregionalWebAcl#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#tags_all WafregionalWebAcl#tags_all}.
+        :param default_action: default_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#default_action WafregionalWebAcl#default_action}
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#metric_name WafregionalWebAcl#metric_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#name WafregionalWebAcl#name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#id WafregionalWebAcl#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param logging_configuration: logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#logging_configuration WafregionalWebAcl#logging_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#region WafregionalWebAcl#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#rule WafregionalWebAcl#rule}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#tags WafregionalWebAcl#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#tags_all WafregionalWebAcl#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -131,7 +131,7 @@ class WafregionalWebAcl(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the WafregionalWebAcl to import.
-        :param import_from_id: The id of the existing WafregionalWebAcl that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing WafregionalWebAcl that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the WafregionalWebAcl to import is found.
         '''
         if __debug__:
@@ -145,7 +145,7 @@ class WafregionalWebAcl(
     @jsii.member(jsii_name="putDefaultAction")
     def put_default_action(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
         '''
         value = WafregionalWebAclDefaultAction(type=type)
 
@@ -159,8 +159,8 @@ class WafregionalWebAcl(
         redacted_fields: typing.Optional[typing.Union["WafregionalWebAclLoggingConfigurationRedactedFields", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param log_destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#log_destination WafregionalWebAcl#log_destination}.
-        :param redacted_fields: redacted_fields block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#redacted_fields WafregionalWebAcl#redacted_fields}
+        :param log_destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#log_destination WafregionalWebAcl#log_destination}.
+        :param redacted_fields: redacted_fields block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#redacted_fields WafregionalWebAcl#redacted_fields}
         '''
         value = WafregionalWebAclLoggingConfiguration(
             log_destination=log_destination, redacted_fields=redacted_fields
@@ -226,8 +226,8 @@ class WafregionalWebAcl(
 
     @builtins.property
     @jsii.member(jsii_name="defaultAction")
-    def default_action(self) -> "WafregionalWebAclDefaultActionOutputReference":
-        return typing.cast("WafregionalWebAclDefaultActionOutputReference", jsii.get(self, "defaultAction"))
+    def default_action(self) -> "WafregionalWebAclRuleActionOutputReference":
+        return typing.cast("WafregionalWebAclRuleActionOutputReference", jsii.get(self, "defaultAction"))
 
     @builtins.property
     @jsii.member(jsii_name="loggingConfiguration")
@@ -416,15 +416,15 @@ class WafregionalWebAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param default_action: default_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#default_action WafregionalWebAcl#default_action}
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#metric_name WafregionalWebAcl#metric_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#name WafregionalWebAcl#name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#id WafregionalWebAcl#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param logging_configuration: logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#logging_configuration WafregionalWebAcl#logging_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#region WafregionalWebAcl#region}
-        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#rule WafregionalWebAcl#rule}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#tags WafregionalWebAcl#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#tags_all WafregionalWebAcl#tags_all}.
+        :param default_action: default_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#default_action WafregionalWebAcl#default_action}
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#metric_name WafregionalWebAcl#metric_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#name WafregionalWebAcl#name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#id WafregionalWebAcl#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param logging_configuration: logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#logging_configuration WafregionalWebAcl#logging_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#region WafregionalWebAcl#region}
+        :param rule: rule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#rule WafregionalWebAcl#rule}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#tags WafregionalWebAcl#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#tags_all WafregionalWebAcl#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -552,7 +552,7 @@ class WafregionalWebAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def default_action(self) -> "WafregionalWebAclDefaultAction":
         '''default_action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#default_action WafregionalWebAcl#default_action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#default_action WafregionalWebAcl#default_action}
         '''
         result = self._values.get("default_action")
         assert result is not None, "Required property 'default_action' is missing"
@@ -560,21 +560,21 @@ class WafregionalWebAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def metric_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#metric_name WafregionalWebAcl#metric_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#metric_name WafregionalWebAcl#metric_name}.'''
         result = self._values.get("metric_name")
         assert result is not None, "Required property 'metric_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#name WafregionalWebAcl#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#name WafregionalWebAcl#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#id WafregionalWebAcl#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#id WafregionalWebAcl#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -588,7 +588,7 @@ class WafregionalWebAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["WafregionalWebAclLoggingConfiguration"]:
         '''logging_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#logging_configuration WafregionalWebAcl#logging_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#logging_configuration WafregionalWebAcl#logging_configuration}
         '''
         result = self._values.get("logging_configuration")
         return typing.cast(typing.Optional["WafregionalWebAclLoggingConfiguration"], result)
@@ -597,7 +597,7 @@ class WafregionalWebAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#region WafregionalWebAcl#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#region WafregionalWebAcl#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -608,20 +608,20 @@ class WafregionalWebAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["WafregionalWebAclRule"]]]:
         '''rule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#rule WafregionalWebAcl#rule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#rule WafregionalWebAcl#rule}
         '''
         result = self._values.get("rule")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["WafregionalWebAclRule"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#tags WafregionalWebAcl#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#tags WafregionalWebAcl#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#tags_all WafregionalWebAcl#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#tags_all WafregionalWebAcl#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -645,7 +645,7 @@ class WafregionalWebAclConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class WafregionalWebAclDefaultAction:
     def __init__(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5cb4d4661578f129c3bc4b8dc2788edbf80f882b3006cf89358ab647d0db0b7f)
@@ -656,7 +656,7 @@ class WafregionalWebAclDefaultAction:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -671,59 +671,6 @@ class WafregionalWebAclDefaultAction:
         return "WafregionalWebAclDefaultAction(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class WafregionalWebAclDefaultActionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafregionalWebAcl.WafregionalWebAclDefaultActionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1c38cf4ec19e91fc79e5e233d849408f7f2b8ba1580d8900644c30ef9f0e29eb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__543f051adb24f02050f66ab67671eccd2a7a6ee674467c0be4a7fc0ea10f1045)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["WafregionalWebAclDefaultAction"]:
-        return typing.cast(typing.Optional["WafregionalWebAclDefaultAction"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["WafregionalWebAclDefaultAction"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d2c1c8dbf16bfb6b849f30469c4d7194dbc31a7112f3eafb55ad7e7c72fbb733)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -742,8 +689,8 @@ class WafregionalWebAclLoggingConfiguration:
         redacted_fields: typing.Optional[typing.Union["WafregionalWebAclLoggingConfigurationRedactedFields", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param log_destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#log_destination WafregionalWebAcl#log_destination}.
-        :param redacted_fields: redacted_fields block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#redacted_fields WafregionalWebAcl#redacted_fields}
+        :param log_destination: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#log_destination WafregionalWebAcl#log_destination}.
+        :param redacted_fields: redacted_fields block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#redacted_fields WafregionalWebAcl#redacted_fields}
         '''
         if isinstance(redacted_fields, dict):
             redacted_fields = WafregionalWebAclLoggingConfigurationRedactedFields(**redacted_fields)
@@ -759,7 +706,7 @@ class WafregionalWebAclLoggingConfiguration:
 
     @builtins.property
     def log_destination(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#log_destination WafregionalWebAcl#log_destination}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#log_destination WafregionalWebAcl#log_destination}.'''
         result = self._values.get("log_destination")
         assert result is not None, "Required property 'log_destination' is missing"
         return typing.cast(builtins.str, result)
@@ -770,7 +717,7 @@ class WafregionalWebAclLoggingConfiguration:
     ) -> typing.Optional["WafregionalWebAclLoggingConfigurationRedactedFields"]:
         '''redacted_fields block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#redacted_fields WafregionalWebAcl#redacted_fields}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#redacted_fields WafregionalWebAcl#redacted_fields}
         '''
         result = self._values.get("redacted_fields")
         return typing.cast(typing.Optional["WafregionalWebAclLoggingConfigurationRedactedFields"], result)
@@ -814,7 +761,7 @@ class WafregionalWebAclLoggingConfigurationOutputReference(
         field_to_match: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["WafregionalWebAclLoggingConfigurationRedactedFieldsFieldToMatch", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param field_to_match: field_to_match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#field_to_match WafregionalWebAcl#field_to_match}
+        :param field_to_match: field_to_match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#field_to_match WafregionalWebAcl#field_to_match}
         '''
         value = WafregionalWebAclLoggingConfigurationRedactedFields(
             field_to_match=field_to_match
@@ -887,7 +834,7 @@ class WafregionalWebAclLoggingConfigurationRedactedFields:
         field_to_match: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["WafregionalWebAclLoggingConfigurationRedactedFieldsFieldToMatch", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param field_to_match: field_to_match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#field_to_match WafregionalWebAcl#field_to_match}
+        :param field_to_match: field_to_match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#field_to_match WafregionalWebAcl#field_to_match}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b053f6c592c2c2ec7cade48bdab4f7c8dd5b362431aad0dc4ba39e226fb5b171)
@@ -902,7 +849,7 @@ class WafregionalWebAclLoggingConfigurationRedactedFields:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["WafregionalWebAclLoggingConfigurationRedactedFieldsFieldToMatch"]]:
         '''field_to_match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#field_to_match WafregionalWebAcl#field_to_match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#field_to_match WafregionalWebAcl#field_to_match}
         '''
         result = self._values.get("field_to_match")
         assert result is not None, "Required property 'field_to_match' is missing"
@@ -933,8 +880,8 @@ class WafregionalWebAclLoggingConfigurationRedactedFieldsFieldToMatch:
         data: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
-        :param data: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#data WafregionalWebAcl#data}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
+        :param data: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#data WafregionalWebAcl#data}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__03a89cf36739e7d9222701105560319fe3144023d6ec85ce672a239d89e74838)
@@ -948,14 +895,14 @@ class WafregionalWebAclLoggingConfigurationRedactedFieldsFieldToMatch:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def data(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#data WafregionalWebAcl#data}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#data WafregionalWebAcl#data}.'''
         result = self._values.get("data")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1194,11 +1141,11 @@ class WafregionalWebAclRule:
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#priority WafregionalWebAcl#priority}.
-        :param rule_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#rule_id WafregionalWebAcl#rule_id}.
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#action WafregionalWebAcl#action}
-        :param override_action: override_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#override_action WafregionalWebAcl#override_action}
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
+        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#priority WafregionalWebAcl#priority}.
+        :param rule_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#rule_id WafregionalWebAcl#rule_id}.
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#action WafregionalWebAcl#action}
+        :param override_action: override_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#override_action WafregionalWebAcl#override_action}
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
         '''
         if isinstance(action, dict):
             action = WafregionalWebAclRuleAction(**action)
@@ -1224,14 +1171,14 @@ class WafregionalWebAclRule:
 
     @builtins.property
     def priority(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#priority WafregionalWebAcl#priority}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#priority WafregionalWebAcl#priority}.'''
         result = self._values.get("priority")
         assert result is not None, "Required property 'priority' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def rule_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#rule_id WafregionalWebAcl#rule_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#rule_id WafregionalWebAcl#rule_id}.'''
         result = self._values.get("rule_id")
         assert result is not None, "Required property 'rule_id' is missing"
         return typing.cast(builtins.str, result)
@@ -1240,7 +1187,7 @@ class WafregionalWebAclRule:
     def action(self) -> typing.Optional["WafregionalWebAclRuleAction"]:
         '''action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#action WafregionalWebAcl#action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#action WafregionalWebAcl#action}
         '''
         result = self._values.get("action")
         return typing.cast(typing.Optional["WafregionalWebAclRuleAction"], result)
@@ -1249,14 +1196,14 @@ class WafregionalWebAclRule:
     def override_action(self) -> typing.Optional["WafregionalWebAclRuleOverrideAction"]:
         '''override_action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#override_action WafregionalWebAcl#override_action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#override_action WafregionalWebAcl#override_action}
         '''
         result = self._values.get("override_action")
         return typing.cast(typing.Optional["WafregionalWebAclRuleOverrideAction"], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1280,7 +1227,7 @@ class WafregionalWebAclRule:
 class WafregionalWebAclRuleAction:
     def __init__(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__59025bfae9ccc85cb4f7cd80d8faaef3bdb7544d6a34c5cf0b8f53ef6d9e63b0)
@@ -1291,7 +1238,7 @@ class WafregionalWebAclRuleAction:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -1441,7 +1388,7 @@ class WafregionalWebAclRuleOutputReference(
     @jsii.member(jsii_name="putAction")
     def put_action(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
         '''
         value = WafregionalWebAclRuleAction(type=type)
 
@@ -1450,7 +1397,7 @@ class WafregionalWebAclRuleOutputReference(
     @jsii.member(jsii_name="putOverrideAction")
     def put_override_action(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
         '''
         value = WafregionalWebAclRuleOverrideAction(type=type)
 
@@ -1475,8 +1422,8 @@ class WafregionalWebAclRuleOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="overrideAction")
-    def override_action(self) -> "WafregionalWebAclRuleOverrideActionOutputReference":
-        return typing.cast("WafregionalWebAclRuleOverrideActionOutputReference", jsii.get(self, "overrideAction"))
+    def override_action(self) -> "WafregionalWebAclRuleActionOutputReference":
+        return typing.cast("WafregionalWebAclRuleActionOutputReference", jsii.get(self, "overrideAction"))
 
     @builtins.property
     @jsii.member(jsii_name="actionInput")
@@ -1567,7 +1514,7 @@ class WafregionalWebAclRuleOutputReference(
 class WafregionalWebAclRuleOverrideAction:
     def __init__(self, *, type: builtins.str) -> None:
         '''
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9f5d138ae631ed7c561ce750a05f3e19272e52f85047b2db2a36f83602f71df6)
@@ -1578,7 +1525,7 @@ class WafregionalWebAclRuleOverrideAction:
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/wafregional_web_acl#type WafregionalWebAcl#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -1595,64 +1542,10 @@ class WafregionalWebAclRuleOverrideAction:
         )
 
 
-class WafregionalWebAclRuleOverrideActionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.wafregionalWebAcl.WafregionalWebAclRuleOverrideActionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f69e2c3930363f7bde77d932f320b6f48196729b09e8aca5f6026d8b9b98b358)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5eff7ce2e38688354c5d0ad432e72aad437b6f43370da8dee07441a8c4137b0f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["WafregionalWebAclRuleOverrideAction"]:
-        return typing.cast(typing.Optional["WafregionalWebAclRuleOverrideAction"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["WafregionalWebAclRuleOverrideAction"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__249abd3bc38edce7ca58fe9048bac1605733d3c06106efabbc7e4bf252931862)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "WafregionalWebAcl",
     "WafregionalWebAclConfig",
     "WafregionalWebAclDefaultAction",
-    "WafregionalWebAclDefaultActionOutputReference",
     "WafregionalWebAclLoggingConfiguration",
     "WafregionalWebAclLoggingConfigurationOutputReference",
     "WafregionalWebAclLoggingConfigurationRedactedFields",
@@ -1666,7 +1559,6 @@ __all__ = [
     "WafregionalWebAclRuleList",
     "WafregionalWebAclRuleOutputReference",
     "WafregionalWebAclRuleOverrideAction",
-    "WafregionalWebAclRuleOverrideActionOutputReference",
 ]
 
 publication.publish()
@@ -1771,25 +1663,6 @@ def _typecheckingstub__1d0b0e45b3266c572385e350b271431a7f15eb5c8915a282485064f99
 def _typecheckingstub__5cb4d4661578f129c3bc4b8dc2788edbf80f882b3006cf89358ab647d0db0b7f(
     *,
     type: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1c38cf4ec19e91fc79e5e233d849408f7f2b8ba1580d8900644c30ef9f0e29eb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__543f051adb24f02050f66ab67671eccd2a7a6ee674467c0be4a7fc0ea10f1045(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d2c1c8dbf16bfb6b849f30469c4d7194dbc31a7112f3eafb55ad7e7c72fbb733(
-    value: typing.Optional[WafregionalWebAclDefaultAction],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -1995,25 +1868,6 @@ def _typecheckingstub__6f3d4e05c84eae5b9af792d6acd53036fabfd5f272c69f1fdf96618a4
 def _typecheckingstub__9f5d138ae631ed7c561ce750a05f3e19272e52f85047b2db2a36f83602f71df6(
     *,
     type: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f69e2c3930363f7bde77d932f320b6f48196729b09e8aca5f6026d8b9b98b358(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5eff7ce2e38688354c5d0ad432e72aad437b6f43370da8dee07441a8c4137b0f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__249abd3bc38edce7ca58fe9048bac1605733d3c06106efabbc7e4bf252931862(
-    value: typing.Optional[WafregionalWebAclRuleOverrideAction],
 ) -> None:
     """Type checking stubs"""
     pass

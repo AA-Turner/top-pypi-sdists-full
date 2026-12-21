@@ -837,7 +837,7 @@ REVISIONS: tuple[Revision, ...] = (
 #: change that raises the floor sooner moves them itself, and the next release is
 #: then a minor), and ``scripts/verify_release_state.py`` checks the line against
 #: the release version.
-ROLLBACK_RELEASE = "0.28"
+ROLLBACK_RELEASE = "0.29"
 ROLLBACK_REVISION = 169
 
 #: The revision an empty database is initialized to.
@@ -984,6 +984,12 @@ def observe_migration_progress(callback: MigrationProgressCallback) -> Iterator[
         yield
     finally:
         _progress_callback.reset(token)
+
+
+def _has_progress_observer() -> bool:
+    """Return whether a migration progress observer is active in this context."""
+
+    return _progress_callback.get() is not None
 
 
 def report_revision_committed(rev: Revision) -> None:

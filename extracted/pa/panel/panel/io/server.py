@@ -96,12 +96,17 @@ from .liveness import LivenessHandler
 from .loading import _loading_css_classes
 from .logging import LOG_SESSION_CREATED
 from .pages import page_theme
-from .proxy import login_redirect_url, normalize_root_path
+from .proxy import (
+    login_redirect_url, normalize_root_path, root_path as proxy_root_path,
+)
 from .reload import record_modules
 from .resources import (
     BASE_TEMPLATE, CDN_DIST, COMPONENT_PATH, DIST_DIR, ERROR_TEMPLATE,
     LOCAL_DIST, Resources, _env, bundle_resources, dedupe_template_resources,
     patch_model_css, resolve_custom_path,
+)
+from .routes import (
+    _SUBPATH_ROUTE, _SUBPATH_TEMPLATE, route_specificity, subpath_param,
 )
 from .session import generate_session
 from .state import set_curdoc, state
@@ -252,24 +257,78 @@ def compile_route_template(route: str) -> tuple[str, tuple[str, ...]]:
 
     Literal segments are escaped so that a mixed route such as
     ``/user/{name}/detail`` matches only the literal parts it declares.
+    A trailing ``{name:path}`` segment is optional, so that an app served
+    on ``/app/{subpath:path}`` handles ``/app`` itself as well as any
+    path below it.
     """
     if route == '/':
         return '/', ()
-    sources, params = [], []
-    for segment in route.lstrip('/').split('/'):
+    segments = route.lstrip('/').split('/')
+    source, params = '', []
+    for i, segment in enumerate(segments):
         match = _PATH_TEMPLATE_PATTERN.fullmatch(segment)
         if match:
             name = match.group('name')
             converter = match.group('converter') or 'str'
             params.append(name)
-            sources.append(f"(?P<{name}>{_PATH_TEMPLATE_CONVERTERS[converter]})")
+            group = f"(?P<{name}>{_PATH_TEMPLATE_CONVERTERS[converter]})"
+            if converter == 'path' and i == len(segments) - 1:
+                source += f"(?:/{group})?"
+            else:
+                source += f"/{group}"
             continue
         if '{' in segment or '}' in segment:
             raise ValueError(
                 f"Invalid path template segment {segment!r} in route {route!r}."
             )
-        sources.append(re.escape(segment))
-    return '/' + '/'.join(sources), tuple(params)
+        source += '/' + re.escape(segment)
+    return source, tuple(params)
+
+
+def subpath_routes(
+    apps: dict[str, t.Any], subpaths: bool | Iterable[str] | None, skip: Iterable[str] = ()
+) -> dict[str, t.Any]:
+    """
+    Rewrite the routes of the selected applications, e.g. ``/app`` to
+    ``/app/{subpath:path}``, so that each also handles every path below
+    its route. ``subpaths`` is True to select every application or the
+    names of the applications to select, where selecting an application
+    also selects the root route if it serves the same application, as
+    ``--index`` does.
+    """
+    if not subpaths:
+        return dict(apps)
+    names = None if subpaths is True else {str(name).strip('/') for name in subpaths}
+    skip = set(skip)
+
+    def selected(route: str) -> bool:
+        return (
+            route not in skip and subpath_param(route) is None and is_concrete_route(route)
+            and (names is None or route.strip('/') in names)
+        )
+
+    chosen = {id(app) for route, app in apps.items() if selected(route)}
+    sources: dict[str, str] = {}
+    for source, app in apps.items():
+        route = source
+        if route not in skip and subpath_param(route) is None and is_concrete_route(route) and id(app) in chosen:
+            route = f"{route.rstrip('/')}/{{subpath:path}}"
+        if route in sources:
+            raise ValueError(
+                f"Application routes {source!r} and {sources[route]!r} resolve to the same subpath route."
+            )
+        sources[route] = source
+    return {route: apps[source] for route, source in sources.items()}
+
+
+def display_route(route: str) -> str:
+    """
+    The path an application route is reached on, i.e. without the
+    subpath an application handling its subpaths captures.
+    """
+    if subpath_param(route) is None:
+        return route
+    return _SUBPATH_TEMPLATE.sub('', _SUBPATH_ROUTE.sub('', route)) or '/'
 
 
 def _path_template_to_tornado_route(route: str) -> str:
@@ -292,6 +351,24 @@ def _quote_non_ascii(route: str) -> str:
     request path, which is what browsers send for non-ASCII URLs.
     """
     return quote(route, safe=_ASCII)
+
+
+def _tornado_applications(
+    apps: dict[str, BkApplication],
+) -> tuple[dict[str, BkApplication], dict[str, str]]:
+    sources: dict[str, str] = {}
+    display_routes = {}
+    for route in apps:
+        pattern = _quote_non_ascii(_path_template_to_tornado_route(route))
+        if pattern in sources:
+            raise ValueError(
+                f"Application routes {route!r} and {sources[pattern]!r} normalize to the same Tornado route."
+            )
+        sources[pattern] = route
+        if (display := display_route(route)) != route:
+            display_routes[pattern] = _quote_non_ascii(display)
+    return {pattern: apps[route] for pattern, route in sources.items()}, display_routes
+
 
 _tasks: set = set()
 
@@ -939,10 +1016,18 @@ def sanitize_token_argument(app: t.Any, context: t.Any, request: t.Any) -> None:
     request.arguments['bokeh-token'] = [client_token(app, context, request, token).encode('utf-8')]
 
 
+# Sessions being created for reuse, by event loop and session key
+_PENDING_SESSIONS: dict[tuple[asyncio.AbstractEventLoop, t.Any], asyncio.Future] = {}
+
+
+def _default_session_key(request: t.Any) -> tuple[str, str]:
+    return (request.path, request.arguments.get('theme', [b'default'])[0].decode('utf-8', 'replace'))
+
+
 async def resolve_session(
     request: t.Any,
     create_session: Callable[[], Awaitable[ServerSession]],
-    path: str | None = None
+    path: str | None = None, app_route: str | None = None
 ) -> ServerSession:
     """
     Resolve the session for a request, reusing an existing session if
@@ -956,23 +1041,63 @@ async def resolve_session(
         Zero-argument coroutine function creating a new session.
     path: str
         The application path, defaults to the request path.
+    app_route: str
+        The route of the application serving the request.
+    """
+    session, _ = await _resolve_session(request, create_session, path, app_route)
+    return session
+
+
+async def _resolve_session(
+    request: t.Any,
+    create_session: Callable[[], Awaitable[ServerSession]],
+    path: str | None = None, app_route: str | None = None
+) -> tuple[ServerSession, bool]:
+    """
+    Resolves the session like resolve_session and also returns whether
+    it is a session reused from another request.
     """
     from ..config import config
+    if not config.reuse_sessions:
+        return await create_session(), False
     app_path: str = request.path if path is None else path
-    session = None
-    if config.reuse_sessions and app_path in state._session_key_funcs:
-        key = state._session_key_funcs[app_path](request)
+    # A reused session keeps the page it rendered first, and an app
+    # handling its subpaths renders a different page on each of them,
+    # which would each be cached for good, so only its root is reused.
+    subpath = subpath_param(app_route)
+    if subpath and getattr(request, 'route_params', {}).get(subpath):
+        return await create_session(), False
+    loop = asyncio.get_running_loop()
+    while True:
+        # The app may set its own session_key_func when the first session
+        # is created, so the key is recomputed after waiting on one.
+        key_func = state._session_key_funcs.get(app_path) or config.session_key_func or _default_session_key
+        key = key_func(request)
         session = state._sessions.get(key)
-    if session is None:
+        if session is not None:
+            return session, True
+        # Requests arriving while the session is created await it, rather
+        # than each creating one that all but the last then leak.
+        pending = _PENDING_SESSIONS.get((loop, key))
+        if pending is None:
+            break
+        await asyncio.shield(pending)
+    future = _PENDING_SESSIONS[(loop, key)] = loop.create_future()
+    try:
         session = await create_session()
         with set_curdoc(session.document):
-            if config.reuse_sessions:
-                key_func = config.session_key_func or (lambda r: (r.path, r.arguments.get('theme', [b'default'])[0].decode('utf-8', 'replace')))
-                state._session_key_funcs[app_path] = key_func
-                key = key_func(request)
-                state._sessions[key] = session
-                session.block_expiration()
-    return session
+            app_key_func = config.session_key_func or key_func
+            session_key = key if app_key_func is key_func else app_key_func(request)
+            state._session_key_funcs[app_path] = app_key_func
+            # Distinct initial keys can map to the same app-defined key.
+            cached = state._sessions.setdefault(session_key, session)
+            if cached is not session:
+                return cached, True
+            session.block_expiration()
+    finally:
+        del _PENDING_SESSIONS[(loop, key)]
+        future.set_result(None)
+    return session, False
 
 
 _REGEX_TOKENS = ('(', ')', '[', ']', '{', '}', '?', '+', '*', '|', '\\', '^', '$')
@@ -991,8 +1116,8 @@ def index_redirect(app_paths: Mapping[str, t.Any] | Iterable[str], use_redirect:
     should redirect to the single served application instead of rendering
     an index page.
     """
-    routes = list(app_paths)
-    if use_redirect and len(routes) == 1 and is_concrete_route(routes[0]):
+    routes = [display_route(route) for route in app_paths]
+    if use_redirect and len(routes) == 1 and is_concrete_route(routes[0]) and routes[0] != '/':
         return f'.{routes[0]}'
     return None
 
@@ -1007,19 +1132,21 @@ def index_page_items(
     Bokeh's default template. With a custom index a sorted list of
     ``(slug, title)`` tuples is returned, applying ``config.index_titles``.
     """
+    app_paths = [display_route(route) for route in app_paths]
     if index is None:
         return sorted(app_paths)
+    uri_path = urlparse(uri).path
     items = []
-    for slug in app_paths:
-        default_title = slug[1:]
+    for raw_slug in app_paths:
+        default_title = raw_slug[1:]
         slug = (
-            slug
-            if uri.endswith("/") or not prefix
-            else f"{prefix}{slug}"
+            raw_slug
+            if uri_path.endswith("/") or not prefix
+            else f"{prefix}{raw_slug}"
         )
-        # Try to get custom application page card title from config
-        # using as default value the application name
-        title = config.index_titles.get(slug, default_title)
+        title = config.index_titles.get(
+            raw_slug, config.index_titles.get(slug, default_title)
+        )
         items.append((slug, title))
     return sorted(items, key=lambda app: app[1])
 
@@ -1129,6 +1256,7 @@ def _skip_patch_connection(document_patched):
     wrapper._panel_skips_patch_connection = True  # type: ignore[attr-defined]
     return wrapper
 
+
 # Record which context holds the document lock so state._unblocked can
 # tell the holder apart from other threads while the lock is taken.
 if not getattr(ServerSession.with_document_locked.__wrapped__, '_panel_tracks_lock', False):  # type: ignore[attr-defined]
@@ -1183,25 +1311,154 @@ if not getattr(ServerSession._document_patched, '_panel_skips_patch_connection',
     )
 
 
+def app_route_order(route: str) -> tuple[int, int, bool]:
+    """
+    The key ordering overlapping application routes, so that the more
+    specific route is matched first, e.g. ``/app/{subpath:path}`` before
+    ``/{user}``, and an application handling the subpaths of its route
+    after one of the same specificity that does not.
+    """
+    count, length = route_specificity(route)
+    return -count, -length, subpath_param(route) is not None
+
+
+def _match_subpath_routes_last(app: tornado.web.Application) -> None:
+    """
+    Bokeh matches the routes of applications before all other routes, so
+    an application handling the subpaths of its route, e.g. one served on
+    ``/{subpath:path}``, would otherwise shadow the static files and other
+    endpoints. When an application handles its subpaths the application
+    routes are matched after those instead, ordered by how specific they
+    are, followed only by the index page, which an application served on
+    the root should replace.
+    """
+    rules = app.wildcard_router.rules
+    apps, index, other = [], [], []
+    for rule in rules:
+        if rule.target_kwargs.get('application_context') is not None:
+            apps.append(rule)
+        elif rule.target is RootHandler:
+            index.append(rule)
+        else:
+            other.append(rule)
+    if any(subpath_param(rule.target_kwargs['application_context'].url) for rule in apps):
+        apps.sort(key=lambda rule: app_route_order(rule.target_kwargs['application_context'].url))
+        rules[:] = other + apps + index
+
+
 # Patch Server to attach task factory to asyncio loop and handle Admin server context
 class Server(BokehServer):
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, num_loops=1, **kwargs):
         # Tornado application setting; gzips the pages, scripts and
         # stylesheets served to clients accepting it.
         kwargs.setdefault('compress_response', True)
-        super().__init__(*args, **kwargs)
-        self._tornado.use_xheaders = bool(kwargs.get('use_xheaders'))  # type: ignore[attr-defined]
+        kwargs['websocket_nodelay'] = bool(kwargs.get('websocket_nodelay', False))
+        self._loop_group = self._sticky_worker = None
+        if num_loops != 1:
+            from .loops import LoopGroup
+            kwargs.pop('num_procs_mode', None)
+            self._loop_group = LoopGroup(self, num_loops, *args, **kwargs)
+        else:
+            worker = self._sticky_worker = self._start_sticky_workers(args, kwargs)
+            if worker is None:
+                super().__init__(*args, **kwargs)
+            else:
+                with worker.without_binding():
+                    super().__init__(*args, **{**kwargs, 'num_procs': 1})
+                worker.attach(self)
+            self._tornado.use_xheaders = bool(kwargs.get('use_xheaders'))  # type: ignore[attr-defined]
+            _match_subpath_routes_last(self._tornado)
         self._autoreload_stop_event = None
         if state._admin_context:
             state._admin_context._loop = self._loop
+
+    def get_session(self, app_path, session_id):
+        if self._loop_group is not None:
+            worker = self._loop_group.owners.get(session_id)
+            if worker is not None:
+                return worker.app.get_session(app_path, session_id)
+        return super().get_session(app_path, session_id)
+
+    def get_sessions(self, app_path=None):
+        if self._loop_group is not None:
+            return self._loop_group.get_sessions(app_path)
+        return super().get_sessions(app_path)
+
+    def unlisten(self):
+        if self._loop_group is not None:
+            self._loop_group.acceptor.stop()
+        super().unlisten()
+
+    @staticmethod
+    def _start_sticky_workers(args, kwargs):
+        """
+        With ``num_procs > 1`` in sticky mode forks the workers behind a
+        dispatcher. Returns the ``StickyWorker`` in each worker; the
+        parent process stays in the dispatcher until it exits.
+        """
+        from collections.abc import Mapping
+
+        from bokeh.server.server import _ServerOpts
+        from bokeh.server.util import bind_sockets
+        from tornado.process import cpu_count
+
+        from .sticky import (
+            StickyDispatcher, StickyWorker, start_workers, sticky_supported,
+        )
+
+        mode = kwargs.pop('num_procs_mode', None) or 'sticky'
+        if mode not in ('sticky', 'shared'):
+            raise ValueError(f"num_procs_mode must be 'sticky' or 'shared', got {mode!r}")
+        num_procs = kwargs.get('num_procs', 1)
+        if num_procs is None or num_procs <= 0:
+            num_procs = cpu_count()
+        if num_procs == 1 or mode == 'shared':
+            return None
+        io_loop = kwargs.get('io_loop', args[1] if len(args) > 1 else None)
+        http_server_kwargs = kwargs.get(
+            'http_server_kwargs', args[2] if len(args) > 2 else None
+        )
+        opts = _ServerOpts(dict(kwargs))
+        reason = sticky_supported(
+            {'ssl_certfile': opts.ssl_certfile, 'unix_socket': opts.unix_socket},
+            io_loop, http_server_kwargs
+        )
+        if reason is not None:
+            logger.warning(
+                "Sticky --num-procs routing is disabled because %s; workers "
+                "share the listening socket instead.", reason
+            )
+            return None
+        applications = args[0] if args else kwargs.get('applications')
+        if isinstance(applications, Mapping):
+            apps = list(applications.values())
+        else:
+            apps = [applications]
+        if not all(getattr(app, 'safe_to_fork', True) for app in apps):
+            raise RuntimeError(
+                'User application code has run before attempting to start '
+                'multiple processes. This is considered an unsafe operation.'
+            )
+        sockets, port = bind_sockets(opts.address, opts.port)
+        logger.info(
+            "Starting %d workers behind a sticky dispatcher (process id: %d)",
+            num_procs, os.getpid()
+        )
+        dispatcher = StickyDispatcher(sockets, num_procs)
+        index = start_workers(dispatcher)
+        assert dispatcher.control is not None
+        return StickyWorker(index, dispatcher.control, port)
 
     def start(self) -> None:
         super().start()
         # Route Bokeh's asyncio.to_thread offloading (locked callbacks and
         # eligible Document initialization) through Panel's bounded thread
         # pool so --num-threads bounds it.
-        state._install_thread_pool(self._loop.asyncio_loop)
+        if self._loop_group is None:
+            state._install_thread_pool(self._loop.asyncio_loop)
+        else:
+            self._loop_group.start()
         if state._admin_context:
             self._loop.add_callback(state._admin_context.run_load_hook)
         if state._setup_module and state._setup_file_callback:
@@ -1225,6 +1482,8 @@ class Server(BokehServer):
             logger.exception('Autoreload watcher failed')
 
     def stop(self, wait: bool = True) -> None:
+        if self._loop_group is not None:
+            self._loop_group.stop(wait)
         if self._autoreload_stop_event:
             # For the stop event to be processed we have to restart
             # the IOLoop briefly, ensuring an orderly cleanup
@@ -1232,13 +1491,19 @@ class Server(BokehServer):
                 self._loop.asyncio_loop.run_until_complete(self._stop_autoreload())
             except RuntimeError:
                 pass # Ignore if the event loop is still running
+        if self._sticky_worker is not None:
+            self._sticky_worker.detach()
         super().stop(wait=wait)
         if state._admin_context:
             state._admin_context.run_unload_hook()
 
     async def stop_async(self) -> None:
+        if self._loop_group is not None:
+            await self._loop_group.stop_async()
         if self._autoreload_stop_event:
             await self._stop_autoreload()
+        if self._sticky_worker is not None:
+            self._sticky_worker.detach()
         await super().stop_async()
         if state._admin_context:
             state._admin_context.run_unload_hook()
@@ -1314,8 +1579,9 @@ def _normalize_app_path(path: str, prefix: str, suffix: str = '') -> str:
 
 
 def _route_params(args: tuple[t.Any, ...], kwargs: dict[str, t.Any]) -> dict[str, str]:
-    route_params = {str(i): value for i, value in enumerate(args)}
-    route_params.update({str(key): value for key, value in kwargs.items()})
+    # Optional groups that did not participate in the match are None
+    route_params = {str(i): value for i, value in enumerate(args) if value is not None}
+    route_params.update({str(key): value for key, value in kwargs.items() if value is not None})
     sanitized_params, _ = _sanitize_route_context(route_params, app_path=None)
     return sanitized_params
 
@@ -1325,6 +1591,8 @@ def _set_request_route_context(handler: t.Any, *args, suffix: str = '', **kwargs
     raw_route_params = _route_params(args, kwargs)
     raw_app_path = _normalize_app_path(request.path, handler.application.prefix, suffix=suffix)
     request.route_params, request.app_path = _sanitize_route_context(raw_route_params, raw_app_path)
+    # The path a proxy serves the server on, which the request path lacks
+    request.proxy_root_path = proxy_root_path(handler)
 
 
 def _admin_access(handler: t.Any) -> AdminAccess:
@@ -1358,9 +1626,11 @@ class DocHandler(LoginUrlMixin, BkDocHandler):
     @authenticated  # type: ignore
     async def get_session(self) -> ServerSession:
         _bind_handler_user(self)
-        return await resolve_session(
-            self.request, partial(_get_owned_session, self, super().get_session)  # type: ignore
+        session, self._reused_session = await _resolve_session(
+            self.request, partial(_get_owned_session, self, super().get_session),  # type: ignore
+            app_route=self.application_context.url
         )
+        return session
 
     def _generate_token_payload(self) -> TokenPayload:
         payload = token_payload_for_request(self.application, self.request)
@@ -1422,10 +1692,9 @@ class DocHandler(LoginUrlMixin, BkDocHandler):
                 return
 
         app = self.application
-        key_func = state._session_key_funcs.get(self.request.path, lambda r: r.path)
-        old_request = key_func(self.request) in state._sessions
+        self._reused_session = False
         session = await self.get_session()
-        if old_request and state._sessions.get(key_func(self.request)) is session:
+        if self._reused_session:
             session_id = generate_session_id(
                 secret_key=self.application.secret_key,
                 signed=self.application.sign_sessions
@@ -1456,6 +1725,7 @@ class DocHandler(LoginUrlMixin, BkDocHandler):
             token = session.token
         _warn_if_ws_token_too_large(self.application_context.url, token)
         logger.info(LOG_SESSION_CREATED, id(session.document))
+        status = state._response_status.get(session.document, 200)
         with set_curdoc(session.document):
             resources = Resources.from_bokeh(self.application.resources())
             # Session authorization callback
@@ -1470,12 +1740,14 @@ class DocHandler(LoginUrlMixin, BkDocHandler):
                 return
             else:
                 page = self._render_auth_error(auth_error)
+                status = 403
 
+        self.set_status(status)
         self.set_header("Content-Type", 'text/html')
         self.write(page)
 
 # Patch Bokeh Autoload handler
-class AutoloadJsHandler(BkAutoloadJsHandler):
+class AutoloadJsHandler(LoginUrlMixin, BkAutoloadJsHandler):
     ''' Implements a custom Tornado handler for the autoload JS chunk
 
     '''
@@ -1580,7 +1852,10 @@ class WSHandler(BkWSHandler):
 
     def open(self, *args, **kwargs):
         _set_request_route_context(self, *args, suffix='/ws', **kwargs)
-        return super().open()
+        result = super().open()
+        if self.settings.get('websocket_nodelay', False):
+            self.set_nodelay(True)
+        return result
 
     async def _async_open(self, token: str) -> None:
         payload, session_id, expires_in = _validate_token_for_resign(
@@ -1623,10 +1898,28 @@ class WSHandler(BkWSHandler):
         return await super()._async_open(token)
 
 
-_metadata_handler = per_app_patterns[2][1] if len(per_app_patterns) > 2 else BkMetadataHandler
+_BaseMetadataHandler = per_app_patterns[2][1] if len(per_app_patterns) > 2 else BkMetadataHandler
+
+class MetadataHandler(LoginUrlMixin, _BaseMetadataHandler):  # type: ignore[valid-type,misc]
+    """
+    Serves the metadata of an application with the route it is reached
+    on rather than the regex the route compiles to.
+    """
+
+    @authenticated
+    async def get(self, *args, **kwargs) -> None:
+        data = self.application_context.application.metadata
+        if callable(data):
+            data = data()
+        self.set_header("Content-Type", 'application/json')
+        route = self.application_context.url
+        url = self.settings.get('panel_display_routes', {}).get(route) or display_route(route)
+        self.write(json.dumps({'url': url, 'data': data or {}}))
+
+
 per_app_patterns[:] = [
     (r'/ws', WSHandler),
-    (r'/metadata', _metadata_handler),
+    (r'/metadata', MetadataHandler),
     (r'/autoload.js', AutoloadJsHandler),
     (r'/?', DocHandler),
 ]
@@ -1688,11 +1981,13 @@ class RootHandler(LoginUrlMixin, BkRootHandler):
 
     @authenticated
     async def get(self, *args, **kwargs):
-        if (redirect := index_redirect(self.applications, self.use_redirect)) is not None:
+        display_routes = self.settings.get('panel_display_routes', {})
+        routes = [display_routes.get(route, route) for route in self.applications]
+        if (redirect := index_redirect(routes, self.use_redirect)) is not None:
             self.redirect(redirect)
             return
         items = index_page_items(
-            self.applications.keys(), self.prefix, index=self.index, uri=self.request.uri
+            routes, self.prefix, index=self.index, uri=self.request.uri
         )
         self.render(self.index or 'app_index.html', prefix=self.prefix, items=items)
 
@@ -1706,7 +2001,7 @@ bokeh.server.tornado.RootHandler = RootHandler  # type: ignore
 
 
 # A directory named after an exact package version, e.g.
-# bundled/datatabulator/tabulator-tables@6.4.0/, never changes its contents
+# bundled/datatabulator/tabulator-tables@6.7.1/, never changes its contents
 # while a range such as @^1.10.0 may be upgraded in place.
 # Tornado hands get_cache_time the path with native separators
 _VERSIONED_PATH_RE = re.compile(r'@v?\d+\.\d+\.\d+[\w.+-]*[\\/]')
@@ -1796,9 +2091,17 @@ class ExtensionStaticHandler(PrecompressedStaticMixin, MultiRootStaticHandler):
 
 for _i, _pattern in enumerate(toplevel_patterns):
     if _pattern[1] is MultiRootStaticHandler:
-        toplevel_patterns[_i] = (_pattern[0], ExtensionStaticHandler, *_pattern[2:])
+        toplevel_patterns[_i] = (
+            (_pattern[0], ExtensionStaticHandler, _pattern[2])
+            if len(_pattern) == 3 else
+            (_pattern[0], ExtensionStaticHandler)
+        )
     elif _pattern[1] is StaticHandler:
-        toplevel_patterns[_i] = (_pattern[0], PanelStaticHandler, *_pattern[2:])
+        toplevel_patterns[_i] = (
+            (_pattern[0], PanelStaticHandler, _pattern[2])
+            if len(_pattern) == 3 else
+            (_pattern[0], PanelStaticHandler)
+        )
 del _i, _pattern
 
 
@@ -1837,6 +2140,9 @@ def _to_non_capturing_groups(route: str) -> str:
 # Copied from bokeh 2.4.0, to fix directly in bokeh at some point.
 def create_static_handler(prefix, key, app):
     # patch
+    # An app handling the subpaths of its route serves its static files
+    # below the route itself
+    key = _SUBPATH_ROUTE.sub('', key) or '/'
     is_root = key == '/'
     key = '/__patchedroot' if is_root else key
 
@@ -1967,6 +2273,13 @@ class ComponentResourceHandler(PrecompressedStaticMixin, StaticFileHandler):
         return absolute_path
 
 
+# Only the <module>/<class>/<attribute>/<path> URLs the handler resolves, so
+# that an app served on its subpaths still gets /components and its endpoints
+COMPONENT_RESOURCE_PATH = r'[^/]+/[^/]+/(?:{})/.+'.format(
+    '|'.join(map(re.escape, ComponentResourceHandler._resource_attrs))
+)
+
+
 def serve(
     panels: TViewableFuncOrPath | dict[str, TViewableFuncOrPath],
     port: int = 0,
@@ -2028,6 +2341,15 @@ def serve(
       Whether to enable the admin panel
     compress: boolean (default=True)
       Whether to gzip HTTP responses for clients that accept it
+    subpaths: boolean or list(str) (default=False)
+      Whether the apps, or the apps with the given slugs, also handle
+      every path below their route, e.g. ``/app/projects/alpha`` as well
+      as ``/app``, so that an app can reflect the page it shows in the
+      path with ``pn.state.location.sync_path``.
+    websocket_nodelay: boolean (default=False)
+      Whether to enable ``TCP_NODELAY`` on server websocket connections.
+      Reduces small-message latency by avoiding Nagle/delayed-ACK stalls
+      at the cost of sending more TCP segments during bulk transfers.
     kwargs: dict
       Additional keyword arguments to pass to Server instance, e.g.
       `prefix` to serve everything under a URL prefix or
@@ -2149,7 +2471,7 @@ def get_static_routes(static_dirs):
             (rf"{slug}/(.*)", AuthenticatedStaticFileHandler, {"path": path, "default_filename": "index.html"})
         )
     patterns.append((
-        f'/{COMPONENT_PATH}(.*)', ComponentResourceHandler, {}
+        f'/{COMPONENT_PATH}({COMPONENT_RESOURCE_PATH})', ComponentResourceHandler, {}
     ))
     return patterns
 
@@ -2189,6 +2511,8 @@ def get_server(
     liveness: bool | str = False,
     warm: bool = False,
     compress: bool = True,
+    subpaths: bool | list[str] = False,
+    websocket_nodelay: bool = False,
     **kwargs
 ) -> Server:
     """
@@ -2293,6 +2617,14 @@ def get_server(
       Whether to gzip HTTP responses (pages, scripts, stylesheets and
       JSON) for clients that accept it. Disable when a reverse proxy
       compresses responses already.
+    subpaths: bool or list(str) (optional, default=False)
+      Whether the apps, or the apps with the given slugs, also handle
+      every path below their route, e.g. to sync it with
+      ``pn.state.location.sync_path``.
+    websocket_nodelay: bool (optional, default=False)
+      Whether to enable ``TCP_NODELAY`` on server websocket connections.
+      Reduces small-message latency by avoiding Nagle/delayed-ACK stalls
+      at the cost of sending more TCP segments during bulk transfers.
     kwargs: dict
       Additional keyword arguments to pass to Server instance.
 
@@ -2326,20 +2658,10 @@ def get_server(
         return True
 
     apps = build_applications(
-        panel, title=title, location=location, admin=admin, custom_handlers=(flask_handler,)
+        panel, title=title, location=location, admin=admin, custom_handlers=(flask_handler,),
+        subpaths=subpaths
     )
-    normalized_apps: dict[str, BkApplication] = {}
-    normalized_sources: dict[str, str] = {}
-    for endpoint, app in apps.items():
-        normalized_endpoint = _quote_non_ascii(_path_template_to_tornado_route(endpoint))
-        if normalized_endpoint in normalized_apps:
-            raise ValueError(
-                f"Application routes {endpoint!r} and {normalized_sources[normalized_endpoint]!r} "
-                "normalize to the same Tornado route."
-            )
-        normalized_apps[normalized_endpoint] = app
-        normalized_sources[normalized_endpoint] = endpoint
-    apps = normalized_apps
+    apps, display_routes = _tornado_applications(apps)
 
     if warm or config.autoreload:
         for endpoint, app in apps.items():
@@ -2427,6 +2749,8 @@ def get_server(
     opts['cookie_path'] = config.cookie_path
     opts['cookie_secret'] = config.cookie_secret
     opts['compress_response'] = compress
+    opts['websocket_nodelay'] = websocket_nodelay
+    opts['panel_display_routes'] = display_routes
 
     server = Server(apps, port=port, **opts)
     if verbose:
@@ -2436,6 +2760,9 @@ def get_server(
 
     state._servers[server_id] = (server, panel, [])
     state._server_config[server._tornado] = server_config
+    if server._loop_group is not None:
+        for worker in server._loop_group.workers[1:]:
+            state._server_config[worker.app] = server_config
 
     # Bokeh forks the workers inside Server.__init__; only one should open a tab
     if show and task_id() in (None, 0):

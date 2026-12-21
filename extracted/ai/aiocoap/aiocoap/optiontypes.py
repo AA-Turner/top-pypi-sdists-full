@@ -4,8 +4,10 @@
 
 import abc
 import collections
+import warnings
 
 from .numbers.contentformat import ContentFormat
+from .util import DeprecationWarning
 
 
 def _to_minimum_bytes(value):
@@ -99,7 +101,20 @@ class UintOption(OptionType):
         self.number = number
 
     def encode(self):
-        return _to_minimum_bytes(int(self.value))
+        # The check for NonwrappingPseudoObserve is not so much a security
+        # check but more a usage check -- those numbers would be wrong in any
+        # other context. (Same goes for really anything that is not int, but
+        # those could just be deprecated).
+        if self.value < 0 or isinstance(self.value, NonwrappingPseudoObserve):
+            raise ValueError(
+                f"Uint can only encode positive integers (got {self.value!r})"
+            )
+        if type(self.value) != int:
+            warnings.warn(
+                "Use TypedOption to set non-uint valued option values",
+                DeprecationWarning,
+            )
+        return _to_minimum_bytes(self.value)
 
     def decode(self, rawdata):
         self.value = int.from_bytes(rawdata, "big")
@@ -135,7 +150,7 @@ class TypedOption(OptionType, metaclass=abc.ABCMeta):
         value (anticipating that encoding an unsuitable value would otherwise
         fail at a hard-to-debug location)."""
         if not isinstance(value, self.type):
-            raise ValueError(
+            raise ValueError(  # noqa: TRY004 (breaking change)
                 "Setting values of type %s is not supported on this option"
                 % type(value)
             )
@@ -257,7 +272,18 @@ class ContentFormatOption(TypedOption):
 
     def decode(self, rawdata):
         as_integer = int.from_bytes(rawdata, "big")
+        # Content-Format is a 16 bit value (RFC 7252 section 12.3); ContentFormat
+        # instances are cached process-wide, so larger values must not be
+        # constructed from peer input.
+        if as_integer > 0xFFFF:
+            raise ValueError("Content-Format exceeds 16 bits")
         self._value = ContentFormat(as_integer)
 
     def _set_from_opt_value(self, value):
         super()._set_from_opt_value(ContentFormat(value))
+
+
+class NonwrappingPseudoObserve(int):
+    """Value assigned to an Observe option synthesized from OSCORE sequence
+    numbers; unlike its limited-bytes sequence number, this is never allowed to
+    wrap."""

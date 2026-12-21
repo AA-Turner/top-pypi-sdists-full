@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import typing as t
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 
 import param
 from panel.widgets.button import _ButtonBase as _PnButtonBase
@@ -41,8 +41,12 @@ class _ButtonLike(MaterialWidget):
         hovered over the Button, default is 500ms.""")
 
     _esm_transforms = [TooltipTransform, ThemedTransform]
-    _rename = {"button_style": None, "button_type": None, "color": "color", "variant": "variant"}
-    _source_transforms = {"button_style": None, "button_type": None, "attached": None}
+    _rename: t.ClassVar[Mapping[str, str | None]] = {
+        "button_style": None, "button_type": None, "color": "color", "variant": "variant"
+    }
+    _source_transforms: t.ClassVar[Mapping[str, str | None]] = {
+        "button_style": None, "button_type": None, "attached": None
+    }
 
     __abstract = True
 
@@ -140,7 +144,7 @@ class _ButtonBase(_AriaMixin, _ButtonLike, _PnButtonBase):
 
     width = param.Integer(default=None, doc="Width of the button in pixels.")
 
-    _rename: t.ClassVar[dict[str, str | None]] = {
+    _rename: t.ClassVar[Mapping[str, str | None]] = {
         "color": "color", "label": "label", "variant": "variant"
     }
     _stylesheets: t.ClassVar[list[str]] = []
@@ -174,7 +178,19 @@ class _ButtonBase(_AriaMixin, _ButtonLike, _PnButtonBase):
         return props
 
 
-class Button(_BadgeMixin, _ButtonBase, _ClickButton):
+class _CompactButtonMixin(param.Parameterized):
+
+    compact_below = param.Integer(default=None, bounds=(1, None), doc="""
+        Hide the label of a button with an icon when its nearest CSS size
+        container is narrower than this many pixels. Set
+        ``styles={'container-type': 'inline-size'}`` on the parent layout.
+        The label remains accessible and supplies the tooltip unless a
+        description is set.""")
+
+    __abstract = True
+
+
+class Button(_CompactButtonMixin, _BadgeMixin, _ButtonBase, _ClickButton):
     """
     The `Button` widget allows triggering events when the button is clicked.
 
@@ -280,7 +296,7 @@ class Fab(Button):
     _esm_base = "Fab.jsx"
 
 
-class Toggle(_ButtonBase):
+class Toggle(_CompactButtonMixin, _ButtonBase):
     """
     The `Toggle` widget allows toggling a single condition between True/False states.
 

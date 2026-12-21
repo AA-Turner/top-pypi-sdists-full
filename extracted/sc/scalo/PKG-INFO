@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scalo
-Version: 2.32.47
+Version: 2.32.48
 Summary: Pre-integrated config, telemetry, CNSA 2.0 post-quantum TLS and deployment artefacts for at-scale services. It handles the enterprise requirements around your app and still runs locally.
 Keywords: observability,structured-logging,configuration,dynaconf,prometheus,opentelemetry,metrics,tracing,secrets-management,vault,kafka,cel,asyncio,httpx,fastapi,kubernetes,docker,containerization
 Author: HyperI Team
@@ -29,7 +29,7 @@ Requires-Dist: rich>=15.0.0
 Requires-Dist: dulwich>=1.2.15
 Requires-Dist: anyio>=4.14.2
 Requires-Dist: asyncer>=0.0.17
-Requires-Dist: grippo>=0.5.8,<0.6
+Requires-Dist: grippo>=0.5.9,<0.6
 Requires-Dist: fastapi>=0.165.2 ; extra == 'api'
 Requires-Dist: starlette>=1.10.0 ; extra == 'api'
 Requires-Dist: pydantic>=2.14.4 ; extra == 'api'

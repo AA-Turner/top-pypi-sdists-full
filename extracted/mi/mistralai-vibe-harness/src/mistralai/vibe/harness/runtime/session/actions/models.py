@@ -6,10 +6,15 @@ from ....core import protocol as core_protocol
 from ....session_values import CancelledCause
 from ...agents.models import RunningChild, UnavailableChild
 from ...completion.state import CompletionHistoryHead, CompletionHistoryMode
-from ...genai import HookOperationFinished, ToolApprovalResolution, ToolOperationFinished
+from ...genai import (
+    HookOperationFinished,
+    ToolApprovalResolution,
+    ToolOperationFinished,
+)
 from ...model import RuntimeModel
 from ...processes import ProcessStateUpdate
 from ..events.state import CompletionEventState
+from ..hook_runs import HookRun
 
 
 class ActionAbandonmentResult(RuntimeModel):
@@ -47,6 +52,7 @@ class ActionExecutionResult(RuntimeModel):
     # The tool call's final outcome, emitted once the result is committed.
     tool_finished: ToolOperationFinished | None = None
     hook_finished: HookOperationFinished | None = None
+    hook_runs: list[HookRun] = Field(default_factory=list)
     process_state_update: ProcessStateUpdate | None = None
     child_admission: RunningChild | None = None
     child_unavailability: UnavailableChild | None = None
@@ -68,4 +74,8 @@ class ActionExecutionResult(RuntimeModel):
     completion_history_mode: CompletionHistoryMode | None = Field(default=None, exclude=True)
 
 
-__all__ = ["ActionAbandonmentResult", "ActionExecutionResult", "SignInRefusals"]
+__all__ = [
+    "ActionAbandonmentResult",
+    "ActionExecutionResult",
+    "SignInRefusals",
+]

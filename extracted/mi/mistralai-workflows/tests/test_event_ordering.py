@@ -92,8 +92,8 @@ class TestManualEventBatchPublishing:
         mock_workflows_client.publish.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_standalone_batch_exhaustion_raises_a_retryable_failure(
-        self, mock_workflows_client: AsyncMock, monkeypatch: pytest.MonkeyPatch
+    async def test_standalone_batch_exhaustion_raises_and_logs_a_retryable_failure(
+        self, mock_workflows_client: AsyncMock, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         monkeypatch.setattr(event_context_module, "_PUBLISH_RETRY_BUDGET_SECONDS", 0)
         mock_workflows_client.publish.side_effect = httpx.ConnectError("down")
@@ -104,6 +104,11 @@ class TestManualEventBatchPublishing:
         assert exc_info.value.type == EVENT_PUBLISH_FAILED_ERROR_TYPE
         assert not exc_info.value.non_retryable
         mock_workflows_client.publish.assert_awaited_once()
+        [record] = [
+            r for r in caplog.records if "Workflow event failed to publish within its retry budget" in r.getMessage()
+        ]
+        assert "CUSTOM_TASK_STARTED" in record.getMessage()
+        assert "ConnectError" in record.getMessage()
 
     @pytest.mark.asyncio
     async def test_cancellation_propagates(self, mock_workflows_client: AsyncMock) -> None:

@@ -152,8 +152,9 @@ class ComputeServer:
                 LiteSpeed Enterprise pack); only a bare Arm machine is refused the flat add-on
                 (`refusal.compute.addOnNotOnArm`).
             panel_lsws_price (ComputePanelLswsPrice | None | Unset): CP-LSWS r3: what LiteSpeed Enterprise costs on THIS
-                machine, by its vCPU tier, in the machine's billed currency. Null when `panel_lsws_offered` is false or when no
-                tier row can price it (buying it is then refused).
+                machine, by its vCPU tier, in the machine's billed currency. Sent wherever buy charges the tier: an offered
+                built panel AND a panel order whose panel is pending or failed (BUILD-CLOUD r411). Null when buying LiteSpeed
+                here is not tier-priced or when no tier row can price it (buying it is then refused).
             panel_sites_unseparated (bool | Unset): The Zinn® panel runs on this machine or is being put there (ours, or the
                 customer's own connected server), so the sites on it are NOT separated from each other: no per-site share of
                 processor, memory or disk and no per-site cage. The panel does not run on CloudLinux, so the CloudLinux add-on

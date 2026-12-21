@@ -109,7 +109,7 @@ def _check_temporal_workflow_definition_locked(
     requested: _TemporalWorkflowDefinitionConfig,
 ) -> bool:
     """Return whether Temporal's decorator still has to be applied, rejecting incompatible configs."""
-    existing = getattr(workflow_type, _TEMPORAL_DEFINITION_CONFIG_ATTR, None)
+    existing = vars(workflow_type).get(_TEMPORAL_DEFINITION_CONFIG_ATTR)
     if existing is None:
         return True
     if existing != requested:

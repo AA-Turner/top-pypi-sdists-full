@@ -12,6 +12,33 @@ fn bound_discovery(dir: &std::path::Path) {
 }
 
 #[test]
+fn cli_overrides_do_not_wipe_unset_config_values() {
+    let temp_dir = tempdir().unwrap();
+    let config_path = temp_dir.path().join(".rumdl.toml");
+    fs::write(
+        &config_path,
+        r#"
+[global]
+enable = ["MD001"]
+respect-gitignore = false
+exclude = ["vendor"]
+"#,
+    )
+    .unwrap();
+
+    let cli = SourcedGlobalConfig {
+        disable: SourcedValue::new(vec!["MD013".to_string()], ConfigSource::Cli),
+        ..Default::default()
+    };
+    let sourced = SourcedConfig::load_with_discovery(Some(config_path.to_str().unwrap()), Some(&cli), true).unwrap();
+
+    assert_eq!(sourced.global.disable.value, vec!["MD013".to_string()]);
+    assert_eq!(sourced.global.enable.value, vec!["MD001".to_string()]);
+    assert_eq!(sourced.global.exclude.value, vec!["vendor".to_string()]);
+    assert!(!sourced.global.respect_gitignore.value);
+}
+
+#[test]
 fn test_flavor_loading() {
     let temp_dir = tempdir().unwrap();
     let config_path = temp_dir.path().join(".rumdl.toml");
@@ -3388,7 +3415,7 @@ fn test_is_valid_rule_name_invalid() {
     assert!(!is_valid_rule_name("MD002")); // gap in numbering
     assert!(!is_valid_rule_name("MD006")); // gap in numbering
     assert!(!is_valid_rule_name("MD999"));
-    assert!(!is_valid_rule_name("MD101"));
+    assert!(!is_valid_rule_name("MD103"));
 
     // Invalid formats
     assert!(!is_valid_rule_name(""));
@@ -5339,4 +5366,38 @@ fn a_layered_config_shares_the_site_detection_of_its_base() {
     explicit.share_site_detection(&base);
     assert!(!explicit.detects_docs_projects());
     assert_eq!(explicit.get_flavor_for_file(&page), MarkdownFlavor::Standard);
+}
+
+/// A rule section whose every value an inline `configure-file` override
+/// replaces holds no value from an `extends` target any more, so its values
+/// are not withheld. A section that keeps an extended value stays withheld.
+#[test]
+fn an_inline_override_of_every_value_of_a_rule_stops_the_withholding() {
+    let mut config = Config::default();
+    let mut md013 = RuleConfig::default();
+    md013
+        .values
+        .insert("line-length".to_string(), toml::Value::Integer(100));
+    md013
+        .values
+        .insert("code-blocks".to_string(), toml::Value::Boolean(false));
+    config.rules.insert("MD013".to_string(), md013);
+    let mut md044 = RuleConfig::default();
+    md044.values.insert(
+        "names".to_string(),
+        toml::Value::Array(vec![toml::Value::String("Extended".to_string())]),
+    );
+    config.rules.insert("MD044".to_string(), md044);
+    config.withheld_rule_values.insert("MD013".to_string());
+    config.withheld_rule_values.insert("MD044".to_string());
+    let inline = crate::inline_config::InlineConfig::from_content(
+        "<!-- rumdl-configure-file { \"MD013\": { \"line_length\": 80 }, \"MD044\": { \"names\": [\"Inline\"] } } -->\n",
+    );
+
+    let merged = config.merge_with_inline_config(&inline);
+
+    assert_eq!(
+        merged.withheld_rule_values,
+        std::collections::BTreeSet::from(["MD013".to_string()])
+    );
 }

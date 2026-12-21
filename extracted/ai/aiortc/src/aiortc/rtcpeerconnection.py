@@ -4,10 +4,9 @@ import logging
 import uuid
 from typing import Optional, Union
 
-from pyee.asyncio import AsyncIOEventEmitter
-
 from . import clock, rtp, sdp
 from .codecs import CODECS, HEADER_EXTENSIONS, is_rtx
+from .eventemitter import EventEmitter
 from .events import RTCTrackEvent
 from .exceptions import (
     InternalError,
@@ -147,6 +146,10 @@ def find_common_header_extensions(
 ) -> list[RTCRtpHeaderExtensionParameters]:
     common: list[RTCRtpHeaderExtensionParameters] = []
     for rx in remote_extensions:
+        # Only IDs up to 255 can identify an extension in a packet (RFC 8285
+        # sections 4.3 and 7).
+        if rx.id > 255:
+            continue
         # Without attributes, a URI must not appear twice (RFC 8285 section 5).
         if any(x.uri == rx.uri for x in common):
             continue
@@ -270,6 +273,7 @@ def create_media_description_for_transceiver(
     media.rtcp_host = DISCARD_HOST
     media.rtcp_port = DISCARD_PORT
     media.rtcp_mux = True
+    media.rtcp_xr = ["rcvr-rtt=all"]
     media.ssrc = [sdp.SsrcDescription(ssrc=transceiver.sender._ssrc, cname=cname)]
 
     # if RTX is enabled, add corresponding SSRC
@@ -320,6 +324,14 @@ def get_bundle_tag(description: Optional[sdp.SessionDescription]) -> Optional[st
     return mids[0] if mids else None
 
 
+def is_rcvr_rtt_supported(media: sdp.MediaDescription) -> bool:
+    """
+    Return whether the endpoint described by an "m=" section answers Receiver
+    Reference Time Report Blocks (RFC 3611 section 5.2).
+    """
+    return any(x.startswith("rcvr-rtt=") for x in media.rtcp_xr or [])
+
+
 def is_rejected(media: sdp.MediaDescription) -> bool:
     """
     Return whether an "m=" section is rejected, which its zero port indicates
@@ -358,6 +370,7 @@ def reject_stopped_media(
         media.host = DISCARD_HOST
         media.extmap = []
         media.msid = None
+        media.rtcp_xr = None
         media.ssrc = []
         media.ssrc_group = []
         media.ice_candidates = []
@@ -398,7 +411,7 @@ def wrap_session_description(
     return None
 
 
-class RTCPeerConnection(AsyncIOEventEmitter):
+class RTCPeerConnection(EventEmitter):
     """
     The :class:`RTCPeerConnection` interface represents a WebRTC connection
     between the local computer and a remote peer.
@@ -523,6 +536,8 @@ class RTCPeerConnection(AsyncIOEventEmitter):
 
         :param candidate: The new remote candidate or `None` to signal
                             end-of-candidates.
+        :raises InvalidStateError: If the connection is closed.
+        :raises ValueError: If the candidate has neither `sdpMid` nor `sdpMLineIndex`.
         """
         if (
             candidate is not None
@@ -530,6 +545,9 @@ class RTCPeerConnection(AsyncIOEventEmitter):
             and candidate.sdpMLineIndex is None
         ):
             raise ValueError("Candidate must have either sdpMid or sdpMLineIndex")
+
+        # Check the state is valid (W3C WebRTC section 4.4.1.2).
+        self.__assertNotClosed()
 
         for transceiver in self.__transceivers:
             if (
@@ -703,6 +721,8 @@ class RTCPeerConnection(AsyncIOEventEmitter):
                     ),
                     mid=transceiver.mid,
                 )
+                if not is_rcvr_rtt_supported(remote_m):
+                    media.rtcp_xr = None
                 if transceiver.stopped:
                     stopped.append((media, remote_m))
                 dtlsTransport = transceiver.receiver.transport
@@ -740,8 +760,19 @@ class RTCPeerConnection(AsyncIOEventEmitter):
         """
         Create a data channel with the given label.
 
+        :raises InvalidStateError: If the connection is closed.
+        :raises ValueError: If the label or protocol exceeds 65535 bytes in UTF-8.
         :rtype: :class:`RTCDataChannel`
         """
+        # Check the state is valid (W3C WebRTC section 6.1).
+        self.__assertNotClosed()
+
+        # Check the label and protocol lengths (W3C WebRTC section 6.1).
+        if len(label.encode("utf8")) > 65535:
+            raise ValueError("Data channel label cannot exceed 65535 bytes")
+        if len(protocol.encode("utf8")) > 65535:
+            raise ValueError("Data channel protocol cannot exceed 65535 bytes")
+
         if maxPacketLifeTime is not None and maxRetransmits is not None:
             raise ValueError("Cannot specify both maxPacketLifeTime and maxRetransmits")
 
@@ -1249,8 +1280,22 @@ class RTCPeerConnection(AsyncIOEventEmitter):
                         transceiver.currentDirection in ["sendonly", "sendrecv"]
                         and self.signalingState == "stable"
                     ):
+                        transceiver.sender._rcvr_rtt = is_rcvr_rtt_supported(
+                            self.__localDescription().media[
+                                transceiver._get_mline_index()
+                            ]
+                        )
                         await transceiver.sender.send(self.__localRtp(transceiver))
                     if transceiver.currentDirection in ["recvonly", "sendrecv"]:
+                        # Without any "a=rtcp-xr", requests are still sent as the remote
+                        # end ignores them if unsupported (RFC 8834 section 8).
+                        remote_media = self.__remoteDescription().media[
+                            transceiver._get_mline_index()
+                        ]
+                        transceiver.receiver._rcvr_rtt = (
+                            remote_media.rtcp_xr is None
+                            or is_rcvr_rtt_supported(remote_media)
+                        )
                         await transceiver.receiver.receive(
                             self.__remoteRtp(transceiver)
                         )
@@ -1549,7 +1594,7 @@ class RTCPeerConnection(AsyncIOEventEmitter):
     def __validate_description(
         self, description: sdp.SessionDescription, is_local: bool
     ) -> None:
-        # check description is compatible with signaling state
+        # Check the description is compatible with the signaling state.
         if is_local:
             if description.type == "offer":
                 if self.signalingState not in ["stable", "have-local-offer"]:
@@ -1599,11 +1644,11 @@ class RTCPeerConnection(AsyncIOEventEmitter):
             if media.kind in ["audio", "video"] and is_rejected(media):
                 continue
 
-            # check ICE credentials were provided
+            # Check ICE credentials were provided.
             if not media.ice.usernameFragment or not media.ice.password:
                 raise ValueError("ICE username fragment or password is missing")
 
-            # check DTLS role is allowed
+            # Check the DTLS role is allowed.
             if description.type in ["answer", "pranswer"] and media.dtls.role not in [
                 "client",
                 "server",
@@ -1612,11 +1657,11 @@ class RTCPeerConnection(AsyncIOEventEmitter):
                     "DTLS setup attribute must be 'active' or 'passive' for an answer"
                 )
 
-            # check RTCP mux is used
+            # Check RTCP mux is used.
             if media.kind in ["audio", "video"] and not media.rtcp_mux:
                 raise ValueError("RTCP mux is not enabled")
 
-        # check the number of media section matches
+        # Check the number of media sections matches.
         if description.type in ["answer", "pranswer"]:
             offer = (
                 self.__remoteDescription() if is_local else self.__localDescription()
@@ -1627,3 +1672,41 @@ class RTCPeerConnection(AsyncIOEventEmitter):
             ]
             if answer_media != offer_media:
                 raise ValueError("Media sections in answer do not match offer")
+
+        # Reject duplicate MIDs.
+        mids = [
+            media.rtp.muxId
+            for media in description.media
+            if media.rtp.muxId and not is_rejected(media)
+        ]
+        if len(set(mids)) != len(mids):
+            raise ValueError("Duplicate MID in description")
+
+        # Reject MIDs which do not fit in an RTP header extension (RFC 8285
+        # section 4.3).
+        if any(len(mid.encode("utf8")) > 255 for mid in mids):
+            raise ValueError("MID in description is too long")
+
+        # A re-offer keeps the media sections, except rejected ones which may be
+        # recycled (RFC 8829 section 5.2.2).
+        if description.type == "offer":
+            previous = [
+                d for d in [self.__localDescription(), self.__remoteDescription()] if d
+            ]
+            if previous:
+                rejected = {
+                    i
+                    for d in previous
+                    for i, media in enumerate(d.media)
+                    if is_rejected(media)
+                }
+                if len(description.media) < len(previous[0].media):
+                    raise ValueError("Media sections in offer do not match previous")
+                for i, media in enumerate(previous[0].media):
+                    new = description.media[i]
+                    if i in rejected and not is_rejected(new):
+                        continue
+                    if (new.kind, new.rtp.muxId) != (media.kind, media.rtp.muxId):
+                        raise ValueError(
+                            "Media sections in offer do not match previous"
+                        )

@@ -24,6 +24,8 @@ class UptimeMonitorCreate:
     Attributes:
         url (str): Any public http(s) address. Stored canonicalised — userinfo stripped, fragment dropped, default port
             removed — so what is measured, cached and shown are the same string. Example: https://example.com/.
+        tags (list[str] | Unset): The customer's own labels for the list filter. Trimmed and de-duplicated case-
+            insensitively; more than ten, or one longer than 32 characters, is a 422.
         name (str | Unset): What to call it on screen. Blank falls back to the host. ⛔ `name`, not `label`: `label` is
             an attribute of DRF's `Field` and cannot be a serializer field name, and a read key that differs from its write
             key is worse than renaming both.
@@ -63,6 +65,7 @@ class UptimeMonitorCreate:
     """
 
     url: str
+    tags: list[str] | Unset = UNSET
     name: str | Unset = UNSET
     expect_text: str | Unset = UNSET
     expect_status: int | None | Unset = UNSET
@@ -79,6 +82,10 @@ class UptimeMonitorCreate:
 
     def to_dict(self) -> dict[str, Any]:
         url = self.url
+
+        tags: list[str] | Unset = UNSET
+        if not isinstance(self.tags, Unset):
+            tags = self.tags
 
         name = self.name
 
@@ -142,6 +149,8 @@ class UptimeMonitorCreate:
                 "url": url,
             }
         )
+        if tags is not UNSET:
+            field_dict["tags"] = tags
         if name is not UNSET:
             field_dict["name"] = name
         if expect_text is not UNSET:
@@ -175,6 +184,8 @@ class UptimeMonitorCreate:
 
         d = dict(src_dict)
         url = d.pop("url")
+
+        tags = cast(list[str], d.pop("tags", UNSET))
 
         name = d.pop("name", UNSET)
 
@@ -259,6 +270,7 @@ class UptimeMonitorCreate:
 
         uptime_monitor_create = cls(
             url=url,
+            tags=tags,
             name=name,
             expect_text=expect_text,
             expect_status=expect_status,

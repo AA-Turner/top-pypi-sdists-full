@@ -51,6 +51,18 @@ _WRITE_RETRY_SECONDS = 1.0
 _PIPES_WRITE_SECONDS = 5.0
 _PR_SET_CHILD_SUBREAPER = 36
 
+PROCESS_ENV_DEFAULTS = {
+    "TERM": "xterm-256color",
+    "COLUMNS": "120",
+    "LINES": "40",
+    "GIT_PAGER": "cat",
+    "PAGER": "cat",
+    "LESS": "-FX",
+    "DEBIAN_FRONTEND": "noninteractive",
+}
+"""What an `inherit` child gets unless the server's environment or its `env` sets it, so a
+pager never waits for input and a terminal-aware program gets a terminal type on any image."""
+
 _CHILD_BOOTSTRAP = """\
 import fcntl
 import os
@@ -324,7 +336,9 @@ class PosixProcessBackend(ProcessBackend):
                 "unsupported_command_environment",
                 f"POSIX does not support the {command_environment} command environment",
             )
-        child_env = clean_environment() if env_base == "clean" else os.environ.copy()
+        child_env = (
+            clean_environment() if env_base == "clean" else {**PROCESS_ENV_DEFAULTS, **os.environ}
+        )
         child_env.update(env)
         child_env[COMMAND_MARKER_ENV] = "1"
         if stdio == "pipes":

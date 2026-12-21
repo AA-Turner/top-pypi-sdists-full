@@ -1,7 +1,7 @@
 r'''
 # `aws_transfer_web_app`
 
-Refer to the Terraform Registry for docs: [`aws_transfer_web_app`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app).
+Refer to the Terraform Registry for docs: [`aws_transfer_web_app`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class TransferWebApp(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.transferWebApp.TransferWebApp",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app aws_transfer_web_app}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app aws_transfer_web_app}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class TransferWebApp(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app aws_transfer_web_app} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app aws_transfer_web_app} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param access_endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#access_endpoint TransferWebApp#access_endpoint}.
-        :param endpoint_details: endpoint_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#endpoint_details TransferWebApp#endpoint_details}
-        :param identity_provider_details: identity_provider_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#identity_provider_details TransferWebApp#identity_provider_details}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#region TransferWebApp#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#tags TransferWebApp#tags}.
-        :param web_app_endpoint_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#web_app_endpoint_policy TransferWebApp#web_app_endpoint_policy}.
-        :param web_app_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#web_app_units TransferWebApp#web_app_units}.
+        :param access_endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#access_endpoint TransferWebApp#access_endpoint}.
+        :param endpoint_details: endpoint_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#endpoint_details TransferWebApp#endpoint_details}
+        :param identity_provider_details: identity_provider_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#identity_provider_details TransferWebApp#identity_provider_details}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#region TransferWebApp#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#tags TransferWebApp#tags}.
+        :param web_app_endpoint_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#web_app_endpoint_policy TransferWebApp#web_app_endpoint_policy}.
+        :param web_app_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#web_app_units TransferWebApp#web_app_units}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class TransferWebApp(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the TransferWebApp to import.
-        :param import_from_id: The id of the existing TransferWebApp that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing TransferWebApp that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the TransferWebApp to import is found.
         '''
         if __debug__:
@@ -384,13 +384,13 @@ class TransferWebAppConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param access_endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#access_endpoint TransferWebApp#access_endpoint}.
-        :param endpoint_details: endpoint_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#endpoint_details TransferWebApp#endpoint_details}
-        :param identity_provider_details: identity_provider_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#identity_provider_details TransferWebApp#identity_provider_details}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#region TransferWebApp#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#tags TransferWebApp#tags}.
-        :param web_app_endpoint_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#web_app_endpoint_policy TransferWebApp#web_app_endpoint_policy}.
-        :param web_app_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#web_app_units TransferWebApp#web_app_units}.
+        :param access_endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#access_endpoint TransferWebApp#access_endpoint}.
+        :param endpoint_details: endpoint_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#endpoint_details TransferWebApp#endpoint_details}
+        :param identity_provider_details: identity_provider_details block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#identity_provider_details TransferWebApp#identity_provider_details}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#region TransferWebApp#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#tags TransferWebApp#tags}.
+        :param web_app_endpoint_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#web_app_endpoint_policy TransferWebApp#web_app_endpoint_policy}.
+        :param web_app_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#web_app_units TransferWebApp#web_app_units}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -508,7 +508,7 @@ class TransferWebAppConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def access_endpoint(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#access_endpoint TransferWebApp#access_endpoint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#access_endpoint TransferWebApp#access_endpoint}.'''
         result = self._values.get("access_endpoint")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -518,7 +518,7 @@ class TransferWebAppConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppEndpointDetails"]]]:
         '''endpoint_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#endpoint_details TransferWebApp#endpoint_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#endpoint_details TransferWebApp#endpoint_details}
         '''
         result = self._values.get("endpoint_details")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppEndpointDetails"]]], result)
@@ -529,7 +529,7 @@ class TransferWebAppConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppIdentityProviderDetails"]]]:
         '''identity_provider_details block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#identity_provider_details TransferWebApp#identity_provider_details}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#identity_provider_details TransferWebApp#identity_provider_details}
         '''
         result = self._values.get("identity_provider_details")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppIdentityProviderDetails"]]], result)
@@ -538,20 +538,20 @@ class TransferWebAppConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#region TransferWebApp#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#region TransferWebApp#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#tags TransferWebApp#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#tags TransferWebApp#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def web_app_endpoint_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#web_app_endpoint_policy TransferWebApp#web_app_endpoint_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#web_app_endpoint_policy TransferWebApp#web_app_endpoint_policy}.'''
         result = self._values.get("web_app_endpoint_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -559,7 +559,7 @@ class TransferWebAppConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def web_app_units(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppWebAppUnits"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#web_app_units TransferWebApp#web_app_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#web_app_units TransferWebApp#web_app_units}.'''
         result = self._values.get("web_app_units")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppWebAppUnits"]]], result)
 
@@ -587,7 +587,7 @@ class TransferWebAppEndpointDetails:
         vpc: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TransferWebAppEndpointDetailsVpc", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param vpc: vpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#vpc TransferWebApp#vpc}
+        :param vpc: vpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#vpc TransferWebApp#vpc}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__68b3656c83e2c4086d58cd059e2a807d8d84f9d9d69b7d8f1146203b4ee13028)
@@ -602,7 +602,7 @@ class TransferWebAppEndpointDetails:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppEndpointDetailsVpc"]]]:
         '''vpc block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#vpc TransferWebApp#vpc}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#vpc TransferWebApp#vpc}
         '''
         result = self._values.get("vpc")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppEndpointDetailsVpc"]]], result)
@@ -761,9 +761,9 @@ class TransferWebAppEndpointDetailsVpc:
         security_group_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#subnet_ids TransferWebApp#subnet_ids}.
-        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#vpc_id TransferWebApp#vpc_id}.
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#security_group_ids TransferWebApp#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#subnet_ids TransferWebApp#subnet_ids}.
+        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#vpc_id TransferWebApp#vpc_id}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#security_group_ids TransferWebApp#security_group_ids}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__397815784622ea85b9e582794e8333b5df9355b54128e783969299c3f87d804e)
@@ -779,21 +779,21 @@ class TransferWebAppEndpointDetailsVpc:
 
     @builtins.property
     def subnet_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#subnet_ids TransferWebApp#subnet_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#subnet_ids TransferWebApp#subnet_ids}.'''
         result = self._values.get("subnet_ids")
         assert result is not None, "Required property 'subnet_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def vpc_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#vpc_id TransferWebApp#vpc_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#vpc_id TransferWebApp#vpc_id}.'''
         result = self._values.get("vpc_id")
         assert result is not None, "Required property 'vpc_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def security_group_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#security_group_ids TransferWebApp#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#security_group_ids TransferWebApp#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -979,7 +979,7 @@ class TransferWebAppIdentityProviderDetails:
         identity_center_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["TransferWebAppIdentityProviderDetailsIdentityCenterConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param identity_center_config: identity_center_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#identity_center_config TransferWebApp#identity_center_config}
+        :param identity_center_config: identity_center_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#identity_center_config TransferWebApp#identity_center_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__772ea414d0f02c59d2fbd1053b0db10c123314a8e04128ef05315696efdd3d6f)
@@ -994,7 +994,7 @@ class TransferWebAppIdentityProviderDetails:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppIdentityProviderDetailsIdentityCenterConfig"]]]:
         '''identity_center_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#identity_center_config TransferWebApp#identity_center_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#identity_center_config TransferWebApp#identity_center_config}
         '''
         result = self._values.get("identity_center_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["TransferWebAppIdentityProviderDetailsIdentityCenterConfig"]]], result)
@@ -1024,8 +1024,8 @@ class TransferWebAppIdentityProviderDetailsIdentityCenterConfig:
         role: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#instance_arn TransferWebApp#instance_arn}.
-        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#role TransferWebApp#role}.
+        :param instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#instance_arn TransferWebApp#instance_arn}.
+        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#role TransferWebApp#role}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__14780bb71b071fd3bf70a1a55aa138cf1cd468d383eb0aeef9a2327b4f180e61)
@@ -1039,13 +1039,13 @@ class TransferWebAppIdentityProviderDetailsIdentityCenterConfig:
 
     @builtins.property
     def instance_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#instance_arn TransferWebApp#instance_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#instance_arn TransferWebApp#instance_arn}.'''
         result = self._values.get("instance_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def role(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#role TransferWebApp#role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#role TransferWebApp#role}.'''
         result = self._values.get("role")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1343,7 +1343,7 @@ class TransferWebAppIdentityProviderDetailsOutputReference(
 class TransferWebAppWebAppUnits:
     def __init__(self, *, provisioned: typing.Optional[jsii.Number] = None) -> None:
         '''
-        :param provisioned: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#provisioned TransferWebApp#provisioned}.
+        :param provisioned: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#provisioned TransferWebApp#provisioned}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9670842ac547edf6e89092ee8844dd43a64ae88cf8b49baa0e715143ebcae978)
@@ -1354,7 +1354,7 @@ class TransferWebAppWebAppUnits:
 
     @builtins.property
     def provisioned(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/transfer_web_app#provisioned TransferWebApp#provisioned}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/transfer_web_app#provisioned TransferWebApp#provisioned}.'''
         result = self._values.get("provisioned")
         return typing.cast(typing.Optional[jsii.Number], result)
 

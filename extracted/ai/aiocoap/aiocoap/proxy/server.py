@@ -12,10 +12,11 @@ import ipaddress
 import logging
 import warnings
 
-from .. import numbers, interfaces, message, error, util, resource
-from ..numbers import codes
+from .. import error, interfaces, message, numbers, resource, util
 from ..blockwise import Block1Spool, Block2Cache
+from ..numbers import codes
 from ..pipe import Pipe
+from ..util import DeprecationWarning
 
 
 class CanNotRedirect(error.ConstructionRenderableError):
@@ -116,18 +117,20 @@ class Proxy(interfaces.Resource):
         # wants. everything the responder needs of the request should be
         # extracted beforehand.
         request = request.copy(mid=None, token=None)
-        request.direction = message.Direction.OUTGOING
 
         try:
-            request = self.apply_redirection(request)
+            redirected = self.apply_redirection(request)
         except CanNotRedirect as e:
             return e.to_message()
 
-        if request is None:
+        if redirected is None:
             response = await super().render(request)
             if response is None:
                 raise IncompleteProxyUri("No matching proxy rule")
             return response
+
+        redirected.direction = message.Direction.OUTGOING
+        request = redirected
 
         try:
             response = await self.outgoing_context.request(
@@ -150,12 +153,21 @@ class Proxy(interfaces.Resource):
     # resolution tree (it can't deal with None requests, which are used among
     # proxy implementations)
     async def render_to_pipe(self, pipe: Pipe) -> None:
+        # I'd rather not expand unconditionally, but if we don't do this here,
+        # we're too deep into render() etc to get out again. This is working on
+        # the assumption that all proxies are really at root.
+        #
+        # Workaround-For: https://github.com/chrysn/aiocoap/issues/414
+        try:
+            resource._expand_upa(pipe.request)
+        except error.BadOption:
+            pass
         await resource.Resource.render_to_pipe(self, pipe)  # type: ignore
 
 
 class ProxyWithPooledObservations(Proxy, interfaces.ObservableResource):
     def __init__(self, outgoing_context, logger=None):
-        super(ProxyWithPooledObservations, self).__init__(outgoing_context, logger)
+        super().__init__(outgoing_context, logger)
 
         self._outgoing_observations = {}
 
@@ -247,7 +259,7 @@ class ProxyWithPooledObservations(Proxy, interfaces.ObservableResource):
         clientobservationrequest.__users.remove(serverobservation)
         # give the request that just cancelled time to be dealt with before
         # dropping the __latest_response
-        asyncio.get_event_loop().call_soon(
+        asyncio.get_running_loop().call_soon(
             self._consider_dropping, clientobservationrequest
         )
 
@@ -303,14 +315,12 @@ class ProxyWithPooledObservations(Proxy, interfaces.ObservableResource):
 
                 return message.Message(
                     code=numbers.codes.BAD_OPTION,
-                    payload="Observe option can not be proxied without active observation.".encode(
-                        "utf8"
-                    ),
+                    payload=b"Observe option can not be proxied without active observation.",
                 )
             self.log.debug(
                 "Request is not an observation or can't be proxied, passing it on to regular proxying mechanisms."
             )
-            return await super(ProxyWithPooledObservations, self).render(request)
+            return await super().render(request)
         else:
             self.log.info(
                 "Serving request using latest cached response of %r",
@@ -372,8 +382,9 @@ class ForwardProxy(Proxy):
             request.opt.uri_host = None
 
         # Maybe the URI-Host matches a known forwarding -- in that case, catch that.
-        redirected = super(ForwardProxy, self).apply_redirection(request)
+        redirected = super().apply_redirection(request)
         if redirected is not None:
+            redirected.direction = message.Direction.OUTGOING
             return redirected
 
         return request
@@ -437,6 +448,8 @@ class SubdomainVirtualHost(NameBasedVirtualHost):
             )
 
     def _matches(self, hostname):
+        if hostname is None:
+            return False
         return hostname.endswith("." + self.match_name)
 
 

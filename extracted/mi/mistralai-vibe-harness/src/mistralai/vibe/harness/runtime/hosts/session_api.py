@@ -10,6 +10,10 @@ import httpx
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
 
 from ..agents.control_plane import (
+    SendAgentMessageEncryptedRequest,
+    SendAgentMessageRequest,
+    SendAgentTaskEncryptedRequest,
+    SendAgentTaskRequest,
     SendSessionCommandRequest,
     SessionControlPlaneError,
     SessionLoss,
@@ -23,6 +27,11 @@ from ..session.commands import SessionCommandResult
 logger = get_logger(__name__)
 
 _COMMAND_RESULT_ADAPTER: TypeAdapter[SessionCommandResult] = TypeAdapter(SessionCommandResult)
+
+
+class _TurnLineageRefusedError(SessionControlPlaneError):
+    """A Session API before the Turn lineage refused a request for it: a 422 validation error
+    whose ``loc`` names ``turn_lineage``. It changed nothing."""
 
 
 @dataclass(frozen=True)
@@ -217,9 +226,32 @@ class HttpSessionControlPlane:
         )
 
     async def send_command(self, request: SendSessionCommandRequest) -> SessionCommandResult:
-        return _COMMAND_RESULT_ADAPTER.validate_python(
-            await self._post(SEND_COMMAND, request), extra="ignore"
-        )
+        try:
+            answer = await self._post(SEND_COMMAND, request)
+        except _TurnLineageRefusedError:
+            # A Session API before the Turn lineage refuses the request whole, as one it cannot
+            # read, and changes nothing: send it again without the lineage, which is telemetry only.
+            # Any other refusal is the caller's to read.
+            if (
+                not isinstance(
+                    request,
+                    SendAgentMessageRequest
+                    | SendAgentTaskRequest
+                    | SendAgentMessageEncryptedRequest
+                    | SendAgentTaskEncryptedRequest,
+                )
+                or request.turn_lineage is None
+            ):
+                raise
+            logger.warning(
+                "Session API refused the Turn lineage; sending the request again without it",
+                request_type=request.type,
+                command_id=str(request.command_id),
+            )
+            answer = await self._post(
+                SEND_COMMAND, request.model_copy(update={"turn_lineage": None})
+            )
+        return _COMMAND_RESULT_ADAPTER.validate_python(answer, extra="ignore")
 
     async def _post(self, procedure: SessionControlPlaneProcedure, request: BaseModel) -> object:
         if isinstance(request, StartSessionRequest):
@@ -237,6 +269,10 @@ class HttpSessionControlPlane:
                 message = f"Session API rejected {procedure.name} (HTTP {response.status_code})"
                 if detail := provider_error_detail(response.text):
                     message = f"{message}: {detail}"
+                if _refuses_turn_lineage(response):
+                    raise _TurnLineageRefusedError(
+                        "session_procedure_rejected", message, settled=True
+                    ) from None
                 raise SessionControlPlaneError(
                     "session_procedure_rejected", message, settled=True
                 ) from None
@@ -250,3 +286,24 @@ class HttpSessionControlPlane:
             )
         response.raise_for_status()
         return response.json()
+
+
+def _refuses_turn_lineage(response: httpx.Response) -> bool:
+    """Whether a 4xx is a validation error, as FastAPI answers one, that names ``turn_lineage`` in
+    a ``loc``."""
+    if response.status_code != httpx.codes.UNPROCESSABLE_ENTITY:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    match body:
+        case {"detail": [*errors]}:
+            return any(
+                isinstance(error, dict)
+                and isinstance(loc := error.get("loc"), list)
+                and "turn_lineage" in loc
+                for error in errors
+            )
+        case _:
+            return False

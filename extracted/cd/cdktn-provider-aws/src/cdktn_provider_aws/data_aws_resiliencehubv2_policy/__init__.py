@@ -1,7 +1,7 @@
 r'''
 # `data_aws_resiliencehubv2_policy`
 
-Refer to the Terraform Registry for docs: [`data_aws_resiliencehubv2_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy).
+Refer to the Terraform Registry for docs: [`data_aws_resiliencehubv2_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsResiliencehubv2Policy(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsResiliencehubv2Policy.DataAwsResiliencehubv2Policy",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy aws_resiliencehubv2_policy}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy aws_resiliencehubv2_policy}.'''
 
     def __init__(
         self,
@@ -65,12 +65,12 @@ class DataAwsResiliencehubv2Policy(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy aws_resiliencehubv2_policy} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy aws_resiliencehubv2_policy} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy#arn DataAwsResiliencehubv2Policy#arn}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy#region DataAwsResiliencehubv2Policy#region}
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy#arn DataAwsResiliencehubv2Policy#arn}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy#region DataAwsResiliencehubv2Policy#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -110,7 +110,7 @@ class DataAwsResiliencehubv2Policy(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsResiliencehubv2Policy to import.
-        :param import_from_id: The id of the existing DataAwsResiliencehubv2Policy that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsResiliencehubv2Policy that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsResiliencehubv2Policy to import is found.
         '''
         if __debug__:
@@ -166,8 +166,8 @@ class DataAwsResiliencehubv2Policy(
 
     @builtins.property
     @jsii.member(jsii_name="multiRegion")
-    def multi_region(self) -> "DataAwsResiliencehubv2PolicyMultiRegionList":
-        return typing.cast("DataAwsResiliencehubv2PolicyMultiRegionList", jsii.get(self, "multiRegion"))
+    def multi_region(self) -> "DataAwsResiliencehubv2PolicyMultiAzList":
+        return typing.cast("DataAwsResiliencehubv2PolicyMultiAzList", jsii.get(self, "multiRegion"))
 
     @builtins.property
     @jsii.member(jsii_name="name")
@@ -363,8 +363,8 @@ class DataAwsResiliencehubv2PolicyConfig(_cdktn_78ede62e.TerraformMetaArguments)
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy#arn DataAwsResiliencehubv2Policy#arn}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy#region DataAwsResiliencehubv2Policy#region}
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy#arn DataAwsResiliencehubv2Policy#arn}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy#region DataAwsResiliencehubv2Policy#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -467,7 +467,7 @@ class DataAwsResiliencehubv2PolicyConfig(_cdktn_78ede62e.TerraformMetaArguments)
 
     @builtins.property
     def arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy#arn DataAwsResiliencehubv2Policy#arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy#arn DataAwsResiliencehubv2Policy#arn}.'''
         result = self._values.get("arn")
         assert result is not None, "Required property 'arn' is missing"
         return typing.cast(builtins.str, result)
@@ -476,7 +476,7 @@ class DataAwsResiliencehubv2PolicyConfig(_cdktn_78ede62e.TerraformMetaArguments)
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/resiliencehubv2_policy#region DataAwsResiliencehubv2Policy#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/resiliencehubv2_policy#region DataAwsResiliencehubv2Policy#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -736,102 +736,6 @@ class DataAwsResiliencehubv2PolicyMultiRegion:
         )
 
 
-class DataAwsResiliencehubv2PolicyMultiRegionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsResiliencehubv2Policy.DataAwsResiliencehubv2PolicyMultiRegionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f07f1ad18ba3acb878e3a4bec01502e1e2fa537ac3f859da1a3e95a3934b53f6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsResiliencehubv2PolicyMultiRegionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cfda635278683fc44c5993106349bb937396101b59d983ec9c415ce04507c621)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsResiliencehubv2PolicyMultiRegionOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsResiliencehubv2PolicyMultiRegionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsResiliencehubv2Policy.DataAwsResiliencehubv2PolicyMultiRegionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aa7bef6056dec64156e22a380150f6aecda04d6359068b9ee667e45836c2c2ec)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="disasterRecoveryApproach")
-    def disaster_recovery_approach(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "disasterRecoveryApproach"))
-
-    @builtins.property
-    @jsii.member(jsii_name="rpoInMinutes")
-    def rpo_in_minutes(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "rpoInMinutes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="rtoInMinutes")
-    def rto_in_minutes(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "rtoInMinutes"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsResiliencehubv2PolicyMultiRegion"]:
-        return typing.cast(typing.Optional["DataAwsResiliencehubv2PolicyMultiRegion"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsResiliencehubv2PolicyMultiRegion"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1e96d9efd76b9d116a45c0b67568702aaf80860268760b16e53e9a840b59aee7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "DataAwsResiliencehubv2Policy",
     "DataAwsResiliencehubv2PolicyAvailabilitySlo",
@@ -845,8 +749,6 @@ __all__ = [
     "DataAwsResiliencehubv2PolicyMultiAzList",
     "DataAwsResiliencehubv2PolicyMultiAzOutputReference",
     "DataAwsResiliencehubv2PolicyMultiRegion",
-    "DataAwsResiliencehubv2PolicyMultiRegionList",
-    "DataAwsResiliencehubv2PolicyMultiRegionOutputReference",
 ]
 
 publication.publish()
@@ -987,35 +889,6 @@ def _typecheckingstub__5a75bde55df6a4f2b340062bdf8379fe16737df5ba85849c51f6b0089
 
 def _typecheckingstub__56f97e0539f799aa59f23838c1f7a534807d4bac4df0a9591d97e06672aae3a0(
     value: typing.Optional[DataAwsResiliencehubv2PolicyMultiAz],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f07f1ad18ba3acb878e3a4bec01502e1e2fa537ac3f859da1a3e95a3934b53f6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cfda635278683fc44c5993106349bb937396101b59d983ec9c415ce04507c621(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aa7bef6056dec64156e22a380150f6aecda04d6359068b9ee667e45836c2c2ec(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1e96d9efd76b9d116a45c0b67568702aaf80860268760b16e53e9a840b59aee7(
-    value: typing.Optional[DataAwsResiliencehubv2PolicyMultiRegion],
 ) -> None:
     """Type checking stubs"""
     pass

@@ -13,7 +13,7 @@ from collections.abc import Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import chain
-from typing import Literal
+from typing import Literal, assert_never
 from uuid import NAMESPACE_OID, UUID, uuid5
 
 from pydantic import JsonValue, TypeAdapter
@@ -76,13 +76,14 @@ from .background_processes import (
     append_background_processes_update,
     public_background_processes,
 )
-from .commands import SessionCommandRejected, SessionCommandResult
+from .commands import SessionCommandRejected, SessionCommandResult, TurnLineage
 from .continuation import SessionContinuation
 from .definition import SessionDefinition
 from .events.production import (
     SessionRelocation,
     append_event_batch,
     build_app_tool_call_checkpoint_event,
+    build_hook_run_checkpoint_event,
     build_model_change_checkpoint_event,
     build_plugins_change_checkpoint_event,
     build_relocation_checkpoint_event,
@@ -95,10 +96,12 @@ from .events.production import (
     publish_usage_change,
 )
 from .events.state import CompletionEventState, PublicAgentMessage, PublicInputMessage
+from .hook_runs import HookRun
 from .intake import PendingSessionCommand, SessionCommandQueueFullError, SessionIntakeLimits
 from .journal import SessionJournal
 from .model_wait import is_model_wait
 from .notices import (
+    IDLE_START_BUDGET_NOTICE,
     IDLE_START_HELD_NOTICE,
     append_completion_warning_notices,
     append_error_notices_once,
@@ -106,14 +109,20 @@ from .notices import (
     capability_context_to_deliver,
     holds_images,
     notice_held_idle_start,
+    notice_idle_start_budget,
     record_capability_context_delivered,
     replace_capability_notices,
     requeue_capability_notices,
     warn_when_history_images_are_replaced,
     warn_when_images_are_replaced,
 )
+from .processes import (
+    build_rewind_background_process_notification,
+    build_stopped_background_process_notification,
+    build_terminal_notification,
+)
 from .program_round_metrics import program_rounds_cut, record_program_rounds_cut
-from .rewind import RewindPlan, locate_cut, not_in_model_context
+from .rewind import ConversationCut, RewindPlan, locate_cut, not_in_model_context
 from .state import (
     ChildHold,
     CompletedRuntimeTurn,
@@ -139,6 +148,11 @@ logger = get_logger(__name__)
 
 type IdleStartKind = Literal["automatic", "controller"]
 """Who starts a Turn: the Runtime on its own, or a controller (the client, or the parent)."""
+
+type IdleStartHold = Literal["stop", "budget"]
+"""Why a Turn the Runtime would start on its own waits: a controller's stop holds it, or the
+agent has started as many Turns on its own as the operator allows since its controller's last
+input."""
 
 RESUMED_TURN_NOTE = (
     "The process restarted while this Turn was running, and the Turn was resumed: "
@@ -202,6 +216,7 @@ class SessionTransaction:
         self._pre_restore_llm_action_ids: set[str] = set()
         self._next_core_input_id = 1
         self._ended_turn_times: dict[str, tuple[int, int]] = {}
+        self._ended_turn_lineages: dict[str, TurnLineage | None] = {}
         self._pending_commands_revision = 0
         # The commands each recent revision added and removed, oldest first.
         self._pending_command_changes: deque[
@@ -308,12 +323,12 @@ class SessionTransaction:
                 agent_definitions={0: agent_definition} if agent_definition is not None else {},
                 completion_catalogue=completion_catalogue,
                 stream_idle_timeout_seconds=stream_idle_timeout_seconds,
-                # A continuation starts with no hold, with new `idle_starts`, so it shows its
-                # own held notice.
+                # A continuation starts with no hold and no automatic Turns, with new
+                # `idle_starts`, so it shows its own notices for them.
                 shown_notices=[
                     key
                     for key in (continuation.shown_notices if continuation is not None else ())
-                    if key != IDLE_START_HELD_NOTICE
+                    if key not in (IDLE_START_HELD_NOTICE, IDLE_START_BUDGET_NOTICE)
                 ],
             )
             replace_capability_notices(
@@ -528,6 +543,11 @@ class SessionTransaction:
         return self._ended_turn_times
 
     @property
+    def ended_turn_lineages(self) -> Mapping[str, TurnLineage | None]:
+        """Each Turn the latest commit ended, with its lineage: None when unknown."""
+        return self._ended_turn_lineages
+
+    @property
     def has_pending_model_input(self) -> bool:
         """Read committed input only; Core may be ahead while journal.save awaits.
 
@@ -566,6 +586,7 @@ class SessionTransaction:
         public_user_message: PublicInputMessage | None = None,
         admitted_turn_id: str | None = None,
         admitted_turn_genai_parent: GenAITraceParent | None = None,
+        admitted_turn_lineage: TurnLineage | Literal["own_root", "unknown"] = "own_root",
         parent_interruption_id: UUID | None = None,
         interruption_cause: CancelledCause | None = None,
         received_child_result: AgentResultInput | None = None,
@@ -592,6 +613,10 @@ class SessionTransaction:
         `admitted_turn_genai_parent` binds the admitted Turn to its GenAI trace. The Turn's
         agent operation identity is derived from durable ids, so it survives retries,
         restore, and Continue-As-New with the rest of state.
+
+        `admitted_turn_lineage` is the admitted Turn's lineage among the Session Tree's Turns: the
+        one its parent's task or message sent, ``"unknown"`` when that sent none. Any other
+        admission, and a Turn that starts without one, is its own root: ``"own_root"``, the default.
 
         `parent_interruption_id` marks this Session's own interrupted Turn as caused by its
         parent. `received_parent_interruption_id` marks a received child result as caused by
@@ -633,6 +658,7 @@ class SessionTransaction:
         transitions: list[core_protocol.SessionTransition] = []
         settled_core_tools: set[str] = set()
         ended_turn_times: dict[str, tuple[int, int]] = {}
+        ended_turn_lineages: dict[str, TurnLineage | None] = {}
         # Only applies while a restored head is still set (cleared when a new head promotes).
         reconcile_history = self._completion_history_needs_reconcile
         try:
@@ -641,6 +667,10 @@ class SessionTransaction:
                 # Turn's latency and agent span count from this commit, so the Hook's wait does too.
                 draft.turn_started_at_unix_ms.setdefault(
                     admitted_turn_id, inputs[0][1].time_unix_ms
+                )
+                draft.turn_lineages.setdefault(
+                    admitted_turn_id,
+                    _admitted_lineage(admitted_turn_id, admitted_turn_lineage),
                 )
             if admitted_turn_id is not None and admitted_turn_genai_parent is not None:
                 draft.genai_agent_operations[admitted_turn_id] = GenAIAgentOperation(
@@ -669,6 +699,7 @@ class SessionTransaction:
                 previous_actions = draft.pending_actions
                 action_annotations: dict[str, JsonValue] = {}
                 consumed_approval: ToolApprovalResolution | None = None
+                hook_runs: list[HookRun] = []
                 command_cause = interruption_cause
                 if consumed_action_id is not None and index == len(inputs) - 1:
                     pending_command = draft.pending_command
@@ -682,6 +713,7 @@ class SessionTransaction:
                         )
                     action_annotations[consumed_action_id] = pending_command.annotations
                     consumed_approval = pending_command.approval
+                    hook_runs = pending_command.hook_runs
                     command_cause = command_cause or pending_command.interruption_cause
                     if (
                         pending_command.completion_history is not None
@@ -708,6 +740,7 @@ class SessionTransaction:
                     result.transition,
                     time_unix_ms=determinism.time_unix_ms,
                     ended_turn_times=ended_turn_times,
+                    ended_turn_lineages=ended_turn_lineages,
                 )
                 _record_genai_core_tool_starts(
                     draft,
@@ -768,6 +801,7 @@ class SessionTransaction:
                     result.transition,
                     determinism.time_unix_ms,
                     action_annotations=action_annotations,
+                    hook_runs=hook_runs,
                     public_user_message=public_user_message,
                     settled_call_revisions=tool_call_revisions(previous_actions),
                     live_completions=live_completions,
@@ -809,6 +843,7 @@ class SessionTransaction:
             raise
         self._has_pending_model_input = has_pending_model_input
         self._ended_turn_times = ended_turn_times
+        self._ended_turn_lineages = ended_turn_lineages
         self._next_core_input_id += applied
         record_program_rounds_cut(rounds_cut)
         self._completion_history_needs_reconcile = reconcile_history
@@ -831,7 +866,7 @@ class SessionTransaction:
         received_child_result: AgentResultInput | None = None,
         received_parent_interruption_id: UUID | None = None,
         ended_child_session: AgentSessionEndedInput | None = None,
-        held_after_stop: bool = False,
+        idle_start_hold: IdleStartHold | None = None,
         idle_start: IdleStartKind | None = None,
     ) -> None:
         """Keep input for the next Turn, which takes it when it starts; nothing enters Core.
@@ -843,9 +878,10 @@ class SessionTransaction:
         `HarnessCommandRejectedError` when Core would refuse the held notifications, so the
         next Turn's start never fails on them.
 
-        `held_after_stop` says that a stop holds the Turn this input would start on its own:
-        public history tells the user, once per hold. `idle_start` "controller" says the input
-        is the controller's, which lifts this agent's hold even though it starts no Turn.
+        `idle_start_hold` says why the Turn this input would start on its own waits: public
+        history tells the user, once per hold or spent budget. `idle_start` "controller" says
+        the input is the controller's, which lifts this agent's hold and renews its budget even
+        though it starts no Turn.
         """
 
         self._ensure_open()
@@ -874,11 +910,19 @@ class SessionTransaction:
         if ended_child_session is not None:
             record_child_session_end(draft, ended_child_session)
         _record_idle_start(draft, idle_start, hold_after_stop=None)
-        if held_after_stop:
+        if idle_start_hold == "stop":
             notice_held_idle_start(draft, emitted_at=emitted_at)
+        elif idle_start_hold == "budget":
+            notice_idle_start_budget(draft, emitted_at=emitted_at)
         await self._save(draft)
-        if held_after_stop:
+        if idle_start_hold == "stop":
             _log_held_idle_start(draft)
+        elif idle_start_hold == "budget":
+            logger.warning(
+                "Idle start held at the automatic Turn budget",
+                session_id=draft.session_id,
+                automatic_turns=draft.idle_starts.automatic_turns,
+            )
 
     def _check_core_takes_notifications(self, inputs: list[PendingInput], emitted_at: int) -> None:
         """Apply the held notifications to a scratch copy of Core; raise if it refuses one.
@@ -991,8 +1035,12 @@ class SessionTransaction:
         model_change: str | None = None,
         relocation: SessionRelocation | None = None,
         non_quiescent_action_ids: frozenset[str] = frozenset(),
+        keeps_failed_source_probe_backoff: bool = False,
     ) -> None:
         """Restore the same Core checkpoint under a newly prepared capability catalog.
+
+        With `keeps_failed_source_probe_backoff`, the active revision's failed-source probe
+        backoff moves to the new one, which would otherwise probe at its next Turn start.
 
         The saved catalogue snapshot is kept unless a new one is given. A refresh
         that looked up its completion route replaces it, with `None` when the
@@ -1039,6 +1087,15 @@ class SessionTransaction:
             draft = self._state.copy_for_commit()
             draft.base_config = next_base_config
             draft.config = effective_config
+            backoff = draft.failed_source_probe_backoff
+            if (
+                keeps_failed_source_probe_backoff
+                and backoff is not None
+                and backoff.revision == self._state.active_capability_revision
+            ):
+                draft.failed_source_probe_backoff = backoff.model_copy(
+                    update={"revision": materialization.revision}
+                )
             draft.active_capability_revision = materialization.revision
             draft.next_capability_revision = materialization.revision + 1
             draft.capability_materializations[materialization.revision] = materialization
@@ -1123,7 +1180,14 @@ class SessionTransaction:
         self._pre_restore_llm_action_ids.update(pre_refresh_llm_action_ids)
         previous_core.close()
 
-    async def rewind_context(self, plan: RewindPlan, *, emitted_at: int) -> bool:
+    async def rewind_context(
+        self,
+        plan: RewindPlan,
+        *,
+        emitted_at: int,
+        stopped_process_ids: frozenset[str] = frozenset(),
+        cut: ConversationCut | None = None,
+    ) -> bool:
         """Cut Core's conversation in place to just before the plan's anchor, and record it.
 
         Core cuts a restored copy of itself, which keeps everything else it holds: imported
@@ -1142,9 +1206,11 @@ class SessionTransaction:
         """
 
         self._ensure_open()
-        seed = self.export_conversation(ForkedContext(mode="forked", turns="all"))
-        # Pure, and long for a long conversation: off the event loop, which other Sessions share.
-        cut = await asyncio.to_thread(locate_cut, seed, plan)
+        if cut is None:
+            seed = self.export_conversation(ForkedContext(mode="forked", turns="all"))
+            # Pure, and long for a long conversation: off the event loop, which other Sessions
+            # share.
+            cut = await asyncio.to_thread(locate_cut, seed, plan)
         draft = self._state.copy_for_commit()
         producer = draft.event_producer
         # The batch count only grows within an epoch, so the pair names each rewind once. Hashed
@@ -1188,6 +1254,13 @@ class SessionTransaction:
                 ),
                 emitted_at=emitted_at,
             )
+            _reconcile_background_processes_on_rewind(
+                draft,
+                removed_process_ids=plan.removed_process_ids_for(draft.session_id),
+                stopped_process_ids=stopped_process_ids,
+                emitted_at=emitted_at,
+                report=self._report_processes,
+            )
             # Rewinding rewrote history, so any pre-rewind completion history head must be cleared.
             draft.completion_history = None
             if (
@@ -1212,6 +1285,29 @@ class SessionTransaction:
         previous_core.close()
         return cancelled
 
+    async def reconcile_background_processes(
+        self,
+        *,
+        stopped_process_ids: frozenset[str] = frozenset(),
+    ) -> None:
+        """Hold finished background-process notices for the next Turn without waking one.
+
+        Processes in ``stopped_process_ids`` receive a typed ``:stopped`` notification explaining
+        why they were stopped; other newly finished processes receive their ``:terminal``
+        notification, and existing pending notices stay as they are. No-op when nothing needs
+        reconciliation.
+        """
+
+        self._ensure_open()
+        draft = self._state.copy_for_commit()
+        changed = _reconcile_stopped_background_processes(
+            draft,
+            stopped_process_ids=stopped_process_ids,
+        )
+        if not changed:
+            return
+        await self._save(draft)
+
     async def record_app_tool_call(
         self,
         *,
@@ -1219,6 +1315,7 @@ class SessionTransaction:
         call_id: str,
         arguments: Mapping[str, JsonValue],
         result: core_protocol.ToolResult,
+        hook_runs: Sequence[HookRun] = (),
         emitted_at: int,
     ) -> None:
         """Record in the history that an app called one of the Session's tools, with its result."""
@@ -1229,6 +1326,10 @@ class SessionTransaction:
         append_event_batch(
             draft,
             [
+                *(
+                    build_hook_run_checkpoint_event(draft, run, emitted_at=emitted_at)
+                    for run in hook_runs
+                ),
                 build_app_tool_call_checkpoint_event(
                     draft,
                     tool=tool,
@@ -1236,7 +1337,7 @@ class SessionTransaction:
                     arguments=arguments,
                     result=result,
                     emitted_at=emitted_at,
-                )
+                ),
             ],
             emitted_at=emitted_at,
         )
@@ -1338,6 +1439,7 @@ class SessionTransaction:
             session_grant_key=result.session_grant_key,
             approval=result.approval,
             refresh_capabilities_requested=result.refresh_capabilities_requested,
+            hook_runs=result.hook_runs,
             interruption_cause=result.interruption_cause,
             completion_history=(
                 None
@@ -1494,6 +1596,7 @@ class SessionTransaction:
             action,
             core_protocol.PreAgentTurnHookAction
             | core_protocol.PreLlmCallHookAction
+            | core_protocol.PostCompactionHookAction
             | core_protocol.PostLlmCallHookAction
             | core_protocol.PostAgentTurnHookAction
             | core_protocol.PreToolCallHookAction
@@ -1842,17 +1945,41 @@ def _record_turn_timing(
     *,
     time_unix_ms: int,
     ended_turn_times: dict[str, tuple[int, int]],
+    ended_turn_lineages: dict[str, TurnLineage | None],
 ) -> None:
     """Start a Turn's clock when it starts, unless its admission did; at its end, move it to
-    `ended_turn_times`."""
+    `ended_turn_times`. Likewise a Turn's lineage, its own root unless it was admitted, moves to
+    `ended_turn_lineages`: None when unknown, as for a Turn an older build started or admitted."""
     for observation in transition.observations:
         if isinstance(observation, core_protocol.TurnStartedObservation):
+            if observation.turn_id not in state.turn_started_at_unix_ms:
+                # An admitted Turn holds its lineage already, or none if an older build admitted it.
+                state.turn_lineages.setdefault(
+                    observation.turn_id, TurnLineage(root_turn_id=observation.turn_id)
+                )
             state.turn_started_at_unix_ms.setdefault(observation.turn_id, time_unix_ms)
         elif isinstance(observation, _TURN_ENDED_OBSERVATIONS):
+            ended_turn_lineages[observation.turn_id] = state.turn_lineages.pop(
+                observation.turn_id, None
+            )
             started_at_unix_ms = state.turn_started_at_unix_ms.pop(observation.turn_id, None)
             state.sign_in_refusals.pop(observation.turn_id, None)
             if started_at_unix_ms is not None:
                 ended_turn_times[observation.turn_id] = (started_at_unix_ms, time_unix_ms)
+
+
+def _admitted_lineage(
+    turn_id: str, lineage: TurnLineage | Literal["own_root", "unknown"]
+) -> TurnLineage | None:
+    match lineage:
+        case "own_root":
+            return TurnLineage(root_turn_id=turn_id)
+        case "unknown":
+            return None
+        case TurnLineage():
+            return lineage
+        case _:
+            assert_never(lineage)
 
 
 def _record_genai_agent_iteration(
@@ -2071,16 +2198,26 @@ def _record_idle_start(
     state: RuntimeSessionState, kind: IdleStartKind | None, *, hold_after_stop: str | None
 ) -> None:
     if kind == "automatic":
-        state.idle_starts = state.idle_starts.model_copy(update={"last_turn_automatic": True})
-    elif kind == "controller":
-        # The controller's input lifts this agent's own hold only. The holds its stop still
-        # has to send stay: each child keeps its hold until this agent writes to it.
         state.idle_starts = state.idle_starts.model_copy(
-            update={"last_turn_automatic": False, "held_by_interrupt": False}
+            update={
+                "last_turn_automatic": True,
+                "automatic_turns": state.idle_starts.automatic_turns + 1,
+            }
         )
-        # The next hold shows its own notice.
-        if IDLE_START_HELD_NOTICE in state.shown_notices:
-            state.shown_notices.remove(IDLE_START_HELD_NOTICE)
+        # Re-arm the budget notice in case a restore raised the budget after a prior hold.
+        if IDLE_START_BUDGET_NOTICE in state.shown_notices:
+            state.shown_notices.remove(IDLE_START_BUDGET_NOTICE)
+    elif kind == "controller":
+        # The controller's input lifts this agent's own hold and renews its budget only. The
+        # holds its stop still has to send stay: each child keeps its hold until this agent
+        # writes to it.
+        state.idle_starts = state.idle_starts.model_copy(
+            update={"last_turn_automatic": False, "held_by_interrupt": False, "automatic_turns": 0}
+        )
+        # The next hold, and the next spent budget, show their own notice.
+        for key in (IDLE_START_HELD_NOTICE, IDLE_START_BUDGET_NOTICE):
+            if key in state.shown_notices:
+                state.shown_notices.remove(key)
     if hold_after_stop is None:
         return
     # A child already waiting for a hold gets no second one: the first holds it.
@@ -2468,6 +2605,12 @@ def _record_delivered_background_processes(
         ):
             continue
         state.delivered_process_ids.append(source.process_id)
+    _prune_delivered_process_records(state, emitted_at=emitted_at, report=report)
+
+
+def _prune_delivered_process_records(
+    state: RuntimeSessionState, *, emitted_at: int, report: bool
+) -> None:
     # The record, not a receipt or Core, keeps a delivered notification from being
     # submitted again, so only records whose delivery is confirmed are removed.
     if len(state.delivered_process_ids) <= DELIVERED_PROCESS_RECORD_LIMIT:
@@ -2477,6 +2620,172 @@ def _record_delivered_background_processes(
         del state.process_records[state.delivered_process_ids.pop(0)]
     if report:
         append_background_processes_update(state, previous=previous, emitted_at=emitted_at)
+
+
+def _reconcile_background_processes_on_rewind(
+    state: RuntimeSessionState,
+    *,
+    removed_process_ids: frozenset[str],
+    stopped_process_ids: frozenset[str],
+    emitted_at: int,
+    report: bool,
+) -> bool:
+    """Drop cut process notices and replace kept terminal notices with typed `:rewind` ones."""
+    reconciled_ids: list[str] = []
+    dropped_ids: list[str] = []
+    seen_ids: set[str] = set()
+    updated_inputs: list[PendingInput] = []
+    changed = False
+
+    def mark_seen(process_id: str) -> None:
+        if process_id not in seen_ids:
+            seen_ids.add(process_id)
+            reconciled_ids.append(process_id)
+
+    def add_rewind_notification(
+        process_id: str,
+        *,
+        status: Literal["completed", "failed", "stopped", "orphaned"],
+        exit_code: int | None,
+    ) -> None:
+        updated_inputs.append(
+            PendingNotificationInput(
+                notification=build_rewind_background_process_notification(
+                    process_id,
+                    status=status,
+                    exit_code=exit_code,
+                    stopped_by_rewind=process_id in stopped_process_ids,
+                )
+            )
+        )
+
+    for pending in state.pending_inputs:
+        if isinstance(pending, PendingNotificationInput) and isinstance(
+            pending.notification.source, core_protocol.BackgroundProcessNotificationSource
+        ):
+            source = pending.notification.source
+            mark_seen(source.process_id)
+            if source.process_id in removed_process_ids:
+                dropped_ids.append(source.process_id)
+                changed = True
+            elif pending.notification.id == f"background-process:{source.process_id}:rewind":
+                updated_inputs.append(pending)
+            else:
+                add_rewind_notification(
+                    source.process_id, status=source.status, exit_code=source.exit_code
+                )
+                changed = True
+        else:
+            updated_inputs.append(pending)
+
+    for process in public_background_processes(state):
+        record = state.process_records.get(process.process_id)
+        if (
+            record is not None
+            and record.status != "running"
+            and not record.notification_submitted
+            and record.process_id not in seen_ids
+        ):
+            mark_seen(record.process_id)
+            changed = True
+            if record.process_id in removed_process_ids:
+                dropped_ids.append(record.process_id)
+            else:
+                add_rewind_notification(
+                    record.process_id, status=record.status, exit_code=record.exit_code
+                )
+
+    state.pending_inputs = updated_inputs
+    if not reconciled_ids:
+        return changed
+
+    for process_id in reconciled_ids:
+        record = state.process_records.get(process_id)
+        if record is None:
+            continue
+        if not record.notification_submitted:
+            state.process_records[process_id] = record.model_copy(
+                update={"notification_submitted": True}
+            )
+            changed = True
+
+    for process_id in dropped_ids:
+        if process_id in state.process_records and process_id not in state.delivered_process_ids:
+            state.delivered_process_ids.append(process_id)
+            changed = True
+
+    _prune_delivered_process_records(state, emitted_at=emitted_at, report=report)
+    return changed
+
+
+def _reconcile_stopped_background_processes(
+    state: RuntimeSessionState,
+    *,
+    stopped_process_ids: frozenset[str],
+) -> bool:
+    """Hold finished process notices for the next Turn after ``stop_background_processes``."""
+    reconciled_ids: list[str] = []
+    seen_ids: set[str] = set()
+    updated_inputs: list[PendingInput] = []
+    changed = False
+
+    def mark_seen(process_id: str) -> None:
+        if process_id not in seen_ids:
+            seen_ids.add(process_id)
+            reconciled_ids.append(process_id)
+
+    for pending in state.pending_inputs:
+        if isinstance(pending, PendingNotificationInput) and isinstance(
+            pending.notification.source, core_protocol.BackgroundProcessNotificationSource
+        ):
+            source = pending.notification.source
+            mark_seen(source.process_id)
+            if (
+                source.process_id in stopped_process_ids
+                and source.status == "stopped"
+                and pending.notification.id != f"background-process:{source.process_id}:stopped"
+            ):
+                updated_inputs.append(
+                    PendingNotificationInput(
+                        notification=build_stopped_background_process_notification(
+                            source.process_id, exit_code=source.exit_code
+                        )
+                    )
+                )
+                changed = True
+            else:
+                updated_inputs.append(pending)
+        else:
+            updated_inputs.append(pending)
+
+    for process in public_background_processes(state):
+        record = state.process_records.get(process.process_id)
+        if (
+            record is not None
+            and record.status != "running"
+            and not record.notification_submitted
+            and record.process_id not in seen_ids
+        ):
+            mark_seen(record.process_id)
+            changed = True
+            notification = (
+                build_stopped_background_process_notification(
+                    record.process_id, exit_code=record.exit_code
+                )
+                if record.process_id in stopped_process_ids and record.status == "stopped"
+                else build_terminal_notification(record)
+            )
+            updated_inputs.append(PendingNotificationInput(notification=notification))
+
+    state.pending_inputs = updated_inputs
+    for process_id in reconciled_ids:
+        record = state.process_records.get(process_id)
+        if record is not None and not record.notification_submitted:
+            state.process_records[process_id] = record.model_copy(
+                update={"notification_submitted": True}
+            )
+            changed = True
+    return changed
 
 
 def _apply_process_state_update(

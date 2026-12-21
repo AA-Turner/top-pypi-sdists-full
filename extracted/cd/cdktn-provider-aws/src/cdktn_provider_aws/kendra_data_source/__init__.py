@@ -1,7 +1,7 @@
 r'''
 # `aws_kendra_data_source`
 
-Refer to the Terraform Registry for docs: [`aws_kendra_data_source`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source).
+Refer to the Terraform Registry for docs: [`aws_kendra_data_source`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class KendraDataSource(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.kendraDataSource.KendraDataSource",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source aws_kendra_data_source}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source aws_kendra_data_source}.'''
 
     def __init__(
         self,
@@ -77,24 +77,24 @@ class KendraDataSource(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source aws_kendra_data_source} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source aws_kendra_data_source} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param index_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#index_id KendraDataSource#index_id}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#name KendraDataSource#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#type KendraDataSource#type}.
-        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#configuration KendraDataSource#configuration}
-        :param custom_document_enrichment_configuration: custom_document_enrichment_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#custom_document_enrichment_configuration KendraDataSource#custom_document_enrichment_configuration}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#description KendraDataSource#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#id KendraDataSource#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param language_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#language_code KendraDataSource#language_code}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#region KendraDataSource#region}
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.
-        :param schedule: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#schedule KendraDataSource#schedule}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#tags KendraDataSource#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#tags_all KendraDataSource#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#timeouts KendraDataSource#timeouts}
+        :param index_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#index_id KendraDataSource#index_id}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#name KendraDataSource#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#type KendraDataSource#type}.
+        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#configuration KendraDataSource#configuration}
+        :param custom_document_enrichment_configuration: custom_document_enrichment_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#custom_document_enrichment_configuration KendraDataSource#custom_document_enrichment_configuration}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#description KendraDataSource#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#id KendraDataSource#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param language_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#language_code KendraDataSource#language_code}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#region KendraDataSource#region}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.
+        :param schedule: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#schedule KendraDataSource#schedule}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#tags KendraDataSource#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#tags_all KendraDataSource#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#timeouts KendraDataSource#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -146,7 +146,7 @@ class KendraDataSource(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the KendraDataSource to import.
-        :param import_from_id: The id of the existing KendraDataSource that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing KendraDataSource that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the KendraDataSource to import is found.
         '''
         if __debug__:
@@ -166,9 +166,9 @@ class KendraDataSource(
         web_crawler_configuration: typing.Optional[typing.Union["KendraDataSourceConfigurationWebCrawlerConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param s3_configuration: s3_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_configuration KendraDataSource#s3_configuration}
-        :param template_configuration: template_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#template_configuration KendraDataSource#template_configuration}
-        :param web_crawler_configuration: web_crawler_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#web_crawler_configuration KendraDataSource#web_crawler_configuration}
+        :param s3_configuration: s3_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_configuration KendraDataSource#s3_configuration}
+        :param template_configuration: template_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#template_configuration KendraDataSource#template_configuration}
+        :param web_crawler_configuration: web_crawler_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#web_crawler_configuration KendraDataSource#web_crawler_configuration}
         '''
         value = KendraDataSourceConfiguration(
             s3_configuration=s3_configuration,
@@ -188,10 +188,10 @@ class KendraDataSource(
         role_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param inline_configurations: inline_configurations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#inline_configurations KendraDataSource#inline_configurations}
-        :param post_extraction_hook_configuration: post_extraction_hook_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#post_extraction_hook_configuration KendraDataSource#post_extraction_hook_configuration}
-        :param pre_extraction_hook_configuration: pre_extraction_hook_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#pre_extraction_hook_configuration KendraDataSource#pre_extraction_hook_configuration}
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.
+        :param inline_configurations: inline_configurations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#inline_configurations KendraDataSource#inline_configurations}
+        :param post_extraction_hook_configuration: post_extraction_hook_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#post_extraction_hook_configuration KendraDataSource#post_extraction_hook_configuration}
+        :param pre_extraction_hook_configuration: pre_extraction_hook_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#pre_extraction_hook_configuration KendraDataSource#pre_extraction_hook_configuration}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.
         '''
         value = KendraDataSourceCustomDocumentEnrichmentConfiguration(
             inline_configurations=inline_configurations,
@@ -211,9 +211,9 @@ class KendraDataSource(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#create KendraDataSource#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#delete KendraDataSource#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#update KendraDataSource#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#create KendraDataSource#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#delete KendraDataSource#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#update KendraDataSource#update}.
         '''
         value = KendraDataSourceTimeouts(create=create, delete=delete, update=update)
 
@@ -594,20 +594,20 @@ class KendraDataSourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param index_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#index_id KendraDataSource#index_id}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#name KendraDataSource#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#type KendraDataSource#type}.
-        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#configuration KendraDataSource#configuration}
-        :param custom_document_enrichment_configuration: custom_document_enrichment_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#custom_document_enrichment_configuration KendraDataSource#custom_document_enrichment_configuration}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#description KendraDataSource#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#id KendraDataSource#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param language_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#language_code KendraDataSource#language_code}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#region KendraDataSource#region}
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.
-        :param schedule: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#schedule KendraDataSource#schedule}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#tags KendraDataSource#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#tags_all KendraDataSource#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#timeouts KendraDataSource#timeouts}
+        :param index_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#index_id KendraDataSource#index_id}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#name KendraDataSource#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#type KendraDataSource#type}.
+        :param configuration: configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#configuration KendraDataSource#configuration}
+        :param custom_document_enrichment_configuration: custom_document_enrichment_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#custom_document_enrichment_configuration KendraDataSource#custom_document_enrichment_configuration}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#description KendraDataSource#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#id KendraDataSource#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param language_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#language_code KendraDataSource#language_code}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#region KendraDataSource#region}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.
+        :param schedule: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#schedule KendraDataSource#schedule}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#tags KendraDataSource#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#tags_all KendraDataSource#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#timeouts KendraDataSource#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -750,21 +750,21 @@ class KendraDataSourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def index_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#index_id KendraDataSource#index_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#index_id KendraDataSource#index_id}.'''
         result = self._values.get("index_id")
         assert result is not None, "Required property 'index_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#name KendraDataSource#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#name KendraDataSource#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#type KendraDataSource#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#type KendraDataSource#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -773,7 +773,7 @@ class KendraDataSourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def configuration(self) -> typing.Optional["KendraDataSourceConfiguration"]:
         '''configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#configuration KendraDataSource#configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#configuration KendraDataSource#configuration}
         '''
         result = self._values.get("configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfiguration"], result)
@@ -784,20 +784,20 @@ class KendraDataSourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfiguration"]:
         '''custom_document_enrichment_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#custom_document_enrichment_configuration KendraDataSource#custom_document_enrichment_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#custom_document_enrichment_configuration KendraDataSource#custom_document_enrichment_configuration}
         '''
         result = self._values.get("custom_document_enrichment_configuration")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfiguration"], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#description KendraDataSource#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#description KendraDataSource#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#id KendraDataSource#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#id KendraDataSource#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -807,7 +807,7 @@ class KendraDataSourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def language_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#language_code KendraDataSource#language_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#language_code KendraDataSource#language_code}.'''
         result = self._values.get("language_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -815,32 +815,32 @@ class KendraDataSourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#region KendraDataSource#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#region KendraDataSource#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.'''
         result = self._values.get("role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def schedule(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#schedule KendraDataSource#schedule}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#schedule KendraDataSource#schedule}.'''
         result = self._values.get("schedule")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#tags KendraDataSource#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#tags KendraDataSource#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#tags_all KendraDataSource#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#tags_all KendraDataSource#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -848,7 +848,7 @@ class KendraDataSourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["KendraDataSourceTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#timeouts KendraDataSource#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#timeouts KendraDataSource#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["KendraDataSourceTimeouts"], result)
@@ -883,9 +883,9 @@ class KendraDataSourceConfiguration:
         web_crawler_configuration: typing.Optional[typing.Union["KendraDataSourceConfigurationWebCrawlerConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param s3_configuration: s3_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_configuration KendraDataSource#s3_configuration}
-        :param template_configuration: template_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#template_configuration KendraDataSource#template_configuration}
-        :param web_crawler_configuration: web_crawler_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#web_crawler_configuration KendraDataSource#web_crawler_configuration}
+        :param s3_configuration: s3_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_configuration KendraDataSource#s3_configuration}
+        :param template_configuration: template_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#template_configuration KendraDataSource#template_configuration}
+        :param web_crawler_configuration: web_crawler_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#web_crawler_configuration KendraDataSource#web_crawler_configuration}
         '''
         if isinstance(s3_configuration, dict):
             s3_configuration = KendraDataSourceConfigurationS3Configuration(**s3_configuration)
@@ -912,7 +912,7 @@ class KendraDataSourceConfiguration:
     ) -> typing.Optional["KendraDataSourceConfigurationS3Configuration"]:
         '''s3_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_configuration KendraDataSource#s3_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_configuration KendraDataSource#s3_configuration}
         '''
         result = self._values.get("s3_configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfigurationS3Configuration"], result)
@@ -923,7 +923,7 @@ class KendraDataSourceConfiguration:
     ) -> typing.Optional["KendraDataSourceConfigurationTemplateConfiguration"]:
         '''template_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#template_configuration KendraDataSource#template_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#template_configuration KendraDataSource#template_configuration}
         '''
         result = self._values.get("template_configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfigurationTemplateConfiguration"], result)
@@ -934,7 +934,7 @@ class KendraDataSourceConfiguration:
     ) -> typing.Optional["KendraDataSourceConfigurationWebCrawlerConfiguration"]:
         '''web_crawler_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#web_crawler_configuration KendraDataSource#web_crawler_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#web_crawler_configuration KendraDataSource#web_crawler_configuration}
         '''
         result = self._values.get("web_crawler_configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfigurationWebCrawlerConfiguration"], result)
@@ -983,12 +983,12 @@ class KendraDataSourceConfigurationOutputReference(
         inclusion_prefixes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#bucket_name KendraDataSource#bucket_name}.
-        :param access_control_list_configuration: access_control_list_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#access_control_list_configuration KendraDataSource#access_control_list_configuration}
-        :param documents_metadata_configuration: documents_metadata_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#documents_metadata_configuration KendraDataSource#documents_metadata_configuration}
-        :param exclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#exclusion_patterns KendraDataSource#exclusion_patterns}.
-        :param inclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#inclusion_patterns KendraDataSource#inclusion_patterns}.
-        :param inclusion_prefixes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#inclusion_prefixes KendraDataSource#inclusion_prefixes}.
+        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#bucket_name KendraDataSource#bucket_name}.
+        :param access_control_list_configuration: access_control_list_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#access_control_list_configuration KendraDataSource#access_control_list_configuration}
+        :param documents_metadata_configuration: documents_metadata_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#documents_metadata_configuration KendraDataSource#documents_metadata_configuration}
+        :param exclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#exclusion_patterns KendraDataSource#exclusion_patterns}.
+        :param inclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#inclusion_patterns KendraDataSource#inclusion_patterns}.
+        :param inclusion_prefixes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#inclusion_prefixes KendraDataSource#inclusion_prefixes}.
         '''
         value = KendraDataSourceConfigurationS3Configuration(
             bucket_name=bucket_name,
@@ -1004,7 +1004,7 @@ class KendraDataSourceConfigurationOutputReference(
     @jsii.member(jsii_name="putTemplateConfiguration")
     def put_template_configuration(self, *, template: builtins.str) -> None:
         '''
-        :param template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#template KendraDataSource#template}.
+        :param template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#template KendraDataSource#template}.
         '''
         value = KendraDataSourceConfigurationTemplateConfiguration(template=template)
 
@@ -1025,15 +1025,15 @@ class KendraDataSourceConfigurationOutputReference(
         url_inclusion_patterns: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param urls: urls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#urls KendraDataSource#urls}
-        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#authentication_configuration KendraDataSource#authentication_configuration}
-        :param crawl_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#crawl_depth KendraDataSource#crawl_depth}.
-        :param max_content_size_per_page_in_mega_bytes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#max_content_size_per_page_in_mega_bytes KendraDataSource#max_content_size_per_page_in_mega_bytes}.
-        :param max_links_per_page: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#max_links_per_page KendraDataSource#max_links_per_page}.
-        :param max_urls_per_minute_crawl_rate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#max_urls_per_minute_crawl_rate KendraDataSource#max_urls_per_minute_crawl_rate}.
-        :param proxy_configuration: proxy_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#proxy_configuration KendraDataSource#proxy_configuration}
-        :param url_exclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#url_exclusion_patterns KendraDataSource#url_exclusion_patterns}.
-        :param url_inclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#url_inclusion_patterns KendraDataSource#url_inclusion_patterns}.
+        :param urls: urls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#urls KendraDataSource#urls}
+        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#authentication_configuration KendraDataSource#authentication_configuration}
+        :param crawl_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#crawl_depth KendraDataSource#crawl_depth}.
+        :param max_content_size_per_page_in_mega_bytes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#max_content_size_per_page_in_mega_bytes KendraDataSource#max_content_size_per_page_in_mega_bytes}.
+        :param max_links_per_page: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#max_links_per_page KendraDataSource#max_links_per_page}.
+        :param max_urls_per_minute_crawl_rate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#max_urls_per_minute_crawl_rate KendraDataSource#max_urls_per_minute_crawl_rate}.
+        :param proxy_configuration: proxy_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#proxy_configuration KendraDataSource#proxy_configuration}
+        :param url_exclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#url_exclusion_patterns KendraDataSource#url_exclusion_patterns}.
+        :param url_inclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#url_inclusion_patterns KendraDataSource#url_inclusion_patterns}.
         '''
         value = KendraDataSourceConfigurationWebCrawlerConfiguration(
             urls=urls,
@@ -1143,12 +1143,12 @@ class KendraDataSourceConfigurationS3Configuration:
         inclusion_prefixes: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#bucket_name KendraDataSource#bucket_name}.
-        :param access_control_list_configuration: access_control_list_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#access_control_list_configuration KendraDataSource#access_control_list_configuration}
-        :param documents_metadata_configuration: documents_metadata_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#documents_metadata_configuration KendraDataSource#documents_metadata_configuration}
-        :param exclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#exclusion_patterns KendraDataSource#exclusion_patterns}.
-        :param inclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#inclusion_patterns KendraDataSource#inclusion_patterns}.
-        :param inclusion_prefixes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#inclusion_prefixes KendraDataSource#inclusion_prefixes}.
+        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#bucket_name KendraDataSource#bucket_name}.
+        :param access_control_list_configuration: access_control_list_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#access_control_list_configuration KendraDataSource#access_control_list_configuration}
+        :param documents_metadata_configuration: documents_metadata_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#documents_metadata_configuration KendraDataSource#documents_metadata_configuration}
+        :param exclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#exclusion_patterns KendraDataSource#exclusion_patterns}.
+        :param inclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#inclusion_patterns KendraDataSource#inclusion_patterns}.
+        :param inclusion_prefixes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#inclusion_prefixes KendraDataSource#inclusion_prefixes}.
         '''
         if isinstance(access_control_list_configuration, dict):
             access_control_list_configuration = KendraDataSourceConfigurationS3ConfigurationAccessControlListConfiguration(**access_control_list_configuration)
@@ -1178,7 +1178,7 @@ class KendraDataSourceConfigurationS3Configuration:
 
     @builtins.property
     def bucket_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#bucket_name KendraDataSource#bucket_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#bucket_name KendraDataSource#bucket_name}.'''
         result = self._values.get("bucket_name")
         assert result is not None, "Required property 'bucket_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1189,7 +1189,7 @@ class KendraDataSourceConfigurationS3Configuration:
     ) -> typing.Optional["KendraDataSourceConfigurationS3ConfigurationAccessControlListConfiguration"]:
         '''access_control_list_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#access_control_list_configuration KendraDataSource#access_control_list_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#access_control_list_configuration KendraDataSource#access_control_list_configuration}
         '''
         result = self._values.get("access_control_list_configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfigurationS3ConfigurationAccessControlListConfiguration"], result)
@@ -1200,26 +1200,26 @@ class KendraDataSourceConfigurationS3Configuration:
     ) -> typing.Optional["KendraDataSourceConfigurationS3ConfigurationDocumentsMetadataConfiguration"]:
         '''documents_metadata_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#documents_metadata_configuration KendraDataSource#documents_metadata_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#documents_metadata_configuration KendraDataSource#documents_metadata_configuration}
         '''
         result = self._values.get("documents_metadata_configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfigurationS3ConfigurationDocumentsMetadataConfiguration"], result)
 
     @builtins.property
     def exclusion_patterns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#exclusion_patterns KendraDataSource#exclusion_patterns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#exclusion_patterns KendraDataSource#exclusion_patterns}.'''
         result = self._values.get("exclusion_patterns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def inclusion_patterns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#inclusion_patterns KendraDataSource#inclusion_patterns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#inclusion_patterns KendraDataSource#inclusion_patterns}.'''
         result = self._values.get("inclusion_patterns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def inclusion_prefixes(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#inclusion_prefixes KendraDataSource#inclusion_prefixes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#inclusion_prefixes KendraDataSource#inclusion_prefixes}.'''
         result = self._values.get("inclusion_prefixes")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1243,7 +1243,7 @@ class KendraDataSourceConfigurationS3Configuration:
 class KendraDataSourceConfigurationS3ConfigurationAccessControlListConfiguration:
     def __init__(self, *, key_path: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param key_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#key_path KendraDataSource#key_path}.
+        :param key_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#key_path KendraDataSource#key_path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f3ee47f4c373feeb2fb33e64b79bb9a36c6e2d2f93f1c632863030abfda18f97)
@@ -1254,7 +1254,7 @@ class KendraDataSourceConfigurationS3ConfigurationAccessControlListConfiguration
 
     @builtins.property
     def key_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#key_path KendraDataSource#key_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#key_path KendraDataSource#key_path}.'''
         result = self._values.get("key_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1337,7 +1337,7 @@ class KendraDataSourceConfigurationS3ConfigurationAccessControlListConfiguration
 class KendraDataSourceConfigurationS3ConfigurationDocumentsMetadataConfiguration:
     def __init__(self, *, s3_prefix: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param s3_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_prefix KendraDataSource#s3_prefix}.
+        :param s3_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_prefix KendraDataSource#s3_prefix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2e001b435b916cc761b681bafe11decf12fb4bbed0e488b8f4535018ead20364)
@@ -1348,7 +1348,7 @@ class KendraDataSourceConfigurationS3ConfigurationDocumentsMetadataConfiguration
 
     @builtins.property
     def s3_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_prefix KendraDataSource#s3_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_prefix KendraDataSource#s3_prefix}.'''
         result = self._values.get("s3_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1450,7 +1450,7 @@ class KendraDataSourceConfigurationS3ConfigurationOutputReference(
         key_path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param key_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#key_path KendraDataSource#key_path}.
+        :param key_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#key_path KendraDataSource#key_path}.
         '''
         value = KendraDataSourceConfigurationS3ConfigurationAccessControlListConfiguration(
             key_path=key_path
@@ -1465,7 +1465,7 @@ class KendraDataSourceConfigurationS3ConfigurationOutputReference(
         s3_prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param s3_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_prefix KendraDataSource#s3_prefix}.
+        :param s3_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_prefix KendraDataSource#s3_prefix}.
         '''
         value = KendraDataSourceConfigurationS3ConfigurationDocumentsMetadataConfiguration(
             s3_prefix=s3_prefix
@@ -1615,7 +1615,7 @@ class KendraDataSourceConfigurationS3ConfigurationOutputReference(
 class KendraDataSourceConfigurationTemplateConfiguration:
     def __init__(self, *, template: builtins.str) -> None:
         '''
-        :param template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#template KendraDataSource#template}.
+        :param template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#template KendraDataSource#template}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__91fa636ebc2ae6e7965d921e82cf41bd2fe37ad098ea0b47061896e587717f5c)
@@ -1626,7 +1626,7 @@ class KendraDataSourceConfigurationTemplateConfiguration:
 
     @builtins.property
     def template(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#template KendraDataSource#template}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#template KendraDataSource#template}.'''
         result = self._values.get("template")
         assert result is not None, "Required property 'template' is missing"
         return typing.cast(builtins.str, result)
@@ -1728,15 +1728,15 @@ class KendraDataSourceConfigurationWebCrawlerConfiguration:
         url_inclusion_patterns: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param urls: urls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#urls KendraDataSource#urls}
-        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#authentication_configuration KendraDataSource#authentication_configuration}
-        :param crawl_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#crawl_depth KendraDataSource#crawl_depth}.
-        :param max_content_size_per_page_in_mega_bytes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#max_content_size_per_page_in_mega_bytes KendraDataSource#max_content_size_per_page_in_mega_bytes}.
-        :param max_links_per_page: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#max_links_per_page KendraDataSource#max_links_per_page}.
-        :param max_urls_per_minute_crawl_rate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#max_urls_per_minute_crawl_rate KendraDataSource#max_urls_per_minute_crawl_rate}.
-        :param proxy_configuration: proxy_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#proxy_configuration KendraDataSource#proxy_configuration}
-        :param url_exclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#url_exclusion_patterns KendraDataSource#url_exclusion_patterns}.
-        :param url_inclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#url_inclusion_patterns KendraDataSource#url_inclusion_patterns}.
+        :param urls: urls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#urls KendraDataSource#urls}
+        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#authentication_configuration KendraDataSource#authentication_configuration}
+        :param crawl_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#crawl_depth KendraDataSource#crawl_depth}.
+        :param max_content_size_per_page_in_mega_bytes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#max_content_size_per_page_in_mega_bytes KendraDataSource#max_content_size_per_page_in_mega_bytes}.
+        :param max_links_per_page: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#max_links_per_page KendraDataSource#max_links_per_page}.
+        :param max_urls_per_minute_crawl_rate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#max_urls_per_minute_crawl_rate KendraDataSource#max_urls_per_minute_crawl_rate}.
+        :param proxy_configuration: proxy_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#proxy_configuration KendraDataSource#proxy_configuration}
+        :param url_exclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#url_exclusion_patterns KendraDataSource#url_exclusion_patterns}.
+        :param url_inclusion_patterns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#url_inclusion_patterns KendraDataSource#url_inclusion_patterns}.
         '''
         if isinstance(urls, dict):
             urls = KendraDataSourceConfigurationWebCrawlerConfigurationUrls(**urls)
@@ -1779,7 +1779,7 @@ class KendraDataSourceConfigurationWebCrawlerConfiguration:
     def urls(self) -> "KendraDataSourceConfigurationWebCrawlerConfigurationUrls":
         '''urls block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#urls KendraDataSource#urls}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#urls KendraDataSource#urls}
         '''
         result = self._values.get("urls")
         assert result is not None, "Required property 'urls' is missing"
@@ -1791,32 +1791,32 @@ class KendraDataSourceConfigurationWebCrawlerConfiguration:
     ) -> typing.Optional["KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfiguration"]:
         '''authentication_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#authentication_configuration KendraDataSource#authentication_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#authentication_configuration KendraDataSource#authentication_configuration}
         '''
         result = self._values.get("authentication_configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfiguration"], result)
 
     @builtins.property
     def crawl_depth(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#crawl_depth KendraDataSource#crawl_depth}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#crawl_depth KendraDataSource#crawl_depth}.'''
         result = self._values.get("crawl_depth")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_content_size_per_page_in_mega_bytes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#max_content_size_per_page_in_mega_bytes KendraDataSource#max_content_size_per_page_in_mega_bytes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#max_content_size_per_page_in_mega_bytes KendraDataSource#max_content_size_per_page_in_mega_bytes}.'''
         result = self._values.get("max_content_size_per_page_in_mega_bytes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_links_per_page(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#max_links_per_page KendraDataSource#max_links_per_page}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#max_links_per_page KendraDataSource#max_links_per_page}.'''
         result = self._values.get("max_links_per_page")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_urls_per_minute_crawl_rate(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#max_urls_per_minute_crawl_rate KendraDataSource#max_urls_per_minute_crawl_rate}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#max_urls_per_minute_crawl_rate KendraDataSource#max_urls_per_minute_crawl_rate}.'''
         result = self._values.get("max_urls_per_minute_crawl_rate")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1826,20 +1826,20 @@ class KendraDataSourceConfigurationWebCrawlerConfiguration:
     ) -> typing.Optional["KendraDataSourceConfigurationWebCrawlerConfigurationProxyConfiguration"]:
         '''proxy_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#proxy_configuration KendraDataSource#proxy_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#proxy_configuration KendraDataSource#proxy_configuration}
         '''
         result = self._values.get("proxy_configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfigurationWebCrawlerConfigurationProxyConfiguration"], result)
 
     @builtins.property
     def url_exclusion_patterns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#url_exclusion_patterns KendraDataSource#url_exclusion_patterns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#url_exclusion_patterns KendraDataSource#url_exclusion_patterns}.'''
         result = self._values.get("url_exclusion_patterns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def url_inclusion_patterns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#url_inclusion_patterns KendraDataSource#url_inclusion_patterns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#url_inclusion_patterns KendraDataSource#url_inclusion_patterns}.'''
         result = self._values.get("url_inclusion_patterns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1867,7 +1867,7 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfigur
         basic_authentication: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfigurationBasicAuthentication", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param basic_authentication: basic_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#basic_authentication KendraDataSource#basic_authentication}
+        :param basic_authentication: basic_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#basic_authentication KendraDataSource#basic_authentication}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a1e97f4755f274ba94dd88edd04736dd486904719d36f3aad60be0fb7f363235)
@@ -1882,7 +1882,7 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfigur
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfigurationBasicAuthentication"]]]:
         '''basic_authentication block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#basic_authentication KendraDataSource#basic_authentication}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#basic_authentication KendraDataSource#basic_authentication}
         '''
         result = self._values.get("basic_authentication")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfigurationBasicAuthentication"]]], result)
@@ -1913,9 +1913,9 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfigur
         port: jsii.Number,
     ) -> None:
         '''
-        :param credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.
-        :param host: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#host KendraDataSource#host}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#port KendraDataSource#port}.
+        :param credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.
+        :param host: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#host KendraDataSource#host}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#port KendraDataSource#port}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4dd7091456d97da8163fa071443c814eed0e781e9c658c9321b1caa4b47b15e0)
@@ -1930,21 +1930,21 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfigur
 
     @builtins.property
     def credentials(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.'''
         result = self._values.get("credentials")
         assert result is not None, "Required property 'credentials' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def host(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#host KendraDataSource#host}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#host KendraDataSource#host}.'''
         result = self._values.get("host")
         assert result is not None, "Required property 'host' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def port(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#port KendraDataSource#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#port KendraDataSource#port}.'''
         result = self._values.get("port")
         assert result is not None, "Required property 'port' is missing"
         return typing.cast(jsii.Number, result)
@@ -2206,7 +2206,7 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationOutputReference(
         basic_authentication: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfigurationBasicAuthentication", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param basic_authentication: basic_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#basic_authentication KendraDataSource#basic_authentication}
+        :param basic_authentication: basic_authentication block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#basic_authentication KendraDataSource#basic_authentication}
         '''
         value = KendraDataSourceConfigurationWebCrawlerConfigurationAuthenticationConfiguration(
             basic_authentication=basic_authentication
@@ -2223,9 +2223,9 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationOutputReference(
         credentials: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param host: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#host KendraDataSource#host}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#port KendraDataSource#port}.
-        :param credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.
+        :param host: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#host KendraDataSource#host}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#port KendraDataSource#port}.
+        :param credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.
         '''
         value = KendraDataSourceConfigurationWebCrawlerConfigurationProxyConfiguration(
             host=host, port=port, credentials=credentials
@@ -2241,8 +2241,8 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationOutputReference(
         site_maps_configuration: typing.Optional[typing.Union["KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSiteMapsConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param seed_url_configuration: seed_url_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#seed_url_configuration KendraDataSource#seed_url_configuration}
-        :param site_maps_configuration: site_maps_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#site_maps_configuration KendraDataSource#site_maps_configuration}
+        :param seed_url_configuration: seed_url_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#seed_url_configuration KendraDataSource#seed_url_configuration}
+        :param site_maps_configuration: site_maps_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#site_maps_configuration KendraDataSource#site_maps_configuration}
         '''
         value = KendraDataSourceConfigurationWebCrawlerConfigurationUrls(
             seed_url_configuration=seed_url_configuration,
@@ -2465,9 +2465,9 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationProxyConfiguration:
         credentials: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param host: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#host KendraDataSource#host}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#port KendraDataSource#port}.
-        :param credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.
+        :param host: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#host KendraDataSource#host}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#port KendraDataSource#port}.
+        :param credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cf79b929cc438545112e015de37a4442c557fb9d160ce65459839f3427985b59)
@@ -2483,21 +2483,21 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationProxyConfiguration:
 
     @builtins.property
     def host(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#host KendraDataSource#host}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#host KendraDataSource#host}.'''
         result = self._values.get("host")
         assert result is not None, "Required property 'host' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def port(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#port KendraDataSource#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#port KendraDataSource#port}.'''
         result = self._values.get("port")
         assert result is not None, "Required property 'port' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def credentials(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#credentials KendraDataSource#credentials}.'''
         result = self._values.get("credentials")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2622,8 +2622,8 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationUrls:
         site_maps_configuration: typing.Optional[typing.Union["KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSiteMapsConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param seed_url_configuration: seed_url_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#seed_url_configuration KendraDataSource#seed_url_configuration}
-        :param site_maps_configuration: site_maps_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#site_maps_configuration KendraDataSource#site_maps_configuration}
+        :param seed_url_configuration: seed_url_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#seed_url_configuration KendraDataSource#seed_url_configuration}
+        :param site_maps_configuration: site_maps_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#site_maps_configuration KendraDataSource#site_maps_configuration}
         '''
         if isinstance(seed_url_configuration, dict):
             seed_url_configuration = KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSeedUrlConfiguration(**seed_url_configuration)
@@ -2645,7 +2645,7 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationUrls:
     ) -> typing.Optional["KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSeedUrlConfiguration"]:
         '''seed_url_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#seed_url_configuration KendraDataSource#seed_url_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#seed_url_configuration KendraDataSource#seed_url_configuration}
         '''
         result = self._values.get("seed_url_configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSeedUrlConfiguration"], result)
@@ -2656,7 +2656,7 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationUrls:
     ) -> typing.Optional["KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSiteMapsConfiguration"]:
         '''site_maps_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#site_maps_configuration KendraDataSource#site_maps_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#site_maps_configuration KendraDataSource#site_maps_configuration}
         '''
         result = self._values.get("site_maps_configuration")
         return typing.cast(typing.Optional["KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSiteMapsConfiguration"], result)
@@ -2701,8 +2701,8 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationUrlsOutputReference(
         web_crawler_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param seed_urls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#seed_urls KendraDataSource#seed_urls}.
-        :param web_crawler_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#web_crawler_mode KendraDataSource#web_crawler_mode}.
+        :param seed_urls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#seed_urls KendraDataSource#seed_urls}.
+        :param web_crawler_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#web_crawler_mode KendraDataSource#web_crawler_mode}.
         '''
         value = KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSeedUrlConfiguration(
             seed_urls=seed_urls, web_crawler_mode=web_crawler_mode
@@ -2717,7 +2717,7 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationUrlsOutputReference(
         site_maps: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param site_maps: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#site_maps KendraDataSource#site_maps}.
+        :param site_maps: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#site_maps KendraDataSource#site_maps}.
         '''
         value = KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSiteMapsConfiguration(
             site_maps=site_maps
@@ -2792,8 +2792,8 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSeedUrlConfigurati
         web_crawler_mode: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param seed_urls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#seed_urls KendraDataSource#seed_urls}.
-        :param web_crawler_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#web_crawler_mode KendraDataSource#web_crawler_mode}.
+        :param seed_urls: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#seed_urls KendraDataSource#seed_urls}.
+        :param web_crawler_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#web_crawler_mode KendraDataSource#web_crawler_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c54202180d4b019d797082e0eb1dede4db3daf9421f85e38432c97b2ac447c1b)
@@ -2807,14 +2807,14 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSeedUrlConfigurati
 
     @builtins.property
     def seed_urls(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#seed_urls KendraDataSource#seed_urls}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#seed_urls KendraDataSource#seed_urls}.'''
         result = self._values.get("seed_urls")
         assert result is not None, "Required property 'seed_urls' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def web_crawler_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#web_crawler_mode KendraDataSource#web_crawler_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#web_crawler_mode KendraDataSource#web_crawler_mode}.'''
         result = self._values.get("web_crawler_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2914,7 +2914,7 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSeedUrlConfigurati
 class KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSiteMapsConfiguration:
     def __init__(self, *, site_maps: typing.Sequence[builtins.str]) -> None:
         '''
-        :param site_maps: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#site_maps KendraDataSource#site_maps}.
+        :param site_maps: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#site_maps KendraDataSource#site_maps}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0aa2154379922e817b228479134a214055c882b865229a734fc9c6d64804a3f7)
@@ -2925,7 +2925,7 @@ class KendraDataSourceConfigurationWebCrawlerConfigurationUrlsSiteMapsConfigurat
 
     @builtins.property
     def site_maps(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#site_maps KendraDataSource#site_maps}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#site_maps KendraDataSource#site_maps}.'''
         result = self._values.get("site_maps")
         assert result is not None, "Required property 'site_maps' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -3017,10 +3017,10 @@ class KendraDataSourceCustomDocumentEnrichmentConfiguration:
         role_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param inline_configurations: inline_configurations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#inline_configurations KendraDataSource#inline_configurations}
-        :param post_extraction_hook_configuration: post_extraction_hook_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#post_extraction_hook_configuration KendraDataSource#post_extraction_hook_configuration}
-        :param pre_extraction_hook_configuration: pre_extraction_hook_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#pre_extraction_hook_configuration KendraDataSource#pre_extraction_hook_configuration}
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.
+        :param inline_configurations: inline_configurations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#inline_configurations KendraDataSource#inline_configurations}
+        :param post_extraction_hook_configuration: post_extraction_hook_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#post_extraction_hook_configuration KendraDataSource#post_extraction_hook_configuration}
+        :param pre_extraction_hook_configuration: pre_extraction_hook_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#pre_extraction_hook_configuration KendraDataSource#pre_extraction_hook_configuration}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.
         '''
         if isinstance(post_extraction_hook_configuration, dict):
             post_extraction_hook_configuration = KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfiguration(**post_extraction_hook_configuration)
@@ -3048,7 +3048,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurations"]]]:
         '''inline_configurations block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#inline_configurations KendraDataSource#inline_configurations}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#inline_configurations KendraDataSource#inline_configurations}
         '''
         result = self._values.get("inline_configurations")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurations"]]], result)
@@ -3059,7 +3059,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfiguration:
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfiguration"]:
         '''post_extraction_hook_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#post_extraction_hook_configuration KendraDataSource#post_extraction_hook_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#post_extraction_hook_configuration KendraDataSource#post_extraction_hook_configuration}
         '''
         result = self._values.get("post_extraction_hook_configuration")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfiguration"], result)
@@ -3070,14 +3070,14 @@ class KendraDataSourceCustomDocumentEnrichmentConfiguration:
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfiguration"]:
         '''pre_extraction_hook_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#pre_extraction_hook_configuration KendraDataSource#pre_extraction_hook_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#pre_extraction_hook_configuration KendraDataSource#pre_extraction_hook_configuration}
         '''
         result = self._values.get("pre_extraction_hook_configuration")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfiguration"], result)
 
     @builtins.property
     def role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#role_arn KendraDataSource#role_arn}.'''
         result = self._values.get("role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3111,9 +3111,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurations:
         target: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTarget", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition KendraDataSource#condition}
-        :param document_content_deletion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#document_content_deletion KendraDataSource#document_content_deletion}.
-        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target KendraDataSource#target}
+        :param condition: condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition KendraDataSource#condition}
+        :param document_content_deletion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#document_content_deletion KendraDataSource#document_content_deletion}.
+        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target KendraDataSource#target}
         '''
         if isinstance(condition, dict):
             condition = KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsCondition(**condition)
@@ -3138,7 +3138,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurations:
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsCondition"]:
         '''condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition KendraDataSource#condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition KendraDataSource#condition}
         '''
         result = self._values.get("condition")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsCondition"], result)
@@ -3147,7 +3147,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurations:
     def document_content_deletion(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#document_content_deletion KendraDataSource#document_content_deletion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#document_content_deletion KendraDataSource#document_content_deletion}.'''
         result = self._values.get("document_content_deletion")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3157,7 +3157,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurations:
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTarget"]:
         '''target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target KendraDataSource#target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target KendraDataSource#target}
         '''
         result = self._values.get("target")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTarget"], result)
@@ -3192,9 +3192,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsC
         condition_on_value: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionConditionOnValue", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
-        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
+        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
+        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
         '''
         if isinstance(condition_on_value, dict):
             condition_on_value = KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionConditionOnValue(**condition_on_value)
@@ -3212,14 +3212,14 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsC
 
     @builtins.property
     def condition_document_attribute_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.'''
         result = self._values.get("condition_document_attribute_key")
         assert result is not None, "Required property 'condition_document_attribute_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
@@ -3230,7 +3230,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsC
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionConditionOnValue"]:
         '''condition_on_value block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
         '''
         result = self._values.get("condition_on_value")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionConditionOnValue"], result)
@@ -3267,10 +3267,10 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsC
         string_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
-        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
-        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
-        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
+        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
+        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
+        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
+        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__260aff2ce28269c651bca5ec8aee18f496fffa07097cf8dcb67bc4a5d9cc601a)
@@ -3290,25 +3290,25 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsC
 
     @builtins.property
     def date_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.'''
         result = self._values.get("date_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def long_value(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.'''
         result = self._values.get("long_value")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def string_list_value(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.'''
         result = self._values.get("string_list_value")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def string_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.'''
         result = self._values.get("string_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3476,10 +3476,10 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsC
         string_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
-        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
-        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
-        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
+        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
+        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
+        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
+        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
         '''
         value = KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionConditionOnValue(
             date_value=date_value,
@@ -3649,9 +3649,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsO
         condition_on_value: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionConditionOnValue", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
-        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
+        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
+        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
         '''
         value = KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsCondition(
             condition_document_attribute_key=condition_document_attribute_key,
@@ -3670,9 +3670,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsO
         target_document_attribute_value_deletion: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param target_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target_document_attribute_key KendraDataSource#target_document_attribute_key}.
-        :param target_document_attribute_value: target_document_attribute_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target_document_attribute_value KendraDataSource#target_document_attribute_value}
-        :param target_document_attribute_value_deletion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target_document_attribute_value_deletion KendraDataSource#target_document_attribute_value_deletion}.
+        :param target_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target_document_attribute_key KendraDataSource#target_document_attribute_key}.
+        :param target_document_attribute_value: target_document_attribute_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target_document_attribute_value KendraDataSource#target_document_attribute_value}
+        :param target_document_attribute_value_deletion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target_document_attribute_value_deletion KendraDataSource#target_document_attribute_value_deletion}.
         '''
         value = KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTarget(
             target_document_attribute_key=target_document_attribute_key,
@@ -3782,9 +3782,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsT
         target_document_attribute_value_deletion: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param target_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target_document_attribute_key KendraDataSource#target_document_attribute_key}.
-        :param target_document_attribute_value: target_document_attribute_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target_document_attribute_value KendraDataSource#target_document_attribute_value}
-        :param target_document_attribute_value_deletion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target_document_attribute_value_deletion KendraDataSource#target_document_attribute_value_deletion}.
+        :param target_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target_document_attribute_key KendraDataSource#target_document_attribute_key}.
+        :param target_document_attribute_value: target_document_attribute_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target_document_attribute_value KendraDataSource#target_document_attribute_value}
+        :param target_document_attribute_value_deletion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target_document_attribute_value_deletion KendraDataSource#target_document_attribute_value_deletion}.
         '''
         if isinstance(target_document_attribute_value, dict):
             target_document_attribute_value = KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue(**target_document_attribute_value)
@@ -3803,7 +3803,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsT
 
     @builtins.property
     def target_document_attribute_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target_document_attribute_key KendraDataSource#target_document_attribute_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target_document_attribute_key KendraDataSource#target_document_attribute_key}.'''
         result = self._values.get("target_document_attribute_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3813,7 +3813,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsT
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue"]:
         '''target_document_attribute_value block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target_document_attribute_value KendraDataSource#target_document_attribute_value}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target_document_attribute_value KendraDataSource#target_document_attribute_value}
         '''
         result = self._values.get("target_document_attribute_value")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue"], result)
@@ -3822,7 +3822,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsT
     def target_document_attribute_value_deletion(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#target_document_attribute_value_deletion KendraDataSource#target_document_attribute_value_deletion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#target_document_attribute_value_deletion KendraDataSource#target_document_attribute_value_deletion}.'''
         result = self._values.get("target_document_attribute_value_deletion")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3868,10 +3868,10 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsT
         string_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
-        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
-        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
-        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
+        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
+        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
+        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
+        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
         '''
         value = KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue(
             date_value=date_value,
@@ -3898,8 +3898,8 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsT
     @jsii.member(jsii_name="targetDocumentAttributeValue")
     def target_document_attribute_value(
         self,
-    ) -> "KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValueOutputReference":
-        return typing.cast("KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValueOutputReference", jsii.get(self, "targetDocumentAttributeValue"))
+    ) -> "KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionConditionOnValueOutputReference":
+        return typing.cast("KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionConditionOnValueOutputReference", jsii.get(self, "targetDocumentAttributeValue"))
 
     @builtins.property
     @jsii.member(jsii_name="targetDocumentAttributeKeyInput")
@@ -3987,10 +3987,10 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsT
         string_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
-        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
-        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
-        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
+        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
+        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
+        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
+        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__374e94fc584d9aef3583c3e5a0555b8a416de8b513050e88746df4d36c13df71)
@@ -4010,25 +4010,25 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsT
 
     @builtins.property
     def date_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.'''
         result = self._values.get("date_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def long_value(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.'''
         result = self._values.get("long_value")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def string_list_value(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.'''
         result = self._values.get("string_list_value")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def string_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.'''
         result = self._values.get("string_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4042,128 +4042,6 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsT
         return "KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValueOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kendraDataSource.KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValueOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1b5125c2337233c8190b8bc65fe6cc5b6f41e9250855660d73e7e9f4fc82c96e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetDateValue")
-    def reset_date_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDateValue", []))
-
-    @jsii.member(jsii_name="resetLongValue")
-    def reset_long_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLongValue", []))
-
-    @jsii.member(jsii_name="resetStringListValue")
-    def reset_string_list_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStringListValue", []))
-
-    @jsii.member(jsii_name="resetStringValue")
-    def reset_string_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStringValue", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="dateValueInput")
-    def date_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "dateValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="longValueInput")
-    def long_value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "longValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stringListValueInput")
-    def string_list_value_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "stringListValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stringValueInput")
-    def string_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stringValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dateValue")
-    def date_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "dateValue"))
-
-    @date_value.setter
-    def date_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__45e5a6a0ede63f47eb11bed31f8758df7ab838b829fccc5c6d7a1c6b0ec117f2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "dateValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="longValue")
-    def long_value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "longValue"))
-
-    @long_value.setter
-    def long_value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ce2a2c9319e17f502b4264de0e8ebccd3205384a070e651a72b5e5711aba420d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "longValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="stringListValue")
-    def string_list_value(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "stringListValue"))
-
-    @string_list_value.setter
-    def string_list_value(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bee73b5adcc91a858679a5d902c0cd955a0971dd88ad34637e40aa7d82606432)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "stringListValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="stringValue")
-    def string_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stringValue"))
-
-    @string_value.setter
-    def string_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e4eb360c3066babe6d8db893088b90a856a78a6662c50b27b57037048f35b081)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "stringValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue"]:
-        return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a8c2fecd3bd9a9a1cb5262da1a47dada2a87cc46404e52883022ddad13a7a613)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class KendraDataSourceCustomDocumentEnrichmentConfigurationOutputReference(
@@ -4208,9 +4086,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationOutputReference(
         invocation_condition: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param lambda_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.
-        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.
-        :param invocation_condition: invocation_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
+        :param lambda_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.
+        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.
+        :param invocation_condition: invocation_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
         '''
         value = KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfiguration(
             lambda_arn=lambda_arn,
@@ -4229,9 +4107,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationOutputReference(
         invocation_condition: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param lambda_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.
-        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.
-        :param invocation_condition: invocation_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
+        :param lambda_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.
+        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.
+        :param invocation_condition: invocation_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
         '''
         value = KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfiguration(
             lambda_arn=lambda_arn,
@@ -4268,8 +4146,8 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationOutputReference(
     @jsii.member(jsii_name="postExtractionHookConfiguration")
     def post_extraction_hook_configuration(
         self,
-    ) -> "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationOutputReference":
-        return typing.cast("KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationOutputReference", jsii.get(self, "postExtractionHookConfiguration"))
+    ) -> "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationOutputReference":
+        return typing.cast("KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationOutputReference", jsii.get(self, "postExtractionHookConfiguration"))
 
     @builtins.property
     @jsii.member(jsii_name="preExtractionHookConfiguration")
@@ -4352,9 +4230,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookCon
         invocation_condition: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param lambda_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.
-        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.
-        :param invocation_condition: invocation_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
+        :param lambda_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.
+        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.
+        :param invocation_condition: invocation_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
         '''
         if isinstance(invocation_condition, dict):
             invocation_condition = KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition(**invocation_condition)
@@ -4372,14 +4250,14 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookCon
 
     @builtins.property
     def lambda_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.'''
         result = self._values.get("lambda_arn")
         assert result is not None, "Required property 'lambda_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_bucket(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.'''
         result = self._values.get("s3_bucket")
         assert result is not None, "Required property 's3_bucket' is missing"
         return typing.cast(builtins.str, result)
@@ -4390,7 +4268,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookCon
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition"]:
         '''invocation_condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
         '''
         result = self._values.get("invocation_condition")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition"], result)
@@ -4425,9 +4303,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookCon
         condition_on_value: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
-        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
+        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
+        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
         '''
         if isinstance(condition_on_value, dict):
             condition_on_value = KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue(**condition_on_value)
@@ -4445,14 +4323,14 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookCon
 
     @builtins.property
     def condition_document_attribute_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.'''
         result = self._values.get("condition_document_attribute_key")
         assert result is not None, "Required property 'condition_document_attribute_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
@@ -4463,7 +4341,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookCon
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue"]:
         '''condition_on_value block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
         '''
         result = self._values.get("condition_on_value")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue"], result)
@@ -4500,10 +4378,10 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookCon
         string_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
-        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
-        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
-        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
+        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
+        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
+        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
+        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f67dffbb04f5d7b34abb50caf364214179ade130ebda84939438558754827cd3)
@@ -4523,25 +4401,25 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookCon
 
     @builtins.property
     def date_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.'''
         result = self._values.get("date_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def long_value(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.'''
         result = self._values.get("long_value")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def string_list_value(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.'''
         result = self._values.get("string_list_value")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def string_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.'''
         result = self._values.get("string_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4555,353 +4433,6 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookCon
         return "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kendraDataSource.KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__acadad16783106b2a52e1e4da86a97a7b72ca19b8cb58c7ef9c7cd32204e4c10)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetDateValue")
-    def reset_date_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDateValue", []))
-
-    @jsii.member(jsii_name="resetLongValue")
-    def reset_long_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLongValue", []))
-
-    @jsii.member(jsii_name="resetStringListValue")
-    def reset_string_list_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStringListValue", []))
-
-    @jsii.member(jsii_name="resetStringValue")
-    def reset_string_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStringValue", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="dateValueInput")
-    def date_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "dateValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="longValueInput")
-    def long_value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "longValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stringListValueInput")
-    def string_list_value_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "stringListValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stringValueInput")
-    def string_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stringValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dateValue")
-    def date_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "dateValue"))
-
-    @date_value.setter
-    def date_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5bbb0ab6cc324addc6eea6bb2c39c31ee9fc084797dd903dd4e848f948ea3fe7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "dateValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="longValue")
-    def long_value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "longValue"))
-
-    @long_value.setter
-    def long_value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd1420d6ade74938cb3db297297a590459ff21a611663aa9cd9affd4aa4ade8e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "longValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="stringListValue")
-    def string_list_value(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "stringListValue"))
-
-    @string_list_value.setter
-    def string_list_value(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__404a02f4462b6bd6cea2a59178af0df138ac43c119c4e969d8d9c3273a03fb26)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "stringListValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="stringValue")
-    def string_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stringValue"))
-
-    @string_value.setter
-    def string_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af165b3124c88d2f0344d590e7c2fe63008f07cb610cdc2f06f8ae56545a6bc1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "stringValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue"]:
-        return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a7de6d2e84853826998c71566f2e3ae5cc10665beb32dbe7eda6a9fa60be579)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kendraDataSource.KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94ee628d5d09d238392be5beffe87d70d6cc6618c8fa1b736979e587a95a8d71)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putConditionOnValue")
-    def put_condition_on_value(
-        self,
-        *,
-        date_value: typing.Optional[builtins.str] = None,
-        long_value: typing.Optional[jsii.Number] = None,
-        string_list_value: typing.Optional[typing.Sequence[builtins.str]] = None,
-        string_value: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
-        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
-        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
-        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
-        '''
-        value = KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue(
-            date_value=date_value,
-            long_value=long_value,
-            string_list_value=string_list_value,
-            string_value=string_value,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putConditionOnValue", [value]))
-
-    @jsii.member(jsii_name="resetConditionOnValue")
-    def reset_condition_on_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetConditionOnValue", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="conditionOnValue")
-    def condition_on_value(
-        self,
-    ) -> "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference":
-        return typing.cast("KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference", jsii.get(self, "conditionOnValue"))
-
-    @builtins.property
-    @jsii.member(jsii_name="conditionDocumentAttributeKeyInput")
-    def condition_document_attribute_key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "conditionDocumentAttributeKeyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="conditionOnValueInput")
-    def condition_on_value_input(
-        self,
-    ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue"]:
-        return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue"], jsii.get(self, "conditionOnValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operatorInput")
-    def operator_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "operatorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="conditionDocumentAttributeKey")
-    def condition_document_attribute_key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "conditionDocumentAttributeKey"))
-
-    @condition_document_attribute_key.setter
-    def condition_document_attribute_key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6ff1c7fd0c6ac11f5b10b508991ffef991a03b73b4a4badbedc91cc523f0cc4d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "conditionDocumentAttributeKey", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="operator")
-    def operator(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "operator"))
-
-    @operator.setter
-    def operator(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__71498d9bae0785bb868be8271a5cc3573f452fead9429307317e8f8ae338ed8b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "operator", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition"]:
-        return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fa5f00dbba79a1b41bae748280c2838aad78e0612007f86be0fafef0213ac948)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kendraDataSource.KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e93447a983bca7d324879ad94fe6f898261c65981fcd4792130f304fb22379b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putInvocationCondition")
-    def put_invocation_condition(
-        self,
-        *,
-        condition_document_attribute_key: builtins.str,
-        operator: builtins.str,
-        condition_on_value: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
-        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
-        '''
-        value = KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition(
-            condition_document_attribute_key=condition_document_attribute_key,
-            operator=operator,
-            condition_on_value=condition_on_value,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putInvocationCondition", [value]))
-
-    @jsii.member(jsii_name="resetInvocationCondition")
-    def reset_invocation_condition(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInvocationCondition", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="invocationCondition")
-    def invocation_condition(
-        self,
-    ) -> "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionOutputReference":
-        return typing.cast("KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionOutputReference", jsii.get(self, "invocationCondition"))
-
-    @builtins.property
-    @jsii.member(jsii_name="invocationConditionInput")
-    def invocation_condition_input(
-        self,
-    ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition"]:
-        return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition"], jsii.get(self, "invocationConditionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lambdaArnInput")
-    def lambda_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "lambdaArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3BucketInput")
-    def s3_bucket_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3BucketInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lambdaArn")
-    def lambda_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lambdaArn"))
-
-    @lambda_arn.setter
-    def lambda_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6c4bb6ae23049e33bffad47af7567ae1cea0ea275971bb0b3248449d8a527664)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "lambdaArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Bucket")
-    def s3_bucket(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Bucket"))
-
-    @s3_bucket.setter
-    def s3_bucket(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e79f634f2d81aaa5d0ba116c753f8369a1cb6eb8efc12a9f0e4c012c381e484e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Bucket", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfiguration"]:
-        return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfiguration"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfiguration"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd04b6b712438223c55632c32f5ea941731ad2b814083116a40be8ce355ed41c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4922,9 +4453,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
         invocation_condition: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param lambda_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.
-        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.
-        :param invocation_condition: invocation_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
+        :param lambda_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.
+        :param s3_bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.
+        :param invocation_condition: invocation_condition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
         '''
         if isinstance(invocation_condition, dict):
             invocation_condition = KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition(**invocation_condition)
@@ -4942,14 +4473,14 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
 
     @builtins.property
     def lambda_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#lambda_arn KendraDataSource#lambda_arn}.'''
         result = self._values.get("lambda_arn")
         assert result is not None, "Required property 'lambda_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_bucket(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#s3_bucket KendraDataSource#s3_bucket}.'''
         result = self._values.get("s3_bucket")
         assert result is not None, "Required property 's3_bucket' is missing"
         return typing.cast(builtins.str, result)
@@ -4960,7 +4491,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition"]:
         '''invocation_condition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#invocation_condition KendraDataSource#invocation_condition}
         '''
         result = self._values.get("invocation_condition")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition"], result)
@@ -4995,9 +4526,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
         condition_on_value: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
-        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
+        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
+        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
         '''
         if isinstance(condition_on_value, dict):
             condition_on_value = KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue(**condition_on_value)
@@ -5015,14 +4546,14 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
 
     @builtins.property
     def condition_document_attribute_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.'''
         result = self._values.get("condition_document_attribute_key")
         assert result is not None, "Required property 'condition_document_attribute_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def operator(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.'''
         result = self._values.get("operator")
         assert result is not None, "Required property 'operator' is missing"
         return typing.cast(builtins.str, result)
@@ -5033,7 +4564,7 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
     ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue"]:
         '''condition_on_value block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
         '''
         result = self._values.get("condition_on_value")
         return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue"], result)
@@ -5070,10 +4601,10 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
         string_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
-        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
-        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
-        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
+        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
+        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
+        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
+        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__abb63ee831d808200d050c25dcc8fe81c0aeb1815e598be5a5ce4de15fa45335)
@@ -5093,25 +4624,25 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
 
     @builtins.property
     def date_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.'''
         result = self._values.get("date_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def long_value(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.'''
         result = self._values.get("long_value")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def string_list_value(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.'''
         result = self._values.get("string_list_value")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def string_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.'''
         result = self._values.get("string_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5125,242 +4656,6 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
         return "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kendraDataSource.KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__632fc5b0f356b78d713058bd9020da8963539b85914e858a90fc077e953dd310)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetDateValue")
-    def reset_date_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDateValue", []))
-
-    @jsii.member(jsii_name="resetLongValue")
-    def reset_long_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLongValue", []))
-
-    @jsii.member(jsii_name="resetStringListValue")
-    def reset_string_list_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStringListValue", []))
-
-    @jsii.member(jsii_name="resetStringValue")
-    def reset_string_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStringValue", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="dateValueInput")
-    def date_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "dateValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="longValueInput")
-    def long_value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "longValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stringListValueInput")
-    def string_list_value_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "stringListValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stringValueInput")
-    def string_value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "stringValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dateValue")
-    def date_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "dateValue"))
-
-    @date_value.setter
-    def date_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c5f26af1705f39b25c76c3b45f8e5c3af99299525d3aaf642ada950b6febe4c9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "dateValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="longValue")
-    def long_value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "longValue"))
-
-    @long_value.setter
-    def long_value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e9e13215e1e0140501f45b2431b1f86b6fe73932f08869e71d165d9cc3996d3e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "longValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="stringListValue")
-    def string_list_value(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "stringListValue"))
-
-    @string_list_value.setter
-    def string_list_value(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7b735e74e568237fc551237f899998a4f37295695018dfe9871efbba1af3fdf8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "stringListValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="stringValue")
-    def string_value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stringValue"))
-
-    @string_value.setter
-    def string_value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e905877fe200971011035d9e548bf7221d93bd0747265170bf04a1204fe8b5f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "stringValue", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue"]:
-        return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf02e81ce8312e26e485a72052d486c4e72d7ccaaea7a2f9884fb7f0c930f044)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.kendraDataSource.KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__32d81220d3f7db2658a6dd30e95c71a184162abb3c4dca99e40e34be696a3e4f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putConditionOnValue")
-    def put_condition_on_value(
-        self,
-        *,
-        date_value: typing.Optional[builtins.str] = None,
-        long_value: typing.Optional[jsii.Number] = None,
-        string_list_value: typing.Optional[typing.Sequence[builtins.str]] = None,
-        string_value: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param date_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#date_value KendraDataSource#date_value}.
-        :param long_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#long_value KendraDataSource#long_value}.
-        :param string_list_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_list_value KendraDataSource#string_list_value}.
-        :param string_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#string_value KendraDataSource#string_value}.
-        '''
-        value = KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue(
-            date_value=date_value,
-            long_value=long_value,
-            string_list_value=string_list_value,
-            string_value=string_value,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putConditionOnValue", [value]))
-
-    @jsii.member(jsii_name="resetConditionOnValue")
-    def reset_condition_on_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetConditionOnValue", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="conditionOnValue")
-    def condition_on_value(
-        self,
-    ) -> "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference":
-        return typing.cast("KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference", jsii.get(self, "conditionOnValue"))
-
-    @builtins.property
-    @jsii.member(jsii_name="conditionDocumentAttributeKeyInput")
-    def condition_document_attribute_key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "conditionDocumentAttributeKeyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="conditionOnValueInput")
-    def condition_on_value_input(
-        self,
-    ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue"]:
-        return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue"], jsii.get(self, "conditionOnValueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="operatorInput")
-    def operator_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "operatorInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="conditionDocumentAttributeKey")
-    def condition_document_attribute_key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "conditionDocumentAttributeKey"))
-
-    @condition_document_attribute_key.setter
-    def condition_document_attribute_key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d49e39ca0c94a4683dbf19c9286a5060ee0a3cb3991c780fc33c01343e0c4576)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "conditionDocumentAttributeKey", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="operator")
-    def operator(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "operator"))
-
-    @operator.setter
-    def operator(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9101df7986b49c0068b8bcedc789b047954bcea1372350766f7afa97b602c63f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "operator", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition"]:
-        return typing.cast(typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6b836388e77b86398ed5058ce87114daec76eac07ce1dfa7a51cbed3949fde35)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationOutputReference(
@@ -5392,9 +4687,9 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
         condition_on_value: typing.Optional[typing.Union["KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
-        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
-        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
+        :param condition_document_attribute_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_document_attribute_key KendraDataSource#condition_document_attribute_key}.
+        :param operator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#operator KendraDataSource#operator}.
+        :param condition_on_value: condition_on_value block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#condition_on_value KendraDataSource#condition_on_value}
         '''
         value = KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition(
             condition_document_attribute_key=condition_document_attribute_key,
@@ -5412,8 +4707,8 @@ class KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConf
     @jsii.member(jsii_name="invocationCondition")
     def invocation_condition(
         self,
-    ) -> "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionOutputReference":
-        return typing.cast("KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionOutputReference", jsii.get(self, "invocationCondition"))
+    ) -> "KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionOutputReference":
+        return typing.cast("KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsConditionOutputReference", jsii.get(self, "invocationCondition"))
 
     @builtins.property
     @jsii.member(jsii_name="invocationConditionInput")
@@ -5488,9 +4783,9 @@ class KendraDataSourceTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#create KendraDataSource#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#delete KendraDataSource#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#update KendraDataSource#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#create KendraDataSource#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#delete KendraDataSource#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#update KendraDataSource#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__051be9cb155ef5d7760000cf6342931b8b114abae360d43167df7a96f2de7497)
@@ -5507,19 +4802,19 @@ class KendraDataSourceTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#create KendraDataSource#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#create KendraDataSource#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#delete KendraDataSource#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#delete KendraDataSource#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/kendra_data_source#update KendraDataSource#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/kendra_data_source#update KendraDataSource#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5675,19 +4970,13 @@ __all__ = [
     "KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTarget",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetOutputReference",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue",
-    "KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValueOutputReference",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationOutputReference",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfiguration",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue",
-    "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference",
-    "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionOutputReference",
-    "KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationOutputReference",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfiguration",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue",
-    "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValueOutputReference",
-    "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionOutputReference",
     "KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationOutputReference",
     "KendraDataSourceTimeouts",
     "KendraDataSourceTimeoutsOutputReference",
@@ -6432,43 +5721,6 @@ def _typecheckingstub__374e94fc584d9aef3583c3e5a0555b8a416de8b513050e88746df4d36
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__1b5125c2337233c8190b8bc65fe6cc5b6f41e9250855660d73e7e9f4fc82c96e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__45e5a6a0ede63f47eb11bed31f8758df7ab838b829fccc5c6d7a1c6b0ec117f2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ce2a2c9319e17f502b4264de0e8ebccd3205384a070e651a72b5e5711aba420d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bee73b5adcc91a858679a5d902c0cd955a0971dd88ad34637e40aa7d82606432(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e4eb360c3066babe6d8db893088b90a856a78a6662c50b27b57037048f35b081(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a8c2fecd3bd9a9a1cb5262da1a47dada2a87cc46404e52883022ddad13a7a613(
-    value: typing.Optional[KendraDataSourceCustomDocumentEnrichmentConfigurationInlineConfigurationsTargetTargetDocumentAttributeValue],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__c2bf319f2f7b7cc13df1b0cc3c61f1b493c3e3591e735121e6afc8f64934f512(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -6522,93 +5774,6 @@ def _typecheckingstub__f67dffbb04f5d7b34abb50caf364214179ade130ebda8493943855875
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__acadad16783106b2a52e1e4da86a97a7b72ca19b8cb58c7ef9c7cd32204e4c10(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5bbb0ab6cc324addc6eea6bb2c39c31ee9fc084797dd903dd4e848f948ea3fe7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd1420d6ade74938cb3db297297a590459ff21a611663aa9cd9affd4aa4ade8e(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__404a02f4462b6bd6cea2a59178af0df138ac43c119c4e969d8d9c3273a03fb26(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__af165b3124c88d2f0344d590e7c2fe63008f07cb610cdc2f06f8ae56545a6bc1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a7de6d2e84853826998c71566f2e3ae5cc10665beb32dbe7eda6a9fa60be579(
-    value: typing.Optional[KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationConditionConditionOnValue],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94ee628d5d09d238392be5beffe87d70d6cc6618c8fa1b736979e587a95a8d71(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6ff1c7fd0c6ac11f5b10b508991ffef991a03b73b4a4badbedc91cc523f0cc4d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__71498d9bae0785bb868be8271a5cc3573f452fead9429307317e8f8ae338ed8b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fa5f00dbba79a1b41bae748280c2838aad78e0612007f86be0fafef0213ac948(
-    value: typing.Optional[KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfigurationInvocationCondition],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3e93447a983bca7d324879ad94fe6f898261c65981fcd4792130f304fb22379b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6c4bb6ae23049e33bffad47af7567ae1cea0ea275971bb0b3248449d8a527664(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e79f634f2d81aaa5d0ba116c753f8369a1cb6eb8efc12a9f0e4c012c381e484e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cd04b6b712438223c55632c32f5ea941731ad2b814083116a40be8ce355ed41c(
-    value: typing.Optional[KendraDataSourceCustomDocumentEnrichmentConfigurationPostExtractionHookConfiguration],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__742e000a5448746e0b975626ca946ae280a2c8a998ac28666da38035d41c038d(
     *,
     lambda_arn: builtins.str,
@@ -6633,68 +5798,6 @@ def _typecheckingstub__abb63ee831d808200d050c25dcc8fe81c0aeb1815e598be5a5ce4de15
     long_value: typing.Optional[jsii.Number] = None,
     string_list_value: typing.Optional[typing.Sequence[builtins.str]] = None,
     string_value: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__632fc5b0f356b78d713058bd9020da8963539b85914e858a90fc077e953dd310(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c5f26af1705f39b25c76c3b45f8e5c3af99299525d3aaf642ada950b6febe4c9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e9e13215e1e0140501f45b2431b1f86b6fe73932f08869e71d165d9cc3996d3e(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7b735e74e568237fc551237f899998a4f37295695018dfe9871efbba1af3fdf8(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e905877fe200971011035d9e548bf7221d93bd0747265170bf04a1204fe8b5f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf02e81ce8312e26e485a72052d486c4e72d7ccaaea7a2f9884fb7f0c930f044(
-    value: typing.Optional[KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationConditionConditionOnValue],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__32d81220d3f7db2658a6dd30e95c71a184162abb3c4dca99e40e34be696a3e4f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d49e39ca0c94a4683dbf19c9286a5060ee0a3cb3991c780fc33c01343e0c4576(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9101df7986b49c0068b8bcedc789b047954bcea1372350766f7afa97b602c63f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6b836388e77b86398ed5058ce87114daec76eac07ce1dfa7a51cbed3949fde35(
-    value: typing.Optional[KendraDataSourceCustomDocumentEnrichmentConfigurationPreExtractionHookConfigurationInvocationCondition],
 ) -> None:
     """Type checking stubs"""
     pass

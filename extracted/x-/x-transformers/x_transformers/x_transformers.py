@@ -2174,7 +2174,8 @@ class FeedForward(Module):
         self,
         x,
         deep_embed = None,
-        cond_scale_offset = None
+        cond_scale_offset = None,
+        mask = None # only used by token shifting, so padding is not shifted into the sequence
     ):
         if not exists(cond_scale_offset):
             out = self.ff(x)
@@ -2477,9 +2478,9 @@ class Attention(Module):
         self.q_rmsnorm = MultiheadRMSNorm(dim_head, heads = heads) if qk_rmsnorm else None
         self.k_rmsnorm = MultiheadRMSNorm(dim_head, heads = kv_heads) if (qk_rmsnorm or k_rmsnorm) else None
 
-        # value rmsnorm
+        # value rmsnorm - values have their own head dimension and the key / value heads
 
-        self.value_rmsnorm = MultiheadRMSNorm(dim_head, heads = heads) if value_rmsnorm else None
+        self.value_rmsnorm = MultiheadRMSNorm(value_dim_head, heads = kv_heads) if value_rmsnorm else None
 
         # contextual positional encoding
         # https://arxiv.org/html/2405.18719v2
@@ -4586,7 +4587,7 @@ class AttentionLayers(Module):
             elif layer_type == 'f':
                 deep_embed = next(deep_embeds_iter, None)
                 deep_embed = pad_or_truncate_at_dim(deep_embed, layer_dim) if exists(deep_embed) else None
-                out = block(x_slice, deep_embed = deep_embed, cond_scale_offset = layer_cond_scale_offset)
+                out = block(x_slice, mask = mask, deep_embed = deep_embed, cond_scale_offset = layer_cond_scale_offset)
 
             # store first self or cross attention intermediate for value residual
 

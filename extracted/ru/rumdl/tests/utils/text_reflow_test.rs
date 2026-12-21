@@ -1515,20 +1515,23 @@ fn test_all_abbreviations_comprehensive() {
 }
 
 #[test]
-fn test_abbreviation_case_insensitivity() {
-    // All case variations should work
-    let case_variations = vec![
+fn test_abbreviation_case_forms() {
+    // Mixed-case and lowercase forms are the abbreviation.
+    for input in [
         "Talk to dr. Smith. Next sentence.",
         "Talk to Dr. Smith. Next sentence.",
-        "Talk to DR. Smith. Next sentence.",
         "Talk to dR. Smith. Next sentence.",
-    ];
-
-    for input in case_variations {
+    ] {
         let sentences = split_into_sentences(input, None, true, CjkSoftBreak::Space);
         assert_eq!(sentences.len(), 2, "Case variation '{input}' should work correctly");
         assert!(sentences[0].contains("Smith"), "First sentence should include 'Smith'");
     }
+
+    // A word in all capitals is an acronym, not the built-in abbreviation, so
+    // the sentence ends there.
+    let input = "Talk to DR. Smith. Next sentence.";
+    let sentences = split_into_sentences(input, None, true, CjkSoftBreak::Space);
+    assert_eq!(sentences.len(), 3, "{sentences:?}");
 }
 
 #[test]
@@ -4905,12 +4908,166 @@ fn test_image_link_not_broken_at_alt_text_spaces() {
 }
 
 #[test]
+fn paragraph_reflow_byte_range_covers_the_original_lines() {
+    for ending in ["\n", "\r\n"] {
+        for prefix in ["", "> "] {
+            for trailing in ["", ending] {
+                let intro = format!("# 🎉{ending}{ending}");
+                let paragraph =
+                    format!("{prefix}One two three four five{ending}{prefix}six seven eight nine.{trailing}");
+                let suffix = if trailing.is_empty() { "" } else { "\nNext paragraph" };
+                let content = format!("{intro}{paragraph}{suffix}");
+                let result = reflow_paragraph_at_line(&content, 4, 18).unwrap();
+                assert_eq!(result.start_byte, intro.len());
+                assert_eq!(result.end_byte, intro.len() + paragraph.len());
+                assert_eq!(result.reflowed_text.ends_with('\n'), !trailing.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn test_reflow_paragraph_at_line_uses_visual_width() {
     let content = "Hello 你好世界测试文本在这里显示出来 world.\n";
     let result = reflow_paragraph_at_line(content, 1, 30);
 
     // The function should succeed and produce a reflow
     assert!(result.is_some(), "Should reflow the paragraph");
+}
+
+#[test]
+fn manual_reflow_skips_front_matter_before_parsing_markdown() {
+    let prose = "One two three four five six.";
+    for metadata in [
+        "---\nexample: |\n  ~~~\n---",
+        "---\nexample: |\n  <!--\n---",
+        "+++\nexample = '''\n~~~\n'''\n+++",
+    ] {
+        let prefix = format!("\u{feff}{}\r\n\r\n", metadata.replace('\n', "\r\n"));
+        let text = format!("{prefix}{prose}\r\n~~~\r\n{prose}\r\n~~~");
+        let line = prefix.lines().count() + 1;
+        let result = reflow_paragraph_at_line(&text, line, 16).unwrap();
+        assert_eq!(result.start_byte, prefix.len());
+        assert_eq!(result.end_byte, prefix.len() + prose.len() + 2);
+        assert!(reflow_paragraph_at_line(&text, line + 2, 16).is_none());
+    }
+}
+
+#[test]
+fn manual_reflow_cannot_edit_or_include_metadata() {
+    let text = "+++\ndescription = \"A long description of this page.\"\n+++\nOne two three four five six.";
+    assert!(reflow_paragraph_at_line(text, 2, 16).is_none());
+    assert!(reflow_paragraph_at_line(text, 4, 16).is_none());
+}
+
+#[test]
+fn manual_reflow_preserves_a_leading_byte_order_mark() {
+    let text = "\u{feff}One two three four five six.\r\n~~~text\r\ncode\r\n~~~";
+    let result = reflow_paragraph_at_line(text, 1, 16).unwrap();
+    assert_eq!(result.start_byte, '\u{feff}'.len_utf8());
+    assert_eq!(result.end_byte, text.find("~~~").unwrap());
+    assert_eq!(result.reflowed_text, "One two three\nfour five six.\n");
+}
+
+#[test]
+fn manual_reflow_stops_at_both_sides_of_protected_blocks() {
+    let prose = "One two three four five six.";
+    for ending in ["\n", "\r\n"] {
+        for block in [
+            "Heading on\ntwo lines\n===",
+            "Heading on\ntwo lines\n---",
+            "<pre>\nkeep    spacing\n</pre>",
+            "```text\nprose inside a fence\n```",
+        ] {
+            let before = if block.starts_with("Heading") {
+                // A setext heading includes every preceding paragraph line.
+                format!("{prose}{ending}{ending}")
+            } else {
+                format!("{prose}{ending}")
+            };
+            let prefix = format!("{before}{}{ending}", block.replace('\n', ending));
+            let content = format!("{prefix}{prose}");
+            for line in before.lines().count() + 1..=prefix.lines().count() {
+                assert!(
+                    reflow_paragraph_at_line(&content, line, 16).is_none(),
+                    "{content:?} at {line}"
+                );
+            }
+            let first = reflow_paragraph_at_line(&content, 1, 16).unwrap();
+            assert_eq!(&content[first.start_byte..first.end_byte], format!("{prose}{ending}"));
+            let last = reflow_paragraph_at_line(&content, prefix.lines().count() + 1, 16).unwrap();
+            assert_eq!(&content[last.start_byte..last.end_byte], prose, "{content:?}");
+            assert_eq!(last.reflowed_text, "One two three\nfour five six.");
+        }
+    }
+}
+
+#[test]
+fn manual_reflow_skips_unclosed_and_nested_fences() {
+    for open in ["```rust", "~~~", "  ~~~~text", "- ```", "\u{feff}```text"] {
+        let content = format!("{open}\n  one two three four five six\n  another line");
+        for line in 2..=3 {
+            assert!(
+                reflow_paragraph_at_line(&content, line, 12).is_none(),
+                "{open:?} at {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn quoted_code_span_whitespace_does_not_split_manual_reflow() {
+    for ending in ["   ", "\\", " "] {
+        let before = "> Previous segment.  \r\n";
+        let quote = format!("> Code `a{ending}\r\n> b` here.\r\n");
+        let text = format!("{before}{quote}\r\nAfter");
+        for line in [2, 3] {
+            let result = reflow_paragraph_at_line(&text, line, 40).expect("one quoted segment");
+            assert_eq!(result.start_byte, before.len());
+            assert_eq!(result.end_byte, before.len() + quote.len());
+            assert_eq!(result.reflowed_text, format!("> Code `a{ending} b` here.\n"));
+        }
+    }
+}
+
+#[test]
+fn manual_quote_reflow_leaves_code_spans_crossing_into_indentation_alone() {
+    for next in [">   b` here.", "  b` here."] {
+        let text = format!("> Code `a   \n{next}\n");
+        for line in [1, 2] {
+            assert!(
+                reflow_paragraph_at_line(&text, line, 40).is_none(),
+                "{text:?} at {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn manual_quote_reflow_never_starts_partway_through_code() {
+    let fence = "> ~~~python\n> x = 1  \n> print(\"one two three four five six\")\n> ~~~\n";
+    let lazy = "> First.  \nLazy `a\n> b \n> c` ends here.\n";
+    for text in [fence, lazy] {
+        assert!(reflow_paragraph_at_line(text, 3, 20).is_none(), "{text:?}");
+    }
+}
+
+#[test]
+fn manual_quote_reflow_preserves_setext_headings() {
+    let heading = "> Intro  \n> Heading\n> ===\n> Body\n";
+    assert!(reflow_paragraph_at_line(heading, 2, 80).is_none());
+    let literal = "> Intro  \n>     ===\n";
+    assert!(reflow_paragraph_at_line(literal, 2, 80).is_none());
+}
+
+#[test]
+fn manual_quote_reflow_keeps_nonbreaking_spaces_on_lazy_lines() {
+    let text = "> Code `a  \n\u{a0}b` here.\n";
+    let result = reflow_paragraph_at_line(text, 1, 40).expect("a lazy continuation inside code");
+    assert_eq!(result.reflowed_text, "> Code `a   \u{a0}b` here.\n");
+    let text = "> First  \n> Next\n\u{a0}word\n";
+    let result = reflow_paragraph_at_line(text, 2, 40).expect("a lazy continuation after a hard break");
+    assert_eq!(result.reflowed_text, "> Next \u{a0}word\n");
 }
 
 #[test]
@@ -7841,4 +7998,75 @@ fn reflow_markdown_wrap_code_spans_false_keeps_code_whole_while_emphasis_wraps()
         reflow_markdown(input, &options(false)),
         "Alpha **bold words that go on\nand on**\n`one two three four five`\nomega."
     );
+}
+
+#[test]
+fn first_line_length_narrows_only_the_first_line_when_wrapping_greedily() {
+    let text = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda";
+    let plain = ReflowOptions {
+        line_length: 20,
+        ..Default::default()
+    };
+    let narrowed = ReflowOptions {
+        line_length: 20,
+        first_line_length: Some(12),
+        ..Default::default()
+    };
+    let plain_lines = reflow_line(text, &plain);
+    let narrowed_lines = reflow_line(text, &narrowed);
+    assert_eq!(plain_lines[0], "alpha beta gamma");
+    assert_eq!(narrowed_lines[0], "alpha beta");
+    assert_eq!(
+        narrowed_lines[1..],
+        ["gamma delta epsilon", "zeta eta theta iota", "kappa lambda"]
+    );
+}
+
+#[test]
+fn first_line_length_keeps_a_word_wider_than_it_on_the_first_line() {
+    let options = ReflowOptions {
+        line_length: 20,
+        first_line_length: Some(5),
+        ..Default::default()
+    };
+    let lines = reflow_line("unbreakable-word and more words here to fill", &options);
+    // The word cannot be broken, so it stays on the first line and the rest
+    // wraps at the line length.
+    assert_eq!(lines, ["unbreakable-word and", "more words here to", "fill"]);
+}
+
+#[test]
+fn first_line_length_leaves_text_that_fits_on_one_line_alone() {
+    let options = ReflowOptions {
+        line_length: 20,
+        first_line_length: Some(12),
+        ..Default::default()
+    };
+    assert_eq!(reflow_line("short text", &options), ["short text"]);
+}
+
+#[test]
+fn first_line_length_boundary_is_inclusive_and_one_more_column_wraps() {
+    let options = ReflowOptions {
+        line_length: 20,
+        first_line_length: Some(13),
+        ..Default::default()
+    };
+    // The first line is exactly 13 columns and stays.
+    let lines = reflow_line("aaaaa bbbbb c dddd eeee", &options);
+    assert_eq!(
+        lines,
+        ["aaaaa bbbbb c", "dddd eeee"],
+        "13 columns must fit the first line"
+    );
+    // One column more does not fit.
+    let lines = reflow_line("aaaaa bbbbb cc dddd eeee", &options);
+    assert_eq!(
+        lines,
+        ["aaaaa bbbbb", "cc dddd eeee"],
+        "14 columns must not fit the first line"
+    );
+    // The lines after the first keep the full width, up to exactly 20.
+    let lines = reflow_line("aaaaa bbbbb c dddddddddd eeeeeeeee f", &options);
+    assert_eq!(lines, ["aaaaa bbbbb c", "dddddddddd eeeeeeeee", "f"]);
 }

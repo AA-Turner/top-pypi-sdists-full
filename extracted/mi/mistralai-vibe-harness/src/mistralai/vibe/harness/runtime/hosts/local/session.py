@@ -4,6 +4,7 @@ import asyncio
 import functools
 import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -14,6 +15,7 @@ from ....core import protocol as core_protocol
 from ...agents.execution import AgentRuntimeBinding
 from ...capabilities import (
     CapabilityCallbackPort,
+    CapabilityRelistResult,
     DirectCapabilityCallableAdapter,
     McpCapabilityHost,
     McpSourceConfiguration,
@@ -22,7 +24,12 @@ from ...capabilities import (
     McpToolCatalog,
     MistralConnectorHost,
 )
+from ...capabilities.app_tool_calls import (
+    DEFAULT_APP_TOOL_CALL_POLICY,
+    AppToolCallPolicy,
+)
 from ...capabilities.binding import DEFAULT_CALLBACK_TIMEOUT, RuntimeCapabilityBinder
+from ...capabilities.listing_reuse import ListingReuse
 from ...capabilities.manager import CapabilityManager
 from ...capabilities.plugin_mount import PluginCatalog, PluginMount
 from ...capabilities.registrations import (
@@ -164,6 +171,7 @@ class LocalSessionHost:
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
         process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
+        app_tool_call_policy: AppToolCallPolicy = DEFAULT_APP_TOOL_CALL_POLICY,
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         completion_notice_policy: CompletionNoticePolicy = CompletionNoticePolicy.ALL,
         agents: AgentRuntimeBinding | None = None,
@@ -225,6 +233,7 @@ class LocalSessionHost:
         self._turn_policy = turn_policy
         self._notification_policy = notification_policy
         self._process_watcher_policy = process_watcher_policy
+        self._app_tool_call_policy = app_tool_call_policy
         self._completion_policy = completion_policy
         self._agents = agents
         # Told the id of each Turn the Runtime starts with no command from its controller,
@@ -438,6 +447,7 @@ class LocalSessionHost:
             turn_policy=self._turn_policy,
             notification_policy=self._notification_policy,
             process_watcher_policy=self._process_watcher_policy,
+            app_tool_call_policy=self._app_tool_call_policy,
             config=harness_config,
             initial_history=initial_history or [],
             initial_history_entry_count=initial_history_entry_count,
@@ -483,6 +493,11 @@ class LocalSessionHost:
             on_created_at=on_created_at,
         )
         if self._sandbox is not None and self._sandbox.durability is not None:
+            # TODO(in-process-checkpoint-cleanup): this host never calls the coordinator's
+            # `session_ended()`, since closing a Runtime here does not end the Session: it can
+            # reload over the same sandbox. So the Session's last checkpoint stays until the
+            # provider expires it. Done when the host calls `session_ended()` where the Session
+            # ends for good, after its sandbox is deleted.
             try:
                 from ...sandbox import SandboxCoordinator
 
@@ -568,7 +583,22 @@ class LocalSessionHost:
                 moved_tools=moved_tools,
                 context_messages=context_messages,
                 agents=agents,
-                reuse_unchanged_mcp_listings=True,
+                reuse_listings="healthy_mcp",
+            )
+
+    async def relist_capability_sources(
+        self,
+        runtime: SessionRuntime,
+        source_ids: AbstractSet[str],
+        *,
+        connectors: bool = False,
+    ) -> CapabilityRelistResult:
+        """List the named MCP sources (and optionally connectors) again and install any change."""
+
+        with session_log_ids(runtime.state.session_id):
+            return await runtime._relist_capability_sources(
+                source_ids,
+                connectors=connectors,
             )
 
     async def _refresh_session(
@@ -582,7 +612,7 @@ class LocalSessionHost:
         moved_tools: MovedTools | None,
         context_messages: Sequence[ContextMessage],
         agents: AgentRuntimeBinding | None = None,
-        reuse_unchanged_mcp_listings: bool = False,
+        reuse_listings: ListingReuse | None = None,
     ) -> None:
         # Session inputs are immutable for the Session lifetime, so a refresh
         # that introduces a declaration this Session never received can never
@@ -647,7 +677,7 @@ class LocalSessionHost:
             ),
             context_messages=context_messages,
             agents=agents,
-            reuse_unchanged_mcp_listings=reuse_unchanged_mcp_listings,
+            reuse_listings=reuse_listings,
         )
         if self._agents is None and runtime._agents is not None:
             self._agents = runtime._agents
@@ -681,6 +711,8 @@ class LocalSessionHost:
             config,
             fetcher_factory=self._catalogue_fetcher_factory,
             http_transport_pool=self._http_transport_pool,
+            credentials=self._provider_credentials,
+            credential_timeout_seconds=self._completion_policy.catalogue_credential_timeout_seconds,
         )
         self._warnings.emit_all(result.warnings)
         return result.snapshot

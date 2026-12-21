@@ -27,6 +27,9 @@ CONFIG_DEFAULTS = {
     "SITE_SYMBOL": None,
     "SITE_LOGO": None,
     "SITE_FAVICONS": [],
+    "THEME": None,
+    "THEME_ACCENT": None,
+    "THEME_BASE": None,
     "SHOW_HISTORY": True,
     "SHOW_VIEW_ON_SITE": True,
     "SHOW_LANGUAGES": False,
@@ -104,6 +107,7 @@ CONFIG_DEFAULTS = {
     "SIDEBAR": {
         "show_search": False,
         "show_all_applications": False,
+        "dark": False,
         "rail": False,
         "navigation": [],
     },

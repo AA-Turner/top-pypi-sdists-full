@@ -1,6 +1,7 @@
 """run git read-only and record provenance: HEAD, branch, dirty, and why git could not say."""
 
 from __future__ import annotations
+import hashlib
 import os
 import subprocess
 from typing import Any
@@ -150,6 +151,28 @@ def git_provenance(cwd: str) -> tuple[dict[str, Any] | None, str | None]:
         return None, str(exc) or type(exc).__name__
     notice_old_snapshot_refs(cwd)
     return info, error
+
+
+def is_same_as_head(cwd: str, path: str, sha256: str) -> bool:
+    """Is ``path`` (relative to ``cwd``) committed at HEAD with exactly these bytes (``sha256``)? False when it is
+    untracked, new, changed, or git cannot say. `.probeallow` pins only such a file: its hash is then one anyone
+    with the repo can compute already (E10)."""
+    try:
+        process = subprocess.Popen(
+            ["git", "cat-file", "blob", f"HEAD:./{path}"],
+            cwd=cwd,
+            env=_read_only(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return False
+    digest = hashlib.sha256()
+    with process:
+        assert process.stdout is not None
+        for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
+            digest.update(chunk)
+    return process.returncode == 0 and digest.hexdigest() == sha256
 
 
 def _common_dir(cwd: str) -> str | None:

@@ -943,7 +943,13 @@ pub async fn handle_privacy(cmd: PrivacyCommands, ctx: CliContext) -> Result<()>
             env_file,
             command,
         } => {
-            let status = commands::privacy_run::run(client, &env, &env_file, &command).await?;
+            let status = commands::privacy_run::run(
+                || Ok(ctx.clone().resolve_connection()?.get_client()),
+                &env,
+                &env_file,
+                &command,
+            )
+            .await?;
             if status != 0 {
                 std::process::exit(status);
             }
@@ -1082,6 +1088,7 @@ pub async fn handle_config(cmd: Option<ConfigCommands>, ctx: CliContext) -> Resu
                     );
                     Ok(())
                 }
+                Err(error @ Error::Config(_)) => Err(error),
                 Err(error) => {
                     print!(
                         "{}",
@@ -2246,12 +2253,13 @@ pub async fn handle_grep(
     exclude_uri: Option<String>,
     pattern: String,
     ignore_case: bool,
-    after_context: i32,
+    tags: Vec<String>,
+    files_with_matches: bool,
     before_context: i32,
+    after_context: i32,
+    fields: Option<Vec<String>>,
     node_limit: i32,
     level_limit: i32,
-    tags: Vec<String>,
-    fields: Option<Vec<String>>,
     strict: bool,
     ctx: CliContext,
 ) -> Result<()> {
@@ -2276,11 +2284,14 @@ pub async fn handle_grep(
     if strict {
         params.push("--strict".to_string());
     }
-    if after_context > 0 {
-        params.push(format!("-a {}", after_context));
+    if files_with_matches {
+        params.push("-l".to_string());
     }
     if before_context > 0 {
         params.push(format!("-b {}", before_context));
+    }
+    if after_context > 0 {
+        params.push(format!("-a {}", after_context));
     }
     if !tags.is_empty() {
         params.push(format!("--tags {}", tags.join(",")));
@@ -2297,12 +2308,13 @@ pub async fn handle_grep(
         exclude_uri,
         &pattern,
         ignore_case,
-        after_context,
+        &tags,
+        files_with_matches,
         before_context,
+        after_context,
+        fields.as_ref().is_some_and(|items| items.iter().any(|item| item == "tags")),
         node_limit,
         level_limit,
-        &tags,
-        fields.as_ref().is_some_and(|items| items.iter().any(|item| item == "tags")),
         strict,
         ctx.output_format,
         ctx.compact,

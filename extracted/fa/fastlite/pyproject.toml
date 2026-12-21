@@ -1,11 +1,53 @@
 [build-system]
-requires = ["setuptools>=64.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name="fastlite"
-requires-python=">=3.10"
-dynamic = [ "keywords", "description", "version", "dependencies", "optional-dependencies", "readme", "license", "authors", "classifiers", "entry-points", "scripts", "urls"]
+name = "fastlite"
+description = "A bit of extra usability for sqlite"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{name = "Jeremy Howard", email = "info@fast.ai"}]
+keywords = ['nbdev', 'jupyter', 'notebook', 'python', 'sqlite', 'sql']
+classifiers = ["Natural Language :: English", "Intended Audience :: Developers", "Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only"]
+dependencies = ['fastcore>=1.12.27', 'apswutils>=0.1.2']
+version = "0.2.5"
 
-[tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "settings.ini" }, { file = "setup.py" }]
+[project.urls]
+Repository = "https://github.com/AnswerDotAI/fastlite"
+Documentation = "https://AnswerDotAI.github.io/fastlite"
+
+
+[project.entry-points.fastship]
+fastlite = "fastlite._modidx:d"
+[project.optional-dependencies]
+dev = ['graphviz']
+
+[tool.setuptools.packages.find]
+include = ["fastlite"]
+
+[tool.chkstyle]
+skip_paths = ["_modidx.py"]
+
+[tool.fastship]
+to-meta = ["export"]
+allowed-metadata-keys = ['solveit']
+allowed-cell-metadata-keys = ['solveit_ai']
+math = "dollars"
+title = "fastlite"
+site-url = "https://AnswerDotAI.github.io/fastlite"
+description = "A bit of extra usability for sqlite"
+open-graph = true
+toc = true
+exclude = ["chinook.sqlite", "db_dc.py"]
+
+[tool.fastship.twitter-card]
+card-style = "summary"
+creator = "@jeremyphoward"
+site = "@jeremyphoward"
+
+[[tool.fastship.tools]]
+icon = "github"
+href = "https://github.com/AnswerDotAI/fastlite"
+label = "GitHub"

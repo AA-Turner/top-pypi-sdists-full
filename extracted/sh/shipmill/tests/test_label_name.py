@@ -29,6 +29,7 @@ from shipmill.land_window import LandWindow
 from shipmill.model import LabelName, Labels
 from shipmill.status import Pull, read_pulls
 
+from . import source_tree
 from .conftest import Repo
 from .test_app_gh_merge import CODE, MERGES, FakeReads, Reader, Runner, connected, gh, sent_to_gh
 from .test_gate_walk import changed, graphql_answer, pull
@@ -106,7 +107,8 @@ def record(name: str) -> Label:
 
 def test_s151_3_the_registry_declares_no_label_name_and_its_records_hold_the_model_s() -> None:
     assert "LabelName" not in classes("label_registry")
-    assert "LabelName" in classes("model")
+    # spec 166: LabelName is lifted into domain.label, and model imports it back
+    assert "LabelName" in classes("domain/label") and model.LabelName is LabelName
     names = [label.identity for label in REGISTRY if not isinstance(label.identity, Prefix)]
     assert any(type(i) is LabelName for i in names)
     assert REGISTRY.by_name("Needs-Decision") is REGISTRY.by_name(NEEDS_DECISION)
@@ -137,9 +139,10 @@ def test_s151_3_model_imports_nothing_from_the_registry() -> None:
     body = ast.parse((SRC / "model.py").read_text(encoding="utf-8")).body
     typing_only = [n for n in body if isinstance(n, ast.If) and ast.unparse(n.test) == "TYPE_CHECKING"]
     assert not {m for m in imports_of(body) if m.startswith("shipmill.label_registry")}
-    # at run time the model imports nothing but errors from the package; a type-only import
-    # (spec 149's Clause) loads nothing
-    assert imports_of([n for n in body if n not in typing_only]) == {"shipmill.errors"}
+    # at run time the model imports nothing but the domain/ it moves into (spec 166) from the
+    # package, which imports nothing outside it (tests/test_v2_imports.py); a type-only import loads nothing
+    loaded = imports_of([n for n in body if n not in typing_only])
+    assert {m for m in loaded if not m.startswith("shipmill.domain.")} == set()
 
 
 # -- S-151-4: status reads ready and maintainer from one Labels --------------------------------
@@ -311,11 +314,11 @@ EXEMPT = {"model.py", "deploy_runner.py", "init.py"}  # the comparison itself, a
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
 
 
-def lowered_labels(source: str) -> list[int]:
+def lowered_labels(source: str | ast.Module) -> list[int]:
     """The lines of each `.lower()` or `.casefold()` call whose receiver, or the iterable of a
     comprehension it sits in, names a label: a name, attribute, key or call whose text holds
-    `label` in any case"""
-    tree = ast.parse(source)
+    `label` in any case. source is a module's text, or its tree as `source_tree` parsed it"""
+    tree = source if isinstance(source, ast.Module) else ast.parse(source)
     parents: dict[ast.AST, ast.AST] = {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
@@ -370,11 +373,13 @@ def test_s151_9_the_scan_passes_what_lowers_no_label(source: str) -> None:
 def test_s151_9_no_module_but_the_model_and_the_runner_s_lowers_a_label_s_name() -> None:
     found = {
         path.name: lines
-        for path in sorted(SRC.glob("*.py"))
-        if path.name not in EXEMPT and (lines := lowered_labels(path.read_text(encoding="utf-8")))
+        for path in source_tree.files()
+        if path.parent == source_tree.SRC  # the package's own modules, not its subpackages'
+        and path.name not in EXEMPT
+        and (lines := lowered_labels(source_tree.tree(path)))
     }
     assert found == {}
-    assert lowered_labels((SRC / "deploy_runner.py").read_text(encoding="utf-8"))  # the scan reads it
+    assert lowered_labels(source_tree.tree(source_tree.SRC / "deploy_runner.py"))  # the scan reads it
 
 
 # -- S-151-14: the inventory ------------------------------------------------------------------

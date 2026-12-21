@@ -86,7 +86,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UptimeMonitorUpdate,
 ) -> Response[Error | UptimeMonitorDetail]:
-    """Pause, resume, rename or set where a monitored address is checked from.
+    """Pause, resume, rename, change the expected text or set where an address is checked from.
 
      Gated on `uptime.manage`. ⛔ The **URL cannot be changed**: a monitor's Core Web Vitals readings are
     joined back to it by that canonical string, so a mutable URL would silently re-point a monitor at
@@ -123,7 +123,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UptimeMonitorUpdate,
 ) -> Error | UptimeMonitorDetail | None:
-    """Pause, resume, rename or set where a monitored address is checked from.
+    """Pause, resume, rename, change the expected text or set where an address is checked from.
 
      Gated on `uptime.manage`. ⛔ The **URL cannot be changed**: a monitor's Core Web Vitals readings are
     joined back to it by that canonical string, so a mutable URL would silently re-point a monitor at
@@ -155,7 +155,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UptimeMonitorUpdate,
 ) -> Response[Error | UptimeMonitorDetail]:
-    """Pause, resume, rename or set where a monitored address is checked from.
+    """Pause, resume, rename, change the expected text or set where an address is checked from.
 
      Gated on `uptime.manage`. ⛔ The **URL cannot be changed**: a monitor's Core Web Vitals readings are
     joined back to it by that canonical string, so a mutable URL would silently re-point a monitor at
@@ -190,7 +190,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UptimeMonitorUpdate,
 ) -> Error | UptimeMonitorDetail | None:
-    """Pause, resume, rename or set where a monitored address is checked from.
+    """Pause, resume, rename, change the expected text or set where an address is checked from.
 
      Gated on `uptime.manage`. ⛔ The **URL cannot be changed**: a monitor's Core Web Vitals readings are
     joined back to it by that canonical string, so a mutable URL would silently re-point a monitor at

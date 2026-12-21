@@ -280,11 +280,24 @@ class Hwp5Error(HwpxError, ValueError):
     holds content the HWP 5.0 writer cannot express), ``hwp5-overwrite-source``
     (a save, in either format, aimed at the ``.hwp`` file the document was opened
     from), ``hwp5-overwrite-existing`` (any write aimed at an ``.hwp`` file that is
-    already there) and ``hwp5-write-lossy-source`` (an ``.hwp`` save of a document
-    that opened with content left out).
+    already there), ``hwp5-write-lossy-source`` (an ``.hwp`` save of a document
+    that opened with content left out) and ``hwp5-conversion-loss`` (an open with
+    ``on_conversion_loss="error"`` of a file that does not convert whole).
     """
 
     default_code = "hwp5-damaged"
+
+
+class HwpxEncryptionError(HwpxError, ValueError):
+    """A password-protected HWPX could not be decrypted.
+
+    ``code`` says why: ``open-password-wrong`` (the password does not open the document),
+    ``open-crypto-missing`` (the optional ``cryptography`` package is not installed) or
+    ``open-encryption-unsupported`` (the document declares encryption this library does not
+    read, or its declaration is damaged). The password is never part of the message or context.
+    """
+
+    default_code = "open-encryption-unsupported"
 
 
 class Hwp5ConversionWarning(UserWarning):
@@ -294,8 +307,17 @@ class Hwp5ConversionWarning(UserWarning):
     """
 
 
+class UnknownNameWarning(UserWarning):
+    """A value was assigned to a name a paragraph, run, table, cell or object does not have.
+
+    ``table.numberingType = "NONE"`` only makes a Python attribute: the file is
+    not changed. The message names the public name that was most likely meant
+    (``numbering_type``). 7.x keeps the assignment and warns; 8.0 may refuse it.
+    """
+
+
 class ReplaceScopeWarning(UserWarning):
-    """``doc.text.replace`` changed nothing, but the text is in the document.
+    """``doc.text.replace`` left matches outside its default scope.
 
     The default looks only inside one run of a body paragraph. The text was found
     in a table cell, a text box, a header or another place outside the body, or
@@ -395,6 +417,7 @@ ERROR_CODES: dict[str, str] = {
     "document-name-removed": "7.0에서 없어지거나 바뀐 6.x 이름(루트 HwpxDocument·묶음·모델·값 형식·모듈의 이름)을 불렀다(새 자리는 context.replacement).",
     "document-name-moved": "7.0에서 python-hwpx-automation으로 옮긴 문서 메서드(doc.text.markdown 등 묶음 메서드 8개, export_markdown 등 루트 옛 이름 5개)를 불렀다(새 자리는 context.replacement, 설치는 context.install).",
     "document-seed-invalid": "new()/open() 의 seed 가 정수가 아니다.",
+    "document-on-conversion-loss-invalid": "open() 의 on_conversion_loss 가 'report'·'error' 가 아니다.",
     "document-clock-invalid": "new()/open() 의 now 가 datetime 이 아니다.",
     "section-missing": "문서에 섹션이 하나도 없다.",
     "section-not-found": "섹션 인덱스가 범위를 벗어났다.",
@@ -431,6 +454,8 @@ ERROR_CODES: dict[str, str] = {
     "paragraph-remove-last": "구역·셀·머리말·꼬리말의 마지막 문단은 지울 수 없다(담은 곳은 context.container).",
     "paragraph-alignment-invalid": "문단 정렬 값이 LEFT/CENTER/RIGHT/JUSTIFY/DISTRIBUTE/DISTRIBUTE_SPACE 밖이다.",
     "paragraph-format-invalid": "문단 서식 값의 형이 틀렸거나 범위 밖이다(여백·간격은 수, 간격은 음수 불가, 줄 나눔 기준·condense 어휘).",
+    "paragraph-merge-break": "다음 문단이 새 쪽이나 새 단에서 시작해 문단을 합칠 수 없다.",
+    "paragraph-merge-last": "같은 문단 목록에 이어서 합칠 다음 문단이 없다.",
     "paragraph-range-invalid": "글자 위치(start·end·offset)가 int 가 아니거나 paragraph.text 범위 밖이다.",
     "paragraph-range-crosses-element": "바꿀 글자 범위가 한 덩이 글이 아니다(탭·줄 바꿈·컨트롤·개체가 끼어 있다).",
     "paragraph-split-inside-element": "나눌 위치가 hp:t 안의 나눌 수 없는 요소(글자를 가진 요소) 한가운데다.",
@@ -475,9 +500,12 @@ ERROR_CODES: dict[str, str] = {
     "table-grid-too-large": "파일이 적은 칸 병합(rowSpan·colSpan)이나 표의 행·열 수가 한 칸에 65,535, 표 하나에 격자 100만 자리를 넘는다(실제 표가 아니다).",
     "table-merge-range-invalid": "병합 범위가 표 밖이거나 사각형이 아니거나 'A1:B2' 꼴이 아니다.",
     "table-size-invalid": "새 표의 행·열 수가 1 이상의 int 가 아니다(bool 도 거부).",
+    "table-cell-name-conflict": "합치려는 셀의 필드 이름이 서로 달라 한 칸에 모두 유지할 수 없다.",
+    "table-cell-memo-range-unsupported": "셀 글을 바꿀 때 메모 선택 범위를 안전하게 대응시킬 수 없다.",
     "table-cell-remove-unsupported": "표 칸 하나만 지우면 격자에 구멍이 나서 거부했다(행·열 삭제나 병합을 쓴다).",
     "table-cell-no-sublist": "hp:subList 없이 문단을 바로 품은 칸(한/글이 쓰지도 열지도 않는 꼴)에 쓰려 해서 거부했다(읽기만 한다).",
     "table-position-missing": "표에 hp:pos 가 없어 글자처럼 취급을 바꿀 수 없다.",
+    "table-fix-page-overflow-scope": "fix_page_overflow 의 scope 가 'all'·'edited' 가 아니다.",
     "table-treat-as-char-value": "글자처럼 취급(treat_as_char)에 True·False 가 아닌 값을 주었다.",
     "table-width-value": "표 폭(width)이 0 초과 2**31 미만의 int(HWPUNIT)가 아니다(bool 도 거부).",
     "table-row-heights-value": "행 높이(heights)가 행마다 하나씩인 양의 int(HWPUNIT)가 아니다.",
@@ -683,6 +711,10 @@ ERROR_CODES: dict[str, str] = {
     "shape-raw-tag-empty": "탈출구 add_shape/add_raw 에 줄 태그 이름이 비어 있다.",
     "shape-out-margin-value": "개체 바깥 여백(out_margins)이 0 이상 2**31 미만의 int(HWPUNIT)가 아니다(bool 도 거부).",
     # -- 미디어 ----------------------------------------------------------
+    "media-picture-aspect": (
+        "add_picture에 keep_aspect=True로 준 너비나 높이가 0이거나(mm 환산 포함, zero-size), "
+        "두 치수를 모두 주었거나(both-sizes), 원본 픽셀 크기를 읽을 수 없다(unreadable)."
+    ),
     "media-picture-not-found": "picture_index 번째 그림이 없다(binaryItemIDRef 로 고른 경우 그 안에서).",
     "media-image-invalid": "그림 형식 이름을 모르거나, 데이터의 첫 바이트가 그 형식의 그림이 아니다(context.detected).",
     "media-item-id-taken": "그 이진 항목 id 가 이미 쓰이고 있다.",
@@ -713,12 +745,15 @@ ERROR_CODES: dict[str, str] = {
     "track-format-change-unconfirmed": "글자·문단 모양 변경 추적(CharShape/ParaShape)은 쓰지도 거절하지도 않는다(본문이 가리키는 것은 수락도) — 한/글 2024는 스키마대로 쓴 서식 변경을 저장 때 버린다.",
     "track-selector-conflict": "수락·거절할 변경을 change 와 author 로 함께 골랐다(하나만 준다).",
     # -- 책갈피·하이퍼링크·상호 참조 ---------------------------------------
+    "ref-text-range-unsupported": "변경할 글에서 책갈피나 필드의 대상을 안전하게 정할 수 없다.",
+    "ref-bookmark-name-conflict": "이름이 겹쳐 링크가 가리키는 책갈피를 구분할 수 없다.",
+    "ref-bookmark-name-unsupported": "연결된 하이퍼링크나 상호참조에 새 책갈피 이름을 기록할 수 없다.",
     "ref-bookmark-name-empty": "책갈피 이름이 비어 있다.",
     "ref-link-target-empty": "하이퍼링크 대상이 비어 있다.",
     "ref-link-end-missing": "하이퍼링크의 끝이 그 문단에 없어 글을 고칠 수 없다.",
     "toc-no-headings": "차례에 넣을 개요 문단(수준 1~levels)이나 모을 스타일의 문단이 문서에 없다.",
     "toc-lists-value": "차례에 모을 것(lists)이 이름의 나열이 아니거나 headings·tables·pictures·equations 밖의 이름이 있다.",
-    "toc-lists-unmeasured": "차례에 모을 것의 조합(lists·styles)이 한/글에서 재 보지 않은 것이다(개요도 스타일도 없음, 스타일과 표·그림·수식 차례 함께).",
+    "toc-lists-unmeasured": "lists와 styles가 모두 비었거나, 제목 차례 없이 수식을 요청했거나, 스타일과 표·그림·수식 차례를 함께 요청했다. 표·그림 차례만 만들 때 add_native_toc에 제목 문단(headings)을 직접 준 경우도 포함한다.",
     "toc-styles-value": "차례에 모을 스타일(styles)이 이름의 나열이 아니거나, 빈·겹친 이름, ';'·BMP 밖 글자가 든 이름, 문서에 없는 문단 스타일, 개요 수준으로 이미 모이는 개요 스타일이다.",
     "toc-styles-hyperlink": "스타일로 모으는 차례에 hyperlink=True 를 주었다(한/글은 이 차례에 하이퍼링크를 만들지 않는다).",
     "toc-levels-value": "차례 수준(levels)이 1~10의 int 가 아니거나 title·hyperlink 형식이 틀렸다.",
@@ -772,7 +807,12 @@ ERROR_CODES: dict[str, str] = {
     "open-archive-damaged": "HWPX(ZIP)가 잘렸거나 압축 데이터가 손상됐다.",
     "open-is-folder": "문서 파일 대신 폴더 경로를 주었다(IsADirectoryError 이기도 하다).",
     "open-invalid-type": "HwpxDocument.open 에 경로·bytes·이진 스트림이 아닌 값을 주었다.",
-    "open-encrypted": "암호가 걸린 HWPX 다(HwpxXmlSyntaxError, lxml 의 숫자 코드는 lxml_code 에).",
+    "open-encrypted": "암호가 걸렸거나 배포용으로 저장해 내용이 암호화된 HWPX 다(HwpxXmlSyntaxError, lxml 의 숫자 코드는 lxml_code 에). context.protection 이 password 또는 distribution 이다. TextExtractor·ObjectFinder 에서는 ValueError 에 같은 code·context 가 실린다. 암호 문서는 HwpxDocument.open(..., password=...) 로 연다.",
+    "open-password-wrong": "password= 로 준 암호로 HWPX 가 열리지 않는다(HwpxEncryptionError, ValueError 이기도 하다). 암호는 메시지·context 에 싣지 않는다.",
+    "open-password-invalid": "password= 에 str 이 아닌 값을 주었다(HwpxTypeError). 값은 메시지에 싣지 않는다.",
+    "open-crypto-missing": "암호가 걸린 HWPX 를 password= 로 열려는데 선택 의존성 cryptography 가 없다(pip install \"python-hwpx[crypto]\").",
+    "open-encryption-unsupported": "HWPX 의 암호화 선언(META-INF/manifest.xml)이 이 엔진이 읽는 방식(AES-256-CBC, PBKDF2, SHA-256 시작 키, sha256-1k)이 아니거나 깨졌다. 암호는 맞는데 파트가 풀리지 않을 때도 이 코드다.",
+    "save-over-password-source": "password= 로 연 문서를 암호가 걸린 원본 경로에 저장하려 했다. 저장한 파일에는 암호가 걸리지 않으므로 거부한다(원본은 그대로다). 다른 이름으로 저장한다.",
     "open-hwp5-not-package": "HwpxPackage.open 에 HWP 5.0(.hwp) 파일을 주었다(HwpxDocument.open 으로 연다). TextExtractor·ObjectFinder·export_text 에 준 .hwp 도 이 코드다(그때는 zipfile.BadZipFile 그대로에 code·suggestion 만 단다).",
     "open-hwp3-unsupported": "HWP 3.x 이하 .hwp 문서다(열지 못한다).",
     "quality-gate-failed": "품질 게이트가 저장을 막았다(quality 코드는 context 에, 게이트의 VisualCompleteReport 는 SaveError.report).",
@@ -789,6 +829,7 @@ ERROR_CODES: dict[str, str] = {
     "hwp5-overwrite-source": "문서를 연 원본 .hwp 경로에 저장하려 했다(쓰는 형식과 상관없이 거부한다).",
     "hwp5-overwrite-existing": "이미 있는 .hwp 파일에 쓰려 했다. 형식·길(저장, 바이트 패치, 편집 계획과 그 저널, hwpx-repair·hwpx-pack의 --force, 명령줄 도구의 글·JSON·XML 출력)과 상관없이 거부하고 그 파일은 그대로다. 새 .hwp 이름이나 .hwpx로 쓴다.",
     "hwp5-write-lossy-source": "열 때 옮기지 못한 내용이 있는 문서를 .hwp로 쓰려 했다.",
+    "hwp5-conversion-loss": "open(on_conversion_loss='error') 로 연 .hwp 에 옮기지 못한 내용이나 손상 흔적이 있다(context 에 unconverted·dropped·damaged). 문서를 열지 않는다.",
     # -- 수식·복구·차례 (기존 builtin 부모를 유지한 채 편입) ---------------
     # 7.0: equation-mathml-unavailable·ingest-failed·ingest-format-unsupported·
     # text-markdown-style-invalid·table-path-invalid-type 는 그 기능과 함께
@@ -812,8 +853,10 @@ __all__ = [
     "ERROR_CODE_DOMAINS",
     "Hwp5ConversionWarning",
     "ReplaceScopeWarning",
+    "UnknownNameWarning",
     "Hwp5Error",
     "HwpxAttributeError",
+    "HwpxEncryptionError",
     "HwpxError",
     "HwpxIndexError",
     "HwpxLookupError",

@@ -1,7 +1,7 @@
 r'''
 # `aws_redshift_idc_application`
 
-Refer to the Terraform Registry for docs: [`aws_redshift_idc_application`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application).
+Refer to the Terraform Registry for docs: [`aws_redshift_idc_application`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class RedshiftIdcApplication(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.redshiftIdcApplication.RedshiftIdcApplication",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application aws_redshift_idc_application}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application aws_redshift_idc_application}.'''
 
     def __init__(
         self,
@@ -73,20 +73,20 @@ class RedshiftIdcApplication(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application aws_redshift_idc_application} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application aws_redshift_idc_application} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param iam_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#iam_role_arn RedshiftIdcApplication#iam_role_arn}.
-        :param idc_display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#idc_display_name RedshiftIdcApplication#idc_display_name}.
-        :param idc_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#idc_instance_arn RedshiftIdcApplication#idc_instance_arn}.
-        :param redshift_idc_application_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#redshift_idc_application_name RedshiftIdcApplication#redshift_idc_application_name}.
-        :param application_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#application_type RedshiftIdcApplication#application_type}.
-        :param authorized_token_issuer: authorized_token_issuer block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorized_token_issuer RedshiftIdcApplication#authorized_token_issuer}
-        :param identity_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#identity_namespace RedshiftIdcApplication#identity_namespace}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#region RedshiftIdcApplication#region}
-        :param service_integration: service_integration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#service_integration RedshiftIdcApplication#service_integration}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#tags RedshiftIdcApplication#tags}.
+        :param iam_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#iam_role_arn RedshiftIdcApplication#iam_role_arn}.
+        :param idc_display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#idc_display_name RedshiftIdcApplication#idc_display_name}.
+        :param idc_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#idc_instance_arn RedshiftIdcApplication#idc_instance_arn}.
+        :param redshift_idc_application_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#redshift_idc_application_name RedshiftIdcApplication#redshift_idc_application_name}.
+        :param application_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#application_type RedshiftIdcApplication#application_type}.
+        :param authorized_token_issuer: authorized_token_issuer block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorized_token_issuer RedshiftIdcApplication#authorized_token_issuer}
+        :param identity_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#identity_namespace RedshiftIdcApplication#identity_namespace}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#region RedshiftIdcApplication#region}
+        :param service_integration: service_integration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#service_integration RedshiftIdcApplication#service_integration}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#tags RedshiftIdcApplication#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -134,7 +134,7 @@ class RedshiftIdcApplication(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the RedshiftIdcApplication to import.
-        :param import_from_id: The id of the existing RedshiftIdcApplication that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing RedshiftIdcApplication that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the RedshiftIdcApplication to import is found.
         '''
         if __debug__:
@@ -403,8 +403,8 @@ class RedshiftIdcApplicationAuthorizedTokenIssuer:
         trusted_token_issuer_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param authorized_audiences_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorized_audiences_list RedshiftIdcApplication#authorized_audiences_list}.
-        :param trusted_token_issuer_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#trusted_token_issuer_arn RedshiftIdcApplication#trusted_token_issuer_arn}.
+        :param authorized_audiences_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorized_audiences_list RedshiftIdcApplication#authorized_audiences_list}.
+        :param trusted_token_issuer_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#trusted_token_issuer_arn RedshiftIdcApplication#trusted_token_issuer_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d47cbfef11f1bf67bf3ec520b2f7515612e0bc73e1c8f2607f74c2dfdaf8c0c2)
@@ -418,13 +418,13 @@ class RedshiftIdcApplicationAuthorizedTokenIssuer:
 
     @builtins.property
     def authorized_audiences_list(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorized_audiences_list RedshiftIdcApplication#authorized_audiences_list}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorized_audiences_list RedshiftIdcApplication#authorized_audiences_list}.'''
         result = self._values.get("authorized_audiences_list")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def trusted_token_issuer_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#trusted_token_issuer_arn RedshiftIdcApplication#trusted_token_issuer_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#trusted_token_issuer_arn RedshiftIdcApplication#trusted_token_issuer_arn}.'''
         result = self._values.get("trusted_token_issuer_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -635,16 +635,16 @@ class RedshiftIdcApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param iam_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#iam_role_arn RedshiftIdcApplication#iam_role_arn}.
-        :param idc_display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#idc_display_name RedshiftIdcApplication#idc_display_name}.
-        :param idc_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#idc_instance_arn RedshiftIdcApplication#idc_instance_arn}.
-        :param redshift_idc_application_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#redshift_idc_application_name RedshiftIdcApplication#redshift_idc_application_name}.
-        :param application_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#application_type RedshiftIdcApplication#application_type}.
-        :param authorized_token_issuer: authorized_token_issuer block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorized_token_issuer RedshiftIdcApplication#authorized_token_issuer}
-        :param identity_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#identity_namespace RedshiftIdcApplication#identity_namespace}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#region RedshiftIdcApplication#region}
-        :param service_integration: service_integration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#service_integration RedshiftIdcApplication#service_integration}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#tags RedshiftIdcApplication#tags}.
+        :param iam_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#iam_role_arn RedshiftIdcApplication#iam_role_arn}.
+        :param idc_display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#idc_display_name RedshiftIdcApplication#idc_display_name}.
+        :param idc_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#idc_instance_arn RedshiftIdcApplication#idc_instance_arn}.
+        :param redshift_idc_application_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#redshift_idc_application_name RedshiftIdcApplication#redshift_idc_application_name}.
+        :param application_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#application_type RedshiftIdcApplication#application_type}.
+        :param authorized_token_issuer: authorized_token_issuer block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorized_token_issuer RedshiftIdcApplication#authorized_token_issuer}
+        :param identity_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#identity_namespace RedshiftIdcApplication#identity_namespace}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#region RedshiftIdcApplication#region}
+        :param service_integration: service_integration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#service_integration RedshiftIdcApplication#service_integration}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#tags RedshiftIdcApplication#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -768,35 +768,35 @@ class RedshiftIdcApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def iam_role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#iam_role_arn RedshiftIdcApplication#iam_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#iam_role_arn RedshiftIdcApplication#iam_role_arn}.'''
         result = self._values.get("iam_role_arn")
         assert result is not None, "Required property 'iam_role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def idc_display_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#idc_display_name RedshiftIdcApplication#idc_display_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#idc_display_name RedshiftIdcApplication#idc_display_name}.'''
         result = self._values.get("idc_display_name")
         assert result is not None, "Required property 'idc_display_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def idc_instance_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#idc_instance_arn RedshiftIdcApplication#idc_instance_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#idc_instance_arn RedshiftIdcApplication#idc_instance_arn}.'''
         result = self._values.get("idc_instance_arn")
         assert result is not None, "Required property 'idc_instance_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def redshift_idc_application_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#redshift_idc_application_name RedshiftIdcApplication#redshift_idc_application_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#redshift_idc_application_name RedshiftIdcApplication#redshift_idc_application_name}.'''
         result = self._values.get("redshift_idc_application_name")
         assert result is not None, "Required property 'redshift_idc_application_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def application_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#application_type RedshiftIdcApplication#application_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#application_type RedshiftIdcApplication#application_type}.'''
         result = self._values.get("application_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -806,14 +806,14 @@ class RedshiftIdcApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationAuthorizedTokenIssuer"]]]:
         '''authorized_token_issuer block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorized_token_issuer RedshiftIdcApplication#authorized_token_issuer}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorized_token_issuer RedshiftIdcApplication#authorized_token_issuer}
         '''
         result = self._values.get("authorized_token_issuer")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationAuthorizedTokenIssuer"]]], result)
 
     @builtins.property
     def identity_namespace(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#identity_namespace RedshiftIdcApplication#identity_namespace}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#identity_namespace RedshiftIdcApplication#identity_namespace}.'''
         result = self._values.get("identity_namespace")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -821,7 +821,7 @@ class RedshiftIdcApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#region RedshiftIdcApplication#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#region RedshiftIdcApplication#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -832,14 +832,14 @@ class RedshiftIdcApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegration"]]]:
         '''service_integration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#service_integration RedshiftIdcApplication#service_integration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#service_integration RedshiftIdcApplication#service_integration}
         '''
         result = self._values.get("service_integration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegration"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#tags RedshiftIdcApplication#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#tags RedshiftIdcApplication#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -873,9 +873,9 @@ class RedshiftIdcApplicationServiceIntegration:
         s3_access_grants: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["RedshiftIdcApplicationServiceIntegrationS3AccessGrants", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param lake_formation: lake_formation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#lake_formation RedshiftIdcApplication#lake_formation}
-        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#redshift RedshiftIdcApplication#redshift}
-        :param s3_access_grants: s3_access_grants block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#s3_access_grants RedshiftIdcApplication#s3_access_grants}
+        :param lake_formation: lake_formation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#lake_formation RedshiftIdcApplication#lake_formation}
+        :param redshift: redshift block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#redshift RedshiftIdcApplication#redshift}
+        :param s3_access_grants: s3_access_grants block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#s3_access_grants RedshiftIdcApplication#s3_access_grants}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0ae0e134ea7d541ae4983bc3fd066689666bbfb3bfe43fc425c5f2239604fd2e)
@@ -896,7 +896,7 @@ class RedshiftIdcApplicationServiceIntegration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationLakeFormation"]]]:
         '''lake_formation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#lake_formation RedshiftIdcApplication#lake_formation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#lake_formation RedshiftIdcApplication#lake_formation}
         '''
         result = self._values.get("lake_formation")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationLakeFormation"]]], result)
@@ -907,7 +907,7 @@ class RedshiftIdcApplicationServiceIntegration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationRedshift"]]]:
         '''redshift block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#redshift RedshiftIdcApplication#redshift}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#redshift RedshiftIdcApplication#redshift}
         '''
         result = self._values.get("redshift")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationRedshift"]]], result)
@@ -918,7 +918,7 @@ class RedshiftIdcApplicationServiceIntegration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationS3AccessGrants"]]]:
         '''s3_access_grants block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#s3_access_grants RedshiftIdcApplication#s3_access_grants}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#s3_access_grants RedshiftIdcApplication#s3_access_grants}
         '''
         result = self._values.get("s3_access_grants")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationS3AccessGrants"]]], result)
@@ -947,7 +947,7 @@ class RedshiftIdcApplicationServiceIntegrationLakeFormation:
         lake_formation_query: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param lake_formation_query: lake_formation_query block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#lake_formation_query RedshiftIdcApplication#lake_formation_query}
+        :param lake_formation_query: lake_formation_query block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#lake_formation_query RedshiftIdcApplication#lake_formation_query}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4d2d0ea1c69893fd3568941efe8ca2a1de81ac225d6c70bccc8844f25aca910f)
@@ -962,7 +962,7 @@ class RedshiftIdcApplicationServiceIntegrationLakeFormation:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery"]]]:
         '''lake_formation_query block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#lake_formation_query RedshiftIdcApplication#lake_formation_query}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#lake_formation_query RedshiftIdcApplication#lake_formation_query}
         '''
         result = self._values.get("lake_formation_query")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery"]]], result)
@@ -987,7 +987,7 @@ class RedshiftIdcApplicationServiceIntegrationLakeFormation:
 class RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery:
     def __init__(self, *, authorization: builtins.str) -> None:
         '''
-        :param authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.
+        :param authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a80fe4d740ecd90800e0d5c883d2cfb2f2f297b62eddf2cea19fbba882bc1f06)
@@ -998,7 +998,7 @@ class RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery:
 
     @builtins.property
     def authorization(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.'''
         result = self._values.get("authorization")
         assert result is not None, "Required property 'authorization' is missing"
         return typing.cast(builtins.str, result)
@@ -1013,121 +1013,6 @@ class RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery:
         return "RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.redshiftIdcApplication.RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf50d53dbd76c29a761888f455c0fa33af5aef34943d2621ff355e7ed7c6e928)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b5ebf3dfd8fb56eee9bec3d970d20664e4bc1fd8cafe0726adc28773ca41567d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__55a39e74a5cd1f8e2ad6119ba86be80d9c35d19c9b4f68cd8a878a45c3cb560f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.redshiftIdcApplication.RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5dd7d8c05d61fc7ed15e2a88dad05a6e8e2558e1854943df0b3ee0033a7061c5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="authorizationInput")
-    def authorization_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authorizationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authorization")
-    def authorization(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authorization"))
-
-    @authorization.setter
-    def authorization(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__794b3c422d72916234a52f95d4f6be4957e33bddef3bab146feead3daca6087e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authorization", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ea0b3a5b159238db51eaab503578e40fd0010a1498313b93d0035348742b1c34)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class RedshiftIdcApplicationServiceIntegrationLakeFormationList(
@@ -1231,8 +1116,8 @@ class RedshiftIdcApplicationServiceIntegrationLakeFormationOutputReference(
     @jsii.member(jsii_name="lakeFormationQuery")
     def lake_formation_query(
         self,
-    ) -> "RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryList":
-        return typing.cast("RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryList", jsii.get(self, "lakeFormationQuery"))
+    ) -> "RedshiftIdcApplicationServiceIntegrationRedshiftConnectList":
+        return typing.cast("RedshiftIdcApplicationServiceIntegrationRedshiftConnectList", jsii.get(self, "lakeFormationQuery"))
 
     @builtins.property
     @jsii.member(jsii_name="lakeFormationQueryInput")
@@ -1460,7 +1345,7 @@ class RedshiftIdcApplicationServiceIntegrationRedshift:
         connect: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["RedshiftIdcApplicationServiceIntegrationRedshiftConnect", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param connect: connect block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#connect RedshiftIdcApplication#connect}
+        :param connect: connect block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#connect RedshiftIdcApplication#connect}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1b012d8598e676d9b2053bff11c5ac48d45403d533ca39dc48b077a5d22a2bf4)
@@ -1475,7 +1360,7 @@ class RedshiftIdcApplicationServiceIntegrationRedshift:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationRedshiftConnect"]]]:
         '''connect block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#connect RedshiftIdcApplication#connect}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#connect RedshiftIdcApplication#connect}
         '''
         result = self._values.get("connect")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationRedshiftConnect"]]], result)
@@ -1500,7 +1385,7 @@ class RedshiftIdcApplicationServiceIntegrationRedshift:
 class RedshiftIdcApplicationServiceIntegrationRedshiftConnect:
     def __init__(self, *, authorization: builtins.str) -> None:
         '''
-        :param authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.
+        :param authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e00138a9fdadc25e5a92f25eb6e1b562090dea2dc0d06e316d07cf2e5e1f6d98)
@@ -1511,7 +1396,7 @@ class RedshiftIdcApplicationServiceIntegrationRedshiftConnect:
 
     @builtins.property
     def authorization(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.'''
         result = self._values.get("authorization")
         assert result is not None, "Required property 'authorization' is missing"
         return typing.cast(builtins.str, result)
@@ -1782,7 +1667,7 @@ class RedshiftIdcApplicationServiceIntegrationS3AccessGrants:
         read_write_access: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param read_write_access: read_write_access block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#read_write_access RedshiftIdcApplication#read_write_access}
+        :param read_write_access: read_write_access block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#read_write_access RedshiftIdcApplication#read_write_access}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e9528e821fb66f5dc1ada9f9567c050d7c01d4f8abd4188c53336b035083247e)
@@ -1797,7 +1682,7 @@ class RedshiftIdcApplicationServiceIntegrationS3AccessGrants:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess"]]]:
         '''read_write_access block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#read_write_access RedshiftIdcApplication#read_write_access}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#read_write_access RedshiftIdcApplication#read_write_access}
         '''
         result = self._values.get("read_write_access")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess"]]], result)
@@ -1915,8 +1800,8 @@ class RedshiftIdcApplicationServiceIntegrationS3AccessGrantsOutputReference(
     @jsii.member(jsii_name="readWriteAccess")
     def read_write_access(
         self,
-    ) -> "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessList":
-        return typing.cast("RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessList", jsii.get(self, "readWriteAccess"))
+    ) -> "RedshiftIdcApplicationServiceIntegrationRedshiftConnectList":
+        return typing.cast("RedshiftIdcApplicationServiceIntegrationRedshiftConnectList", jsii.get(self, "readWriteAccess"))
 
     @builtins.property
     @jsii.member(jsii_name="readWriteAccessInput")
@@ -1951,7 +1836,7 @@ class RedshiftIdcApplicationServiceIntegrationS3AccessGrantsOutputReference(
 class RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess:
     def __init__(self, *, authorization: builtins.str) -> None:
         '''
-        :param authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.
+        :param authorization: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__489fd825c5947f11473001619c72325388a0b15d553f855d4a06b1dd026a0a34)
@@ -1962,7 +1847,7 @@ class RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess:
 
     @builtins.property
     def authorization(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/redshift_idc_application#authorization RedshiftIdcApplication#authorization}.'''
         result = self._values.get("authorization")
         assert result is not None, "Required property 'authorization' is missing"
         return typing.cast(builtins.str, result)
@@ -1979,121 +1864,6 @@ class RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess:
         )
 
 
-class RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.redshiftIdcApplication.RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fa3e349314ba4a91bb23cb5d772ca4cf9b46afaa5968c9cc952674401dd30f74)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6c9a764cd1135863f54cffe7633a927f29328e27231c9ac0bbc1f43664bf1a5f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0cb0054582ab0950495bd041a99c704180c2e08a9820c921db243c5ec3b31665)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.redshiftIdcApplication.RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b50a0e77f84aac89fe147a08963938918dc0f9b70518e0a387df7cda2e9af223)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="authorizationInput")
-    def authorization_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authorizationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authorization")
-    def authorization(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authorization"))
-
-    @authorization.setter
-    def authorization(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2566d806ad7634058b53cbcfed5bc6a105de4c62f9df542cf1f99db31c57bada)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authorization", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a32054914fbb95553484696987cf17c3fe8d6eeac9c53d5e884b7af365909906)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "RedshiftIdcApplication",
     "RedshiftIdcApplicationAuthorizedTokenIssuer",
@@ -2103,8 +1873,6 @@ __all__ = [
     "RedshiftIdcApplicationServiceIntegration",
     "RedshiftIdcApplicationServiceIntegrationLakeFormation",
     "RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery",
-    "RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryList",
-    "RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQueryOutputReference",
     "RedshiftIdcApplicationServiceIntegrationLakeFormationList",
     "RedshiftIdcApplicationServiceIntegrationLakeFormationOutputReference",
     "RedshiftIdcApplicationServiceIntegrationList",
@@ -2119,8 +1887,6 @@ __all__ = [
     "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsList",
     "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsOutputReference",
     "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess",
-    "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessList",
-    "RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccessOutputReference",
 ]
 
 publication.publish()
@@ -2316,47 +2082,6 @@ def _typecheckingstub__4d2d0ea1c69893fd3568941efe8ca2a1de81ac225d6c70bccc8844f25
 def _typecheckingstub__a80fe4d740ecd90800e0d5c883d2cfb2f2f297b62eddf2cea19fbba882bc1f06(
     *,
     authorization: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf50d53dbd76c29a761888f455c0fa33af5aef34943d2621ff355e7ed7c6e928(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b5ebf3dfd8fb56eee9bec3d970d20664e4bc1fd8cafe0726adc28773ca41567d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__55a39e74a5cd1f8e2ad6119ba86be80d9c35d19c9b4f68cd8a878a45c3cb560f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5dd7d8c05d61fc7ed15e2a88dad05a6e8e2558e1854943df0b3ee0033a7061c5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__794b3c422d72916234a52f95d4f6be4957e33bddef3bab146feead3daca6087e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ea0b3a5b159238db51eaab503578e40fd0010a1498313b93d0035348742b1c34(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, RedshiftIdcApplicationServiceIntegrationLakeFormationLakeFormationQuery]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -2602,47 +2327,6 @@ def _typecheckingstub__1ffaae795ef3fe19bd83d60d92316422c54de3c7daf61debf9793e965
 def _typecheckingstub__489fd825c5947f11473001619c72325388a0b15d553f855d4a06b1dd026a0a34(
     *,
     authorization: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fa3e349314ba4a91bb23cb5d772ca4cf9b46afaa5968c9cc952674401dd30f74(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6c9a764cd1135863f54cffe7633a927f29328e27231c9ac0bbc1f43664bf1a5f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0cb0054582ab0950495bd041a99c704180c2e08a9820c921db243c5ec3b31665(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b50a0e77f84aac89fe147a08963938918dc0f9b70518e0a387df7cda2e9af223(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2566d806ad7634058b53cbcfed5bc6a105de4c62f9df542cf1f99db31c57bada(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a32054914fbb95553484696987cf17c3fe8d6eeac9c53d5e884b7af365909906(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, RedshiftIdcApplicationServiceIntegrationS3AccessGrantsReadWriteAccess]],
 ) -> None:
     """Type checking stubs"""
     pass

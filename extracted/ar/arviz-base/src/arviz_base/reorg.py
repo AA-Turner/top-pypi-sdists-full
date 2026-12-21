@@ -67,6 +67,8 @@ def extract(  # noqa: PLR0915
         `sample_dims` represents a single dimension.
     weights : array-like, optional
         Extract a weighted subset of the samples. Only valid if `num_samples` is not ``None``.
+        Weights must be non-negative, they are normalized internally so they don't need
+        to sum to 1.
     resampling_method : str, optional
         Method to use for resampling. Default is "multinomial". Options are "multinomial"
         and "stratified". For stratified resampling, weights must be provided.
@@ -81,9 +83,11 @@ def extract(  # noqa: PLR0915
     Returns
     -------
     xarray.DataArray or xarray.Dataset
-        When returning a ``Dataset`` its ``sample_dims`` attribute will be updated
-        if some dimensions have been stacked or the argument `sample_dims` doesn't
-        match the attribute.
+        Its ``sample_dims`` attribute lists the sample dimensions of the output:
+        ``["sample"]`` if some dimensions have been stacked, the single sample dimension
+        if `sample_dims` has length 1, and `sample_dims` if ``combined=False``.
+        Code that reduces over the samples after a combined extraction should read
+        the dimension name from this attribute instead of assuming ``sample``.
 
     Examples
     --------
@@ -111,7 +115,6 @@ def extract(  # noqa: PLR0915
     """
     data = convert_to_dataset(data, group=group)
     sample_dims = validate_sample_dims(sample_dims, data=data)
-    data.attrs["sample_dims"] = sample_dims
     if len(sample_dims) == 1:
         combined = True
     if num_samples is not None and not combined:
@@ -131,9 +134,12 @@ def extract(  # noqa: PLR0915
 
     if weights is not None:
         resampling_method = "stratified" if resampling_method is None else resampling_method
-        weights = np.array(weights).ravel()
+        weights = np.array(weights, dtype=float).ravel()
         if len(weights) != np.prod([data.sizes[dim] for dim in sample_dims]):
             raise ValueError("Weights must have the same size as `sample_dims`")
+        if np.any(weights < 0) or not np.isfinite(weights).all() or weights.sum() <= 0:
+            raise ValueError("Weights must be finite, non-negative and not all zero")
+        weights = weights / weights.sum()
     else:
         resampling_method = "multinomial" if resampling_method is None else resampling_method
 
@@ -142,7 +148,6 @@ def extract(  # noqa: PLR0915
 
     if combined and len(sample_dims) != 1:
         data = data.stack(sample=sample_dims)
-        data.attrs["sample_dims"] = ["sample"]
         combined_dim = "sample"
     elif len(sample_dims) == 1:
         combined_dim = sample_dims[0]
@@ -169,29 +174,18 @@ def extract(  # noqa: PLR0915
         elif resampling_method == "stratified":
             if weights is None:
                 raise ValueError("Weights must be provided for stratified resampling")
-            resample_indices = _stratified_resample(weights, rng)
+            resample_indices = _stratified_resample(weights, rng, num_samples)
 
         data = data.isel({combined_dim: resample_indices})
 
-    return data
+    return data.assign_attrs(sample_dims=[combined_dim] if combined else list(sample_dims))
 
 
-def _stratified_resample(weights, rng):
-    """Stratified resampling."""
-    n = len(weights)
-    single_uniform = (rng.random(n) + np.arange(n)) / n
-    indexes = np.zeros(n, dtype=int)
+def _stratified_resample(weights, rng, num_samples):
+    """Stratified resampling of `num_samples` indices from normalized `weights`."""
+    single_uniform = (rng.random(num_samples) + np.arange(num_samples)) / num_samples
     cum_sum = np.cumsum(weights)
-
-    i, j = 0, 0
-    while i < n:
-        if single_uniform[i] < cum_sum[j]:
-            indexes[i] = j
-            i += 1
-        else:
-            j += 1
-
-    return indexes
+    return np.minimum(np.searchsorted(cum_sum, single_uniform, side="right"), len(weights) - 1)
 
 
 def dataset_to_dataarray(
@@ -245,22 +239,45 @@ def dataset_to_dataarray(
     if label_type not in ("flat", "vert"):
         raise ValueError(f"Invalid label_type: {label_type}")
 
-    labeled_stack = ds.to_stacked_array(new_dim, sample_dims=sample_dims)
+    # Stack each variable over its own dimensions, in its own order, so the stacked values
+    # follow the same order as the labels below. Dataset.to_stacked_array would instead expand
+    # every variable to all the dimensions in the dataset, which fails past 64 dimensions.
+    stack_dims = [dim for dim in ds.dims if dim not in sample_dims]
+    partial_dims = [
+        dim for dim in stack_dims if any(dim not in da.dims for da in ds.data_vars.values())
+    ]
+    stacked_vars = []
+    for var_name, da in ds.data_vars.items():
+        var_dims = [dim for dim in da.dims if dim not in sample_dims]
+        da = da.assign_coords(
+            {dim: np.arange(da.sizes[dim]) for dim in var_dims if dim not in da.coords}
+        )
+        if var_dims:
+            da = da.stack({new_dim: var_dims}, create_index=False)
+        else:
+            da = da.expand_dims(new_dim, axis=-1)
+        size = da.sizes[new_dim]
+        partial_coords = {
+            dim: (
+                new_dim,
+                da[dim].to_index().astype(object)
+                if dim in var_dims
+                else np.full(size, np.nan, dtype=object),
+            )
+            for dim in partial_dims
+        }
+        stacked_vars.append(
+            da.assign_coords({"variable": (new_dim, np.full(size, var_name)), **partial_coords})
+        )
+    labeled_stack = xr.concat(stacked_vars, dim=new_dim)
     labels = [
         (labeller.make_label_flat if label_type == "flat" else labeller.make_label_vert)(
             var_name, sel, isel
         )
         for var_name, sel, isel in xarray_sel_iter(ds, skip_dims=set(sample_dims))
     ]
-    indexes = [
-        idx_name
-        for idx_name, idx in labeled_stack.xindexes.items()
-        if (idx_name not in sample_dims) and (idx.dim not in sample_dims)
-    ]
-    labeled_stack = labeled_stack.drop_indexes(indexes).assign_coords({new_dim: labels})
-    for idx_name in indexes:
-        if idx_name == new_dim:
-            continue
+    labeled_stack = labeled_stack.assign_coords({new_dim: labels})
+    for idx_name in ["variable", *stack_dims]:
         if add_coords:
             labeled_stack = labeled_stack.set_xindex(idx_name)
         else:

@@ -1,7 +1,7 @@
 r'''
 # `data_aws_glue_catalog`
 
-Refer to the Terraform Registry for docs: [`data_aws_glue_catalog`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog).
+Refer to the Terraform Registry for docs: [`data_aws_glue_catalog`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsGlueCatalog(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsGlueCatalog.DataAwsGlueCatalog",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog aws_glue_catalog}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog aws_glue_catalog}.'''
 
     def __init__(
         self,
@@ -65,12 +65,12 @@ class DataAwsGlueCatalog(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog aws_glue_catalog} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog aws_glue_catalog} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog#name DataAwsGlueCatalog#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog#region DataAwsGlueCatalog#region}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog#name DataAwsGlueCatalog#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog#region DataAwsGlueCatalog#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -110,7 +110,7 @@ class DataAwsGlueCatalog(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsGlueCatalog to import.
-        :param import_from_id: The id of the existing DataAwsGlueCatalog that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsGlueCatalog that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsGlueCatalog to import is found.
         '''
         if __debug__:
@@ -163,8 +163,8 @@ class DataAwsGlueCatalog(
     @jsii.member(jsii_name="createDatabaseDefaultPermissions")
     def create_database_default_permissions(
         self,
-    ) -> "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsList":
-        return typing.cast("DataAwsGlueCatalogCreateDatabaseDefaultPermissionsList", jsii.get(self, "createDatabaseDefaultPermissions"))
+    ) -> "DataAwsGlueCatalogCreateTableDefaultPermissionsList":
+        return typing.cast("DataAwsGlueCatalogCreateTableDefaultPermissionsList", jsii.get(self, "createDatabaseDefaultPermissions"))
 
     @builtins.property
     @jsii.member(jsii_name="createTableDefaultPermissions")
@@ -663,8 +663,8 @@ class DataAwsGlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog#name DataAwsGlueCatalog#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog#region DataAwsGlueCatalog#region}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog#name DataAwsGlueCatalog#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog#region DataAwsGlueCatalog#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -767,7 +767,7 @@ class DataAwsGlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog#name DataAwsGlueCatalog#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog#name DataAwsGlueCatalog#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -776,7 +776,7 @@ class DataAwsGlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/glue_catalog#region DataAwsGlueCatalog#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/glue_catalog#region DataAwsGlueCatalog#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -814,99 +814,6 @@ class DataAwsGlueCatalogCreateDatabaseDefaultPermissions:
         )
 
 
-class DataAwsGlueCatalogCreateDatabaseDefaultPermissionsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsGlueCatalog.DataAwsGlueCatalogCreateDatabaseDefaultPermissionsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__53fb743c0dd55c9315acfb0bf97592d07a9f5bdf33734b73b352577fab3f4925)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f3a6759fe62ad4a3540c5b5c06d617e06622af3a4def66e1715c79856bb9015d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsGlueCatalogCreateDatabaseDefaultPermissionsOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsGlueCatalogCreateDatabaseDefaultPermissionsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsGlueCatalog.DataAwsGlueCatalogCreateDatabaseDefaultPermissionsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a63172ecd110d8fac2d77b6ca7204e78f495e509700920c93642464817d331fd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="permissions")
-    def permissions(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "permissions"))
-
-    @builtins.property
-    @jsii.member(jsii_name="principal")
-    def principal(
-        self,
-    ) -> "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalList":
-        return typing.cast("DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalList", jsii.get(self, "principal"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsGlueCatalogCreateDatabaseDefaultPermissions"]:
-        return typing.cast(typing.Optional["DataAwsGlueCatalogCreateDatabaseDefaultPermissions"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsGlueCatalogCreateDatabaseDefaultPermissions"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3178e0e509f81d4ad0f693d671ab0b7deba1d1e169954df34dbd492f2e53e642)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsGlueCatalog.DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipal",
     jsii_struct_bases=[],
@@ -926,92 +833,6 @@ class DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipal:
         return "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipal(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsGlueCatalog.DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff783f7e168a4edcc1377c293c2179d9df956bb69738dd1b2679e48ae901e5a3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__794c01a8bf2a63f66ba301eb2ffb058520cdf209cff12d436d5373ebab75fe3d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsGlueCatalog.DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7a9b794a6562c0c74418b7964f8a070b4723b72257a506fd850322c35e4a190b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="dataLakePrincipalIdentifier")
-    def data_lake_principal_identifier(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "dataLakePrincipalIdentifier"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]:
-        return typing.cast(typing.Optional["DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipal"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipal"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a68324aba86fc81ff1c7ad5448d78083f732ba6e18f3b380086394b1085a2d54)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1470,11 +1291,7 @@ __all__ = [
     "DataAwsGlueCatalogCatalogPropertiesOutputReference",
     "DataAwsGlueCatalogConfig",
     "DataAwsGlueCatalogCreateDatabaseDefaultPermissions",
-    "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsList",
-    "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsOutputReference",
     "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipal",
-    "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalList",
-    "DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference",
     "DataAwsGlueCatalogCreateTableDefaultPermissions",
     "DataAwsGlueCatalogCreateTableDefaultPermissionsList",
     "DataAwsGlueCatalogCreateTableDefaultPermissionsOutputReference",
@@ -1627,64 +1444,6 @@ def _typecheckingstub__b1071df6bc4c9f24b8fb412073ff7919ffafacc9314fb5d7ed107733c
     provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union[_cdktn_78ede62e.FileProvisioner, typing.Dict[builtins.str, typing.Any]], typing.Union[_cdktn_78ede62e.LocalExecProvisioner, typing.Dict[builtins.str, typing.Any]], typing.Union[_cdktn_78ede62e.RemoteExecProvisioner, typing.Dict[builtins.str, typing.Any]]]]] = None,
     name: builtins.str,
     region: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__53fb743c0dd55c9315acfb0bf97592d07a9f5bdf33734b73b352577fab3f4925(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f3a6759fe62ad4a3540c5b5c06d617e06622af3a4def66e1715c79856bb9015d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a63172ecd110d8fac2d77b6ca7204e78f495e509700920c93642464817d331fd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3178e0e509f81d4ad0f693d671ab0b7deba1d1e169954df34dbd492f2e53e642(
-    value: typing.Optional[DataAwsGlueCatalogCreateDatabaseDefaultPermissions],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff783f7e168a4edcc1377c293c2179d9df956bb69738dd1b2679e48ae901e5a3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__794c01a8bf2a63f66ba301eb2ffb058520cdf209cff12d436d5373ebab75fe3d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7a9b794a6562c0c74418b7964f8a070b4723b72257a506fd850322c35e4a190b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a68324aba86fc81ff1c7ad5448d78083f732ba6e18f3b380086394b1085a2d54(
-    value: typing.Optional[DataAwsGlueCatalogCreateDatabaseDefaultPermissionsPrincipal],
 ) -> None:
     """Type checking stubs"""
     pass

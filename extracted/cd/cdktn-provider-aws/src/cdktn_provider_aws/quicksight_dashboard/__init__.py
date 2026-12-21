@@ -1,7 +1,7 @@
 r'''
 # `aws_quicksight_dashboard`
 
-Refer to the Terraform Registry for docs: [`aws_quicksight_dashboard`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard).
+Refer to the Terraform Registry for docs: [`aws_quicksight_dashboard`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class QuicksightDashboard(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboard",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard aws_quicksight_dashboard}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard aws_quicksight_dashboard}.'''
 
     def __init__(
         self,
@@ -78,25 +78,25 @@ class QuicksightDashboard(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard aws_quicksight_dashboard} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard aws_quicksight_dashboard} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param dashboard_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#dashboard_id QuicksightDashboard#dashboard_id}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
-        :param version_description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#version_description QuicksightDashboard#version_description}.
-        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#aws_account_id QuicksightDashboard#aws_account_id}.
-        :param dashboard_publish_options: dashboard_publish_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#dashboard_publish_options QuicksightDashboard#dashboard_publish_options}
-        :param definition: definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#definition QuicksightDashboard#definition}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#id QuicksightDashboard#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param parameters: parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#parameters QuicksightDashboard#parameters}
-        :param permissions: permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#permissions QuicksightDashboard#permissions}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#region QuicksightDashboard#region}
-        :param source_entity: source_entity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#source_entity QuicksightDashboard#source_entity}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#tags QuicksightDashboard#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#tags_all QuicksightDashboard#tags_all}.
-        :param theme_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#theme_arn QuicksightDashboard#theme_arn}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#timeouts QuicksightDashboard#timeouts}
+        :param dashboard_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#dashboard_id QuicksightDashboard#dashboard_id}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
+        :param version_description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#version_description QuicksightDashboard#version_description}.
+        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#aws_account_id QuicksightDashboard#aws_account_id}.
+        :param dashboard_publish_options: dashboard_publish_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#dashboard_publish_options QuicksightDashboard#dashboard_publish_options}
+        :param definition: definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#definition QuicksightDashboard#definition}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#id QuicksightDashboard#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param parameters: parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#parameters QuicksightDashboard#parameters}
+        :param permissions: permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#permissions QuicksightDashboard#permissions}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#region QuicksightDashboard#region}
+        :param source_entity: source_entity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#source_entity QuicksightDashboard#source_entity}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#tags QuicksightDashboard#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#tags_all QuicksightDashboard#tags_all}.
+        :param theme_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#theme_arn QuicksightDashboard#theme_arn}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#timeouts QuicksightDashboard#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -149,7 +149,7 @@ class QuicksightDashboard(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the QuicksightDashboard to import.
-        :param import_from_id: The id of the existing QuicksightDashboard that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing QuicksightDashboard that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the QuicksightDashboard to import is found.
         '''
         if __debug__:
@@ -176,16 +176,16 @@ class QuicksightDashboard(
         visual_menu_option: typing.Optional[typing.Union["QuicksightDashboardDashboardPublishOptionsVisualMenuOption", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param ad_hoc_filtering_option: ad_hoc_filtering_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#ad_hoc_filtering_option QuicksightDashboard#ad_hoc_filtering_option}
-        :param data_point_drill_up_down_option: data_point_drill_up_down_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_point_drill_up_down_option QuicksightDashboard#data_point_drill_up_down_option}
-        :param data_point_menu_label_option: data_point_menu_label_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_point_menu_label_option QuicksightDashboard#data_point_menu_label_option}
-        :param data_point_tooltip_option: data_point_tooltip_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_point_tooltip_option QuicksightDashboard#data_point_tooltip_option}
-        :param export_to_csv_option: export_to_csv_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#export_to_csv_option QuicksightDashboard#export_to_csv_option}
-        :param export_with_hidden_fields_option: export_with_hidden_fields_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#export_with_hidden_fields_option QuicksightDashboard#export_with_hidden_fields_option}
-        :param sheet_controls_option: sheet_controls_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#sheet_controls_option QuicksightDashboard#sheet_controls_option}
-        :param sheet_layout_element_maximization_option: sheet_layout_element_maximization_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#sheet_layout_element_maximization_option QuicksightDashboard#sheet_layout_element_maximization_option}
-        :param visual_axis_sort_option: visual_axis_sort_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#visual_axis_sort_option QuicksightDashboard#visual_axis_sort_option}
-        :param visual_menu_option: visual_menu_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#visual_menu_option QuicksightDashboard#visual_menu_option}
+        :param ad_hoc_filtering_option: ad_hoc_filtering_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#ad_hoc_filtering_option QuicksightDashboard#ad_hoc_filtering_option}
+        :param data_point_drill_up_down_option: data_point_drill_up_down_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_point_drill_up_down_option QuicksightDashboard#data_point_drill_up_down_option}
+        :param data_point_menu_label_option: data_point_menu_label_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_point_menu_label_option QuicksightDashboard#data_point_menu_label_option}
+        :param data_point_tooltip_option: data_point_tooltip_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_point_tooltip_option QuicksightDashboard#data_point_tooltip_option}
+        :param export_to_csv_option: export_to_csv_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#export_to_csv_option QuicksightDashboard#export_to_csv_option}
+        :param export_with_hidden_fields_option: export_with_hidden_fields_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#export_with_hidden_fields_option QuicksightDashboard#export_with_hidden_fields_option}
+        :param sheet_controls_option: sheet_controls_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#sheet_controls_option QuicksightDashboard#sheet_controls_option}
+        :param sheet_layout_element_maximization_option: sheet_layout_element_maximization_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#sheet_layout_element_maximization_option QuicksightDashboard#sheet_layout_element_maximization_option}
+        :param visual_axis_sort_option: visual_axis_sort_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#visual_axis_sort_option QuicksightDashboard#visual_axis_sort_option}
+        :param visual_menu_option: visual_menu_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#visual_menu_option QuicksightDashboard#visual_menu_option}
         '''
         value = QuicksightDashboardDashboardPublishOptions(
             ad_hoc_filtering_option=ad_hoc_filtering_option,
@@ -212,10 +212,10 @@ class QuicksightDashboard(
         string_parameters: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDashboardParametersStringParameters", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param date_time_parameters: date_time_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#date_time_parameters QuicksightDashboard#date_time_parameters}
-        :param decimal_parameters: decimal_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#decimal_parameters QuicksightDashboard#decimal_parameters}
-        :param integer_parameters: integer_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#integer_parameters QuicksightDashboard#integer_parameters}
-        :param string_parameters: string_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#string_parameters QuicksightDashboard#string_parameters}
+        :param date_time_parameters: date_time_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#date_time_parameters QuicksightDashboard#date_time_parameters}
+        :param decimal_parameters: decimal_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#decimal_parameters QuicksightDashboard#decimal_parameters}
+        :param integer_parameters: integer_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#integer_parameters QuicksightDashboard#integer_parameters}
+        :param string_parameters: string_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#string_parameters QuicksightDashboard#string_parameters}
         '''
         value = QuicksightDashboardParameters(
             date_time_parameters=date_time_parameters,
@@ -246,7 +246,7 @@ class QuicksightDashboard(
         source_template: typing.Optional[typing.Union["QuicksightDashboardSourceEntitySourceTemplate", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param source_template: source_template block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#source_template QuicksightDashboard#source_template}
+        :param source_template: source_template block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#source_template QuicksightDashboard#source_template}
         '''
         value = QuicksightDashboardSourceEntity(source_template=source_template)
 
@@ -261,9 +261,9 @@ class QuicksightDashboard(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#create QuicksightDashboard#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#delete QuicksightDashboard#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#update QuicksightDashboard#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#create QuicksightDashboard#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#delete QuicksightDashboard#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#update QuicksightDashboard#update}.
         '''
         value = QuicksightDashboardTimeouts(
             create=create, delete=delete, update=update
@@ -662,21 +662,21 @@ class QuicksightDashboardConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param dashboard_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#dashboard_id QuicksightDashboard#dashboard_id}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
-        :param version_description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#version_description QuicksightDashboard#version_description}.
-        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#aws_account_id QuicksightDashboard#aws_account_id}.
-        :param dashboard_publish_options: dashboard_publish_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#dashboard_publish_options QuicksightDashboard#dashboard_publish_options}
-        :param definition: definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#definition QuicksightDashboard#definition}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#id QuicksightDashboard#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param parameters: parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#parameters QuicksightDashboard#parameters}
-        :param permissions: permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#permissions QuicksightDashboard#permissions}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#region QuicksightDashboard#region}
-        :param source_entity: source_entity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#source_entity QuicksightDashboard#source_entity}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#tags QuicksightDashboard#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#tags_all QuicksightDashboard#tags_all}.
-        :param theme_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#theme_arn QuicksightDashboard#theme_arn}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#timeouts QuicksightDashboard#timeouts}
+        :param dashboard_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#dashboard_id QuicksightDashboard#dashboard_id}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
+        :param version_description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#version_description QuicksightDashboard#version_description}.
+        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#aws_account_id QuicksightDashboard#aws_account_id}.
+        :param dashboard_publish_options: dashboard_publish_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#dashboard_publish_options QuicksightDashboard#dashboard_publish_options}
+        :param definition: definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#definition QuicksightDashboard#definition}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#id QuicksightDashboard#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param parameters: parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#parameters QuicksightDashboard#parameters}
+        :param permissions: permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#permissions QuicksightDashboard#permissions}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#region QuicksightDashboard#region}
+        :param source_entity: source_entity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#source_entity QuicksightDashboard#source_entity}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#tags QuicksightDashboard#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#tags_all QuicksightDashboard#tags_all}.
+        :param theme_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#theme_arn QuicksightDashboard#theme_arn}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#timeouts QuicksightDashboard#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -824,28 +824,28 @@ class QuicksightDashboardConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def dashboard_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#dashboard_id QuicksightDashboard#dashboard_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#dashboard_id QuicksightDashboard#dashboard_id}.'''
         result = self._values.get("dashboard_id")
         assert result is not None, "Required property 'dashboard_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def version_description(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#version_description QuicksightDashboard#version_description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#version_description QuicksightDashboard#version_description}.'''
         result = self._values.get("version_description")
         assert result is not None, "Required property 'version_description' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def aws_account_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#aws_account_id QuicksightDashboard#aws_account_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#aws_account_id QuicksightDashboard#aws_account_id}.'''
         result = self._values.get("aws_account_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -855,7 +855,7 @@ class QuicksightDashboardConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptions"]:
         '''dashboard_publish_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#dashboard_publish_options QuicksightDashboard#dashboard_publish_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#dashboard_publish_options QuicksightDashboard#dashboard_publish_options}
         '''
         result = self._values.get("dashboard_publish_options")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptions"], result)
@@ -864,14 +864,14 @@ class QuicksightDashboardConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def definition(self) -> typing.Any:
         '''definition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#definition QuicksightDashboard#definition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#definition QuicksightDashboard#definition}
         '''
         result = self._values.get("definition")
         return typing.cast(typing.Any, result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#id QuicksightDashboard#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#id QuicksightDashboard#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -883,7 +883,7 @@ class QuicksightDashboardConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def parameters(self) -> typing.Optional["QuicksightDashboardParameters"]:
         '''parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#parameters QuicksightDashboard#parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#parameters QuicksightDashboard#parameters}
         '''
         result = self._values.get("parameters")
         return typing.cast(typing.Optional["QuicksightDashboardParameters"], result)
@@ -894,7 +894,7 @@ class QuicksightDashboardConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardPermissions"]]]:
         '''permissions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#permissions QuicksightDashboard#permissions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#permissions QuicksightDashboard#permissions}
         '''
         result = self._values.get("permissions")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardPermissions"]]], result)
@@ -903,7 +903,7 @@ class QuicksightDashboardConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#region QuicksightDashboard#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#region QuicksightDashboard#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -912,26 +912,26 @@ class QuicksightDashboardConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def source_entity(self) -> typing.Optional["QuicksightDashboardSourceEntity"]:
         '''source_entity block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#source_entity QuicksightDashboard#source_entity}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#source_entity QuicksightDashboard#source_entity}
         '''
         result = self._values.get("source_entity")
         return typing.cast(typing.Optional["QuicksightDashboardSourceEntity"], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#tags QuicksightDashboard#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#tags QuicksightDashboard#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#tags_all QuicksightDashboard#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#tags_all QuicksightDashboard#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def theme_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#theme_arn QuicksightDashboard#theme_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#theme_arn QuicksightDashboard#theme_arn}.'''
         result = self._values.get("theme_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -939,7 +939,7 @@ class QuicksightDashboardConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["QuicksightDashboardTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#timeouts QuicksightDashboard#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#timeouts QuicksightDashboard#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["QuicksightDashboardTimeouts"], result)
@@ -988,16 +988,16 @@ class QuicksightDashboardDashboardPublishOptions:
         visual_menu_option: typing.Optional[typing.Union["QuicksightDashboardDashboardPublishOptionsVisualMenuOption", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param ad_hoc_filtering_option: ad_hoc_filtering_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#ad_hoc_filtering_option QuicksightDashboard#ad_hoc_filtering_option}
-        :param data_point_drill_up_down_option: data_point_drill_up_down_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_point_drill_up_down_option QuicksightDashboard#data_point_drill_up_down_option}
-        :param data_point_menu_label_option: data_point_menu_label_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_point_menu_label_option QuicksightDashboard#data_point_menu_label_option}
-        :param data_point_tooltip_option: data_point_tooltip_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_point_tooltip_option QuicksightDashboard#data_point_tooltip_option}
-        :param export_to_csv_option: export_to_csv_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#export_to_csv_option QuicksightDashboard#export_to_csv_option}
-        :param export_with_hidden_fields_option: export_with_hidden_fields_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#export_with_hidden_fields_option QuicksightDashboard#export_with_hidden_fields_option}
-        :param sheet_controls_option: sheet_controls_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#sheet_controls_option QuicksightDashboard#sheet_controls_option}
-        :param sheet_layout_element_maximization_option: sheet_layout_element_maximization_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#sheet_layout_element_maximization_option QuicksightDashboard#sheet_layout_element_maximization_option}
-        :param visual_axis_sort_option: visual_axis_sort_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#visual_axis_sort_option QuicksightDashboard#visual_axis_sort_option}
-        :param visual_menu_option: visual_menu_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#visual_menu_option QuicksightDashboard#visual_menu_option}
+        :param ad_hoc_filtering_option: ad_hoc_filtering_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#ad_hoc_filtering_option QuicksightDashboard#ad_hoc_filtering_option}
+        :param data_point_drill_up_down_option: data_point_drill_up_down_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_point_drill_up_down_option QuicksightDashboard#data_point_drill_up_down_option}
+        :param data_point_menu_label_option: data_point_menu_label_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_point_menu_label_option QuicksightDashboard#data_point_menu_label_option}
+        :param data_point_tooltip_option: data_point_tooltip_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_point_tooltip_option QuicksightDashboard#data_point_tooltip_option}
+        :param export_to_csv_option: export_to_csv_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#export_to_csv_option QuicksightDashboard#export_to_csv_option}
+        :param export_with_hidden_fields_option: export_with_hidden_fields_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#export_with_hidden_fields_option QuicksightDashboard#export_with_hidden_fields_option}
+        :param sheet_controls_option: sheet_controls_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#sheet_controls_option QuicksightDashboard#sheet_controls_option}
+        :param sheet_layout_element_maximization_option: sheet_layout_element_maximization_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#sheet_layout_element_maximization_option QuicksightDashboard#sheet_layout_element_maximization_option}
+        :param visual_axis_sort_option: visual_axis_sort_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#visual_axis_sort_option QuicksightDashboard#visual_axis_sort_option}
+        :param visual_menu_option: visual_menu_option block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#visual_menu_option QuicksightDashboard#visual_menu_option}
         '''
         if isinstance(ad_hoc_filtering_option, dict):
             ad_hoc_filtering_option = QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption(**ad_hoc_filtering_option)
@@ -1059,7 +1059,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption"]:
         '''ad_hoc_filtering_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#ad_hoc_filtering_option QuicksightDashboard#ad_hoc_filtering_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#ad_hoc_filtering_option QuicksightDashboard#ad_hoc_filtering_option}
         '''
         result = self._values.get("ad_hoc_filtering_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption"], result)
@@ -1070,7 +1070,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption"]:
         '''data_point_drill_up_down_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_point_drill_up_down_option QuicksightDashboard#data_point_drill_up_down_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_point_drill_up_down_option QuicksightDashboard#data_point_drill_up_down_option}
         '''
         result = self._values.get("data_point_drill_up_down_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption"], result)
@@ -1081,7 +1081,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption"]:
         '''data_point_menu_label_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_point_menu_label_option QuicksightDashboard#data_point_menu_label_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_point_menu_label_option QuicksightDashboard#data_point_menu_label_option}
         '''
         result = self._values.get("data_point_menu_label_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption"], result)
@@ -1092,7 +1092,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption"]:
         '''data_point_tooltip_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_point_tooltip_option QuicksightDashboard#data_point_tooltip_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_point_tooltip_option QuicksightDashboard#data_point_tooltip_option}
         '''
         result = self._values.get("data_point_tooltip_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption"], result)
@@ -1103,7 +1103,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsExportToCsvOption"]:
         '''export_to_csv_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#export_to_csv_option QuicksightDashboard#export_to_csv_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#export_to_csv_option QuicksightDashboard#export_to_csv_option}
         '''
         result = self._values.get("export_to_csv_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsExportToCsvOption"], result)
@@ -1114,7 +1114,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption"]:
         '''export_with_hidden_fields_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#export_with_hidden_fields_option QuicksightDashboard#export_with_hidden_fields_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#export_with_hidden_fields_option QuicksightDashboard#export_with_hidden_fields_option}
         '''
         result = self._values.get("export_with_hidden_fields_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption"], result)
@@ -1125,7 +1125,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsSheetControlsOption"]:
         '''sheet_controls_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#sheet_controls_option QuicksightDashboard#sheet_controls_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#sheet_controls_option QuicksightDashboard#sheet_controls_option}
         '''
         result = self._values.get("sheet_controls_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsSheetControlsOption"], result)
@@ -1136,7 +1136,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOption"]:
         '''sheet_layout_element_maximization_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#sheet_layout_element_maximization_option QuicksightDashboard#sheet_layout_element_maximization_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#sheet_layout_element_maximization_option QuicksightDashboard#sheet_layout_element_maximization_option}
         '''
         result = self._values.get("sheet_layout_element_maximization_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOption"], result)
@@ -1147,7 +1147,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption"]:
         '''visual_axis_sort_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#visual_axis_sort_option QuicksightDashboard#visual_axis_sort_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#visual_axis_sort_option QuicksightDashboard#visual_axis_sort_option}
         '''
         result = self._values.get("visual_axis_sort_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption"], result)
@@ -1158,7 +1158,7 @@ class QuicksightDashboardDashboardPublishOptions:
     ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsVisualMenuOption"]:
         '''visual_menu_option block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#visual_menu_option QuicksightDashboard#visual_menu_option}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#visual_menu_option QuicksightDashboard#visual_menu_option}
         '''
         result = self._values.get("visual_menu_option")
         return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsVisualMenuOption"], result)
@@ -1187,7 +1187,7 @@ class QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption:
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d7b1922c457c52618e87d6258b5e5b0bde126da7e468b3ef476d73744df36c91)
@@ -1198,7 +1198,7 @@ class QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption:
 
     @builtins.property
     def availability_status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
         result = self._values.get("availability_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1214,65 +1214,6 @@ class QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption:
         )
 
 
-class QuicksightDashboardDashboardPublishOptionsAdHocFilteringOptionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsAdHocFilteringOptionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3c752c4fed1cf0f5fa265fd6d37fbdb1f9d4d0791a6ffc48fecd949d7537ab29)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAvailabilityStatus")
-    def reset_availability_status(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAvailabilityStatus", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatusInput")
-    def availability_status_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "availabilityStatusInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatus")
-    def availability_status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "availabilityStatus"))
-
-    @availability_status.setter
-    def availability_status(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__affd758886b5dd4db1b4b51bbb7aaa248d798258cf8ed4b04d26db8dcb5e86b2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "availabilityStatus", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption"]:
-        return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__75bba562c66fc61539b61cbabd53031ef9a527a62f8fa41d59450ef580199f9e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption",
     jsii_struct_bases=[],
@@ -1285,7 +1226,7 @@ class QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption:
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__edc263f94817ac647820355d8235c9accccdf542207c053d4d8b3cb8a5b5fe3c)
@@ -1296,7 +1237,7 @@ class QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption:
 
     @builtins.property
     def availability_status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
         result = self._values.get("availability_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1312,65 +1253,6 @@ class QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption:
         )
 
 
-class QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOptionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOptionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c05640e1665dcb5491d77cea5f6dffe0da1542aad3e9f57e5d011d5527b1a02)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAvailabilityStatus")
-    def reset_availability_status(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAvailabilityStatus", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatusInput")
-    def availability_status_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "availabilityStatusInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatus")
-    def availability_status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "availabilityStatus"))
-
-    @availability_status.setter
-    def availability_status(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1c5c74e5999d56468fba26d69215c0d5f76b72fe8a33249822843f287513d3de)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "availabilityStatus", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption"]:
-        return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7663b8b45f7ad0a4e8ac893b17c5d2f3d8d76a28e3a467ba24cc7bb61fce91c7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption",
     jsii_struct_bases=[],
@@ -1383,7 +1265,7 @@ class QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption:
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ceccd7aa7602bfbe72243fbc02699342a07ac515d6252ee4c62b14fc3636bd5e)
@@ -1394,7 +1276,7 @@ class QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption:
 
     @builtins.property
     def availability_status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
         result = self._values.get("availability_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1410,65 +1292,6 @@ class QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption:
         )
 
 
-class QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOptionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOptionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6bc88b26802f8118ab5a4408e4fb98a79b8c08bfdca2d6231a0fe5b7112a0133)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAvailabilityStatus")
-    def reset_availability_status(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAvailabilityStatus", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatusInput")
-    def availability_status_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "availabilityStatusInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatus")
-    def availability_status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "availabilityStatus"))
-
-    @availability_status.setter
-    def availability_status(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30842c1e61cb71171c4a1ddda55c37dc62844d55bfbd9c6bafb839daf1352778)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "availabilityStatus", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption"]:
-        return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__446d941292da420c72ee8942c6dd49d5409f8579268016baa0ddfd1520585342)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption",
     jsii_struct_bases=[],
@@ -1481,7 +1304,7 @@ class QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption:
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__572ecfa7cb01c32f83e0f0027842293b86a990a870a77e09854c5282cffb48ac)
@@ -1492,7 +1315,7 @@ class QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption:
 
     @builtins.property
     def availability_status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
         result = self._values.get("availability_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1508,65 +1331,6 @@ class QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption:
         )
 
 
-class QuicksightDashboardDashboardPublishOptionsDataPointTooltipOptionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsDataPointTooltipOptionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6e7052a273d26c3c57bbbacba116d712227bfab297f9f5c6f25cceed50ae4eb3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAvailabilityStatus")
-    def reset_availability_status(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAvailabilityStatus", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatusInput")
-    def availability_status_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "availabilityStatusInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatus")
-    def availability_status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "availabilityStatus"))
-
-    @availability_status.setter
-    def availability_status(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d11ab6c6a92f9cf94d3bc3cce73e8e14c8295c0cb6bb2f574613bc2a53cc6450)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "availabilityStatus", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption"]:
-        return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__46c11702d21886567d1a113a7e0d896446702adaa987e1f0290549e9ce290431)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsExportToCsvOption",
     jsii_struct_bases=[],
@@ -1579,7 +1343,7 @@ class QuicksightDashboardDashboardPublishOptionsExportToCsvOption:
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cd5c7c3bccb7eabd54d6030242608ca2317e98a597779244aa642173ca2c9ddc)
@@ -1590,7 +1354,7 @@ class QuicksightDashboardDashboardPublishOptionsExportToCsvOption:
 
     @builtins.property
     def availability_status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
         result = self._values.get("availability_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1606,65 +1370,6 @@ class QuicksightDashboardDashboardPublishOptionsExportToCsvOption:
         )
 
 
-class QuicksightDashboardDashboardPublishOptionsExportToCsvOptionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsExportToCsvOptionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8fddb319a999cb82b045e693975ea0529801014475e185f40010934ed2227efd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAvailabilityStatus")
-    def reset_availability_status(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAvailabilityStatus", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatusInput")
-    def availability_status_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "availabilityStatusInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatus")
-    def availability_status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "availabilityStatus"))
-
-    @availability_status.setter
-    def availability_status(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e67ebf0cf34b5da1b0e53b86722995a53998e804e940b4d5ffe6efd529d30eba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "availabilityStatus", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsExportToCsvOption"]:
-        return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsExportToCsvOption"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["QuicksightDashboardDashboardPublishOptionsExportToCsvOption"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f248d110b7767bb74de8e065c7bd753026a06e90bba68ca3b659484dda919d0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption",
     jsii_struct_bases=[],
@@ -1677,7 +1382,7 @@ class QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption:
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0dc81a978f10e7926365637e9740158ddee70a1f49b25418bd4d85603e794992)
@@ -1688,7 +1393,7 @@ class QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption:
 
     @builtins.property
     def availability_status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
         result = self._values.get("availability_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1702,65 +1407,6 @@ class QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption:
         return "QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOptionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOptionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f2734972f592ece1da8c64519828e849e5463fafafb9b39dce79e9749a8758dd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAvailabilityStatus")
-    def reset_availability_status(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAvailabilityStatus", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatusInput")
-    def availability_status_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "availabilityStatusInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatus")
-    def availability_status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "availabilityStatus"))
-
-    @availability_status.setter
-    def availability_status(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a636829de24beef305dc9dbddb4443626cdcf3688de66dc9775fd52f518f040f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "availabilityStatus", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption"]:
-        return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7c209b65e423ca7ff8f86596bd44536c48bd80a4bc6655dcc41ff7573ec45adf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class QuicksightDashboardDashboardPublishOptionsOutputReference(
@@ -1790,7 +1436,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption(
             availability_status=availability_status
@@ -1805,7 +1451,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption(
             availability_status=availability_status
@@ -1820,7 +1466,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption(
             availability_status=availability_status
@@ -1835,7 +1481,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption(
             availability_status=availability_status
@@ -1850,7 +1496,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsExportToCsvOption(
             availability_status=availability_status
@@ -1865,7 +1511,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption(
             availability_status=availability_status
@@ -1880,7 +1526,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         visibility_state: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param visibility_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#visibility_state QuicksightDashboard#visibility_state}.
+        :param visibility_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#visibility_state QuicksightDashboard#visibility_state}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsSheetControlsOption(
             visibility_state=visibility_state
@@ -1895,7 +1541,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOption(
             availability_status=availability_status
@@ -1910,7 +1556,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption(
             availability_status=availability_status
@@ -1925,7 +1571,7 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         value = QuicksightDashboardDashboardPublishOptionsVisualMenuOption(
             availability_status=availability_status
@@ -1977,43 +1623,43 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
     @jsii.member(jsii_name="adHocFilteringOption")
     def ad_hoc_filtering_option(
         self,
-    ) -> "QuicksightDashboardDashboardPublishOptionsAdHocFilteringOptionOutputReference":
-        return typing.cast("QuicksightDashboardDashboardPublishOptionsAdHocFilteringOptionOutputReference", jsii.get(self, "adHocFilteringOption"))
+    ) -> "QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference":
+        return typing.cast("QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference", jsii.get(self, "adHocFilteringOption"))
 
     @builtins.property
     @jsii.member(jsii_name="dataPointDrillUpDownOption")
     def data_point_drill_up_down_option(
         self,
-    ) -> "QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOptionOutputReference":
-        return typing.cast("QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOptionOutputReference", jsii.get(self, "dataPointDrillUpDownOption"))
+    ) -> "QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference":
+        return typing.cast("QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference", jsii.get(self, "dataPointDrillUpDownOption"))
 
     @builtins.property
     @jsii.member(jsii_name="dataPointMenuLabelOption")
     def data_point_menu_label_option(
         self,
-    ) -> "QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOptionOutputReference":
-        return typing.cast("QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOptionOutputReference", jsii.get(self, "dataPointMenuLabelOption"))
+    ) -> "QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference":
+        return typing.cast("QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference", jsii.get(self, "dataPointMenuLabelOption"))
 
     @builtins.property
     @jsii.member(jsii_name="dataPointTooltipOption")
     def data_point_tooltip_option(
         self,
-    ) -> "QuicksightDashboardDashboardPublishOptionsDataPointTooltipOptionOutputReference":
-        return typing.cast("QuicksightDashboardDashboardPublishOptionsDataPointTooltipOptionOutputReference", jsii.get(self, "dataPointTooltipOption"))
+    ) -> "QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference":
+        return typing.cast("QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference", jsii.get(self, "dataPointTooltipOption"))
 
     @builtins.property
     @jsii.member(jsii_name="exportToCsvOption")
     def export_to_csv_option(
         self,
-    ) -> "QuicksightDashboardDashboardPublishOptionsExportToCsvOptionOutputReference":
-        return typing.cast("QuicksightDashboardDashboardPublishOptionsExportToCsvOptionOutputReference", jsii.get(self, "exportToCsvOption"))
+    ) -> "QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference":
+        return typing.cast("QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference", jsii.get(self, "exportToCsvOption"))
 
     @builtins.property
     @jsii.member(jsii_name="exportWithHiddenFieldsOption")
     def export_with_hidden_fields_option(
         self,
-    ) -> "QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOptionOutputReference":
-        return typing.cast("QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOptionOutputReference", jsii.get(self, "exportWithHiddenFieldsOption"))
+    ) -> "QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference":
+        return typing.cast("QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference", jsii.get(self, "exportWithHiddenFieldsOption"))
 
     @builtins.property
     @jsii.member(jsii_name="sheetControlsOption")
@@ -2026,15 +1672,15 @@ class QuicksightDashboardDashboardPublishOptionsOutputReference(
     @jsii.member(jsii_name="sheetLayoutElementMaximizationOption")
     def sheet_layout_element_maximization_option(
         self,
-    ) -> "QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOptionOutputReference":
-        return typing.cast("QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOptionOutputReference", jsii.get(self, "sheetLayoutElementMaximizationOption"))
+    ) -> "QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference":
+        return typing.cast("QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference", jsii.get(self, "sheetLayoutElementMaximizationOption"))
 
     @builtins.property
     @jsii.member(jsii_name="visualAxisSortOption")
     def visual_axis_sort_option(
         self,
-    ) -> "QuicksightDashboardDashboardPublishOptionsVisualAxisSortOptionOutputReference":
-        return typing.cast("QuicksightDashboardDashboardPublishOptionsVisualAxisSortOptionOutputReference", jsii.get(self, "visualAxisSortOption"))
+    ) -> "QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference":
+        return typing.cast("QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference", jsii.get(self, "visualAxisSortOption"))
 
     @builtins.property
     @jsii.member(jsii_name="visualMenuOption")
@@ -2143,7 +1789,7 @@ class QuicksightDashboardDashboardPublishOptionsSheetControlsOption:
         visibility_state: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param visibility_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#visibility_state QuicksightDashboard#visibility_state}.
+        :param visibility_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#visibility_state QuicksightDashboard#visibility_state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1dcb46c516daa186c69ce4561d103db60068a047b9946382e8a4bbd19b3e883b)
@@ -2154,7 +1800,7 @@ class QuicksightDashboardDashboardPublishOptionsSheetControlsOption:
 
     @builtins.property
     def visibility_state(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#visibility_state QuicksightDashboard#visibility_state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#visibility_state QuicksightDashboard#visibility_state}.'''
         result = self._values.get("visibility_state")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2241,7 +1887,7 @@ class QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOp
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__63c5874f10d12669ef411d931aca5b883b1e55665d8ef55f588824d7dabde3f0)
@@ -2252,7 +1898,7 @@ class QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOp
 
     @builtins.property
     def availability_status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
         result = self._values.get("availability_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2268,65 +1914,6 @@ class QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOp
         )
 
 
-class QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOptionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOptionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6958b43f89a4ddce37a8ce6aad5bab4ae970963464244bc50e11052e6390d341)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAvailabilityStatus")
-    def reset_availability_status(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAvailabilityStatus", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatusInput")
-    def availability_status_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "availabilityStatusInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatus")
-    def availability_status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "availabilityStatus"))
-
-    @availability_status.setter
-    def availability_status(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f522ca086cdd42ec0acd329c1427b9dab0ac7f306936ed2816e095f049570876)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "availabilityStatus", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOption"]:
-        return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOption"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOption"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a05e0769b1bd54f93c22387e0e7cd69b75ef048d7d6f44b5f4421b66c3a9871b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption",
     jsii_struct_bases=[],
@@ -2339,7 +1926,7 @@ class QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption:
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1d3e32e741f89d9f3020709fb3f804fde9b57855538dbd16dc7ddf5e8b269073)
@@ -2350,7 +1937,7 @@ class QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption:
 
     @builtins.property
     def availability_status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
         result = self._values.get("availability_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2366,65 +1953,6 @@ class QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption:
         )
 
 
-class QuicksightDashboardDashboardPublishOptionsVisualAxisSortOptionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsVisualAxisSortOptionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1cd94ce2acca64df61c20073f3ecf5aa06ad50dc9e113f59d4c1d61b774e0680)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAvailabilityStatus")
-    def reset_availability_status(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAvailabilityStatus", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatusInput")
-    def availability_status_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "availabilityStatusInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="availabilityStatus")
-    def availability_status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "availabilityStatus"))
-
-    @availability_status.setter
-    def availability_status(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__582732287a00261c4a633173a560c33ac425f7420e69f77fd7b68ed1e5c6be22)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "availabilityStatus", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption"]:
-        return typing.cast(typing.Optional["QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b22c5887146d885be80ca9ce2816a1562985d198c68f230375282e2f884f22f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardDashboardPublishOptionsVisualMenuOption",
     jsii_struct_bases=[],
@@ -2437,7 +1965,7 @@ class QuicksightDashboardDashboardPublishOptionsVisualMenuOption:
         availability_status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
+        :param availability_status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__763e6a814c3e309b45a74b82a5872d5474e0085879de0844214f3adf5f7cc31b)
@@ -2448,7 +1976,7 @@ class QuicksightDashboardDashboardPublishOptionsVisualMenuOption:
 
     @builtins.property
     def availability_status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#availability_status QuicksightDashboard#availability_status}.'''
         result = self._values.get("availability_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2543,10 +2071,10 @@ class QuicksightDashboardParameters:
         string_parameters: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDashboardParametersStringParameters", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param date_time_parameters: date_time_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#date_time_parameters QuicksightDashboard#date_time_parameters}
-        :param decimal_parameters: decimal_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#decimal_parameters QuicksightDashboard#decimal_parameters}
-        :param integer_parameters: integer_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#integer_parameters QuicksightDashboard#integer_parameters}
-        :param string_parameters: string_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#string_parameters QuicksightDashboard#string_parameters}
+        :param date_time_parameters: date_time_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#date_time_parameters QuicksightDashboard#date_time_parameters}
+        :param decimal_parameters: decimal_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#decimal_parameters QuicksightDashboard#decimal_parameters}
+        :param integer_parameters: integer_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#integer_parameters QuicksightDashboard#integer_parameters}
+        :param string_parameters: string_parameters block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#string_parameters QuicksightDashboard#string_parameters}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9425f93544d344bb5dfe7a539d2bfc4b5645a8f04909676999c943a3ec896904)
@@ -2570,7 +2098,7 @@ class QuicksightDashboardParameters:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersDateTimeParameters"]]]:
         '''date_time_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#date_time_parameters QuicksightDashboard#date_time_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#date_time_parameters QuicksightDashboard#date_time_parameters}
         '''
         result = self._values.get("date_time_parameters")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersDateTimeParameters"]]], result)
@@ -2581,7 +2109,7 @@ class QuicksightDashboardParameters:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersDecimalParameters"]]]:
         '''decimal_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#decimal_parameters QuicksightDashboard#decimal_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#decimal_parameters QuicksightDashboard#decimal_parameters}
         '''
         result = self._values.get("decimal_parameters")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersDecimalParameters"]]], result)
@@ -2592,7 +2120,7 @@ class QuicksightDashboardParameters:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersIntegerParameters"]]]:
         '''integer_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#integer_parameters QuicksightDashboard#integer_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#integer_parameters QuicksightDashboard#integer_parameters}
         '''
         result = self._values.get("integer_parameters")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersIntegerParameters"]]], result)
@@ -2603,7 +2131,7 @@ class QuicksightDashboardParameters:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersStringParameters"]]]:
         '''string_parameters block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#string_parameters QuicksightDashboard#string_parameters}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#string_parameters QuicksightDashboard#string_parameters}
         '''
         result = self._values.get("string_parameters")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersStringParameters"]]], result)
@@ -2633,8 +2161,8 @@ class QuicksightDashboardParametersDateTimeParameters:
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__35cbe14c4e14e482b27937dcedb0fb431c4a618e1b9678fc1e2d37bc3897c79f)
@@ -2647,14 +2175,14 @@ class QuicksightDashboardParametersDateTimeParameters:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2671,138 +2199,6 @@ class QuicksightDashboardParametersDateTimeParameters:
         )
 
 
-class QuicksightDashboardParametersDateTimeParametersList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardParametersDateTimeParametersList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ea7de1cd0213a59e70fff4aa838d8439be020691e7cdc3c4b719f75d2d15ee5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "QuicksightDashboardParametersDateTimeParametersOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc7930a4436119e34b0d4b5a099a6d00fda938fdd313f048583f17763bb3c767)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("QuicksightDashboardParametersDateTimeParametersOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersDateTimeParameters"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersDateTimeParameters"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersDateTimeParameters"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3fbb42f294a44f63415f3e9c645c7171e3c52c387107eec68138477b84405763)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class QuicksightDashboardParametersDateTimeParametersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardParametersDateTimeParametersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e67a15562833374412e2516824d214759f753355eee3c4998c270407d2892833)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valuesInput")
-    def values_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "valuesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0ca4c294e648fd31c9d7ee6106d5bdb40f9d091dc8c9fd08014a2f408f7deef5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "values"))
-
-    @values.setter
-    def values(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__75dda0f59bbcd4d065f99670172e0776c8a04ea5275d14b0cafd4fb8acefec98)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "values", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDashboardParametersDateTimeParameters"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDashboardParametersDateTimeParameters"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDashboardParametersDateTimeParameters"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__65d89f708fb3530ac19e293f65033c3cf0dc5ca47ae5803633ddd2daf817c1c4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardParametersDecimalParameters",
     jsii_struct_bases=[],
@@ -2816,8 +2212,8 @@ class QuicksightDashboardParametersDecimalParameters:
         values: typing.Sequence[jsii.Number],
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__083e90a9066bed7391575720ac1ee0a9946946222e470a88af7017302b3ad69c)
@@ -2830,14 +2226,14 @@ class QuicksightDashboardParametersDecimalParameters:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[jsii.Number], result)
@@ -2999,8 +2395,8 @@ class QuicksightDashboardParametersIntegerParameters:
         values: typing.Sequence[jsii.Number],
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5b13bf606d416db34421e65879cdb0c12bab2a3775fdbfb7efe9f3bf0b6a205e)
@@ -3013,14 +2409,14 @@ class QuicksightDashboardParametersIntegerParameters:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[jsii.Number], result)
@@ -3035,138 +2431,6 @@ class QuicksightDashboardParametersIntegerParameters:
         return "QuicksightDashboardParametersIntegerParameters(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class QuicksightDashboardParametersIntegerParametersList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardParametersIntegerParametersList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f10075c98f92028e91cecfd364c8dc8924a5eaa4c7801c92c8c1aec9ca004f45)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "QuicksightDashboardParametersIntegerParametersOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4de0231641e1e8128326a61e62b51a77e04317f465f0cc19d1b46bd1f5162d41)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("QuicksightDashboardParametersIntegerParametersOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersIntegerParameters"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersIntegerParameters"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardParametersIntegerParameters"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eec865cf717f948622c483af6671a2d1d86f4f5b0b5cee62f37992b880e97270)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class QuicksightDashboardParametersIntegerParametersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDashboard.QuicksightDashboardParametersIntegerParametersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__350843606116db0b7e78ea24d355abf198d11979465d493f2d904b338e365682)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valuesInput")
-    def values_input(self) -> typing.Optional[typing.List[jsii.Number]]:
-        return typing.cast(typing.Optional[typing.List[jsii.Number]], jsii.get(self, "valuesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f890d3e2d08c0e5acdf9594cfd5bb2822a8f3721276343718f81da2b4820bb98)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="values")
-    def values(self) -> typing.List[jsii.Number]:
-        return typing.cast(typing.List[jsii.Number], jsii.get(self, "values"))
-
-    @values.setter
-    def values(self, value: typing.List[jsii.Number]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a2f49a48c8e56fb978e9bd15f31e6fccfc7317fc091ad7c87544912fc531dda7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "values", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDashboardParametersIntegerParameters"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDashboardParametersIntegerParameters"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDashboardParametersIntegerParameters"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc3d43ad84e9c73a5b6f3d1c35aa2767db0af6ab824590b8f9bc7c15a16671f1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class QuicksightDashboardParametersOutputReference(
@@ -3261,8 +2525,8 @@ class QuicksightDashboardParametersOutputReference(
     @jsii.member(jsii_name="dateTimeParameters")
     def date_time_parameters(
         self,
-    ) -> "QuicksightDashboardParametersDateTimeParametersList":
-        return typing.cast("QuicksightDashboardParametersDateTimeParametersList", jsii.get(self, "dateTimeParameters"))
+    ) -> "QuicksightDashboardParametersStringParametersList":
+        return typing.cast("QuicksightDashboardParametersStringParametersList", jsii.get(self, "dateTimeParameters"))
 
     @builtins.property
     @jsii.member(jsii_name="decimalParameters")
@@ -3275,8 +2539,8 @@ class QuicksightDashboardParametersOutputReference(
     @jsii.member(jsii_name="integerParameters")
     def integer_parameters(
         self,
-    ) -> "QuicksightDashboardParametersIntegerParametersList":
-        return typing.cast("QuicksightDashboardParametersIntegerParametersList", jsii.get(self, "integerParameters"))
+    ) -> "QuicksightDashboardParametersDecimalParametersList":
+        return typing.cast("QuicksightDashboardParametersDecimalParametersList", jsii.get(self, "integerParameters"))
 
     @builtins.property
     @jsii.member(jsii_name="stringParameters")
@@ -3340,8 +2604,8 @@ class QuicksightDashboardParametersStringParameters:
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__24e03d27ef566e798845ab6e27a7aa920cb18dd1a57a34789dc4d8cc51e9e75a)
@@ -3354,14 +2618,14 @@ class QuicksightDashboardParametersStringParameters:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#name QuicksightDashboard#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#values QuicksightDashboard#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -3523,8 +2787,8 @@ class QuicksightDashboardPermissions:
         principal: builtins.str,
     ) -> None:
         '''
-        :param actions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#actions QuicksightDashboard#actions}.
-        :param principal: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#principal QuicksightDashboard#principal}.
+        :param actions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#actions QuicksightDashboard#actions}.
+        :param principal: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#principal QuicksightDashboard#principal}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1e8e66d4a46575b60b5f5cad7079bc11e39efcb18f86fda70b8b040c8cd1ae4d)
@@ -3537,14 +2801,14 @@ class QuicksightDashboardPermissions:
 
     @builtins.property
     def actions(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#actions QuicksightDashboard#actions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#actions QuicksightDashboard#actions}.'''
         result = self._values.get("actions")
         assert result is not None, "Required property 'actions' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def principal(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#principal QuicksightDashboard#principal}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#principal QuicksightDashboard#principal}.'''
         result = self._values.get("principal")
         assert result is not None, "Required property 'principal' is missing"
         return typing.cast(builtins.str, result)
@@ -3705,7 +2969,7 @@ class QuicksightDashboardSourceEntity:
         source_template: typing.Optional[typing.Union["QuicksightDashboardSourceEntitySourceTemplate", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param source_template: source_template block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#source_template QuicksightDashboard#source_template}
+        :param source_template: source_template block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#source_template QuicksightDashboard#source_template}
         '''
         if isinstance(source_template, dict):
             source_template = QuicksightDashboardSourceEntitySourceTemplate(**source_template)
@@ -3722,7 +2986,7 @@ class QuicksightDashboardSourceEntity:
     ) -> typing.Optional["QuicksightDashboardSourceEntitySourceTemplate"]:
         '''source_template block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#source_template QuicksightDashboard#source_template}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#source_template QuicksightDashboard#source_template}
         '''
         result = self._values.get("source_template")
         return typing.cast(typing.Optional["QuicksightDashboardSourceEntitySourceTemplate"], result)
@@ -3767,8 +3031,8 @@ class QuicksightDashboardSourceEntityOutputReference(
         data_set_references: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDashboardSourceEntitySourceTemplateDataSetReferences", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#arn QuicksightDashboard#arn}.
-        :param data_set_references: data_set_references block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_set_references QuicksightDashboard#data_set_references}
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#arn QuicksightDashboard#arn}.
+        :param data_set_references: data_set_references block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_set_references QuicksightDashboard#data_set_references}
         '''
         value = QuicksightDashboardSourceEntitySourceTemplate(
             arn=arn, data_set_references=data_set_references
@@ -3823,8 +3087,8 @@ class QuicksightDashboardSourceEntitySourceTemplate:
         data_set_references: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDashboardSourceEntitySourceTemplateDataSetReferences", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#arn QuicksightDashboard#arn}.
-        :param data_set_references: data_set_references block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_set_references QuicksightDashboard#data_set_references}
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#arn QuicksightDashboard#arn}.
+        :param data_set_references: data_set_references block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_set_references QuicksightDashboard#data_set_references}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8a27da7e9a27c33a0efa0e4ff6a134ad285ffd581d9e85dd0c856e008a472236)
@@ -3837,7 +3101,7 @@ class QuicksightDashboardSourceEntitySourceTemplate:
 
     @builtins.property
     def arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#arn QuicksightDashboard#arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#arn QuicksightDashboard#arn}.'''
         result = self._values.get("arn")
         assert result is not None, "Required property 'arn' is missing"
         return typing.cast(builtins.str, result)
@@ -3848,7 +3112,7 @@ class QuicksightDashboardSourceEntitySourceTemplate:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDashboardSourceEntitySourceTemplateDataSetReferences"]]:
         '''data_set_references block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_set_references QuicksightDashboard#data_set_references}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_set_references QuicksightDashboard#data_set_references}
         '''
         result = self._values.get("data_set_references")
         assert result is not None, "Required property 'data_set_references' is missing"
@@ -3882,8 +3146,8 @@ class QuicksightDashboardSourceEntitySourceTemplateDataSetReferences:
         data_set_placeholder: builtins.str,
     ) -> None:
         '''
-        :param data_set_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_set_arn QuicksightDashboard#data_set_arn}.
-        :param data_set_placeholder: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_set_placeholder QuicksightDashboard#data_set_placeholder}.
+        :param data_set_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_set_arn QuicksightDashboard#data_set_arn}.
+        :param data_set_placeholder: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_set_placeholder QuicksightDashboard#data_set_placeholder}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a9b241abc932032cf22b34ce77c1eb21e053646e9c0d7f2d8c8fb3209134be3e)
@@ -3896,14 +3160,14 @@ class QuicksightDashboardSourceEntitySourceTemplateDataSetReferences:
 
     @builtins.property
     def data_set_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_set_arn QuicksightDashboard#data_set_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_set_arn QuicksightDashboard#data_set_arn}.'''
         result = self._values.get("data_set_arn")
         assert result is not None, "Required property 'data_set_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def data_set_placeholder(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#data_set_placeholder QuicksightDashboard#data_set_placeholder}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#data_set_placeholder QuicksightDashboard#data_set_placeholder}.'''
         result = self._values.get("data_set_placeholder")
         assert result is not None, "Required property 'data_set_placeholder' is missing"
         return typing.cast(builtins.str, result)
@@ -4148,9 +3412,9 @@ class QuicksightDashboardTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#create QuicksightDashboard#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#delete QuicksightDashboard#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#update QuicksightDashboard#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#create QuicksightDashboard#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#delete QuicksightDashboard#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#update QuicksightDashboard#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7cdf55f751f7306acd9f37b6be963f0913e7ca34af22fd42927da2cb2c311a11)
@@ -4167,19 +3431,19 @@ class QuicksightDashboardTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#create QuicksightDashboard#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#create QuicksightDashboard#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#delete QuicksightDashboard#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#delete QuicksightDashboard#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_dashboard#update QuicksightDashboard#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_dashboard#update QuicksightDashboard#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4301,36 +3565,24 @@ __all__ = [
     "QuicksightDashboardConfig",
     "QuicksightDashboardDashboardPublishOptions",
     "QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption",
-    "QuicksightDashboardDashboardPublishOptionsAdHocFilteringOptionOutputReference",
     "QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption",
-    "QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOptionOutputReference",
     "QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption",
-    "QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOptionOutputReference",
     "QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption",
-    "QuicksightDashboardDashboardPublishOptionsDataPointTooltipOptionOutputReference",
     "QuicksightDashboardDashboardPublishOptionsExportToCsvOption",
-    "QuicksightDashboardDashboardPublishOptionsExportToCsvOptionOutputReference",
     "QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption",
-    "QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOptionOutputReference",
     "QuicksightDashboardDashboardPublishOptionsOutputReference",
     "QuicksightDashboardDashboardPublishOptionsSheetControlsOption",
     "QuicksightDashboardDashboardPublishOptionsSheetControlsOptionOutputReference",
     "QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOption",
-    "QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOptionOutputReference",
     "QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption",
-    "QuicksightDashboardDashboardPublishOptionsVisualAxisSortOptionOutputReference",
     "QuicksightDashboardDashboardPublishOptionsVisualMenuOption",
     "QuicksightDashboardDashboardPublishOptionsVisualMenuOptionOutputReference",
     "QuicksightDashboardParameters",
     "QuicksightDashboardParametersDateTimeParameters",
-    "QuicksightDashboardParametersDateTimeParametersList",
-    "QuicksightDashboardParametersDateTimeParametersOutputReference",
     "QuicksightDashboardParametersDecimalParameters",
     "QuicksightDashboardParametersDecimalParametersList",
     "QuicksightDashboardParametersDecimalParametersOutputReference",
     "QuicksightDashboardParametersIntegerParameters",
-    "QuicksightDashboardParametersIntegerParametersList",
-    "QuicksightDashboardParametersIntegerParametersOutputReference",
     "QuicksightDashboardParametersOutputReference",
     "QuicksightDashboardParametersStringParameters",
     "QuicksightDashboardParametersStringParametersList",
@@ -4507,47 +3759,9 @@ def _typecheckingstub__d7b1922c457c52618e87d6258b5e5b0bde126da7e468b3ef476d73744
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3c752c4fed1cf0f5fa265fd6d37fbdb1f9d4d0791a6ffc48fecd949d7537ab29(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__affd758886b5dd4db1b4b51bbb7aaa248d798258cf8ed4b04d26db8dcb5e86b2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__75bba562c66fc61539b61cbabd53031ef9a527a62f8fa41d59450ef580199f9e(
-    value: typing.Optional[QuicksightDashboardDashboardPublishOptionsAdHocFilteringOption],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__edc263f94817ac647820355d8235c9accccdf542207c053d4d8b3cb8a5b5fe3c(
     *,
     availability_status: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c05640e1665dcb5491d77cea5f6dffe0da1542aad3e9f57e5d011d5527b1a02(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1c5c74e5999d56468fba26d69215c0d5f76b72fe8a33249822843f287513d3de(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7663b8b45f7ad0a4e8ac893b17c5d2f3d8d76a28e3a467ba24cc7bb61fce91c7(
-    value: typing.Optional[QuicksightDashboardDashboardPublishOptionsDataPointDrillUpDownOption],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -4559,47 +3773,9 @@ def _typecheckingstub__ceccd7aa7602bfbe72243fbc02699342a07ac515d6252ee4c62b14fc3
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__6bc88b26802f8118ab5a4408e4fb98a79b8c08bfdca2d6231a0fe5b7112a0133(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30842c1e61cb71171c4a1ddda55c37dc62844d55bfbd9c6bafb839daf1352778(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__446d941292da420c72ee8942c6dd49d5409f8579268016baa0ddfd1520585342(
-    value: typing.Optional[QuicksightDashboardDashboardPublishOptionsDataPointMenuLabelOption],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__572ecfa7cb01c32f83e0f0027842293b86a990a870a77e09854c5282cffb48ac(
     *,
     availability_status: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6e7052a273d26c3c57bbbacba116d712227bfab297f9f5c6f25cceed50ae4eb3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d11ab6c6a92f9cf94d3bc3cce73e8e14c8295c0cb6bb2f574613bc2a53cc6450(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__46c11702d21886567d1a113a7e0d896446702adaa987e1f0290549e9ce290431(
-    value: typing.Optional[QuicksightDashboardDashboardPublishOptionsDataPointTooltipOption],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -4611,47 +3787,9 @@ def _typecheckingstub__cd5c7c3bccb7eabd54d6030242608ca2317e98a597779244aa642173c
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__8fddb319a999cb82b045e693975ea0529801014475e185f40010934ed2227efd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e67ebf0cf34b5da1b0e53b86722995a53998e804e940b4d5ffe6efd529d30eba(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f248d110b7767bb74de8e065c7bd753026a06e90bba68ca3b659484dda919d0(
-    value: typing.Optional[QuicksightDashboardDashboardPublishOptionsExportToCsvOption],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__0dc81a978f10e7926365637e9740158ddee70a1f49b25418bd4d85603e794992(
     *,
     availability_status: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f2734972f592ece1da8c64519828e849e5463fafafb9b39dce79e9749a8758dd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a636829de24beef305dc9dbddb4443626cdcf3688de66dc9775fd52f518f040f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7c209b65e423ca7ff8f86596bd44536c48bd80a4bc6655dcc41ff7573ec45adf(
-    value: typing.Optional[QuicksightDashboardDashboardPublishOptionsExportWithHiddenFieldsOption],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -4702,47 +3840,9 @@ def _typecheckingstub__63c5874f10d12669ef411d931aca5b883b1e55665d8ef55f588824d7d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__6958b43f89a4ddce37a8ce6aad5bab4ae970963464244bc50e11052e6390d341(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f522ca086cdd42ec0acd329c1427b9dab0ac7f306936ed2816e095f049570876(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a05e0769b1bd54f93c22387e0e7cd69b75ef048d7d6f44b5f4421b66c3a9871b(
-    value: typing.Optional[QuicksightDashboardDashboardPublishOptionsSheetLayoutElementMaximizationOption],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__1d3e32e741f89d9f3020709fb3f804fde9b57855538dbd16dc7ddf5e8b269073(
     *,
     availability_status: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1cd94ce2acca64df61c20073f3ecf5aa06ad50dc9e113f59d4c1d61b774e0680(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__582732287a00261c4a633173a560c33ac425f7420e69f77fd7b68ed1e5c6be22(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b22c5887146d885be80ca9ce2816a1562985d198c68f230375282e2f884f22f(
-    value: typing.Optional[QuicksightDashboardDashboardPublishOptionsVisualAxisSortOption],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -4787,53 +3887,6 @@ def _typecheckingstub__35cbe14c4e14e482b27937dcedb0fb431c4a618e1b9678fc1e2d37bc3
     *,
     name: builtins.str,
     values: typing.Sequence[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ea7de1cd0213a59e70fff4aa838d8439be020691e7cdc3c4b719f75d2d15ee5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dc7930a4436119e34b0d4b5a099a6d00fda938fdd313f048583f17763bb3c767(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3fbb42f294a44f63415f3e9c645c7171e3c52c387107eec68138477b84405763(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[QuicksightDashboardParametersDateTimeParameters]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e67a15562833374412e2516824d214759f753355eee3c4998c270407d2892833(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0ca4c294e648fd31c9d7ee6106d5bdb40f9d091dc8c9fd08014a2f408f7deef5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__75dda0f59bbcd4d065f99670172e0776c8a04ea5275d14b0cafd4fb8acefec98(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__65d89f708fb3530ac19e293f65033c3cf0dc5ca47ae5803633ddd2daf817c1c4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, QuicksightDashboardParametersDateTimeParameters]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -4897,53 +3950,6 @@ def _typecheckingstub__5b13bf606d416db34421e65879cdb0c12bab2a3775fdbfb7efe9f3bf0
     *,
     name: builtins.str,
     values: typing.Sequence[jsii.Number],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f10075c98f92028e91cecfd364c8dc8924a5eaa4c7801c92c8c1aec9ca004f45(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4de0231641e1e8128326a61e62b51a77e04317f465f0cc19d1b46bd1f5162d41(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eec865cf717f948622c483af6671a2d1d86f4f5b0b5cee62f37992b880e97270(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[QuicksightDashboardParametersIntegerParameters]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__350843606116db0b7e78ea24d355abf198d11979465d493f2d904b338e365682(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f890d3e2d08c0e5acdf9594cfd5bb2822a8f3721276343718f81da2b4820bb98(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a2f49a48c8e56fb978e9bd15f31e6fccfc7317fc091ad7c87544912fc531dda7(
-    value: typing.List[jsii.Number],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dc3d43ad84e9c73a5b6f3d1c35aa2767db0af6ab824590b8f9bc7c15a16671f1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, QuicksightDashboardParametersIntegerParameters]],
 ) -> None:
     """Type checking stubs"""
     pass

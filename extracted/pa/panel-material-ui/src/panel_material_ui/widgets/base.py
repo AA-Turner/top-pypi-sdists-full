@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import typing as t
+from collections.abc import Mapping
 
 import param
 from panel._param import Margin
@@ -11,6 +12,15 @@ from ..base import MaterialComponent
 
 if t.TYPE_CHECKING:
     T = t.TypeVar('T')
+
+
+class _NotchedLabelMixin(param.Parameterized):
+
+    always_notched = param.Boolean(default=False, doc="""
+        Keep the label in the outline and show the placeholder even when
+        the field is empty and unfocused. Only applies to outlined inputs.""")
+
+    __abstract = True
 
 
 class MaterialWidget(MaterialComponent, WidgetBase):
@@ -31,7 +41,7 @@ class MaterialWidget(MaterialComponent, WidgetBase):
     margin = Margin(default=(5, 10), doc="Margin around the widget.")
     width = param.Integer(default=300, bounds=(0, None), allow_None=True, doc="Width of the widget.")
 
-    _rename = {"label": "label"}
+    _rename: t.ClassVar[Mapping[str, str | None]] = {"label": "label"}
 
     __abstract = True
 

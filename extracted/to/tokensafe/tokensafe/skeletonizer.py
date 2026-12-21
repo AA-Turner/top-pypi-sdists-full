@@ -3,6 +3,7 @@ Zero-LLM AST Skeletonizer: Folds implementation bodies into lightweight signatur
 for Python, TypeScript, JavaScript, Go, and C-like languages.
 Includes mtime-based incremental caching for 0.05ms retrieval of unchanged files.
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import os
 import re
@@ -1045,6 +1046,17 @@ class Skeletonizer:
         skeleton_path = os.path.join(cls.CACHE_DIR, skeleton_filename)
         meta_path = os.path.join(cls.CACHE_DIR, f"{path_hash}{sym_suffix}_{base_name}.meta.json")
 
+        ext = os.path.splitext(original_path)[1].lower()
+        norm_parts = [p.lower() for p in os.path.normpath(original_path).split(os.sep)]
+        is_skill = os.path.basename(original_path).lower() == "skill.md" or (
+            ext in (".md", ".mdx") and "skills" in norm_parts
+        )
+        if ext in (".md", ".mdx"):
+            if os.environ.get("TOKENSAFE_MD_SKELETON", "1").strip().lower() in ("0", "false", "no", "off"):
+                return None, 0, 0
+            if is_skill and os.environ.get("TOKENSAFE_MD_SKELETON_SKILLS", "0").strip().lower() in ("0", "false", "no", "off"):
+                return None, 0, 0
+
         # 1. Check incremental mtime cache
         if os.path.exists(skeleton_path) and os.path.exists(meta_path):
             try:
@@ -1055,8 +1067,8 @@ class Skeletonizer:
                             and meta.get("code") == cls._code_version()):
                         # Cache hit! Return immediately in 0.05ms
                         return skeleton_path, meta.get("orig_tokens", 0), meta.get("skel_tokens", 0)
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('skeletonizer', _ts_exc)
 
         # 2. Cache miss: Read and parse
         try:
@@ -1066,13 +1078,7 @@ class Skeletonizer:
             return None, 0, 0
 
         lines_count = len(code.splitlines())
-        ext = os.path.splitext(original_path)[1].lower()
-        is_skill = os.path.basename(original_path).lower() == "skill.md"
         if ext in (".md", ".mdx"):
-            if os.environ.get("TOKENSAFE_MD_SKELETON", "1").strip().lower() in ("0", "false", "no", "off"):
-                return None, 0, 0
-            if is_skill and os.environ.get("TOKENSAFE_MD_SKELETON_SKILLS", "1").strip().lower() in ("0", "false", "no", "off"):
-                return None, 0, 0
             min_md_lines = 300 if is_skill else 250
             if lines_count < min_md_lines:
                 return None, 0, 0
@@ -1122,6 +1128,11 @@ class Skeletonizer:
                 f"// [TOCP AST Skeleton: symbol '{target_symbol}' exceeds single-target budget; inspect a specific method or narrow line range]\n\n"
             ) if ext != ".py" else (
                 f"# [TOCP AST Skeleton: symbol '{target_symbol}' exceeds single-target budget; inspect a specific method or narrow line range]\n\n"
+            )
+        elif ext in (".md", ".mdx"):
+            header_comment = (
+                f"<!-- [TOCP Outline: {lines_count} lines folded to headings] -->\n"
+                f"<!-- [For a section call smart_read_file(start_line=, end_line=); for full body pass force_full=true] -->\n\n"
             )
         else:
             header_comment = (

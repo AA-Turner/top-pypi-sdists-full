@@ -248,6 +248,24 @@ update-deps:
 	# The fuzz workspace resolves Oxc through its path dependency on rumdl.
 	cargo update --workspace --manifest-path fuzz/Cargo.toml
 
+# Reports of the updates the weekly refresh leaves for a human. upd --dry-run
+# exits 1 when it found updates, which is what these reports exist to list,
+# and 2 when a dependency could not be checked. Only the latter makes a report
+# incomplete, so only the latter fails the target.
+.PHONY: report-deps-major report-deps-tooling
+report-deps-major:
+	@status=0; \
+	upd --dry-run --only-bump major --min-age 7d --no-color --format text Cargo.toml fuzz/Cargo.toml || status=$$?; \
+	if [ $$status -gt 1 ]; then echo "Report incomplete: upd exited with status $$status."; exit $$status; fi
+
+# The kinds cover workflow `uses:` refs, hooks, mise tools, and the mise
+# version passed to each mise-action step; .github/workflows/dependencies.yml
+# explains why both `actions` and `annotated` are needed.
+report-deps-tooling:
+	@status=0; \
+	upd --dry-run --max-bump minor --min-age 7d --no-color --format text -l actions,pre-commit,mise,annotated || status=$$?; \
+	if [ $$status -gt 1 ]; then echo "Report incomplete: upd exited with status $$status."; exit $$status; fi
+
 test:
 	cargo nextest run --profile dev
 
@@ -266,8 +284,13 @@ test-push:
 	cargo nextest run --archive-file /tmp/rumdl-nextest-archive.tar.zst --profile ci
 	@rm -f /tmp/rumdl-nextest-archive.tar.zst
 
+# CI partitions the same selection across runners. Local and release
+# invocations without a partition run the entire selection.
+CI_PARTITION_ARG = $(if $(CI_PARTITION),--partition $(CI_PARTITION))
+
+.PHONY: test-ci
 test-ci:
-	cargo nextest run --profile ci
+	cargo nextest run --profile ci $(CI_PARTITION_ARG)
 
 .PHONY: check-test-selection
 check-test-selection:
@@ -280,11 +303,9 @@ check-test-selection:
 test-doc:
 	cargo test --doc
 
-# Like test-ci but reports every failure instead of stopping at the first.
-# Used by the non-blocking Windows canary so one run enumerates all
-# platform-specific failures.
+.PHONY: test-ci-no-fail-fast
 test-ci-no-fail-fast:
-	cargo nextest run --profile ci --no-fail-fast
+	cargo nextest run --profile ci --no-fail-fast $(CI_PARTITION_ARG)
 
 test-performance:
 	@echo "Running performance tests (this may take a few minutes)..."
@@ -445,6 +466,21 @@ smoke-wasi: build-wasi
 	echo "$$out" | grep -q 'MD009' || { echo "WASI smoke FAILED: expected MD009 in output"; exit 1; }; \
 	test $$code -eq 1 || { echo "WASI smoke FAILED: expected exit 1 (violation found), got $$code"; exit 1; }
 	@echo "WASI smoke OK: the wasm CLI linted a file, found the trailing-space violation, and exited 1."
+	@set -e; site=$$(mktemp -d); trap 'rm -rf "$$site"' EXIT; \
+	printf '#  Title\n' > "$$site/original"; \
+	cp "$$site/original" "$$site/page.md"; chmod 600 "$$site/page.md"; \
+	wasi_rumdl() { wasmtime run -W threads=y,shared-memory=y -S threads=y --dir "$$site::/site" \
+		target/wasm32-wasip1-threads/debug/rumdl.wasm "$$@" --isolated --no-cache; }; \
+	printf '# Title\n' > "$$site/expected"; \
+	wasi_rumdl fmt - < "$$site/page.md" > "$$site/formatted"; cmp "$$site/expected" "$$site/formatted"; \
+	wasi_rumdl fmt --diff /site/page.md > "$$site/diff"; grep -Fxq '+# Title' "$$site/diff"; \
+	assert_protected() { \
+		code=0; wasi_rumdl "$$@" /site/page.md > "$$site/report" 2>&1 || code=$$?; \
+		test $$code -eq 2 && grep -q 'cannot preserve file permissions' "$$site/report" || { cat "$$site/report"; exit 1; }; \
+		cmp "$$site/original" "$$site/page.md"; \
+		test -n "$$(find "$$site/page.md" -perm 0600 -print)"; \
+	}; \
+	assert_protected fmt; assert_protected check --fix; assert_protected fmt --preflight
 	@site=$$(mktemp -d) && trap 'rm -rf "$$site"' EXIT && mkdir "$$site/docs" && \
 	printf 'site_name: smoke\n' > "$$site/mkdocs.yml" && \
 	printf '# Page\n\n- item\n\n    - nested\n' > "$$site/docs/index.md" && \
@@ -545,6 +581,7 @@ test-exdoc-render:
 # (scripts/release_assets.py), which otherwise executes only when a tag is
 # released.
 test-release-scripts:
+	uv run --no-project --with pyyaml==6.0.4 python scripts/windows_workflows_test.py
 	python3 scripts/schemastore_pr_test.py
 	python3 scripts/release_assets_test.py
 	python3 scripts/artifact_sizes_test.py

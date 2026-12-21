@@ -7,7 +7,7 @@ from novita_sandbox.core.api import SandboxCreateResponse
 from novita_sandbox.core.api.client.models import Sandbox
 from novita_sandbox.core.api.client.models.sandbox_state import SandboxState
 from novita_sandbox.core.api.client.types import UNSET
-from novita_sandbox.core.sandbox.sandbox_api import SandboxInfo
+from novita_sandbox.core.sandbox.sandbox_api import SandboxInfo, from_client_lifecycle
 from novita_sandbox.core.template.types import TemplateInfo, TemplateList
 
 
@@ -57,8 +57,20 @@ def sandbox_info_from_dict(data: dict[str, Any]) -> SandboxInfo:
         template_id=data.get("templateID", ""),
         name=data.get("alias"),
         metadata=data.get("metadata") or {},
-        started_at=parse_datetime(data.get("startedAt")),
-        end_at=parse_datetime(data.get("endAt")),
+        started_at=(
+            parse_datetime(data["startedAt"])
+            if data.get("startedAt") is not None
+            else None
+        ),
+        end_at=(
+            parse_datetime(data["endAt"]) if data.get("endAt") is not None else None
+        ),
+        last_active_at=(
+            parse_datetime(data["lastActiveAt"])
+            if data.get("lastActiveAt") is not None
+            else None
+        ),
+        lifecycle=from_client_lifecycle(data.get("lifecycle"), data.get("metadata")),
         state=SandboxState(data.get("state", SandboxState.RUNNING.value)),
         cpu_count=data.get("cpuCount") or 0,
         memory_mb=data.get("memoryMB") or 0,

@@ -13,7 +13,9 @@ use crate::error::{ConfigError, MarsError};
 use crate::sync::{ResolutionMode, SyncOptions, SyncRequest};
 use crate::types::MarsContext;
 
+use super::progress::TerminalProgress;
 use super::{check, output};
+use crate::progress::{ProgressSink, SharedProgress};
 
 /// Arguments for `mars version`.
 #[derive(Debug, clap::Args)]
@@ -36,6 +38,7 @@ pub struct VersionArgs {
 }
 
 pub fn run(args: &VersionArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
+    let progress = TerminalProgress::new(json);
     let config = crate::config::load(&ctx.layout)?;
     let plugin_metadata = config
         .plugin
@@ -78,7 +81,9 @@ pub fn run(args: &VersionArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }
         crate::build::plugin::output::recover(output)?;
     }
-    require_package_check(ctx.layout.root(), args.force)?;
+    progress.status("Checking package...");
+    require_package_check(ctx.layout.root(), args.force, Some(progress.shared()))?;
+    progress.clear();
 
     let package = config
         .package
@@ -94,7 +99,9 @@ pub fn run(args: &VersionArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         .into());
     }
 
-    require_validate_pass(&ctx.layout, args.force)?;
+    progress.status("Validating dependencies...");
+    require_validate_pass(&ctx.layout, args.force, Some(progress.shared()))?;
+    progress.clear();
 
     let current = parse_release_version(&package.version, "[package].version")?;
     let next = resolve_next_version(&args.bump, &current)?;
@@ -173,8 +180,10 @@ pub fn run(args: &VersionArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         && std::io::stdout().is_terminal()
         && std::io::stderr().is_terminal();
     let release_result = (|| {
+        progress.clear();
         update_changelog_if_present(ctx.layout.root(), &next_version, review_filled_changelog)?;
 
+        progress.status("Running git release...");
         update_package_manifest(
             &ctx.layout.manifest(),
             &next_version,
@@ -184,6 +193,9 @@ pub fn run(args: &VersionArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         let plugin_report = staged_plugin.map(|staged| staged.publish()).transpose()?;
 
         snapshot.git_add(ctx.layout.root())?;
+        // Clear any progress line before git commit/tag/push so interactive GPG signing or
+        // credential prompts never collide with the status line.
+        progress.clear();
         crate::platform::process::run_git(
             &["commit", "-m", &tag],
             ctx.layout.root(),
@@ -228,6 +240,8 @@ pub fn run(args: &VersionArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             )?;
         }
     }
+
+    progress.clear();
 
     if json {
         let mut result = serde_json::json!({
@@ -421,7 +435,11 @@ fn require_clean_working_tree(
     Ok(())
 }
 
-fn require_package_check(project_root: &Path, force: bool) -> Result<(), MarsError> {
+fn require_package_check(
+    project_root: &Path,
+    force: bool,
+    progress: Option<SharedProgress>,
+) -> Result<(), MarsError> {
     let has_agents = project_root.join("agents").is_dir();
     let has_skills = project_root.join("skills").is_dir();
     let has_root_skill = project_root.join("SKILL.md").is_file();
@@ -429,7 +447,11 @@ fn require_package_check(project_root: &Path, force: bool) -> Result<(), MarsErr
         return Ok(());
     }
 
-    match check::check_dir(project_root) {
+    let result = check::check_dir(project_root);
+    if let Some(progress) = &progress {
+        progress.clear();
+    }
+    match result {
         Ok(report) if report.errors().is_empty() => Ok(()),
         Ok(report) if force => {
             for error in report.errors() {
@@ -455,7 +477,11 @@ fn require_package_check(project_root: &Path, force: bool) -> Result<(), MarsErr
 /// This catches integration issues that `mars check` cannot see:
 /// dependency resolution failures, cross-package skill graph inconsistencies,
 /// and target generation errors.
-fn require_validate_pass(layout: &crate::layout::Layout, force: bool) -> Result<(), MarsError> {
+fn require_validate_pass(
+    layout: &crate::layout::Layout,
+    force: bool,
+    progress: Option<SharedProgress>,
+) -> Result<(), MarsError> {
     let ctx = MarsContext {
         layout: layout.clone(),
         meridian: None,
@@ -465,13 +491,18 @@ fn require_validate_pass(layout: &crate::layout::Layout, force: bool) -> Result<
         mutation: None,
         options: SyncOptions {
             dry_run: true,
+            progress: progress.clone(),
             ..SyncOptions::default()
         },
         recovery: Default::default(),
         lossiness_mode: crate::diagnostic::LossinessMode::Hidden,
     };
 
-    match crate::sync::execute(&ctx, &request) {
+    let result = crate::sync::execute(&ctx, &request);
+    if let Some(progress) = &progress {
+        progress.clear();
+    }
+    match result {
         Ok(report)
             if report
                 .diagnostics

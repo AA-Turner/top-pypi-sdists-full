@@ -8,7 +8,7 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 
 class TimestampsModel(UniversalBaseModel):
     """
-    Segment-level timestamps in the older parallel-list format, returned when `with_timestamps` is `true`. Will be deprecated soon; use `timestamp_granularity` instead.
+    Segment-level timestamps in the older parallel-list format, returned when `with_timestamps` is `true`. Legacy; use `timestamp_granularity` instead.
     """
 
     words: typing.List[str] = pydantic.Field()

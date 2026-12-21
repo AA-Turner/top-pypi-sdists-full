@@ -44,7 +44,7 @@ export declare class VegaPlotView extends LayoutDOMView {
     _plot(): void;
     _add_listeners(): void;
     after_layout(): void;
-    protected _after_resize(): void;
+    after_resize(): void;
     _container_size(): [number, number];
     _schedule_resize(): void;
     /**

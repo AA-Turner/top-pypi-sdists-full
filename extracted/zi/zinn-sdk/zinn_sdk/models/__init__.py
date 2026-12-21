@@ -1488,6 +1488,15 @@ from .api_key_page import ApiKeyPage
 from .app_release import AppRelease
 from .app_release_action import AppReleaseAction
 from .app_release_list import AppReleaseList
+from .app_sumo_ads_claim_request import AppSumoAdsClaimRequest
+from .app_sumo_ads_claim_result import AppSumoAdsClaimResult
+from .app_sumo_ads_claim_result_code import AppSumoAdsClaimResultCode
+from .app_sumo_boards_claim_request import AppSumoBoardsClaimRequest
+from .app_sumo_boards_claim_result import AppSumoBoardsClaimResult
+from .app_sumo_boards_claim_result_code import AppSumoBoardsClaimResultCode
+from .app_sumo_uptime_claim_request import AppSumoUptimeClaimRequest
+from .app_sumo_uptime_claim_result import AppSumoUptimeClaimResult
+from .app_sumo_uptime_claim_result_code import AppSumoUptimeClaimResultCode
 from .application_access import ApplicationAccess
 from .application_cli_console import ApplicationCliConsole
 from .application_cli_run import ApplicationCliRun
@@ -1658,6 +1667,13 @@ from .build_mode import BuildMode
 from .build_seo_desk_report_body import BuildSeoDeskReportBody
 from .build_seo_desk_report_response_202 import BuildSeoDeskReportResponse202
 from .build_seo_desk_report_response_202_status import BuildSeoDeskReportResponse202Status
+from .bulk_cdn_rebalance import BulkCdnRebalance
+from .bulk_cdn_rebalance_after import BulkCdnRebalanceAfter
+from .bulk_cdn_rebalance_before import BulkCdnRebalanceBefore
+from .bulk_cdn_rebalance_jobs_item import BulkCdnRebalanceJobsItem
+from .bulk_cdn_rebalance_moves_item import BulkCdnRebalanceMovesItem
+from .bulk_cdn_rebalance_moves_item_reason import BulkCdnRebalanceMovesItemReason
+from .bulk_cdn_rebalance_skipped import BulkCdnRebalanceSkipped
 from .bulk_domain_search_request import BulkDomainSearchRequest
 from .bulk_domain_search_results import BulkDomainSearchResults
 from .bulk_error_code import BulkErrorCode
@@ -2504,10 +2520,26 @@ from .container_app_update_env import ContainerAppUpdateEnv
 from .container_build import ContainerBuild
 from .container_build_failure_code import ContainerBuildFailureCode
 from .container_build_status import ContainerBuildStatus
+from .container_health import ContainerHealth
+from .container_health_scan import ContainerHealthScan
 from .container_logs import ContainerLogs
 from .container_logs_pods_item import ContainerLogsPodsItem
 from .container_release import ContainerRelease
 from .container_release_status import ContainerReleaseStatus
+from .container_security_report import ContainerSecurityReport
+from .container_security_report_checked_item import ContainerSecurityReportCheckedItem
+from .container_security_report_findings_item import ContainerSecurityReportFindingsItem
+from .container_security_report_findings_item_code import ContainerSecurityReportFindingsItemCode
+from .container_security_report_findings_item_severity import ContainerSecurityReportFindingsItemSeverity
+from .container_security_report_worst import ContainerSecurityReportWorst
+from .container_usage import ContainerUsage
+from .container_usage_meter import ContainerUsageMeter
+from .container_usage_meters import ContainerUsageMeters
+from .container_vulnerabilities import ContainerVulnerabilities
+from .container_vulnerabilities_counts import ContainerVulnerabilitiesCounts
+from .container_vulnerabilities_findings_item import ContainerVulnerabilitiesFindingsItem
+from .container_vulnerabilities_findings_item_severity import ContainerVulnerabilitiesFindingsItemSeverity
+from .container_vulnerabilities_secrets_item import ContainerVulnerabilitiesSecretsItem
 from .content_campaign import ContentCampaign
 from .content_campaign_action_result import ContentCampaignActionResult
 from .content_campaign_page import ContentCampaignPage
@@ -2676,6 +2708,7 @@ from .create_social_inbound_hook_body import CreateSocialInboundHookBody
 from .create_social_inbound_hook_body_mode import CreateSocialInboundHookBodyMode
 from .create_social_video_body import CreateSocialVideoBody
 from .create_social_video_body_aspect import CreateSocialVideoBodyAspect
+from .create_social_video_body_template import CreateSocialVideoBodyTemplate
 from .credential_field import CredentialField
 from .credits_offer import CreditsOffer
 from .crypto_auto_renew_request import CryptoAutoRenewRequest
@@ -2825,6 +2858,7 @@ from .dns_record_drift import DnsRecordDrift
 from .dns_record_list import DnsRecordList
 from .dns_record_live import DnsRecordLive
 from .dns_record_live_state import DnsRecordLiveState
+from .dns_record_match import DnsRecordMatch
 from .dns_record_owner import DnsRecordOwner
 from .dns_record_plan import DnsRecordPlan
 from .dns_record_plan_type import DnsRecordPlanType
@@ -2853,9 +2887,11 @@ from .domain_bulk_action_request_action import DomainBulkActionRequestAction
 from .domain_bulk_preview import DomainBulkPreview
 from .domain_bulk_preview_counts import DomainBulkPreviewCounts
 from .domain_bulk_preview_row import DomainBulkPreviewRow
+from .domain_bulk_preview_row_mail import DomainBulkPreviewRowMail
 from .domain_bulk_preview_row_outcome import DomainBulkPreviewRowOutcome
 from .domain_bulk_preview_row_refusal import DomainBulkPreviewRowRefusal
 from .domain_bulk_result import DomainBulkResult
+from .domain_bulk_result_mail import DomainBulkResultMail
 from .domain_bulk_result_outcome import DomainBulkResultOutcome
 from .domain_bulk_result_refusal import DomainBulkResultRefusal
 from .domain_bulk_results import DomainBulkResults
@@ -2932,6 +2968,9 @@ from .domain_watch_create import DomainWatchCreate
 from .domain_watch_mute import DomainWatchMute
 from .domain_watch_page import DomainWatchPage
 from .domain_watch_source import DomainWatchSource
+from .domain_watch_unregistrable_reason_type_1 import DomainWatchUnregistrableReasonType1
+from .domain_watch_unregistrable_reason_type_2_type_1 import DomainWatchUnregistrableReasonType2Type1
+from .domain_watch_unregistrable_reason_type_3_type_1 import DomainWatchUnregistrableReasonType3Type1
 from .downgrade_site_quota_resource_resource import DowngradeSiteQuotaResourceResource
 from .download_app_sumo_pro_plugin_slug import DownloadAppSumoProPluginSlug
 from .download_partner_licensed_plugin_package_plugin import DownloadPartnerLicensedPluginPackagePlugin
@@ -2945,6 +2984,8 @@ from .draft_social_post_response_200_variants_item import DraftSocialPostRespons
 from .dunning_policy_version import DunningPolicyVersion
 from .dunning_step import DunningStep
 from .duplicate_email_marketing_campaign_body import DuplicateEmailMarketingCampaignBody
+from .edit_social_video_body import EditSocialVideoBody
+from .edit_social_video_body_scenes_item import EditSocialVideoBodyScenesItem
 from .email_ai_readiness_report_body import EmailAiReadinessReportBody
 from .email_ai_readiness_report_response_200 import EmailAiReadinessReportResponse200
 from .email_bounce import EmailBounce
@@ -3026,6 +3067,7 @@ from .email_marketing_cold_mailbox_create_smtp_port import EmailMarketingColdMai
 from .email_marketing_cold_mailbox_create_smtp_tls import EmailMarketingColdMailboxCreateSmtpTls
 from .email_marketing_cold_mailbox_list import EmailMarketingColdMailboxList
 from .email_marketing_cold_mailbox_o_auth_callback_provider import EmailMarketingColdMailboxOAuthCallbackProvider
+from .email_marketing_cold_mailbox_send_ramp import EmailMarketingColdMailboxSendRamp
 from .email_marketing_cold_mailbox_status import EmailMarketingColdMailboxStatus
 from .email_marketing_cold_mailbox_update import EmailMarketingColdMailboxUpdate
 from .email_marketing_cold_mailbox_warmup import EmailMarketingColdMailboxWarmup
@@ -3063,6 +3105,10 @@ from .email_marketing_cold_variant import EmailMarketingColdVariant
 from .email_marketing_cold_warmup import EmailMarketingColdWarmup
 from .email_marketing_cold_warmup_paused_code import EmailMarketingColdWarmupPausedCode
 from .email_marketing_cold_warmup_series_item import EmailMarketingColdWarmupSeriesItem
+from .email_marketing_cold_warmup_spam_by_provider_item import EmailMarketingColdWarmupSpamByProviderItem
+from .email_marketing_cold_warmup_spam_by_provider_item_provider import (
+    EmailMarketingColdWarmupSpamByProviderItemProvider,
+)
 from .email_marketing_cold_warmup_state import EmailMarketingColdWarmupState
 from .email_marketing_cold_warmup_window import EmailMarketingColdWarmupWindow
 from .email_marketing_connect_lead_result import EmailMarketingConnectLeadResult
@@ -3617,6 +3663,7 @@ from .get_marketplace_valuation_estimate_trend import GetMarketplaceValuationEst
 from .get_marketplace_valuation_status_response_200 import GetMarketplaceValuationStatusResponse200
 from .get_order_payment_step_response_200 import GetOrderPaymentStepResponse200
 from .get_order_payment_step_response_200_step import GetOrderPaymentStepResponse200Step
+from .get_payment_hold_status_response_200 import GetPaymentHoldStatusResponse200
 from .get_pbs_library_image_response_200 import GetPbsLibraryImageResponse200
 from .get_public_hosting_finder_options_response_200 import GetPublicHostingFinderOptionsResponse200
 from .get_public_house_tags_response_200 import GetPublicHouseTagsResponse200
@@ -4186,6 +4233,7 @@ from .list_seo_checklist_response_200 import ListSeoChecklistResponse200
 from .list_seo_connections_status import ListSeoConnectionsStatus
 from .list_seo_directory_packs_response_200 import ListSeoDirectoryPacksResponse200
 from .list_seo_loyalty_bonus_response_200 import ListSeoLoyaltyBonusResponse200
+from .list_seo_press_releases_response_200 import ListSeoPressReleasesResponse200
 from .list_seo_sitemaps_response_200 import ListSeoSitemapsResponse200
 from .list_server_collaborators_response_200 import ListServerCollaboratorsResponse200
 from .list_site_apm_traces_response_200 import ListSiteApmTracesResponse200
@@ -5428,6 +5476,11 @@ from .presales_ticket_accepted import PresalesTicketAccepted
 from .presales_ticket_input import PresalesTicketInput
 from .presales_turn import PresalesTurn
 from .presales_turn_role import PresalesTurnRole
+from .press_release_job import PressReleaseJob
+from .press_release_job_brief_type_0 import PressReleaseJobBriefType0
+from .press_release_job_change_notes_item import PressReleaseJobChangeNotesItem
+from .press_release_job_state import PressReleaseJobState
+from .press_release_job_submissions_item import PressReleaseJobSubmissionsItem
 from .press_signup_continue_body import PressSignupContinueBody
 from .preview_ads_matching_page_response_200 import PreviewAdsMatchingPageResponse200
 from .preview_ads_matching_page_response_200_data import PreviewAdsMatchingPageResponse200Data
@@ -5730,9 +5783,18 @@ from .receive_ads_stock_webhook_response_200_data import ReceiveAdsStockWebhookR
 from .receive_ads_stock_webhook_response_200_data_note import ReceiveAdsStockWebhookResponse200DataNote
 from .receive_ads_telnyx_voice_body import ReceiveAdsTelnyxVoiceBody
 from .receive_ads_telnyx_voice_response_200 import ReceiveAdsTelnyxVoiceResponse200
+from .receive_app_sumo_ads_licensing_event_body import ReceiveAppSumoAdsLicensingEventBody
+from .receive_app_sumo_ads_licensing_event_body_extra import ReceiveAppSumoAdsLicensingEventBodyExtra
+from .receive_app_sumo_ads_licensing_event_response_200 import ReceiveAppSumoAdsLicensingEventResponse200
+from .receive_app_sumo_boards_licensing_event_body import ReceiveAppSumoBoardsLicensingEventBody
+from .receive_app_sumo_boards_licensing_event_body_extra import ReceiveAppSumoBoardsLicensingEventBodyExtra
+from .receive_app_sumo_boards_licensing_event_response_200 import ReceiveAppSumoBoardsLicensingEventResponse200
 from .receive_app_sumo_licensing_event_body import ReceiveAppSumoLicensingEventBody
 from .receive_app_sumo_licensing_event_body_extra import ReceiveAppSumoLicensingEventBodyExtra
 from .receive_app_sumo_licensing_event_response_200 import ReceiveAppSumoLicensingEventResponse200
+from .receive_app_sumo_uptime_licensing_event_body import ReceiveAppSumoUptimeLicensingEventBody
+from .receive_app_sumo_uptime_licensing_event_body_extra import ReceiveAppSumoUptimeLicensingEventBodyExtra
+from .receive_app_sumo_uptime_licensing_event_response_200 import ReceiveAppSumoUptimeLicensingEventResponse200
 from .receive_campaign_delivery_webhook_body import ReceiveCampaignDeliveryWebhookBody
 from .receive_campaigns_telnyx_inbound_body import ReceiveCampaignsTelnyxInboundBody
 from .receive_campaigns_telnyx_inbound_response_200 import ReceiveCampaignsTelnyxInboundResponse200
@@ -5898,6 +5960,7 @@ from .request_marketplace_listing_data_room_access_response_201_state import (
     RequestMarketplaceListingDataRoomAccessResponse201State,
 )
 from .request_public_proposal_changes_body import RequestPublicProposalChangesBody
+from .request_seo_press_release_changes_body import RequestSeoPressReleaseChangesBody
 from .request_site_abuse_review_body import RequestSiteAbuseReviewBody
 from .request_site_abuse_review_response_201 import RequestSiteAbuseReviewResponse201
 from .request_site_reputation_delist_body import RequestSiteReputationDelistBody
@@ -7548,6 +7611,9 @@ from .site_smart_update_run_reason_type_1 import SiteSmartUpdateRunReasonType1
 from .site_smart_update_run_reason_type_2_type_1 import SiteSmartUpdateRunReasonType2Type1
 from .site_smart_update_run_reason_type_3_type_1 import SiteSmartUpdateRunReasonType3Type1
 from .site_smart_update_run_status import SiteSmartUpdateRunStatus
+from .site_smart_update_run_step_type_1 import SiteSmartUpdateRunStepType1
+from .site_smart_update_run_step_type_2_type_1 import SiteSmartUpdateRunStepType2Type1
+from .site_smart_update_run_step_type_3_type_1 import SiteSmartUpdateRunStepType3Type1
 from .site_smart_update_run_undo_status_type_1 import SiteSmartUpdateRunUndoStatusType1
 from .site_smart_update_run_undo_status_type_2_type_1 import SiteSmartUpdateRunUndoStatusType2Type1
 from .site_smart_update_run_undo_status_type_3_type_1 import SiteSmartUpdateRunUndoStatusType3Type1
@@ -7888,6 +7954,9 @@ from .social_variant_update import SocialVariantUpdate
 from .social_video import SocialVideo
 from .social_video_aspect import SocialVideoAspect
 from .social_video_status import SocialVideoStatus
+from .social_video_template import SocialVideoTemplate
+from .social_video_timeline_type_0 import SocialVideoTimelineType0
+from .social_video_timeline_type_0_scenes_item import SocialVideoTimelineType0ScenesItem
 from .social_videos import SocialVideos
 from .social_webhook_endpoint import SocialWebhookEndpoint
 from .social_webhook_event_connection import SocialWebhookEventConnection
@@ -8069,6 +8138,7 @@ from .submit_email_marketing_us_registration_body_campaign_usecase import (
     SubmitEmailMarketingUsRegistrationBodyCampaignUsecase,
 )
 from .submit_quote_request_files_body import SubmitQuoteRequestFilesBody
+from .submit_seo_press_release_brief_body import SubmitSeoPressReleaseBriefBody
 from .submit_seo_sitemap_body import SubmitSeoSitemapBody
 from .submit_seo_sitemap_response_200 import SubmitSeoSitemapResponse200
 from .submit_store_form_body import SubmitStoreFormBody
@@ -8525,6 +8595,10 @@ from .uptime_maintenance_window_list import UptimeMaintenanceWindowList
 from .uptime_migration_offer import UptimeMigrationOffer
 from .uptime_migration_offer_reason import UptimeMigrationOfferReason
 from .uptime_monitor import UptimeMonitor
+from .uptime_monitor_bulk import UptimeMonitorBulk
+from .uptime_monitor_bulk_result import UptimeMonitorBulkResult
+from .uptime_monitor_bulk_result_skipped_item import UptimeMonitorBulkResultSkippedItem
+from .uptime_monitor_bulk_result_skipped_item_reason import UptimeMonitorBulkResultSkippedItemReason
 from .uptime_monitor_create import UptimeMonitorCreate
 from .uptime_monitor_create_http_method import UptimeMonitorCreateHttpMethod
 from .uptime_monitor_create_kind import UptimeMonitorCreateKind
@@ -10261,6 +10335,15 @@ __all__ = (
     "ApproveAdsPageFixResponse202",
     "ApproveSeoConnectResponse200",
     "ApproveSeoConnectResponse200Status",
+    "AppSumoAdsClaimRequest",
+    "AppSumoAdsClaimResult",
+    "AppSumoAdsClaimResultCode",
+    "AppSumoBoardsClaimRequest",
+    "AppSumoBoardsClaimResult",
+    "AppSumoBoardsClaimResultCode",
+    "AppSumoUptimeClaimRequest",
+    "AppSumoUptimeClaimResult",
+    "AppSumoUptimeClaimResultCode",
     "ArchiveCampaignTemplateResponse200",
     "ArchivePlatform",
     "ArchivePlatformPlatform",
@@ -10413,6 +10496,13 @@ __all__ = (
     "BuildSeoDeskReportBody",
     "BuildSeoDeskReportResponse202",
     "BuildSeoDeskReportResponse202Status",
+    "BulkCdnRebalance",
+    "BulkCdnRebalanceAfter",
+    "BulkCdnRebalanceBefore",
+    "BulkCdnRebalanceJobsItem",
+    "BulkCdnRebalanceMovesItem",
+    "BulkCdnRebalanceMovesItemReason",
+    "BulkCdnRebalanceSkipped",
     "BulkDomainSearchRequest",
     "BulkDomainSearchResults",
     "BulkErrorCode",
@@ -11251,10 +11341,26 @@ __all__ = (
     "ContainerBuild",
     "ContainerBuildFailureCode",
     "ContainerBuildStatus",
+    "ContainerHealth",
+    "ContainerHealthScan",
     "ContainerLogs",
     "ContainerLogsPodsItem",
     "ContainerRelease",
     "ContainerReleaseStatus",
+    "ContainerSecurityReport",
+    "ContainerSecurityReportCheckedItem",
+    "ContainerSecurityReportFindingsItem",
+    "ContainerSecurityReportFindingsItemCode",
+    "ContainerSecurityReportFindingsItemSeverity",
+    "ContainerSecurityReportWorst",
+    "ContainerUsage",
+    "ContainerUsageMeter",
+    "ContainerUsageMeters",
+    "ContainerVulnerabilities",
+    "ContainerVulnerabilitiesCounts",
+    "ContainerVulnerabilitiesFindingsItem",
+    "ContainerVulnerabilitiesFindingsItemSeverity",
+    "ContainerVulnerabilitiesSecretsItem",
     "ContentCampaign",
     "ContentCampaignActionResult",
     "ContentCampaignPage",
@@ -11421,6 +11527,7 @@ __all__ = (
     "CreateSocialInboundHookBodyMode",
     "CreateSocialVideoBody",
     "CreateSocialVideoBodyAspect",
+    "CreateSocialVideoBodyTemplate",
     "CredentialField",
     "CreditsOffer",
     "CryptoAutoRenewRequest",
@@ -11566,6 +11673,7 @@ __all__ = (
     "DnsRecordList",
     "DnsRecordLive",
     "DnsRecordLiveState",
+    "DnsRecordMatch",
     "DnsRecordOwner",
     "DnsRecordPlan",
     "DnsRecordPlanType",
@@ -11594,9 +11702,11 @@ __all__ = (
     "DomainBulkPreview",
     "DomainBulkPreviewCounts",
     "DomainBulkPreviewRow",
+    "DomainBulkPreviewRowMail",
     "DomainBulkPreviewRowOutcome",
     "DomainBulkPreviewRowRefusal",
     "DomainBulkResult",
+    "DomainBulkResultMail",
     "DomainBulkResultOutcome",
     "DomainBulkResultRefusal",
     "DomainBulkResults",
@@ -11673,6 +11783,9 @@ __all__ = (
     "DomainWatchMute",
     "DomainWatchPage",
     "DomainWatchSource",
+    "DomainWatchUnregistrableReasonType1",
+    "DomainWatchUnregistrableReasonType2Type1",
+    "DomainWatchUnregistrableReasonType3Type1",
     "DowngradeSiteQuotaResourceResource",
     "DownloadAppSumoProPluginSlug",
     "DownloadPartnerLicensedPluginPackagePlugin",
@@ -11686,6 +11799,8 @@ __all__ = (
     "DunningPolicyVersion",
     "DunningStep",
     "DuplicateEmailMarketingCampaignBody",
+    "EditSocialVideoBody",
+    "EditSocialVideoBodyScenesItem",
     "EmailAiReadinessReportBody",
     "EmailAiReadinessReportResponse200",
     "EmailBounce",
@@ -11767,6 +11882,7 @@ __all__ = (
     "EmailMarketingColdMailboxCreateSmtpTls",
     "EmailMarketingColdMailboxList",
     "EmailMarketingColdMailboxOAuthCallbackProvider",
+    "EmailMarketingColdMailboxSendRamp",
     "EmailMarketingColdMailboxStatus",
     "EmailMarketingColdMailboxUpdate",
     "EmailMarketingColdMailboxWarmup",
@@ -11802,6 +11918,8 @@ __all__ = (
     "EmailMarketingColdWarmup",
     "EmailMarketingColdWarmupPausedCode",
     "EmailMarketingColdWarmupSeriesItem",
+    "EmailMarketingColdWarmupSpamByProviderItem",
+    "EmailMarketingColdWarmupSpamByProviderItemProvider",
     "EmailMarketingColdWarmupState",
     "EmailMarketingColdWarmupWindow",
     "EmailMarketingConnectLeadResult",
@@ -12290,6 +12408,7 @@ __all__ = (
     "GetMarketplaceValuationStatusResponse200",
     "GetOrderPaymentStepResponse200",
     "GetOrderPaymentStepResponse200Step",
+    "GetPaymentHoldStatusResponse200",
     "GetPbsLibraryImageResponse200",
     "GetPublicHostingFinderOptionsResponse200",
     "GetPublicHouseTagsResponse200",
@@ -12841,6 +12960,7 @@ __all__ = (
     "ListSeoConnectionsStatus",
     "ListSeoDirectoryPacksResponse200",
     "ListSeoLoyaltyBonusResponse200",
+    "ListSeoPressReleasesResponse200",
     "ListSeoSitemapsResponse200",
     "ListServerCollaboratorsResponse200",
     "ListSiteApmTracesResponse200",
@@ -14013,6 +14133,11 @@ __all__ = (
     "PresalesTicketInput",
     "PresalesTurn",
     "PresalesTurnRole",
+    "PressReleaseJob",
+    "PressReleaseJobBriefType0",
+    "PressReleaseJobChangeNotesItem",
+    "PressReleaseJobState",
+    "PressReleaseJobSubmissionsItem",
     "PressSignupContinueBody",
     "PreviewAdsMatchingPageResponse200",
     "PreviewAdsMatchingPageResponse200Data",
@@ -14297,9 +14422,18 @@ __all__ = (
     "ReceiveAdsStockWebhookResponse200DataNote",
     "ReceiveAdsTelnyxVoiceBody",
     "ReceiveAdsTelnyxVoiceResponse200",
+    "ReceiveAppSumoAdsLicensingEventBody",
+    "ReceiveAppSumoAdsLicensingEventBodyExtra",
+    "ReceiveAppSumoAdsLicensingEventResponse200",
+    "ReceiveAppSumoBoardsLicensingEventBody",
+    "ReceiveAppSumoBoardsLicensingEventBodyExtra",
+    "ReceiveAppSumoBoardsLicensingEventResponse200",
     "ReceiveAppSumoLicensingEventBody",
     "ReceiveAppSumoLicensingEventBodyExtra",
     "ReceiveAppSumoLicensingEventResponse200",
+    "ReceiveAppSumoUptimeLicensingEventBody",
+    "ReceiveAppSumoUptimeLicensingEventBodyExtra",
+    "ReceiveAppSumoUptimeLicensingEventResponse200",
     "ReceiveCampaignDeliveryWebhookBody",
     "ReceiveCampaignsTelnyxInboundBody",
     "ReceiveCampaignsTelnyxInboundResponse200",
@@ -14457,6 +14591,7 @@ __all__ = (
     "RequestMarketplaceListingDataRoomAccessResponse201",
     "RequestMarketplaceListingDataRoomAccessResponse201State",
     "RequestPublicProposalChangesBody",
+    "RequestSeoPressReleaseChangesBody",
     "RequestSiteAbuseReviewBody",
     "RequestSiteAbuseReviewResponse201",
     "RequestSiteReputationDelistBody",
@@ -16067,6 +16202,9 @@ __all__ = (
     "SiteSmartUpdateRunReasonType2Type1",
     "SiteSmartUpdateRunReasonType3Type1",
     "SiteSmartUpdateRunStatus",
+    "SiteSmartUpdateRunStepType1",
+    "SiteSmartUpdateRunStepType2Type1",
+    "SiteSmartUpdateRunStepType3Type1",
     "SiteSmartUpdateRunUndoStatusType1",
     "SiteSmartUpdateRunUndoStatusType2Type1",
     "SiteSmartUpdateRunUndoStatusType3Type1",
@@ -16408,6 +16546,9 @@ __all__ = (
     "SocialVideoAspect",
     "SocialVideos",
     "SocialVideoStatus",
+    "SocialVideoTemplate",
+    "SocialVideoTimelineType0",
+    "SocialVideoTimelineType0ScenesItem",
     "SocialWebhookEndpoint",
     "SocialWebhookEventConnection",
     "SocialWebhookEventConnectionConnection",
@@ -16582,6 +16723,7 @@ __all__ = (
     "SubmitEmailMarketingUsRegistrationBodyCampaign",
     "SubmitEmailMarketingUsRegistrationBodyCampaignUsecase",
     "SubmitQuoteRequestFilesBody",
+    "SubmitSeoPressReleaseBriefBody",
     "SubmitSeoSitemapBody",
     "SubmitSeoSitemapResponse200",
     "SubmitStoreFormBody",
@@ -17034,6 +17176,10 @@ __all__ = (
     "UptimeMigrationOffer",
     "UptimeMigrationOfferReason",
     "UptimeMonitor",
+    "UptimeMonitorBulk",
+    "UptimeMonitorBulkResult",
+    "UptimeMonitorBulkResultSkippedItem",
+    "UptimeMonitorBulkResultSkippedItemReason",
     "UptimeMonitorCreate",
     "UptimeMonitorCreateHttpMethod",
     "UptimeMonitorCreateKind",

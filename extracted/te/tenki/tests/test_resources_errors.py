@@ -37,6 +37,8 @@ from tenki_sandbox._transport import _ConnectError
 from tenki_sandbox.errors import (
     GitOperationFailedError,
     InvalidStateError,
+    RegistryCredentialNotFoundError,
+    RegistryCredentialRoleUnavailableError,
     SessionNotFoundError,
     SessionTerminatedError,
     StorageConnectionDisabledError,
@@ -167,6 +169,20 @@ def test_missing_storage_connection_or_mount_is_not_a_missing_session():
         map_rpc_error(FakeRpcError("NOT_FOUND", "storage mount not found")), StorageMountNotFoundError
     )
     assert isinstance(map_rpc_error(FakeRpcError("NOT_FOUND", "session not found")), SessionNotFoundError)
+
+
+def test_registry_credential_errors_have_their_own_classes():
+    missing = map_rpc_error(FakeRpcError("NOT_FOUND", "registry credential not found"))
+    assert isinstance(missing, RegistryCredentialNotFoundError)
+    assert not isinstance(missing, SessionNotFoundError)
+    role = map_rpc_error(
+        FakeRpcError(
+            "FAILED_PRECONDITION",
+            "AWS role registry credentials are not available; use AWS access keys instead",
+        )
+    )
+    assert isinstance(role, RegistryCredentialRoleUnavailableError)
+    assert not isinstance(role, InvalidStateError)
 
 
 def test_attach_cancelled_by_the_callers_own_detach_has_its_own_error():
@@ -492,6 +508,62 @@ def test_new_error_types_still_match_previous_handlers(code, details, old):
 def test_unavailable_stays_retryable():
     assert map_rpc_error(FakeRpcError("UNAVAILABLE", "ssh endpoint unavailable")).retryable
     assert map_rpc_error(FakeRpcError("UNAVAILABLE", "upstream connect error")).retryable
+
+
+def test_container_image_errors_map_by_failure_code():
+    from tenki_sandbox import (
+        ContainerImageError,
+        ContainerImagePullFailedError,
+        ContainerImageTooLargeError,
+        ContainerImageUnsupportedError,
+        TemplateBuildFailedError,
+    )
+    from tenki_sandbox.errors import template_build_failed_error
+    from tenki_sandbox.models import TemplateBuild, TemplateBuildFailure
+
+    pull = map_rpc_error(
+        _ConnectError("failed_precondition", "IMAGE_NOT_FOUND: index.docker.io/library/nope:1 was not found")
+    )
+    assert isinstance(pull, ContainerImagePullFailedError)
+    assert isinstance(pull, TemplateBuildFailedError)
+    assert pull.code == "IMAGE_NOT_FOUND"
+    assert pull.build is None
+    assert isinstance(
+        map_rpc_error(_ConnectError("failed_precondition", "IMAGE_PLATFORM_UNSUPPORTED: no linux/amd64 image")),
+        ContainerImageUnsupportedError,
+    )
+    assert isinstance(
+        map_rpc_error(_ConnectError("failed_precondition", "IMAGE_REGISTRY_AUTH_FAILED: the registry rejected it")),
+        ContainerImagePullFailedError,
+    )
+    assert isinstance(
+        map_rpc_error(_ConnectError("unavailable", "IMAGE_REGISTRY_UNAVAILABLE: could not resolve x")),
+        UnavailableError,
+    )
+    assert isinstance(
+        map_rpc_error(_ConnectError("failed_precondition", "IMAGE_SOMETHING_NEW: x")), InvalidStateError
+    )
+
+    def failed(code: str):
+        return template_build_failed_error(
+            TemplateBuild(
+                id="b",
+                template_id="t",
+                state="FAILED",
+                failure=TemplateBuildFailure(code=code, message="the image is larger than the 10 GiB limit"),
+            )
+        )
+
+    too_large = failed("IMAGE_TOO_LARGE")
+    assert isinstance(too_large, ContainerImageTooLargeError)
+    assert isinstance(too_large, TemplateBuildFailedError)
+    assert str(too_large) == "the image is larger than the 10 GiB limit"
+    assert isinstance(failed("IMAGE_DISK_TOO_SMALL"), ContainerImageTooLargeError)
+    assert isinstance(failed("IMAGE_NO_SHELL"), ContainerImageUnsupportedError)
+    assert isinstance(failed("IMAGE_PULL_FAILED"), ContainerImagePullFailedError)
+    other = failed("IMAGE_USER_UNKNOWN")
+    assert type(other) is TemplateBuildFailedError
+    assert not isinstance(other, ContainerImageError)
 
 
 def test_validate_create_resources_rejects_memory_below_floor():

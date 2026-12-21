@@ -24,8 +24,8 @@ import sys
 import warnings
 
 try:
-    import pyodide  # noqa: F401
     import js  # noqa: F401
+    import pyodide  # noqa: F401
 except ImportError:
     is_pyodide = False
 else:
@@ -62,6 +62,9 @@ def get_default_clienttransports(*, loop=None, use_env=True):
 
     if not ws_missing_modules():
         yield "ws"
+
+    if not slipmux_missing_modules():
+        yield "slipmux"
 
     if is_pyodide:
         # There, the remaining ones would just raise NotImplementedError all over the place
@@ -120,6 +123,9 @@ def get_default_servertransports(*, loop=None, use_env=True):
         # There, the remaining ones would just raise NotImplementedError all over the place
         return
 
+    if not slipmux_missing_modules():
+        yield "slipmux"
+
     if sys.platform != "linux":
         # udp6 was never reported to work on anything but linux; would happily
         # add more platforms.
@@ -140,6 +146,11 @@ def has_reuse_port(*, use_env=True):
     0."""
 
     if use_env and os.environ.get("AIOCOAP_REUSE_PORT"):
+        warnings.warn(
+            "The AIOCOAP_REUSE_PORT environment variable is deprecated in favor "
+            "of providing TransportParameters at Context creation",
+            warnings.DeprecationWarning,
+        )
         return bool(int(os.environ["AIOCOAP_REUSE_PORT"]))
 
     return hasattr(socket, "SO_REUSEPORT")
@@ -148,8 +159,12 @@ def has_reuse_port(*, use_env=True):
 def use_ai_v4mapped_emulation():
     """This used to indicate when ai_v4mapped emulation was used. Given it is
     not used at all any more, the function is deprecated."""
+    # Importing late because many internal modules want to call functions of
+    # defaults early on
+    from aiocoap.util import DeprecationWarning
+
     warnings.warn(
-        "AI_V4MAPPED emulation is not used any more at all", warnings.DeprecationWarning
+        "AI_V4MAPPED emulation is not used any more at all", DeprecationWarning
     )
     return False
 
@@ -258,6 +273,16 @@ def prettyprint_missing_modules():
     return missing
 
 
+def slipmux_missing_modules():
+    """Return a list of modules that are missing in order to use slipmux"""
+    missing = []
+    try:
+        import serial_asyncio  # noqa: F401
+    except ImportError:
+        missing.append("pyserial-asyncio")
+    return missing
+
+
 def log_secret(secret):
     """Wrapper around secret values that go into log output.
 
@@ -282,6 +307,7 @@ missing_module_functions = {
     "linkheader": linkheader_missing_modules,
     "prettyprint": prettyprint_missing_modules,
     "ws": ws_missing_modules,
+    "slipmux": slipmux_missing_modules,
 }
 
 __all__ = [
@@ -293,5 +319,6 @@ __all__ = [
     "ws_missing_modules",
     "linkheader_missing_modules",
     "prettyprint_missing_modules",
+    "slipmux_missing_modules",
     "missing_module_functions",
 ]

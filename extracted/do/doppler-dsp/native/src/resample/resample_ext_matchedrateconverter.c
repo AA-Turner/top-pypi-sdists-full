@@ -17,6 +17,7 @@
 typedef struct
 {
   PyObject_HEAD dp_RateConverter_state_t *handle;
+  jm_inflight_t _jm_inflight; /* gh-2272: GIL-free calls running */
 } MatchedRateConverterObject;
 
 static void
@@ -24,6 +25,7 @@ MatchedRateConverterObj_dealloc (MatchedRateConverterObject *self)
 {
   if (self->handle)
     dp_RateConverter_destroy (self->handle);
+  jm_inflight_free (&self->_jm_inflight);
   Py_TYPE (self)->tp_free ((PyObject *)self);
 }
 
@@ -240,9 +242,17 @@ MatchedRateConverterObj_execute (MatchedRateConverterObject *self,
           PyErr_SetString (PyExc_RuntimeError, "destroyed");
           return NULL;
         }
-      size_t n_out = dp_RateConverter_execute (
-          self->handle, x, x_len, (float _Complex *)PyArray_DATA (out_arr),
-          _cap);
+      /* nogil: GIL released across the pure-C kernel. Two calls on
+       * one object may run at once only if its kernel allows it; a
+       * teardown waits for a running call (gh-2272). */
+      float _Complex *_ng0 = (float _Complex *)PyArray_DATA (out_arr);
+      size_t          n_out;
+      void           *_jm_h = self->handle;
+      jm_inflight_enter (&self->_jm_inflight);
+      Py_BEGIN_ALLOW_THREADS
+        n_out = dp_RateConverter_execute (_jm_h, x, x_len, _ng0, _cap);
+      Py_END_ALLOW_THREADS
+      jm_inflight_leave (&self->_jm_inflight);
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -305,7 +315,16 @@ MatchedRateConverterObj_execute (MatchedRateConverterObject *self,
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  size_t n_out = dp_RateConverter_execute (self->handle, x, x_len, _d0, _cap);
+  /* nogil: GIL released across the pure-C kernel. Two calls on
+   * one object may run at once only if its kernel allows it; a
+   * teardown waits for a running call (gh-2272). */
+  size_t n_out;
+  void  *_jm_h = self->handle;
+  jm_inflight_enter (&self->_jm_inflight);
+  Py_BEGIN_ALLOW_THREADS
+    n_out = dp_RateConverter_execute (_jm_h, x, x_len, _d0, _cap);
+  Py_END_ALLOW_THREADS
+  jm_inflight_leave (&self->_jm_inflight);
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -419,9 +438,18 @@ MatchedRateConverterObj_execute_ctrl (MatchedRateConverterObject *self,
           PyErr_SetString (PyExc_RuntimeError, "destroyed");
           return NULL;
         }
-      size_t n_out = dp_RateConverter_execute_ctrl (
-          self->handle, x, x_len, ctrl,
-          (float _Complex *)PyArray_DATA (out_arr), _cap);
+      /* nogil: GIL released across the pure-C kernel. Two calls on
+       * one object may run at once only if its kernel allows it; a
+       * teardown waits for a running call (gh-2272). */
+      float _Complex *_ng0 = (float _Complex *)PyArray_DATA (out_arr);
+      size_t          n_out;
+      void           *_jm_h = self->handle;
+      jm_inflight_enter (&self->_jm_inflight);
+      Py_BEGIN_ALLOW_THREADS
+        n_out = dp_RateConverter_execute_ctrl (_jm_h, x, x_len, ctrl, _ng0,
+                                               _cap);
+      Py_END_ALLOW_THREADS
+      jm_inflight_leave (&self->_jm_inflight);
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -484,8 +512,16 @@ MatchedRateConverterObj_execute_ctrl (MatchedRateConverterObject *self,
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  size_t n_out = dp_RateConverter_execute_ctrl (self->handle, x, x_len, ctrl,
-                                                _d0, _cap);
+  /* nogil: GIL released across the pure-C kernel. Two calls on
+   * one object may run at once only if its kernel allows it; a
+   * teardown waits for a running call (gh-2272). */
+  size_t n_out;
+  void  *_jm_h = self->handle;
+  jm_inflight_enter (&self->_jm_inflight);
+  Py_BEGIN_ALLOW_THREADS
+    n_out = dp_RateConverter_execute_ctrl (_jm_h, x, x_len, ctrl, _d0, _cap);
+  Py_END_ALLOW_THREADS
+  jm_inflight_leave (&self->_jm_inflight);
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -588,9 +624,18 @@ MatchedRateConverterObj_execute_ctrl_push (MatchedRateConverterObject *self,
           PyErr_SetString (PyExc_RuntimeError, "destroyed");
           return NULL;
         }
-      size_t n_out = dp_RateConverter_execute_ctrl_push (
-          self->handle, x, ctrl, (float _Complex *)PyArray_DATA (out_arr),
-          _cap);
+      /* nogil: GIL released across the pure-C kernel. Two calls on
+       * one object may run at once only if its kernel allows it; a
+       * teardown waits for a running call (gh-2272). */
+      float _Complex *_ng0 = (float _Complex *)PyArray_DATA (out_arr);
+      size_t          n_out;
+      void           *_jm_h = self->handle;
+      jm_inflight_enter (&self->_jm_inflight);
+      Py_BEGIN_ALLOW_THREADS
+        n_out
+            = dp_RateConverter_execute_ctrl_push (_jm_h, x, ctrl, _ng0, _cap);
+      Py_END_ALLOW_THREADS
+      jm_inflight_leave (&self->_jm_inflight);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
           Py_DECREF (out_arr);
@@ -648,8 +693,16 @@ MatchedRateConverterObj_execute_ctrl_push (MatchedRateConverterObject *self,
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  size_t n_out
-      = dp_RateConverter_execute_ctrl_push (self->handle, x, ctrl, _d0, _cap);
+  /* nogil: GIL released across the pure-C kernel. Two calls on
+   * one object may run at once only if its kernel allows it; a
+   * teardown waits for a running call (gh-2272). */
+  size_t n_out;
+  void  *_jm_h = self->handle;
+  jm_inflight_enter (&self->_jm_inflight);
+  Py_BEGIN_ALLOW_THREADS
+    n_out = dp_RateConverter_execute_ctrl_push (_jm_h, x, ctrl, _d0, _cap);
+  Py_END_ALLOW_THREADS
+  jm_inflight_leave (&self->_jm_inflight);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
       Py_DECREF (arr0);
@@ -779,6 +832,17 @@ MatchedRateConverter_setprop_rate (MatchedRateConverterObject *self,
     }
   dp_RateConverter_set_rate (self->handle, v);
   return 0;
+}
+static PyObject *
+MatchedRateConverter_getprop_group_delay (MatchedRateConverterObject *self,
+                                          void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (dp_RateConverter_get_group_delay (self->handle));
 }
 static PyObject *
 MatchedRateConverter_getprop_clipped (MatchedRateConverterObject *self,
@@ -997,6 +1061,13 @@ static PyGetSetDef MatchedRateConverter_getset[] = {
     "rate. A rate that is not finite and > 0 is refused and leaves the "
     "converter as it was.\n",
     NULL },
+  { "group_delay", (getter)MatchedRateConverter_getprop_group_delay, NULL,
+    "The converter's group delay, in its input samples: output `k`, counted "
+    "from create or `reset()`, carries input `k / rate - group_delay`. The "
+    "sum of each stage's own delay divided by the rate before it, with the "
+    "droop compensator's centre when one was built. With a pulse it is the "
+    "figure with no control applied.\n",
+    NULL },
   { "clipped", (getter)MatchedRateConverter_getprop_clipped, NULL,
     "True if any planned CIC stage has clipped its input since the last "
     "`reset()`. The cascade inherits the CIC's input bound (`full_scale`) "
@@ -1082,8 +1153,16 @@ MatchedRateConverterObj_destroy (MatchedRateConverterObject *self,
 {
   if (self->handle)
     {
-      dp_RateConverter_destroy (self->handle);
+      void *_jm_st = self->handle;
       self->handle = NULL;
+      /* gh-2272: a GIL-free call may still be running on this
+         object; new ones are refused from here, so wait for those. */
+      if (jm_inflight_wait (&self->_jm_inflight) < 0)
+        {
+          self->handle = _jm_st;
+          return NULL;
+        }
+      dp_RateConverter_destroy (_jm_st);
     }
   Py_RETURN_NONE;
 }
@@ -1102,8 +1181,16 @@ MatchedRateConverterObj_exit (MatchedRateConverterObject *self, PyObject *args)
   (void)args;
   if (self->handle)
     {
-      dp_RateConverter_destroy (self->handle);
+      void *_jm_st = self->handle;
       self->handle = NULL;
+      /* gh-2272: a GIL-free call may still be running on this
+         object; new ones are refused from here, so wait for those. */
+      if (jm_inflight_wait (&self->_jm_inflight) < 0)
+        {
+          self->handle = _jm_st;
+          return NULL;
+        }
+      dp_RateConverter_destroy (_jm_st);
     }
   Py_RETURN_NONE;
 }

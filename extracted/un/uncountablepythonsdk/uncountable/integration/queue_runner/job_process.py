@@ -43,6 +43,10 @@ def preloaded_job_process_context() -> ForkServerContext:
     return context
 
 
+def _noop_job_target() -> None:
+    return None
+
+
 def _run_job_in_child(
     queued_job: queued_job_t.QueuedJob, result_conn: Connection
 ) -> None:
@@ -78,6 +82,13 @@ def _log_abnormal_exit(*, queued_job: queued_job_t.QueuedJob, exit_code: int) ->
                 "job.exit_description": _describe_exit_code(exit_code),
             },
         )
+
+
+def start_job_forkserver(*, context: ForkServerContext) -> None:
+    process = context.Process(target=_noop_job_target)
+    process.start()
+    process.join()
+    process.close()
 
 
 def start_job_process(

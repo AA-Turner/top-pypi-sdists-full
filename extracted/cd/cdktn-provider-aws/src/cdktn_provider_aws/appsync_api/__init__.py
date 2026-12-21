@@ -1,7 +1,7 @@
 r'''
 # `aws_appsync_api`
 
-Refer to the Terraform Registry for docs: [`aws_appsync_api`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api).
+Refer to the Terraform Registry for docs: [`aws_appsync_api`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class AppsyncApi(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.appsyncApi.AppsyncApi",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api aws_appsync_api}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api aws_appsync_api}.'''
 
     def __init__(
         self,
@@ -68,15 +68,15 @@ class AppsyncApi(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api aws_appsync_api} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api aws_appsync_api} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#name AppsyncApi#name}.
-        :param event_config: event_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#event_config AppsyncApi#event_config}
-        :param owner_contact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#owner_contact AppsyncApi#owner_contact}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#region AppsyncApi#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#tags AppsyncApi#tags}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#name AppsyncApi#name}.
+        :param event_config: event_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#event_config AppsyncApi#event_config}
+        :param owner_contact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#owner_contact AppsyncApi#owner_contact}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#region AppsyncApi#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#tags AppsyncApi#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -119,7 +119,7 @@ class AppsyncApi(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the AppsyncApi to import.
-        :param import_from_id: The id of the existing AppsyncApi that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing AppsyncApi that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the AppsyncApi to import is found.
         '''
         if __debug__:
@@ -327,11 +327,11 @@ class AppsyncApiConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#name AppsyncApi#name}.
-        :param event_config: event_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#event_config AppsyncApi#event_config}
-        :param owner_contact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#owner_contact AppsyncApi#owner_contact}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#region AppsyncApi#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#tags AppsyncApi#tags}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#name AppsyncApi#name}.
+        :param event_config: event_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#event_config AppsyncApi#event_config}
+        :param owner_contact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#owner_contact AppsyncApi#owner_contact}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#region AppsyncApi#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#tags AppsyncApi#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -443,7 +443,7 @@ class AppsyncApiConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#name AppsyncApi#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#name AppsyncApi#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -454,14 +454,14 @@ class AppsyncApiConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfig"]]]:
         '''event_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#event_config AppsyncApi#event_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#event_config AppsyncApi#event_config}
         '''
         result = self._values.get("event_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfig"]]], result)
 
     @builtins.property
     def owner_contact(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#owner_contact AppsyncApi#owner_contact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#owner_contact AppsyncApi#owner_contact}.'''
         result = self._values.get("owner_contact")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -469,14 +469,14 @@ class AppsyncApiConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#region AppsyncApi#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#region AppsyncApi#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#tags AppsyncApi#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#tags AppsyncApi#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -514,11 +514,11 @@ class AppsyncApiEventConfig:
         log_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppsyncApiEventConfigLogConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param auth_provider: auth_provider block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_provider AppsyncApi#auth_provider}
-        :param connection_auth_mode: connection_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#connection_auth_mode AppsyncApi#connection_auth_mode}
-        :param default_publish_auth_mode: default_publish_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#default_publish_auth_mode AppsyncApi#default_publish_auth_mode}
-        :param default_subscribe_auth_mode: default_subscribe_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#default_subscribe_auth_mode AppsyncApi#default_subscribe_auth_mode}
-        :param log_config: log_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#log_config AppsyncApi#log_config}
+        :param auth_provider: auth_provider block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_provider AppsyncApi#auth_provider}
+        :param connection_auth_mode: connection_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#connection_auth_mode AppsyncApi#connection_auth_mode}
+        :param default_publish_auth_mode: default_publish_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#default_publish_auth_mode AppsyncApi#default_publish_auth_mode}
+        :param default_subscribe_auth_mode: default_subscribe_auth_mode block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#default_subscribe_auth_mode AppsyncApi#default_subscribe_auth_mode}
+        :param log_config: log_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#log_config AppsyncApi#log_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4f701b8d4c3c4fba5b7306a0d0279d0a19d4e416fdcd421c17dad6e14d0e7ff4)
@@ -545,7 +545,7 @@ class AppsyncApiEventConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigAuthProvider"]]]:
         '''auth_provider block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_provider AppsyncApi#auth_provider}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_provider AppsyncApi#auth_provider}
         '''
         result = self._values.get("auth_provider")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigAuthProvider"]]], result)
@@ -556,7 +556,7 @@ class AppsyncApiEventConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigConnectionAuthMode"]]]:
         '''connection_auth_mode block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#connection_auth_mode AppsyncApi#connection_auth_mode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#connection_auth_mode AppsyncApi#connection_auth_mode}
         '''
         result = self._values.get("connection_auth_mode")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigConnectionAuthMode"]]], result)
@@ -567,7 +567,7 @@ class AppsyncApiEventConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultPublishAuthMode"]]]:
         '''default_publish_auth_mode block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#default_publish_auth_mode AppsyncApi#default_publish_auth_mode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#default_publish_auth_mode AppsyncApi#default_publish_auth_mode}
         '''
         result = self._values.get("default_publish_auth_mode")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultPublishAuthMode"]]], result)
@@ -578,7 +578,7 @@ class AppsyncApiEventConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultSubscribeAuthMode"]]]:
         '''default_subscribe_auth_mode block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#default_subscribe_auth_mode AppsyncApi#default_subscribe_auth_mode}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#default_subscribe_auth_mode AppsyncApi#default_subscribe_auth_mode}
         '''
         result = self._values.get("default_subscribe_auth_mode")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultSubscribeAuthMode"]]], result)
@@ -589,7 +589,7 @@ class AppsyncApiEventConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigLogConfig"]]]:
         '''log_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#log_config AppsyncApi#log_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#log_config AppsyncApi#log_config}
         '''
         result = self._values.get("log_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigLogConfig"]]], result)
@@ -626,10 +626,10 @@ class AppsyncApiEventConfigAuthProvider:
         openid_connect_config: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppsyncApiEventConfigAuthProviderOpenidConnectConfig", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.
-        :param cognito_config: cognito_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#cognito_config AppsyncApi#cognito_config}
-        :param lambda_authorizer_config: lambda_authorizer_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#lambda_authorizer_config AppsyncApi#lambda_authorizer_config}
-        :param openid_connect_config: openid_connect_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#openid_connect_config AppsyncApi#openid_connect_config}
+        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.
+        :param cognito_config: cognito_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#cognito_config AppsyncApi#cognito_config}
+        :param lambda_authorizer_config: lambda_authorizer_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#lambda_authorizer_config AppsyncApi#lambda_authorizer_config}
+        :param openid_connect_config: openid_connect_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#openid_connect_config AppsyncApi#openid_connect_config}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6a6c69e34e5fc4af4c9ae2a84c1173febe91c4a60eae8d88fabc6cc78360d16f)
@@ -649,7 +649,7 @@ class AppsyncApiEventConfigAuthProvider:
 
     @builtins.property
     def auth_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.'''
         result = self._values.get("auth_type")
         assert result is not None, "Required property 'auth_type' is missing"
         return typing.cast(builtins.str, result)
@@ -660,7 +660,7 @@ class AppsyncApiEventConfigAuthProvider:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigAuthProviderCognitoConfig"]]]:
         '''cognito_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#cognito_config AppsyncApi#cognito_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#cognito_config AppsyncApi#cognito_config}
         '''
         result = self._values.get("cognito_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigAuthProviderCognitoConfig"]]], result)
@@ -671,7 +671,7 @@ class AppsyncApiEventConfigAuthProvider:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigAuthProviderLambdaAuthorizerConfig"]]]:
         '''lambda_authorizer_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#lambda_authorizer_config AppsyncApi#lambda_authorizer_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#lambda_authorizer_config AppsyncApi#lambda_authorizer_config}
         '''
         result = self._values.get("lambda_authorizer_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigAuthProviderLambdaAuthorizerConfig"]]], result)
@@ -682,7 +682,7 @@ class AppsyncApiEventConfigAuthProvider:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigAuthProviderOpenidConnectConfig"]]]:
         '''openid_connect_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#openid_connect_config AppsyncApi#openid_connect_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#openid_connect_config AppsyncApi#openid_connect_config}
         '''
         result = self._values.get("openid_connect_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigAuthProviderOpenidConnectConfig"]]], result)
@@ -717,9 +717,9 @@ class AppsyncApiEventConfigAuthProviderCognitoConfig:
         app_id_client_regex: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param aws_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#aws_region AppsyncApi#aws_region}.
-        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#user_pool_id AppsyncApi#user_pool_id}.
-        :param app_id_client_regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#app_id_client_regex AppsyncApi#app_id_client_regex}.
+        :param aws_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#aws_region AppsyncApi#aws_region}.
+        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#user_pool_id AppsyncApi#user_pool_id}.
+        :param app_id_client_regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#app_id_client_regex AppsyncApi#app_id_client_regex}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1b4ad7e1b6fcfd460d5c8c00cb7b80e0beb052377dd69db0429922d68bc1d90b)
@@ -735,21 +735,21 @@ class AppsyncApiEventConfigAuthProviderCognitoConfig:
 
     @builtins.property
     def aws_region(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#aws_region AppsyncApi#aws_region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#aws_region AppsyncApi#aws_region}.'''
         result = self._values.get("aws_region")
         assert result is not None, "Required property 'aws_region' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def user_pool_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#user_pool_id AppsyncApi#user_pool_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#user_pool_id AppsyncApi#user_pool_id}.'''
         result = self._values.get("user_pool_id")
         assert result is not None, "Required property 'user_pool_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def app_id_client_regex(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#app_id_client_regex AppsyncApi#app_id_client_regex}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#app_id_client_regex AppsyncApi#app_id_client_regex}.'''
         result = self._values.get("app_id_client_regex")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -936,9 +936,9 @@ class AppsyncApiEventConfigAuthProviderLambdaAuthorizerConfig:
         identity_validation_expression: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param authorizer_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#authorizer_uri AppsyncApi#authorizer_uri}.
-        :param authorizer_result_ttl_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#authorizer_result_ttl_in_seconds AppsyncApi#authorizer_result_ttl_in_seconds}.
-        :param identity_validation_expression: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#identity_validation_expression AppsyncApi#identity_validation_expression}.
+        :param authorizer_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#authorizer_uri AppsyncApi#authorizer_uri}.
+        :param authorizer_result_ttl_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#authorizer_result_ttl_in_seconds AppsyncApi#authorizer_result_ttl_in_seconds}.
+        :param identity_validation_expression: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#identity_validation_expression AppsyncApi#identity_validation_expression}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9f50787da23c3f1f2255c613e884360bf43108086292d775a346c20870e36be3)
@@ -955,20 +955,20 @@ class AppsyncApiEventConfigAuthProviderLambdaAuthorizerConfig:
 
     @builtins.property
     def authorizer_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#authorizer_uri AppsyncApi#authorizer_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#authorizer_uri AppsyncApi#authorizer_uri}.'''
         result = self._values.get("authorizer_uri")
         assert result is not None, "Required property 'authorizer_uri' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def authorizer_result_ttl_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#authorizer_result_ttl_in_seconds AppsyncApi#authorizer_result_ttl_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#authorizer_result_ttl_in_seconds AppsyncApi#authorizer_result_ttl_in_seconds}.'''
         result = self._values.get("authorizer_result_ttl_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def identity_validation_expression(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#identity_validation_expression AppsyncApi#identity_validation_expression}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#identity_validation_expression AppsyncApi#identity_validation_expression}.'''
         result = self._values.get("identity_validation_expression")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1215,10 +1215,10 @@ class AppsyncApiEventConfigAuthProviderOpenidConnectConfig:
         iat_ttl: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param issuer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#issuer AppsyncApi#issuer}.
-        :param auth_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_ttl AppsyncApi#auth_ttl}.
-        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#client_id AppsyncApi#client_id}.
-        :param iat_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#iat_ttl AppsyncApi#iat_ttl}.
+        :param issuer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#issuer AppsyncApi#issuer}.
+        :param auth_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_ttl AppsyncApi#auth_ttl}.
+        :param client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#client_id AppsyncApi#client_id}.
+        :param iat_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#iat_ttl AppsyncApi#iat_ttl}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d03f03d8cc9c98bcff7b558b17a64cddb60a10ba478a839f3cc4de8aa59734c2)
@@ -1238,26 +1238,26 @@ class AppsyncApiEventConfigAuthProviderOpenidConnectConfig:
 
     @builtins.property
     def issuer(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#issuer AppsyncApi#issuer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#issuer AppsyncApi#issuer}.'''
         result = self._values.get("issuer")
         assert result is not None, "Required property 'issuer' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def auth_ttl(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_ttl AppsyncApi#auth_ttl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_ttl AppsyncApi#auth_ttl}.'''
         result = self._values.get("auth_ttl")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def client_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#client_id AppsyncApi#client_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#client_id AppsyncApi#client_id}.'''
         result = self._values.get("client_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def iat_ttl(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#iat_ttl AppsyncApi#iat_ttl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#iat_ttl AppsyncApi#iat_ttl}.'''
         result = self._values.get("iat_ttl")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1611,7 +1611,7 @@ class AppsyncApiEventConfigAuthProviderOutputReference(
 class AppsyncApiEventConfigConnectionAuthMode:
     def __init__(self, *, auth_type: builtins.str) -> None:
         '''
-        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.
+        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__333f31dd1b9e495071f42ad0f480b006ea7f3ba718324f00db0081e867b7829b)
@@ -1622,7 +1622,7 @@ class AppsyncApiEventConfigConnectionAuthMode:
 
     @builtins.property
     def auth_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.'''
         result = self._values.get("auth_type")
         assert result is not None, "Required property 'auth_type' is missing"
         return typing.cast(builtins.str, result)
@@ -1762,7 +1762,7 @@ class AppsyncApiEventConfigConnectionAuthModeOutputReference(
 class AppsyncApiEventConfigDefaultPublishAuthMode:
     def __init__(self, *, auth_type: builtins.str) -> None:
         '''
-        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.
+        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__08aa90972a754ffa96b40ee66d4f8e1263087df41607ebfa8efccc293e7d4bbd)
@@ -1773,7 +1773,7 @@ class AppsyncApiEventConfigDefaultPublishAuthMode:
 
     @builtins.property
     def auth_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.'''
         result = self._values.get("auth_type")
         assert result is not None, "Required property 'auth_type' is missing"
         return typing.cast(builtins.str, result)
@@ -1790,121 +1790,6 @@ class AppsyncApiEventConfigDefaultPublishAuthMode:
         )
 
 
-class AppsyncApiEventConfigDefaultPublishAuthModeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncApi.AppsyncApiEventConfigDefaultPublishAuthModeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cbd20b1eb99e60b129b1c35555ecf9c0f75c66c28be3b0abc3474a3ce5f8ce00)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "AppsyncApiEventConfigDefaultPublishAuthModeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e09b6d21ff745eb202917663cfe258798aabb56e88d850d35db261ea9ce5efe8)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("AppsyncApiEventConfigDefaultPublishAuthModeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultPublishAuthMode"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultPublishAuthMode"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultPublishAuthMode"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__34ba8d72e6bdc3d054c01d44bf291487e6cea694164163ab4b930c7cdb6aa89f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppsyncApiEventConfigDefaultPublishAuthModeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncApi.AppsyncApiEventConfigDefaultPublishAuthModeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a4f1a34ec056a4af24ec1e73b03dbaca1fb76946ca3a67d70e02a180edd83a2f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="authTypeInput")
-    def auth_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authType")
-    def auth_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authType"))
-
-    @auth_type.setter
-    def auth_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8a6f5d3e266d381423e1b3928f7405f32fc9423cfdd3db61b151c7ddf558918d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncApiEventConfigDefaultPublishAuthMode"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncApiEventConfigDefaultPublishAuthMode"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncApiEventConfigDefaultPublishAuthMode"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fac0e8b430dadc3d620af16f1daa3b34fd033cf53bf47352065e45fd654d82e3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appsyncApi.AppsyncApiEventConfigDefaultSubscribeAuthMode",
     jsii_struct_bases=[],
@@ -1913,7 +1798,7 @@ class AppsyncApiEventConfigDefaultPublishAuthModeOutputReference(
 class AppsyncApiEventConfigDefaultSubscribeAuthMode:
     def __init__(self, *, auth_type: builtins.str) -> None:
         '''
-        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.
+        :param auth_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3468f36b475c4e7dc7627a55e5215a76243a706cc060540e96bb097fc7bb0b9a)
@@ -1924,7 +1809,7 @@ class AppsyncApiEventConfigDefaultSubscribeAuthMode:
 
     @builtins.property
     def auth_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#auth_type AppsyncApi#auth_type}.'''
         result = self._values.get("auth_type")
         assert result is not None, "Required property 'auth_type' is missing"
         return typing.cast(builtins.str, result)
@@ -1939,121 +1824,6 @@ class AppsyncApiEventConfigDefaultSubscribeAuthMode:
         return "AppsyncApiEventConfigDefaultSubscribeAuthMode(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppsyncApiEventConfigDefaultSubscribeAuthModeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncApi.AppsyncApiEventConfigDefaultSubscribeAuthModeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b8e77e3f10750fd8e5a674ea5ccda2421609b08cf134412230e7a1cf9a1c59c5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "AppsyncApiEventConfigDefaultSubscribeAuthModeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2ee4c37d2d029b79d25475e32c78074e0d6093dfa0a2cb57c12806901fd02a7a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("AppsyncApiEventConfigDefaultSubscribeAuthModeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultSubscribeAuthMode"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultSubscribeAuthMode"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppsyncApiEventConfigDefaultSubscribeAuthMode"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__338e6f542b44b26b83d93d2a5451a1046229603c9bdddbbe29b9805d607605ba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppsyncApiEventConfigDefaultSubscribeAuthModeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncApi.AppsyncApiEventConfigDefaultSubscribeAuthModeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ea28059da40606d660e4b9a7bed061457a44dce99228441ac0435aafb23edf6a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="authTypeInput")
-    def auth_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "authTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="authType")
-    def auth_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "authType"))
-
-    @auth_type.setter
-    def auth_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__49b68f67249b18089ae249d3c60ae2ed947f6c95806620987e093c5c1af91662)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "authType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncApiEventConfigDefaultSubscribeAuthMode"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncApiEventConfigDefaultSubscribeAuthMode"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppsyncApiEventConfigDefaultSubscribeAuthMode"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6bbb7ba7d96cd58f9126bece913c96163a3a2a3b790fd6adc5346a15e9e54b7c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppsyncApiEventConfigList(
@@ -2123,8 +1893,8 @@ class AppsyncApiEventConfigLogConfig:
         log_level: builtins.str,
     ) -> None:
         '''
-        :param cloudwatch_logs_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#cloudwatch_logs_role_arn AppsyncApi#cloudwatch_logs_role_arn}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#log_level AppsyncApi#log_level}.
+        :param cloudwatch_logs_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#cloudwatch_logs_role_arn AppsyncApi#cloudwatch_logs_role_arn}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#log_level AppsyncApi#log_level}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f0c3a2aa7004d0c3833a36605fb9d14267b304fce2d3698fbb65df58d236779c)
@@ -2137,14 +1907,14 @@ class AppsyncApiEventConfigLogConfig:
 
     @builtins.property
     def cloudwatch_logs_role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#cloudwatch_logs_role_arn AppsyncApi#cloudwatch_logs_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#cloudwatch_logs_role_arn AppsyncApi#cloudwatch_logs_role_arn}.'''
         result = self._values.get("cloudwatch_logs_role_arn")
         assert result is not None, "Required property 'cloudwatch_logs_role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def log_level(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_api#log_level AppsyncApi#log_level}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_api#log_level AppsyncApi#log_level}.'''
         result = self._values.get("log_level")
         assert result is not None, "Required property 'log_level' is missing"
         return typing.cast(builtins.str, result)
@@ -2418,15 +2188,15 @@ class AppsyncApiEventConfigOutputReference(
     @jsii.member(jsii_name="defaultPublishAuthMode")
     def default_publish_auth_mode(
         self,
-    ) -> "AppsyncApiEventConfigDefaultPublishAuthModeList":
-        return typing.cast("AppsyncApiEventConfigDefaultPublishAuthModeList", jsii.get(self, "defaultPublishAuthMode"))
+    ) -> "AppsyncApiEventConfigConnectionAuthModeList":
+        return typing.cast("AppsyncApiEventConfigConnectionAuthModeList", jsii.get(self, "defaultPublishAuthMode"))
 
     @builtins.property
     @jsii.member(jsii_name="defaultSubscribeAuthMode")
     def default_subscribe_auth_mode(
         self,
-    ) -> "AppsyncApiEventConfigDefaultSubscribeAuthModeList":
-        return typing.cast("AppsyncApiEventConfigDefaultSubscribeAuthModeList", jsii.get(self, "defaultSubscribeAuthMode"))
+    ) -> "AppsyncApiEventConfigConnectionAuthModeList":
+        return typing.cast("AppsyncApiEventConfigConnectionAuthModeList", jsii.get(self, "defaultSubscribeAuthMode"))
 
     @builtins.property
     @jsii.member(jsii_name="logConfig")
@@ -2506,11 +2276,7 @@ __all__ = [
     "AppsyncApiEventConfigConnectionAuthModeList",
     "AppsyncApiEventConfigConnectionAuthModeOutputReference",
     "AppsyncApiEventConfigDefaultPublishAuthMode",
-    "AppsyncApiEventConfigDefaultPublishAuthModeList",
-    "AppsyncApiEventConfigDefaultPublishAuthModeOutputReference",
     "AppsyncApiEventConfigDefaultSubscribeAuthMode",
-    "AppsyncApiEventConfigDefaultSubscribeAuthModeList",
-    "AppsyncApiEventConfigDefaultSubscribeAuthModeOutputReference",
     "AppsyncApiEventConfigList",
     "AppsyncApiEventConfigLogConfig",
     "AppsyncApiEventConfigLogConfigList",
@@ -2925,91 +2691,9 @@ def _typecheckingstub__08aa90972a754ffa96b40ee66d4f8e1263087df41607ebfa8efccc293
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__cbd20b1eb99e60b129b1c35555ecf9c0f75c66c28be3b0abc3474a3ce5f8ce00(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e09b6d21ff745eb202917663cfe258798aabb56e88d850d35db261ea9ce5efe8(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__34ba8d72e6bdc3d054c01d44bf291487e6cea694164163ab4b930c7cdb6aa89f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[AppsyncApiEventConfigDefaultPublishAuthMode]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a4f1a34ec056a4af24ec1e73b03dbaca1fb76946ca3a67d70e02a180edd83a2f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8a6f5d3e266d381423e1b3928f7405f32fc9423cfdd3db61b151c7ddf558918d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fac0e8b430dadc3d620af16f1daa3b34fd033cf53bf47352065e45fd654d82e3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, AppsyncApiEventConfigDefaultPublishAuthMode]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3468f36b475c4e7dc7627a55e5215a76243a706cc060540e96bb097fc7bb0b9a(
     *,
     auth_type: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b8e77e3f10750fd8e5a674ea5ccda2421609b08cf134412230e7a1cf9a1c59c5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2ee4c37d2d029b79d25475e32c78074e0d6093dfa0a2cb57c12806901fd02a7a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__338e6f542b44b26b83d93d2a5451a1046229603c9bdddbbe29b9805d607605ba(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[AppsyncApiEventConfigDefaultSubscribeAuthMode]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ea28059da40606d660e4b9a7bed061457a44dce99228441ac0435aafb23edf6a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__49b68f67249b18089ae249d3c60ae2ed947f6c95806620987e093c5c1af91662(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6bbb7ba7d96cd58f9126bece913c96163a3a2a3b790fd6adc5346a15e9e54b7c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, AppsyncApiEventConfigDefaultSubscribeAuthMode]],
 ) -> None:
     """Type checking stubs"""
     pass

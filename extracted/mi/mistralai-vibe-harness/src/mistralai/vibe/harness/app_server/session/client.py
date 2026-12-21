@@ -7,10 +7,12 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection,
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel
 
+from ...session_values import EXPERIMENTAL, warn_experimental
 from .client_callbacks import CallbackHandler, ClientCallbackProvider
 from .file_upload import FileUploader
 from .models.base import SessionModel
@@ -292,25 +294,42 @@ class SessionClient:
         return response
 
     async def rewind_session(
-        self, before_message_entry_id: str, *, idempotency_key: str | None = None
+        self,
+        before_message_entry_id: str,
+        *,
+        idempotency_key: str | None = None,
+        running_processes: Annotated[Literal["refuse", "stop"], EXPERIMENTAL] = "refuse",
     ) -> BranchingRewindResponse:
         """Rewind this Session in place to just before one of its user messages.
 
         The message and everything after it leave the model context and the history; the
         response's `rewound_message_entry` is the removed message, to edit and send again.
-        Raises `SessionBusyError` while the Session has work in progress, and
+        Raises `SessionBusyError` while the Session has work in progress (including a running
+        background process under `running_processes="refuse"`), `SessionBackgroundProcessError`
+        if stopping a running process fails under `running_processes="stop"`, and
         `SessionRewindRejectedError` when it cannot cut at that entry; its `code` says why.
-        Neither changes anything. Raises `SessionRewindPendingError` when the rewind is saved but
-        not yet published: it has happened. Retry: with the same `idempotency_key` the retry
-        returns the answer; without a key it is rejected with `unknown_entry` once the rewind is
-        published.
+        Neither `SessionBusyError` nor `SessionRewindRejectedError` changes anything. Raises
+        `SessionRewindPendingError` when the rewind is saved but not yet published: it has
+        happened. Retry: with the same `idempotency_key` the retry returns the answer; without
+        a key it is rejected with `unknown_entry` once the rewind is published.
+
+        Args:
+            before_message_entry_id: History entry ID of the user message to rewind before.
+            idempotency_key: Optional caller-supplied key for safe retries.
+            running_processes: Experimental. What to do when background processes are still
+                running: `"refuse"` (the default) raises `SessionBusyError`; `"stop"` validates
+                the rewind first, stops running processes without starting a Turn, and reconciles
+                their notices with the cut.
         """
+        if running_processes != "refuse":
+            warn_experimental("running_processes=", stacklevel=2)
         response = await self.request(
             "app_server/branching/rewind",
             BranchingRewindParams(
                 idempotency_key=idempotency_key,
                 session_id=self.session_id,
                 before_message_entry_id=before_message_entry_id,
+                running_processes=running_processes,
             ),
             BranchingRewindResponse,
         )
@@ -695,8 +714,9 @@ class SessionClient:
 
         A local Session changes only the model settings in `completion` (`model`,
         `temperature`, `top_p`, `reasoning_effort`, `thinking`, `think`, `max_tokens`,
-        `context_window`, `max_output_tokens`, `input_modalities`), `auto_compact_threshold`,
-        `tools`, `hooks`, `mcps`, `connectors` and `subagents`, and the same keys in
+        `context_window`, `max_output_tokens`, `input_modalities`, `max_images`),
+        `auto_compact_threshold`, `tools`, `hooks`, `mcps`, `connectors` and `subagents`, and
+        the same keys in
         `compaction_completion`. To add `compaction_completion`, copy `completion` from
         `read_config()` and change only those keys; a write cannot remove it. Between Turns, a
         write can also move the Session to another model provider: a new value for any of

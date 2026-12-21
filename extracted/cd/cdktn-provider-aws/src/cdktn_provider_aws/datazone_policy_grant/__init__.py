@@ -1,7 +1,7 @@
 r'''
 # `aws_datazone_policy_grant`
 
-Refer to the Terraform Registry for docs: [`aws_datazone_policy_grant`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant).
+Refer to the Terraform Registry for docs: [`aws_datazone_policy_grant`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DatazonePolicyGrant(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrant",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant aws_datazone_policy_grant}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant aws_datazone_policy_grant}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class DatazonePolicyGrant(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant aws_datazone_policy_grant} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant aws_datazone_policy_grant} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param domain_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_identifier DatazonePolicyGrant#domain_identifier}.
-        :param entity_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#entity_identifier DatazonePolicyGrant#entity_identifier}.
-        :param entity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#entity_type DatazonePolicyGrant#entity_type}.
-        :param policy_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#policy_type DatazonePolicyGrant#policy_type}.
-        :param detail: detail block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#detail DatazonePolicyGrant#detail}
-        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#principal DatazonePolicyGrant#principal}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#region DatazonePolicyGrant#region}
+        :param domain_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_identifier DatazonePolicyGrant#domain_identifier}.
+        :param entity_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#entity_identifier DatazonePolicyGrant#entity_identifier}.
+        :param entity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#entity_type DatazonePolicyGrant#entity_type}.
+        :param policy_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#policy_type DatazonePolicyGrant#policy_type}.
+        :param detail: detail block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#detail DatazonePolicyGrant#detail}
+        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#principal DatazonePolicyGrant#principal}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#region DatazonePolicyGrant#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class DatazonePolicyGrant(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DatazonePolicyGrant to import.
-        :param import_from_id: The id of the existing DatazonePolicyGrant that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DatazonePolicyGrant that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DatazonePolicyGrant to import is found.
         '''
         if __debug__:
@@ -360,13 +360,13 @@ class DatazonePolicyGrantConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param domain_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_identifier DatazonePolicyGrant#domain_identifier}.
-        :param entity_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#entity_identifier DatazonePolicyGrant#entity_identifier}.
-        :param entity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#entity_type DatazonePolicyGrant#entity_type}.
-        :param policy_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#policy_type DatazonePolicyGrant#policy_type}.
-        :param detail: detail block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#detail DatazonePolicyGrant#detail}
-        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#principal DatazonePolicyGrant#principal}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#region DatazonePolicyGrant#region}
+        :param domain_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_identifier DatazonePolicyGrant#domain_identifier}.
+        :param entity_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#entity_identifier DatazonePolicyGrant#entity_identifier}.
+        :param entity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#entity_type DatazonePolicyGrant#entity_type}.
+        :param policy_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#policy_type DatazonePolicyGrant#policy_type}.
+        :param detail: detail block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#detail DatazonePolicyGrant#detail}
+        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#principal DatazonePolicyGrant#principal}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#region DatazonePolicyGrant#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -481,28 +481,28 @@ class DatazonePolicyGrantConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def domain_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_identifier DatazonePolicyGrant#domain_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_identifier DatazonePolicyGrant#domain_identifier}.'''
         result = self._values.get("domain_identifier")
         assert result is not None, "Required property 'domain_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def entity_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#entity_identifier DatazonePolicyGrant#entity_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#entity_identifier DatazonePolicyGrant#entity_identifier}.'''
         result = self._values.get("entity_identifier")
         assert result is not None, "Required property 'entity_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def entity_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#entity_type DatazonePolicyGrant#entity_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#entity_type DatazonePolicyGrant#entity_type}.'''
         result = self._values.get("entity_type")
         assert result is not None, "Required property 'entity_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def policy_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#policy_type DatazonePolicyGrant#policy_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#policy_type DatazonePolicyGrant#policy_type}.'''
         result = self._values.get("policy_type")
         assert result is not None, "Required property 'policy_type' is missing"
         return typing.cast(builtins.str, result)
@@ -513,7 +513,7 @@ class DatazonePolicyGrantConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetail"]]]:
         '''detail block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#detail DatazonePolicyGrant#detail}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#detail DatazonePolicyGrant#detail}
         '''
         result = self._values.get("detail")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetail"]]], result)
@@ -524,7 +524,7 @@ class DatazonePolicyGrantConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipal"]]]:
         '''principal block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#principal DatazonePolicyGrant#principal}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#principal DatazonePolicyGrant#principal}
         '''
         result = self._values.get("principal")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipal"]]], result)
@@ -533,7 +533,7 @@ class DatazonePolicyGrantConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#region DatazonePolicyGrant#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#region DatazonePolicyGrant#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -590,20 +590,20 @@ class DatazonePolicyGrantDetail:
         use_asset_type: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DatazonePolicyGrantDetailUseAssetType", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param add_to_project_member_pool: add_to_project_member_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#add_to_project_member_pool DatazonePolicyGrant#add_to_project_member_pool}
-        :param create_asset_type: create_asset_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_asset_type DatazonePolicyGrant#create_asset_type}
-        :param create_domain_unit: create_domain_unit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_domain_unit DatazonePolicyGrant#create_domain_unit}
-        :param create_environment: create_environment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_environment DatazonePolicyGrant#create_environment}
-        :param create_environment_from_blueprint: create_environment_from_blueprint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_environment_from_blueprint DatazonePolicyGrant#create_environment_from_blueprint}
-        :param create_environment_profile: create_environment_profile block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_environment_profile DatazonePolicyGrant#create_environment_profile}
-        :param create_form_type: create_form_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_form_type DatazonePolicyGrant#create_form_type}
-        :param create_glossary: create_glossary block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_glossary DatazonePolicyGrant#create_glossary}
-        :param create_project: create_project block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_project DatazonePolicyGrant#create_project}
-        :param create_project_from_project_profile: create_project_from_project_profile block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_project_from_project_profile DatazonePolicyGrant#create_project_from_project_profile}
-        :param delegate_create_environment_profile: delegate_create_environment_profile block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#delegate_create_environment_profile DatazonePolicyGrant#delegate_create_environment_profile}
-        :param override_domain_unit_owners: override_domain_unit_owners block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#override_domain_unit_owners DatazonePolicyGrant#override_domain_unit_owners}
-        :param override_project_owners: override_project_owners block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#override_project_owners DatazonePolicyGrant#override_project_owners}
-        :param use_asset_type: use_asset_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#use_asset_type DatazonePolicyGrant#use_asset_type}
+        :param add_to_project_member_pool: add_to_project_member_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#add_to_project_member_pool DatazonePolicyGrant#add_to_project_member_pool}
+        :param create_asset_type: create_asset_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_asset_type DatazonePolicyGrant#create_asset_type}
+        :param create_domain_unit: create_domain_unit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_domain_unit DatazonePolicyGrant#create_domain_unit}
+        :param create_environment: create_environment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_environment DatazonePolicyGrant#create_environment}
+        :param create_environment_from_blueprint: create_environment_from_blueprint block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_environment_from_blueprint DatazonePolicyGrant#create_environment_from_blueprint}
+        :param create_environment_profile: create_environment_profile block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_environment_profile DatazonePolicyGrant#create_environment_profile}
+        :param create_form_type: create_form_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_form_type DatazonePolicyGrant#create_form_type}
+        :param create_glossary: create_glossary block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_glossary DatazonePolicyGrant#create_glossary}
+        :param create_project: create_project block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_project DatazonePolicyGrant#create_project}
+        :param create_project_from_project_profile: create_project_from_project_profile block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_project_from_project_profile DatazonePolicyGrant#create_project_from_project_profile}
+        :param delegate_create_environment_profile: delegate_create_environment_profile block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#delegate_create_environment_profile DatazonePolicyGrant#delegate_create_environment_profile}
+        :param override_domain_unit_owners: override_domain_unit_owners block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#override_domain_unit_owners DatazonePolicyGrant#override_domain_unit_owners}
+        :param override_project_owners: override_project_owners block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#override_project_owners DatazonePolicyGrant#override_project_owners}
+        :param use_asset_type: use_asset_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#use_asset_type DatazonePolicyGrant#use_asset_type}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f475804a645f6d6641640908fc62e85a60cf4c52e328eb3a343a87ff2de7440c)
@@ -657,7 +657,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailAddToProjectMemberPool"]]]:
         '''add_to_project_member_pool block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#add_to_project_member_pool DatazonePolicyGrant#add_to_project_member_pool}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#add_to_project_member_pool DatazonePolicyGrant#add_to_project_member_pool}
         '''
         result = self._values.get("add_to_project_member_pool")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailAddToProjectMemberPool"]]], result)
@@ -668,7 +668,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateAssetType"]]]:
         '''create_asset_type block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_asset_type DatazonePolicyGrant#create_asset_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_asset_type DatazonePolicyGrant#create_asset_type}
         '''
         result = self._values.get("create_asset_type")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateAssetType"]]], result)
@@ -679,7 +679,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateDomainUnit"]]]:
         '''create_domain_unit block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_domain_unit DatazonePolicyGrant#create_domain_unit}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_domain_unit DatazonePolicyGrant#create_domain_unit}
         '''
         result = self._values.get("create_domain_unit")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateDomainUnit"]]], result)
@@ -690,7 +690,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironment"]]]:
         '''create_environment block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_environment DatazonePolicyGrant#create_environment}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_environment DatazonePolicyGrant#create_environment}
         '''
         result = self._values.get("create_environment")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironment"]]], result)
@@ -701,7 +701,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint"]]]:
         '''create_environment_from_blueprint block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_environment_from_blueprint DatazonePolicyGrant#create_environment_from_blueprint}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_environment_from_blueprint DatazonePolicyGrant#create_environment_from_blueprint}
         '''
         result = self._values.get("create_environment_from_blueprint")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint"]]], result)
@@ -712,7 +712,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentProfile"]]]:
         '''create_environment_profile block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_environment_profile DatazonePolicyGrant#create_environment_profile}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_environment_profile DatazonePolicyGrant#create_environment_profile}
         '''
         result = self._values.get("create_environment_profile")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentProfile"]]], result)
@@ -723,7 +723,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateFormType"]]]:
         '''create_form_type block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_form_type DatazonePolicyGrant#create_form_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_form_type DatazonePolicyGrant#create_form_type}
         '''
         result = self._values.get("create_form_type")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateFormType"]]], result)
@@ -734,7 +734,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateGlossary"]]]:
         '''create_glossary block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_glossary DatazonePolicyGrant#create_glossary}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_glossary DatazonePolicyGrant#create_glossary}
         '''
         result = self._values.get("create_glossary")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateGlossary"]]], result)
@@ -745,7 +745,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateProject"]]]:
         '''create_project block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_project DatazonePolicyGrant#create_project}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_project DatazonePolicyGrant#create_project}
         '''
         result = self._values.get("create_project")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateProject"]]], result)
@@ -756,7 +756,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateProjectFromProjectProfile"]]]:
         '''create_project_from_project_profile block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#create_project_from_project_profile DatazonePolicyGrant#create_project_from_project_profile}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#create_project_from_project_profile DatazonePolicyGrant#create_project_from_project_profile}
         '''
         result = self._values.get("create_project_from_project_profile")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateProjectFromProjectProfile"]]], result)
@@ -767,7 +767,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile"]]]:
         '''delegate_create_environment_profile block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#delegate_create_environment_profile DatazonePolicyGrant#delegate_create_environment_profile}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#delegate_create_environment_profile DatazonePolicyGrant#delegate_create_environment_profile}
         '''
         result = self._values.get("delegate_create_environment_profile")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile"]]], result)
@@ -778,7 +778,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideDomainUnitOwners"]]]:
         '''override_domain_unit_owners block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#override_domain_unit_owners DatazonePolicyGrant#override_domain_unit_owners}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#override_domain_unit_owners DatazonePolicyGrant#override_domain_unit_owners}
         '''
         result = self._values.get("override_domain_unit_owners")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideDomainUnitOwners"]]], result)
@@ -789,7 +789,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideProjectOwners"]]]:
         '''override_project_owners block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#override_project_owners DatazonePolicyGrant#override_project_owners}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#override_project_owners DatazonePolicyGrant#override_project_owners}
         '''
         result = self._values.get("override_project_owners")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideProjectOwners"]]], result)
@@ -800,7 +800,7 @@ class DatazonePolicyGrantDetail:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailUseAssetType"]]]:
         '''use_asset_type block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#use_asset_type DatazonePolicyGrant#use_asset_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#use_asset_type DatazonePolicyGrant#use_asset_type}
         '''
         result = self._values.get("use_asset_type")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailUseAssetType"]]], result)
@@ -829,7 +829,7 @@ class DatazonePolicyGrantDetailAddToProjectMemberPool:
         include_child_domain_units: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b0380673ac667588999e0efcb667a18cb6c6147af93dde7ce53a032473f6da5c)
@@ -842,7 +842,7 @@ class DatazonePolicyGrantDetailAddToProjectMemberPool:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -858,132 +858,6 @@ class DatazonePolicyGrantDetailAddToProjectMemberPool:
         )
 
 
-class DatazonePolicyGrantDetailAddToProjectMemberPoolList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailAddToProjectMemberPoolList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ef6a60148d541aa96a351d590684ecf0b7b9c169a80d3fb9acffdbf989752041)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailAddToProjectMemberPoolOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__83f732942f9cbb6cba406b65a8ce1885a7816f0f64a5f09fb5e3bf1a63be789f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailAddToProjectMemberPoolOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailAddToProjectMemberPool"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailAddToProjectMemberPool"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailAddToProjectMemberPool"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9391a3f82844e5c0121421e47c81f7178f6d44cb5cffa06183cbb0175ff67437)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailAddToProjectMemberPoolOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailAddToProjectMemberPoolOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__58c2d9d295277af592e04d4c5f1e4ebba2a005a7181a0e34c1f1d8168800e589)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIncludeChildDomainUnits")
-    def reset_include_child_domain_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludeChildDomainUnits", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnitsInput")
-    def include_child_domain_units_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "includeChildDomainUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnits")
-    def include_child_domain_units(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "includeChildDomainUnits"))
-
-    @include_child_domain_units.setter
-    def include_child_domain_units(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__04c6a5f3b4760be3ec7292907d90ab7862cbb59bdd7cfbd23b20a40fce5d4f16)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includeChildDomainUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailAddToProjectMemberPool"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailAddToProjectMemberPool"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailAddToProjectMemberPool"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4050bb9d9b654475e719d295874d4a0a3c4a4521ccacd00e07514aa737a103cb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateAssetType",
     jsii_struct_bases=[],
@@ -996,7 +870,7 @@ class DatazonePolicyGrantDetailCreateAssetType:
         include_child_domain_units: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d2efbb94daf6ae826c6defc90178d70477255fc1089ec2f78e5b015b525933aa)
@@ -1009,7 +883,7 @@ class DatazonePolicyGrantDetailCreateAssetType:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1025,132 +899,6 @@ class DatazonePolicyGrantDetailCreateAssetType:
         )
 
 
-class DatazonePolicyGrantDetailCreateAssetTypeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateAssetTypeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af86d6fac162e875717eb122cf789c5a0ed1f26b4df680fb7604a5616217b3d6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailCreateAssetTypeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__da2dfc5011c3b052552a6be2eb340817f0e0709916c5395f80c2531e1e5c5ee5)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailCreateAssetTypeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateAssetType"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateAssetType"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateAssetType"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f9c9d9954ddae126c741853478b4040bc1b18248fa7e91074371ff7273aa010f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailCreateAssetTypeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateAssetTypeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__52da76c0e03fdb13a3b013a7e4974a2742ecb1f9f6e41267e7952ece0917b2ef)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIncludeChildDomainUnits")
-    def reset_include_child_domain_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludeChildDomainUnits", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnitsInput")
-    def include_child_domain_units_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "includeChildDomainUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnits")
-    def include_child_domain_units(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "includeChildDomainUnits"))
-
-    @include_child_domain_units.setter
-    def include_child_domain_units(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__163b0af37be8013facc68b618ac05095813f7d800659ed24004e7418bb2082e6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includeChildDomainUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateAssetType"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateAssetType"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateAssetType"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7bb02cda2d9c614df185db828c3415f020559cd718b02c6f62334d19d82aaacb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateDomainUnit",
     jsii_struct_bases=[],
@@ -1163,7 +911,7 @@ class DatazonePolicyGrantDetailCreateDomainUnit:
         include_child_domain_units: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0e59db811ece120abcda6897824d4e531e7283a6a1f410dace3d3b2f272b4c34)
@@ -1176,7 +924,7 @@ class DatazonePolicyGrantDetailCreateDomainUnit:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1190,132 +938,6 @@ class DatazonePolicyGrantDetailCreateDomainUnit:
         return "DatazonePolicyGrantDetailCreateDomainUnit(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DatazonePolicyGrantDetailCreateDomainUnitList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateDomainUnitList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd74aeb81fa170a7509c2e417ab3ac3016add5792269d056948641e0c1fbe494)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailCreateDomainUnitOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__120dc9b4d89901e0fbf91ac8a925521bb2cc12157ac5db96f22e65da899576e7)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailCreateDomainUnitOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateDomainUnit"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateDomainUnit"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateDomainUnit"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__49f4f862b6c16ba35184f305dfe005ce108a62c321c894c7c6ff2332a7e4e087)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailCreateDomainUnitOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateDomainUnitOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1fa061bb2e484ca1d640a972536bc4be4fcb718ce10ffd9d1a8828e02de708fd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIncludeChildDomainUnits")
-    def reset_include_child_domain_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludeChildDomainUnits", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnitsInput")
-    def include_child_domain_units_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "includeChildDomainUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnits")
-    def include_child_domain_units(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "includeChildDomainUnits"))
-
-    @include_child_domain_units.setter
-    def include_child_domain_units(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__84b3c07e276de98aceb95c194498acde26d14d3449b7bae1994ccebfa271538d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includeChildDomainUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateDomainUnit"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateDomainUnit"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateDomainUnit"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3ca7bc4663b1455485a6d880931f05ab383cd375bb9ec5f7d78178b2c4c05d5e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1358,104 +980,6 @@ class DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint:
         return "DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__256f5cee8c66f49a1d48fbba506ddb97ba578b747ab3f5cf6203407a4fc7b263)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__23e6d6cb819220812b91592a740258fecd3d3c6fc39aece00884b916541a4de4)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__635627ce93581d99206a10c44547d1c63cb1fef46d9a66a1ceec89cea0f75f8e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__848f17ebf4f311d0cfb8a2649f55bcdf813efd45580e4f1ae644bb76fe62e228)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a1c276329a37109b6704f6bbe270f858306a2e3e7b7c21c61d4dbbd2c0c84f34)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DatazonePolicyGrantDetailCreateEnvironmentList(
@@ -1564,7 +1088,7 @@ class DatazonePolicyGrantDetailCreateEnvironmentOutputReference(
 class DatazonePolicyGrantDetailCreateEnvironmentProfile:
     def __init__(self, *, domain_unit_id: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param domain_unit_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_id DatazonePolicyGrant#domain_unit_id}.
+        :param domain_unit_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_id DatazonePolicyGrant#domain_unit_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3cedb8935058dfb5ae89cc4e2f612541a6f5743f0015ab7031d3b9df6784d068)
@@ -1575,7 +1099,7 @@ class DatazonePolicyGrantDetailCreateEnvironmentProfile:
 
     @builtins.property
     def domain_unit_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_id DatazonePolicyGrant#domain_unit_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_id DatazonePolicyGrant#domain_unit_id}.'''
         result = self._values.get("domain_unit_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1591,125 +1115,6 @@ class DatazonePolicyGrantDetailCreateEnvironmentProfile:
         )
 
 
-class DatazonePolicyGrantDetailCreateEnvironmentProfileList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateEnvironmentProfileList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d0a3e6813c86759562c49e694cc6ad28739e7e1104f26c32a4d9b9aeb610f8c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailCreateEnvironmentProfileOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__02e89146ca952d27fa7a2fec4c9224ccd686b066f1a33d8f2b48236b4c347f2b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailCreateEnvironmentProfileOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentProfile"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentProfile"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateEnvironmentProfile"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e7cbcafcafd5f8c12de65ac0c4b8a2e9e49e4064288b224614b0f9f4db3cebfa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailCreateEnvironmentProfileOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateEnvironmentProfileOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90eb99e41a8d9813aa58ebe1cb40616e4727cd86962aa4a31c70d26a5aa4a549)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetDomainUnitId")
-    def reset_domain_unit_id(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDomainUnitId", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="domainUnitIdInput")
-    def domain_unit_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "domainUnitIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="domainUnitId")
-    def domain_unit_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "domainUnitId"))
-
-    @domain_unit_id.setter
-    def domain_unit_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d7526dd6dc51ba79ca29838b0e063e331ecdea15e8c63bf24c6654456b85a1ea)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "domainUnitId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateEnvironmentProfile"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateEnvironmentProfile"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateEnvironmentProfile"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf5aa3b8977c311e52fee960ed03f1e52e3e604a9f26cb727e97397eb35f55ba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateFormType",
     jsii_struct_bases=[],
@@ -1722,7 +1127,7 @@ class DatazonePolicyGrantDetailCreateFormType:
         include_child_domain_units: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3d34dbe1e6422159a63ac3c1ea9402559c4c930785ff41b68a38fe868abc65b4)
@@ -1735,7 +1140,7 @@ class DatazonePolicyGrantDetailCreateFormType:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1751,132 +1156,6 @@ class DatazonePolicyGrantDetailCreateFormType:
         )
 
 
-class DatazonePolicyGrantDetailCreateFormTypeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateFormTypeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7220c853329ea9bd6c829a9ea68e5599a8da11ff6fefc91c5263db8c72b786bd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailCreateFormTypeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__febc5f55ac6d65138a881a8ce1fee83679c537f3bf04278f7f1bc5d08a87138d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailCreateFormTypeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateFormType"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateFormType"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateFormType"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2beba77e27258ef3682c0b6861fdfc31f97dd13f7971780264c8f3a641248c55)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailCreateFormTypeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateFormTypeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__25169e6758b612c9136c15bb844167de3470b74fe768d2fa3dbcd03974b7c818)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIncludeChildDomainUnits")
-    def reset_include_child_domain_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludeChildDomainUnits", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnitsInput")
-    def include_child_domain_units_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "includeChildDomainUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnits")
-    def include_child_domain_units(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "includeChildDomainUnits"))
-
-    @include_child_domain_units.setter
-    def include_child_domain_units(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b9d2a069013c6a7b7ed76747b932655ed8a96b9128d75944d04f34d938966ff)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includeChildDomainUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateFormType"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateFormType"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateFormType"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1bc7a6e96b659a80eead33e53c9631ee31d1b3c08092b148d6d308263141d3aa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateGlossary",
     jsii_struct_bases=[],
@@ -1889,7 +1168,7 @@ class DatazonePolicyGrantDetailCreateGlossary:
         include_child_domain_units: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3440f9269d4a3b97553752cb79204862c1e335ecba8d0e4a0a3cb26836a1a09a)
@@ -1902,7 +1181,7 @@ class DatazonePolicyGrantDetailCreateGlossary:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1918,132 +1197,6 @@ class DatazonePolicyGrantDetailCreateGlossary:
         )
 
 
-class DatazonePolicyGrantDetailCreateGlossaryList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateGlossaryList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d728abf3197657c36eb15fc6756e80ada910c78f7912aa89325603cf5eb49579)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailCreateGlossaryOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__98580306293163b99c9b0c86ca9f13c9c4b0da1089510547af474c9c4d464621)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailCreateGlossaryOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateGlossary"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateGlossary"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailCreateGlossary"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1cdd839db3c0de15d13d06d723df397ff006544877341e9d83d68397a67346e9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailCreateGlossaryOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateGlossaryOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ed6874833719dfeda0d1911387a80917831f167011ee3b0e36fdd860a51159b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIncludeChildDomainUnits")
-    def reset_include_child_domain_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludeChildDomainUnits", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnitsInput")
-    def include_child_domain_units_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "includeChildDomainUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnits")
-    def include_child_domain_units(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "includeChildDomainUnits"))
-
-    @include_child_domain_units.setter
-    def include_child_domain_units(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f070102587250a08e5fe819d03973c8bf33f362979a60d37f4fca0936a4278f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includeChildDomainUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateGlossary"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateGlossary"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailCreateGlossary"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__67aba2e522edfae60f288e66631d8436a2fa64e21d7bee74a1ac8805ce332606)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailCreateProject",
     jsii_struct_bases=[],
@@ -2056,7 +1209,7 @@ class DatazonePolicyGrantDetailCreateProject:
         include_child_domain_units: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7441d3ebbe8a89fa296e8e6745c87eac87ab1eff2fbc26fbf3ddbc5e1e9af47d)
@@ -2069,7 +1222,7 @@ class DatazonePolicyGrantDetailCreateProject:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2101,8 +1254,8 @@ class DatazonePolicyGrantDetailCreateProjectFromProjectProfile:
         project_profiles: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
-        :param project_profiles: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#project_profiles DatazonePolicyGrant#project_profiles}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param project_profiles: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#project_profiles DatazonePolicyGrant#project_profiles}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b050e30578cb8f5214bc504094ea8e159af741eae7435373b4f9d821386bd76f)
@@ -2118,13 +1271,13 @@ class DatazonePolicyGrantDetailCreateProjectFromProjectProfile:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def project_profiles(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#project_profiles DatazonePolicyGrant#project_profiles}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#project_profiles DatazonePolicyGrant#project_profiles}.'''
         result = self._values.get("project_profiles")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2432,104 +1585,6 @@ class DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile:
         return "DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c221fb0134d760f751714b8a401041e64ded68b4a72807c14eb2f144218cf6a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__687c19636afa3303cf3df7486d3b40a7d07922fc998a444d00829694afb975be)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e8ada4d2b95a93a3b1f0a154f75a730804528f360deb7500875f22fe19849daa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a88a5cb435374fe9cb5943fd8a7bff48976a39f296b516d90a917773b4471840)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b6fd5558ff458b4ca6447a9eba7731c1f76a8a1168f1c87d2d236b5d4c1491c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DatazonePolicyGrantDetailList(
@@ -2851,18 +1906,18 @@ class DatazonePolicyGrantDetailOutputReference(
     @jsii.member(jsii_name="addToProjectMemberPool")
     def add_to_project_member_pool(
         self,
-    ) -> "DatazonePolicyGrantDetailAddToProjectMemberPoolList":
-        return typing.cast("DatazonePolicyGrantDetailAddToProjectMemberPoolList", jsii.get(self, "addToProjectMemberPool"))
+    ) -> "DatazonePolicyGrantDetailCreateProjectList":
+        return typing.cast("DatazonePolicyGrantDetailCreateProjectList", jsii.get(self, "addToProjectMemberPool"))
 
     @builtins.property
     @jsii.member(jsii_name="createAssetType")
-    def create_asset_type(self) -> "DatazonePolicyGrantDetailCreateAssetTypeList":
-        return typing.cast("DatazonePolicyGrantDetailCreateAssetTypeList", jsii.get(self, "createAssetType"))
+    def create_asset_type(self) -> "DatazonePolicyGrantDetailCreateProjectList":
+        return typing.cast("DatazonePolicyGrantDetailCreateProjectList", jsii.get(self, "createAssetType"))
 
     @builtins.property
     @jsii.member(jsii_name="createDomainUnit")
-    def create_domain_unit(self) -> "DatazonePolicyGrantDetailCreateDomainUnitList":
-        return typing.cast("DatazonePolicyGrantDetailCreateDomainUnitList", jsii.get(self, "createDomainUnit"))
+    def create_domain_unit(self) -> "DatazonePolicyGrantDetailCreateProjectList":
+        return typing.cast("DatazonePolicyGrantDetailCreateProjectList", jsii.get(self, "createDomainUnit"))
 
     @builtins.property
     @jsii.member(jsii_name="createEnvironment")
@@ -2873,25 +1928,23 @@ class DatazonePolicyGrantDetailOutputReference(
     @jsii.member(jsii_name="createEnvironmentFromBlueprint")
     def create_environment_from_blueprint(
         self,
-    ) -> "DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintList":
-        return typing.cast("DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintList", jsii.get(self, "createEnvironmentFromBlueprint"))
+    ) -> "DatazonePolicyGrantDetailCreateEnvironmentList":
+        return typing.cast("DatazonePolicyGrantDetailCreateEnvironmentList", jsii.get(self, "createEnvironmentFromBlueprint"))
 
     @builtins.property
     @jsii.member(jsii_name="createEnvironmentProfile")
-    def create_environment_profile(
-        self,
-    ) -> "DatazonePolicyGrantDetailCreateEnvironmentProfileList":
-        return typing.cast("DatazonePolicyGrantDetailCreateEnvironmentProfileList", jsii.get(self, "createEnvironmentProfile"))
+    def create_environment_profile(self) -> "DatazonePolicyGrantDetailUseAssetTypeList":
+        return typing.cast("DatazonePolicyGrantDetailUseAssetTypeList", jsii.get(self, "createEnvironmentProfile"))
 
     @builtins.property
     @jsii.member(jsii_name="createFormType")
-    def create_form_type(self) -> "DatazonePolicyGrantDetailCreateFormTypeList":
-        return typing.cast("DatazonePolicyGrantDetailCreateFormTypeList", jsii.get(self, "createFormType"))
+    def create_form_type(self) -> "DatazonePolicyGrantDetailCreateProjectList":
+        return typing.cast("DatazonePolicyGrantDetailCreateProjectList", jsii.get(self, "createFormType"))
 
     @builtins.property
     @jsii.member(jsii_name="createGlossary")
-    def create_glossary(self) -> "DatazonePolicyGrantDetailCreateGlossaryList":
-        return typing.cast("DatazonePolicyGrantDetailCreateGlossaryList", jsii.get(self, "createGlossary"))
+    def create_glossary(self) -> "DatazonePolicyGrantDetailCreateProjectList":
+        return typing.cast("DatazonePolicyGrantDetailCreateProjectList", jsii.get(self, "createGlossary"))
 
     @builtins.property
     @jsii.member(jsii_name="createProject")
@@ -2909,22 +1962,20 @@ class DatazonePolicyGrantDetailOutputReference(
     @jsii.member(jsii_name="delegateCreateEnvironmentProfile")
     def delegate_create_environment_profile(
         self,
-    ) -> "DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileList":
-        return typing.cast("DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileList", jsii.get(self, "delegateCreateEnvironmentProfile"))
+    ) -> "DatazonePolicyGrantDetailCreateEnvironmentList":
+        return typing.cast("DatazonePolicyGrantDetailCreateEnvironmentList", jsii.get(self, "delegateCreateEnvironmentProfile"))
 
     @builtins.property
     @jsii.member(jsii_name="overrideDomainUnitOwners")
     def override_domain_unit_owners(
         self,
-    ) -> "DatazonePolicyGrantDetailOverrideDomainUnitOwnersList":
-        return typing.cast("DatazonePolicyGrantDetailOverrideDomainUnitOwnersList", jsii.get(self, "overrideDomainUnitOwners"))
+    ) -> "DatazonePolicyGrantDetailCreateProjectList":
+        return typing.cast("DatazonePolicyGrantDetailCreateProjectList", jsii.get(self, "overrideDomainUnitOwners"))
 
     @builtins.property
     @jsii.member(jsii_name="overrideProjectOwners")
-    def override_project_owners(
-        self,
-    ) -> "DatazonePolicyGrantDetailOverrideProjectOwnersList":
-        return typing.cast("DatazonePolicyGrantDetailOverrideProjectOwnersList", jsii.get(self, "overrideProjectOwners"))
+    def override_project_owners(self) -> "DatazonePolicyGrantDetailCreateProjectList":
+        return typing.cast("DatazonePolicyGrantDetailCreateProjectList", jsii.get(self, "overrideProjectOwners"))
 
     @builtins.property
     @jsii.member(jsii_name="useAssetType")
@@ -3059,7 +2110,7 @@ class DatazonePolicyGrantDetailOverrideDomainUnitOwners:
         include_child_domain_units: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__01cbec04955b46c28b22c645d6c52af8ca1e80e44201d18aa3445d9af6196802)
@@ -3072,7 +2123,7 @@ class DatazonePolicyGrantDetailOverrideDomainUnitOwners:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3088,132 +2139,6 @@ class DatazonePolicyGrantDetailOverrideDomainUnitOwners:
         )
 
 
-class DatazonePolicyGrantDetailOverrideDomainUnitOwnersList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailOverrideDomainUnitOwnersList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0f3fec52c0758016b83274f6894d55f5d0f20af25ec7854bbe5c9b8392312e64)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailOverrideDomainUnitOwnersOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8713a1189bc4e11bac52a2b67121d18efb732b44516474fd50af946e7e7349a6)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailOverrideDomainUnitOwnersOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideDomainUnitOwners"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideDomainUnitOwners"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideDomainUnitOwners"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__802c17bbe8173bee8585f8cfe0f1c090ddc2d34adeab2b9df9c775b37be0fe7b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailOverrideDomainUnitOwnersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailOverrideDomainUnitOwnersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cb922cf5133b31fe6694852fe4a1c2b992817c548005f9c747aa0a2ddbb7aa5c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIncludeChildDomainUnits")
-    def reset_include_child_domain_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludeChildDomainUnits", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnitsInput")
-    def include_child_domain_units_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "includeChildDomainUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnits")
-    def include_child_domain_units(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "includeChildDomainUnits"))
-
-    @include_child_domain_units.setter
-    def include_child_domain_units(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__834f9e37f86cf3f0f050bc705d38accddfdc2729487a4b08211f8680e08eb03e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includeChildDomainUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailOverrideDomainUnitOwners"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailOverrideDomainUnitOwners"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailOverrideDomainUnitOwners"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9b28da00fc8a42e917278ae3633743fb33c3a7a4e19200e2f790514daa5342f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailOverrideProjectOwners",
     jsii_struct_bases=[],
@@ -3226,7 +2151,7 @@ class DatazonePolicyGrantDetailOverrideProjectOwners:
         include_child_domain_units: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9451475be9816c6ddc417a913be50f16cbc5bf99ea7e6c63bd335a0753150ab1)
@@ -3239,7 +2164,7 @@ class DatazonePolicyGrantDetailOverrideProjectOwners:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3255,132 +2180,6 @@ class DatazonePolicyGrantDetailOverrideProjectOwners:
         )
 
 
-class DatazonePolicyGrantDetailOverrideProjectOwnersList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailOverrideProjectOwnersList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf48b24357bf00582b13b03887d929352c71a850898e0404ac2d8228bfce6078)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantDetailOverrideProjectOwnersOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__45f2fceeba123efe3598f31729e809d12dd27905adb283586e8876353d64a754)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantDetailOverrideProjectOwnersOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideProjectOwners"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideProjectOwners"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantDetailOverrideProjectOwners"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7faa257db0cfbdf044ccae7adc5e70a49625ddaa0e906a97e61111436021cb6a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantDetailOverrideProjectOwnersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailOverrideProjectOwnersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__657cc9d8465fcba17b84ec50fe0d4d692df8f5bbc4b46a66872cadde2512e5d6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIncludeChildDomainUnits")
-    def reset_include_child_domain_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIncludeChildDomainUnits", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnitsInput")
-    def include_child_domain_units_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "includeChildDomainUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="includeChildDomainUnits")
-    def include_child_domain_units(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "includeChildDomainUnits"))
-
-    @include_child_domain_units.setter
-    def include_child_domain_units(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__25a96b92274efc8fe3170700f425800903f74a171c2cb471670d968ef461418a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "includeChildDomainUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailOverrideProjectOwners"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailOverrideProjectOwners"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantDetailOverrideProjectOwners"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5be924811aaf17204acd9a29b57fb4408a8093f7a1e718c96a4b8cb769ba6e86)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantDetailUseAssetType",
     jsii_struct_bases=[],
@@ -3389,7 +2188,7 @@ class DatazonePolicyGrantDetailOverrideProjectOwnersOutputReference(
 class DatazonePolicyGrantDetailUseAssetType:
     def __init__(self, *, domain_unit_id: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param domain_unit_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_id DatazonePolicyGrant#domain_unit_id}.
+        :param domain_unit_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_id DatazonePolicyGrant#domain_unit_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0ee38b5db3ae851e046e4f450f1887efc2781fc792359a444fd583884643d0f1)
@@ -3400,7 +2199,7 @@ class DatazonePolicyGrantDetailUseAssetType:
 
     @builtins.property
     def domain_unit_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_id DatazonePolicyGrant#domain_unit_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_id DatazonePolicyGrant#domain_unit_id}.'''
         result = self._values.get("domain_unit_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3555,10 +2354,10 @@ class DatazonePolicyGrantPrincipal:
         user: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DatazonePolicyGrantPrincipalUser", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param domain_unit: domain_unit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit DatazonePolicyGrant#domain_unit}
-        :param group: group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#group DatazonePolicyGrant#group}
-        :param project: project block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#project DatazonePolicyGrant#project}
-        :param user: user block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#user DatazonePolicyGrant#user}
+        :param domain_unit: domain_unit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit DatazonePolicyGrant#domain_unit}
+        :param group: group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#group DatazonePolicyGrant#group}
+        :param project: project block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#project DatazonePolicyGrant#project}
+        :param user: user block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#user DatazonePolicyGrant#user}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__99971fd94f17c9c8702d10f11bb76f90e0dabd5a3269c622b738bc8455cbccb5)
@@ -3582,7 +2381,7 @@ class DatazonePolicyGrantPrincipal:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalDomainUnit"]]]:
         '''domain_unit block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit DatazonePolicyGrant#domain_unit}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit DatazonePolicyGrant#domain_unit}
         '''
         result = self._values.get("domain_unit")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalDomainUnit"]]], result)
@@ -3593,7 +2392,7 @@ class DatazonePolicyGrantPrincipal:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalGroup"]]]:
         '''group block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#group DatazonePolicyGrant#group}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#group DatazonePolicyGrant#group}
         '''
         result = self._values.get("group")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalGroup"]]], result)
@@ -3604,7 +2403,7 @@ class DatazonePolicyGrantPrincipal:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalProject"]]]:
         '''project block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#project DatazonePolicyGrant#project}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#project DatazonePolicyGrant#project}
         '''
         result = self._values.get("project")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalProject"]]], result)
@@ -3615,7 +2414,7 @@ class DatazonePolicyGrantPrincipal:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalUser"]]]:
         '''user block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#user DatazonePolicyGrant#user}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#user DatazonePolicyGrant#user}
         '''
         result = self._values.get("user")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalUser"]]], result)
@@ -3650,9 +2449,9 @@ class DatazonePolicyGrantPrincipalDomainUnit:
         domain_unit_identifier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param domain_unit_designation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_designation DatazonePolicyGrant#domain_unit_designation}.
-        :param all_domain_units_grant_filter: all_domain_units_grant_filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#all_domain_units_grant_filter DatazonePolicyGrant#all_domain_units_grant_filter}
-        :param domain_unit_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_identifier DatazonePolicyGrant#domain_unit_identifier}.
+        :param domain_unit_designation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_designation DatazonePolicyGrant#domain_unit_designation}.
+        :param all_domain_units_grant_filter: all_domain_units_grant_filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#all_domain_units_grant_filter DatazonePolicyGrant#all_domain_units_grant_filter}
+        :param domain_unit_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_identifier DatazonePolicyGrant#domain_unit_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9f1e4de7d90feea11570a8f933876403aadd933af884830a843461002dd3632e)
@@ -3669,7 +2468,7 @@ class DatazonePolicyGrantPrincipalDomainUnit:
 
     @builtins.property
     def domain_unit_designation(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_designation DatazonePolicyGrant#domain_unit_designation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_designation DatazonePolicyGrant#domain_unit_designation}.'''
         result = self._values.get("domain_unit_designation")
         assert result is not None, "Required property 'domain_unit_designation' is missing"
         return typing.cast(builtins.str, result)
@@ -3680,14 +2479,14 @@ class DatazonePolicyGrantPrincipalDomainUnit:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter"]]]:
         '''all_domain_units_grant_filter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#all_domain_units_grant_filter DatazonePolicyGrant#all_domain_units_grant_filter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#all_domain_units_grant_filter DatazonePolicyGrant#all_domain_units_grant_filter}
         '''
         result = self._values.get("all_domain_units_grant_filter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter"]]], result)
 
     @builtins.property
     def domain_unit_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_identifier DatazonePolicyGrant#domain_unit_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_identifier DatazonePolicyGrant#domain_unit_identifier}.'''
         result = self._values.get("domain_unit_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3722,104 +2521,6 @@ class DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter:
         return "DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__260dcdd55e6c23abe36aba8129c5918efce09c4ffdb1c4b13670b62c86fcdc7a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0e1a9597445943ef8795aa017d900ce6abd89954ececdf08043e513b6d4c82b9)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b5cf094c0a48f001295f5105e9c6f87ee2a1f229515ae182b9ed6121c9f6c20)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__69883c2ba5ae2a2e35934649987cab332c51395413fc35761b55f41b1d01d307)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cedfa74d95a592ef84cfa5f4fe1ba8babc5e15a0ea638c5e678840220137918f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DatazonePolicyGrantPrincipalDomainUnitList(
@@ -3927,8 +2628,8 @@ class DatazonePolicyGrantPrincipalDomainUnitOutputReference(
     @jsii.member(jsii_name="allDomainUnitsGrantFilter")
     def all_domain_units_grant_filter(
         self,
-    ) -> "DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterList":
-        return typing.cast("DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterList", jsii.get(self, "allDomainUnitsGrantFilter"))
+    ) -> "DatazonePolicyGrantDetailCreateEnvironmentList":
+        return typing.cast("DatazonePolicyGrantDetailCreateEnvironmentList", jsii.get(self, "allDomainUnitsGrantFilter"))
 
     @builtins.property
     @jsii.member(jsii_name="allDomainUnitsGrantFilterInput")
@@ -3997,7 +2698,7 @@ class DatazonePolicyGrantPrincipalDomainUnitOutputReference(
 class DatazonePolicyGrantPrincipalGroup:
     def __init__(self, *, group_identifier: builtins.str) -> None:
         '''
-        :param group_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#group_identifier DatazonePolicyGrant#group_identifier}.
+        :param group_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#group_identifier DatazonePolicyGrant#group_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d028f82e13076d853cdea669990892ad60e6f7cc63b5a2fadc67e5a219655d6a)
@@ -4008,7 +2709,7 @@ class DatazonePolicyGrantPrincipalGroup:
 
     @builtins.property
     def group_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#group_identifier DatazonePolicyGrant#group_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#group_identifier DatazonePolicyGrant#group_identifier}.'''
         result = self._values.get("group_identifier")
         assert result is not None, "Required property 'group_identifier' is missing"
         return typing.cast(builtins.str, result)
@@ -4369,9 +3070,9 @@ class DatazonePolicyGrantPrincipalProject:
         project_identifier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param project_designation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#project_designation DatazonePolicyGrant#project_designation}.
-        :param domain_unit_filter: domain_unit_filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_filter DatazonePolicyGrant#domain_unit_filter}
-        :param project_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#project_identifier DatazonePolicyGrant#project_identifier}.
+        :param project_designation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#project_designation DatazonePolicyGrant#project_designation}.
+        :param domain_unit_filter: domain_unit_filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_filter DatazonePolicyGrant#domain_unit_filter}
+        :param project_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#project_identifier DatazonePolicyGrant#project_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3876fa6a50914f3d2f2bac6a71e566e26d60a94e8feef6fb9c026d26349ea671)
@@ -4388,7 +3089,7 @@ class DatazonePolicyGrantPrincipalProject:
 
     @builtins.property
     def project_designation(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#project_designation DatazonePolicyGrant#project_designation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#project_designation DatazonePolicyGrant#project_designation}.'''
         result = self._values.get("project_designation")
         assert result is not None, "Required property 'project_designation' is missing"
         return typing.cast(builtins.str, result)
@@ -4399,14 +3100,14 @@ class DatazonePolicyGrantPrincipalProject:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalProjectDomainUnitFilter"]]]:
         '''domain_unit_filter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit_filter DatazonePolicyGrant#domain_unit_filter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit_filter DatazonePolicyGrant#domain_unit_filter}
         '''
         result = self._values.get("domain_unit_filter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalProjectDomainUnitFilter"]]], result)
 
     @builtins.property
     def project_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#project_identifier DatazonePolicyGrant#project_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#project_identifier DatazonePolicyGrant#project_identifier}.'''
         result = self._values.get("project_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4438,8 +3139,8 @@ class DatazonePolicyGrantPrincipalProjectDomainUnitFilter:
         include_child_domain_units: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param domain_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit DatazonePolicyGrant#domain_unit}.
-        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
+        :param domain_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit DatazonePolicyGrant#domain_unit}.
+        :param include_child_domain_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9910cae235518219b270f6235c30f7b6ec983327acfca5a3bbba85200bfc4775)
@@ -4453,7 +3154,7 @@ class DatazonePolicyGrantPrincipalProjectDomainUnitFilter:
 
     @builtins.property
     def domain_unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#domain_unit DatazonePolicyGrant#domain_unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#domain_unit DatazonePolicyGrant#domain_unit}.'''
         result = self._values.get("domain_unit")
         assert result is not None, "Required property 'domain_unit' is missing"
         return typing.cast(builtins.str, result)
@@ -4462,7 +3163,7 @@ class DatazonePolicyGrantPrincipalProjectDomainUnitFilter:
     def include_child_domain_units(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#include_child_domain_units DatazonePolicyGrant#include_child_domain_units}.'''
         result = self._values.get("include_child_domain_units")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4804,8 +3505,8 @@ class DatazonePolicyGrantPrincipalUser:
         user_identifier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param all_users_grant_filter: all_users_grant_filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#all_users_grant_filter DatazonePolicyGrant#all_users_grant_filter}
-        :param user_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#user_identifier DatazonePolicyGrant#user_identifier}.
+        :param all_users_grant_filter: all_users_grant_filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#all_users_grant_filter DatazonePolicyGrant#all_users_grant_filter}
+        :param user_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#user_identifier DatazonePolicyGrant#user_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f511d6a152188b7dd39d8183d519c420b32b042ef610952f069999e3567839bc)
@@ -4823,14 +3524,14 @@ class DatazonePolicyGrantPrincipalUser:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalUserAllUsersGrantFilter"]]]:
         '''all_users_grant_filter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#all_users_grant_filter DatazonePolicyGrant#all_users_grant_filter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#all_users_grant_filter DatazonePolicyGrant#all_users_grant_filter}
         '''
         result = self._values.get("all_users_grant_filter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalUserAllUsersGrantFilter"]]], result)
 
     @builtins.property
     def user_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/datazone_policy_grant#user_identifier DatazonePolicyGrant#user_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/datazone_policy_grant#user_identifier DatazonePolicyGrant#user_identifier}.'''
         result = self._values.get("user_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4865,104 +3566,6 @@ class DatazonePolicyGrantPrincipalUserAllUsersGrantFilter:
         return "DatazonePolicyGrantPrincipalUserAllUsersGrantFilter(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DatazonePolicyGrantPrincipalUserAllUsersGrantFilterList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantPrincipalUserAllUsersGrantFilterList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__04799d33dd54e798c51c9f35ef4da423e4b4c0a43d1a528f988f605f9203dca3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DatazonePolicyGrantPrincipalUserAllUsersGrantFilterOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d9504f970fbead686f40dd153bee672af10d2b4e3e425d7eb73ed784d314ba9d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DatazonePolicyGrantPrincipalUserAllUsersGrantFilterOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalUserAllUsersGrantFilter"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalUserAllUsersGrantFilter"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DatazonePolicyGrantPrincipalUserAllUsersGrantFilter"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__22484dbd902fec8bcca8e933a2b424d236154ad67f75e296947a209050902662)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DatazonePolicyGrantPrincipalUserAllUsersGrantFilterOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.datazonePolicyGrant.DatazonePolicyGrantPrincipalUserAllUsersGrantFilterOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__15c67ae06bc2d07dd1f94c45d2e3f62309205e5b98812102804141a009294937)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantPrincipalUserAllUsersGrantFilter"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantPrincipalUserAllUsersGrantFilter"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DatazonePolicyGrantPrincipalUserAllUsersGrantFilter"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7e824ae2e507f3a0f4ff2b9a88656f353a0f73e7fe9c6ac49ff581a848a07346)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DatazonePolicyGrantPrincipalUserList(
@@ -5070,8 +3673,8 @@ class DatazonePolicyGrantPrincipalUserOutputReference(
     @jsii.member(jsii_name="allUsersGrantFilter")
     def all_users_grant_filter(
         self,
-    ) -> "DatazonePolicyGrantPrincipalUserAllUsersGrantFilterList":
-        return typing.cast("DatazonePolicyGrantPrincipalUserAllUsersGrantFilterList", jsii.get(self, "allUsersGrantFilter"))
+    ) -> "DatazonePolicyGrantDetailCreateEnvironmentList":
+        return typing.cast("DatazonePolicyGrantDetailCreateEnvironmentList", jsii.get(self, "allUsersGrantFilter"))
 
     @builtins.property
     @jsii.member(jsii_name="allUsersGrantFilterInput")
@@ -5120,29 +3723,15 @@ __all__ = [
     "DatazonePolicyGrantConfig",
     "DatazonePolicyGrantDetail",
     "DatazonePolicyGrantDetailAddToProjectMemberPool",
-    "DatazonePolicyGrantDetailAddToProjectMemberPoolList",
-    "DatazonePolicyGrantDetailAddToProjectMemberPoolOutputReference",
     "DatazonePolicyGrantDetailCreateAssetType",
-    "DatazonePolicyGrantDetailCreateAssetTypeList",
-    "DatazonePolicyGrantDetailCreateAssetTypeOutputReference",
     "DatazonePolicyGrantDetailCreateDomainUnit",
-    "DatazonePolicyGrantDetailCreateDomainUnitList",
-    "DatazonePolicyGrantDetailCreateDomainUnitOutputReference",
     "DatazonePolicyGrantDetailCreateEnvironment",
     "DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint",
-    "DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintList",
-    "DatazonePolicyGrantDetailCreateEnvironmentFromBlueprintOutputReference",
     "DatazonePolicyGrantDetailCreateEnvironmentList",
     "DatazonePolicyGrantDetailCreateEnvironmentOutputReference",
     "DatazonePolicyGrantDetailCreateEnvironmentProfile",
-    "DatazonePolicyGrantDetailCreateEnvironmentProfileList",
-    "DatazonePolicyGrantDetailCreateEnvironmentProfileOutputReference",
     "DatazonePolicyGrantDetailCreateFormType",
-    "DatazonePolicyGrantDetailCreateFormTypeList",
-    "DatazonePolicyGrantDetailCreateFormTypeOutputReference",
     "DatazonePolicyGrantDetailCreateGlossary",
-    "DatazonePolicyGrantDetailCreateGlossaryList",
-    "DatazonePolicyGrantDetailCreateGlossaryOutputReference",
     "DatazonePolicyGrantDetailCreateProject",
     "DatazonePolicyGrantDetailCreateProjectFromProjectProfile",
     "DatazonePolicyGrantDetailCreateProjectFromProjectProfileList",
@@ -5150,24 +3739,16 @@ __all__ = [
     "DatazonePolicyGrantDetailCreateProjectList",
     "DatazonePolicyGrantDetailCreateProjectOutputReference",
     "DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile",
-    "DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileList",
-    "DatazonePolicyGrantDetailDelegateCreateEnvironmentProfileOutputReference",
     "DatazonePolicyGrantDetailList",
     "DatazonePolicyGrantDetailOutputReference",
     "DatazonePolicyGrantDetailOverrideDomainUnitOwners",
-    "DatazonePolicyGrantDetailOverrideDomainUnitOwnersList",
-    "DatazonePolicyGrantDetailOverrideDomainUnitOwnersOutputReference",
     "DatazonePolicyGrantDetailOverrideProjectOwners",
-    "DatazonePolicyGrantDetailOverrideProjectOwnersList",
-    "DatazonePolicyGrantDetailOverrideProjectOwnersOutputReference",
     "DatazonePolicyGrantDetailUseAssetType",
     "DatazonePolicyGrantDetailUseAssetTypeList",
     "DatazonePolicyGrantDetailUseAssetTypeOutputReference",
     "DatazonePolicyGrantPrincipal",
     "DatazonePolicyGrantPrincipalDomainUnit",
     "DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter",
-    "DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterList",
-    "DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilterOutputReference",
     "DatazonePolicyGrantPrincipalDomainUnitList",
     "DatazonePolicyGrantPrincipalDomainUnitOutputReference",
     "DatazonePolicyGrantPrincipalGroup",
@@ -5183,8 +3764,6 @@ __all__ = [
     "DatazonePolicyGrantPrincipalProjectOutputReference",
     "DatazonePolicyGrantPrincipalUser",
     "DatazonePolicyGrantPrincipalUserAllUsersGrantFilter",
-    "DatazonePolicyGrantPrincipalUserAllUsersGrantFilterList",
-    "DatazonePolicyGrantPrincipalUserAllUsersGrantFilterOutputReference",
     "DatazonePolicyGrantPrincipalUserList",
     "DatazonePolicyGrantPrincipalUserOutputReference",
 ]
@@ -5311,47 +3890,6 @@ def _typecheckingstub__b0380673ac667588999e0efcb667a18cb6c6147af93dde7ce53a03247
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__ef6a60148d541aa96a351d590684ecf0b7b9c169a80d3fb9acffdbf989752041(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__83f732942f9cbb6cba406b65a8ce1885a7816f0f64a5f09fb5e3bf1a63be789f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9391a3f82844e5c0121421e47c81f7178f6d44cb5cffa06183cbb0175ff67437(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailAddToProjectMemberPool]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__58c2d9d295277af592e04d4c5f1e4ebba2a005a7181a0e34c1f1d8168800e589(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__04c6a5f3b4760be3ec7292907d90ab7862cbb59bdd7cfbd23b20a40fce5d4f16(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4050bb9d9b654475e719d295874d4a0a3c4a4521ccacd00e07514aa737a103cb(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailAddToProjectMemberPool]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d2efbb94daf6ae826c6defc90178d70477255fc1089ec2f78e5b015b525933aa(
     *,
     include_child_domain_units: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
@@ -5359,126 +3897,9 @@ def _typecheckingstub__d2efbb94daf6ae826c6defc90178d70477255fc1089ec2f78e5b015b5
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__af86d6fac162e875717eb122cf789c5a0ed1f26b4df680fb7604a5616217b3d6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__da2dfc5011c3b052552a6be2eb340817f0e0709916c5395f80c2531e1e5c5ee5(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f9c9d9954ddae126c741853478b4040bc1b18248fa7e91074371ff7273aa010f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailCreateAssetType]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__52da76c0e03fdb13a3b013a7e4974a2742ecb1f9f6e41267e7952ece0917b2ef(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__163b0af37be8013facc68b618ac05095813f7d800659ed24004e7418bb2082e6(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7bb02cda2d9c614df185db828c3415f020559cd718b02c6f62334d19d82aaacb(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailCreateAssetType]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__0e59db811ece120abcda6897824d4e531e7283a6a1f410dace3d3b2f272b4c34(
     *,
     include_child_domain_units: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cd74aeb81fa170a7509c2e417ab3ac3016add5792269d056948641e0c1fbe494(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__120dc9b4d89901e0fbf91ac8a925521bb2cc12157ac5db96f22e65da899576e7(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__49f4f862b6c16ba35184f305dfe005ce108a62c321c894c7c6ff2332a7e4e087(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailCreateDomainUnit]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1fa061bb2e484ca1d640a972536bc4be4fcb718ce10ffd9d1a8828e02de708fd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__84b3c07e276de98aceb95c194498acde26d14d3449b7bae1994ccebfa271538d(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3ca7bc4663b1455485a6d880931f05ab383cd375bb9ec5f7d78178b2c4c05d5e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailCreateDomainUnit]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__256f5cee8c66f49a1d48fbba506ddb97ba578b747ab3f5cf6203407a4fc7b263(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__23e6d6cb819220812b91592a740258fecd3d3c6fc39aece00884b916541a4de4(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__635627ce93581d99206a10c44547d1c63cb1fef46d9a66a1ceec89cea0f75f8e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__848f17ebf4f311d0cfb8a2649f55bcdf813efd45580e4f1ae644bb76fe62e228(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a1c276329a37109b6704f6bbe270f858306a2e3e7b7c21c61d4dbbd2c0c84f34(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailCreateEnvironmentFromBlueprint]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5525,47 +3946,6 @@ def _typecheckingstub__3cedb8935058dfb5ae89cc4e2f612541a6f5743f0015ab7031d3b9df6
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__4d0a3e6813c86759562c49e694cc6ad28739e7e1104f26c32a4d9b9aeb610f8c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__02e89146ca952d27fa7a2fec4c9224ccd686b066f1a33d8f2b48236b4c347f2b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e7cbcafcafd5f8c12de65ac0c4b8a2e9e49e4064288b224614b0f9f4db3cebfa(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailCreateEnvironmentProfile]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90eb99e41a8d9813aa58ebe1cb40616e4727cd86962aa4a31c70d26a5aa4a549(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d7526dd6dc51ba79ca29838b0e063e331ecdea15e8c63bf24c6654456b85a1ea(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf5aa3b8977c311e52fee960ed03f1e52e3e604a9f26cb727e97397eb35f55ba(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailCreateEnvironmentProfile]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3d34dbe1e6422159a63ac3c1ea9402559c4c930785ff41b68a38fe868abc65b4(
     *,
     include_child_domain_units: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
@@ -5573,91 +3953,9 @@ def _typecheckingstub__3d34dbe1e6422159a63ac3c1ea9402559c4c930785ff41b68a38fe868
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__7220c853329ea9bd6c829a9ea68e5599a8da11ff6fefc91c5263db8c72b786bd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__febc5f55ac6d65138a881a8ce1fee83679c537f3bf04278f7f1bc5d08a87138d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2beba77e27258ef3682c0b6861fdfc31f97dd13f7971780264c8f3a641248c55(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailCreateFormType]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__25169e6758b612c9136c15bb844167de3470b74fe768d2fa3dbcd03974b7c818(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b9d2a069013c6a7b7ed76747b932655ed8a96b9128d75944d04f34d938966ff(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1bc7a6e96b659a80eead33e53c9631ee31d1b3c08092b148d6d308263141d3aa(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailCreateFormType]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3440f9269d4a3b97553752cb79204862c1e335ecba8d0e4a0a3cb26836a1a09a(
     *,
     include_child_domain_units: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d728abf3197657c36eb15fc6756e80ada910c78f7912aa89325603cf5eb49579(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__98580306293163b99c9b0c86ca9f13c9c4b0da1089510547af474c9c4d464621(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1cdd839db3c0de15d13d06d723df397ff006544877341e9d83d68397a67346e9(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailCreateGlossary]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ed6874833719dfeda0d1911387a80917831f167011ee3b0e36fdd860a51159b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f070102587250a08e5fe819d03973c8bf33f362979a60d37f4fca0936a4278f(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__67aba2e522edfae60f288e66631d8436a2fa64e21d7bee74a1ac8805ce332606(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailCreateGlossary]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5761,41 +4059,6 @@ def _typecheckingstub__7b8bfb3d0e9914c2c8c926b4ffbb1de59ac7e579947bdde70367f9d4e
 
 def _typecheckingstub__8a374d8e3400fa83d7a2b05b0a53485ff4951c4c637378929702e000ce62b88b(
     value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailCreateProject]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c221fb0134d760f751714b8a401041e64ded68b4a72807c14eb2f144218cf6a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__687c19636afa3303cf3df7486d3b40a7d07922fc998a444d00829694afb975be(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e8ada4d2b95a93a3b1f0a154f75a730804528f360deb7500875f22fe19849daa(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a88a5cb435374fe9cb5943fd8a7bff48976a39f296b516d90a917773b4471840(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b6fd5558ff458b4ca6447a9eba7731c1f76a8a1168f1c87d2d236b5d4c1491c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailDelegateCreateEnvironmentProfile]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5926,91 +4189,9 @@ def _typecheckingstub__01cbec04955b46c28b22c645d6c52af8ca1e80e44201d18aa3445d9af
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__0f3fec52c0758016b83274f6894d55f5d0f20af25ec7854bbe5c9b8392312e64(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8713a1189bc4e11bac52a2b67121d18efb732b44516474fd50af946e7e7349a6(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__802c17bbe8173bee8585f8cfe0f1c090ddc2d34adeab2b9df9c775b37be0fe7b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailOverrideDomainUnitOwners]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cb922cf5133b31fe6694852fe4a1c2b992817c548005f9c747aa0a2ddbb7aa5c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__834f9e37f86cf3f0f050bc705d38accddfdc2729487a4b08211f8680e08eb03e(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9b28da00fc8a42e917278ae3633743fb33c3a7a4e19200e2f790514daa5342f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailOverrideDomainUnitOwners]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__9451475be9816c6ddc417a913be50f16cbc5bf99ea7e6c63bd335a0753150ab1(
     *,
     include_child_domain_units: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf48b24357bf00582b13b03887d929352c71a850898e0404ac2d8228bfce6078(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__45f2fceeba123efe3598f31729e809d12dd27905adb283586e8876353d64a754(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7faa257db0cfbdf044ccae7adc5e70a49625ddaa0e906a97e61111436021cb6a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantDetailOverrideProjectOwners]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__657cc9d8465fcba17b84ec50fe0d4d692df8f5bbc4b46a66872cadde2512e5d6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__25a96b92274efc8fe3170700f425800903f74a171c2cb471670d968ef461418a(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5be924811aaf17204acd9a29b57fb4408a8093f7a1e718c96a4b8cb769ba6e86(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantDetailOverrideProjectOwners]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6078,41 +4259,6 @@ def _typecheckingstub__9f1e4de7d90feea11570a8f933876403aadd933af884830a843461002
     domain_unit_designation: builtins.str,
     all_domain_units_grant_filter: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter, typing.Dict[builtins.str, typing.Any]]]]] = None,
     domain_unit_identifier: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__260dcdd55e6c23abe36aba8129c5918efce09c4ffdb1c4b13670b62c86fcdc7a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0e1a9597445943ef8795aa017d900ce6abd89954ececdf08043e513b6d4c82b9(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b5cf094c0a48f001295f5105e9c6f87ee2a1f229515ae182b9ed6121c9f6c20(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__69883c2ba5ae2a2e35934649987cab332c51395413fc35761b55f41b1d01d307(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cedfa74d95a592ef84cfa5f4fe1ba8babc5e15a0ea638c5e678840220137918f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantPrincipalDomainUnitAllDomainUnitsGrantFilter]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6398,41 +4544,6 @@ def _typecheckingstub__f511d6a152188b7dd39d8183d519c420b32b042ef610952f069999e35
     *,
     all_users_grant_filter: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[DatazonePolicyGrantPrincipalUserAllUsersGrantFilter, typing.Dict[builtins.str, typing.Any]]]]] = None,
     user_identifier: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__04799d33dd54e798c51c9f35ef4da423e4b4c0a43d1a528f988f605f9203dca3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d9504f970fbead686f40dd153bee672af10d2b4e3e425d7eb73ed784d314ba9d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__22484dbd902fec8bcca8e933a2b424d236154ad67f75e296947a209050902662(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DatazonePolicyGrantPrincipalUserAllUsersGrantFilter]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__15c67ae06bc2d07dd1f94c45d2e3f62309205e5b98812102804141a009294937(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7e824ae2e507f3a0f4ff2b9a88656f353a0f73e7fe9c6ac49ff581a848a07346(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DatazonePolicyGrantPrincipalUserAllUsersGrantFilter]],
 ) -> None:
     """Type checking stubs"""
     pass

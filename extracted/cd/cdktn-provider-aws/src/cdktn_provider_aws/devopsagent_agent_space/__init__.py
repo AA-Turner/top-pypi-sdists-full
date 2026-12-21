@@ -1,7 +1,7 @@
 r'''
 # `aws_devopsagent_agent_space`
 
-Refer to the Terraform Registry for docs: [`aws_devopsagent_agent_space`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space).
+Refer to the Terraform Registry for docs: [`aws_devopsagent_agent_space`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DevopsagentAgentSpace(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.devopsagentAgentSpace.DevopsagentAgentSpace",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space aws_devopsagent_agent_space}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space aws_devopsagent_agent_space}.'''
 
     def __init__(
         self,
@@ -69,16 +69,16 @@ class DevopsagentAgentSpace(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space aws_devopsagent_agent_space} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space aws_devopsagent_agent_space} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Name of the Agent Space. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#name DevopsagentAgentSpace#name}
-        :param description: Description of the Agent Space. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#description DevopsagentAgentSpace#description}
-        :param kms_key_arn: ARN of the KMS key used to encrypt resources. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#kms_key_arn DevopsagentAgentSpace#kms_key_arn}
-        :param locale: Locale for the Agent Space, which determines the language used in agent responses. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#locale DevopsagentAgentSpace#locale}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#region DevopsagentAgentSpace#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#tags DevopsagentAgentSpace#tags}.
+        :param name: Name of the Agent Space. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#name DevopsagentAgentSpace#name}
+        :param description: Description of the Agent Space. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#description DevopsagentAgentSpace#description}
+        :param kms_key_arn: ARN of the KMS key used to encrypt resources. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#kms_key_arn DevopsagentAgentSpace#kms_key_arn}
+        :param locale: Locale for the Agent Space, which determines the language used in agent responses. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#locale DevopsagentAgentSpace#locale}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#region DevopsagentAgentSpace#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#tags DevopsagentAgentSpace#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -122,7 +122,7 @@ class DevopsagentAgentSpace(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DevopsagentAgentSpace to import.
-        :param import_from_id: The id of the existing DevopsagentAgentSpace that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DevopsagentAgentSpace that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DevopsagentAgentSpace to import is found.
         '''
         if __debug__:
@@ -340,12 +340,12 @@ class DevopsagentAgentSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Name of the Agent Space. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#name DevopsagentAgentSpace#name}
-        :param description: Description of the Agent Space. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#description DevopsagentAgentSpace#description}
-        :param kms_key_arn: ARN of the KMS key used to encrypt resources. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#kms_key_arn DevopsagentAgentSpace#kms_key_arn}
-        :param locale: Locale for the Agent Space, which determines the language used in agent responses. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#locale DevopsagentAgentSpace#locale}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#region DevopsagentAgentSpace#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#tags DevopsagentAgentSpace#tags}.
+        :param name: Name of the Agent Space. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#name DevopsagentAgentSpace#name}
+        :param description: Description of the Agent Space. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#description DevopsagentAgentSpace#description}
+        :param kms_key_arn: ARN of the KMS key used to encrypt resources. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#kms_key_arn DevopsagentAgentSpace#kms_key_arn}
+        :param locale: Locale for the Agent Space, which determines the language used in agent responses. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#locale DevopsagentAgentSpace#locale}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#region DevopsagentAgentSpace#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#tags DevopsagentAgentSpace#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -462,7 +462,7 @@ class DevopsagentAgentSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def name(self) -> builtins.str:
         '''Name of the Agent Space.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#name DevopsagentAgentSpace#name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#name DevopsagentAgentSpace#name}
         '''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
@@ -472,7 +472,7 @@ class DevopsagentAgentSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def description(self) -> typing.Optional[builtins.str]:
         '''Description of the Agent Space.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#description DevopsagentAgentSpace#description}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#description DevopsagentAgentSpace#description}
         '''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -481,7 +481,7 @@ class DevopsagentAgentSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def kms_key_arn(self) -> typing.Optional[builtins.str]:
         '''ARN of the KMS key used to encrypt resources.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#kms_key_arn DevopsagentAgentSpace#kms_key_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#kms_key_arn DevopsagentAgentSpace#kms_key_arn}
         '''
         result = self._values.get("kms_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -490,7 +490,7 @@ class DevopsagentAgentSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def locale(self) -> typing.Optional[builtins.str]:
         '''Locale for the Agent Space, which determines the language used in agent responses.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#locale DevopsagentAgentSpace#locale}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#locale DevopsagentAgentSpace#locale}
         '''
         result = self._values.get("locale")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -499,14 +499,14 @@ class DevopsagentAgentSpaceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#region DevopsagentAgentSpace#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#region DevopsagentAgentSpace#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_agent_space#tags DevopsagentAgentSpace#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_agent_space#tags DevopsagentAgentSpace#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 

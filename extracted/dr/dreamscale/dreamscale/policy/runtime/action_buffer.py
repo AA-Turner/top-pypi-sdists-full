@@ -13,6 +13,7 @@ from dreamscale.policy.runtime.action_smoothing import (
 from dreamscale.policy.runtime.adaptive_smoothing import resolve_adaptive_smoothing
 from dreamscale.policy.runtime.continuation import continue_motion
 from dreamscale.policy.runtime.crossfade import resolve_crossfade
+from dreamscale.policy.runtime.savgol import ResolvedSavgol, apply_savgol_actions
 
 Action = tuple[float, ...]
 
@@ -464,6 +465,27 @@ class ActionBuffer:
             "replaced_steps": replaced,
             "rebase_offset_steps": 0,
         }
+
+    def apply_savgol(
+        self,
+        *,
+        savgol: ResolvedSavgol,
+        executed_history: Sequence[Sequence[float]] = (),
+    ) -> dict[str, bool | int | None]:
+        """Filter queued contiguous future actions in place, keeping source/RTC refs intact."""
+        if not savgol.enabled:
+            return {"savgol": False, "savgol_window_steps": None}
+        steps = list(_contiguous_steps(self._actions, self._next_action_step, None))
+        if not steps:
+            return {"savgol": True, "savgol_window_steps": None}
+        filtered, eff_window = apply_savgol_actions(
+            [self._actions[step].action for step in steps],
+            savgol=savgol,
+            executed_history=executed_history,
+        )
+        for step, action in zip(steps, filtered, strict=True):
+            self._actions[step] = replace(self._actions[step], action=action)
+        return {"savgol": True, "savgol_window_steps": eff_window}
 
     def peek_rtc_reference_actions(
         self, max_steps: int | None = None, from_step: int | None = None

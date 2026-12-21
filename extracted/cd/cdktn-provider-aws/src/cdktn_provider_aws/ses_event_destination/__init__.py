@@ -1,7 +1,7 @@
 r'''
 # `aws_ses_event_destination`
 
-Refer to the Terraform Registry for docs: [`aws_ses_event_destination`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination).
+Refer to the Terraform Registry for docs: [`aws_ses_event_destination`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SesEventDestination(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.sesEventDestination.SesEventDestination",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination aws_ses_event_destination}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination aws_ses_event_destination}.'''
 
     def __init__(
         self,
@@ -72,19 +72,19 @@ class SesEventDestination(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination aws_ses_event_destination} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination aws_ses_event_destination} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param configuration_set_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#configuration_set_name SesEventDestination#configuration_set_name}.
-        :param matching_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#matching_types SesEventDestination#matching_types}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#name SesEventDestination#name}.
-        :param cloudwatch_destination: cloudwatch_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#cloudwatch_destination SesEventDestination#cloudwatch_destination}
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#enabled SesEventDestination#enabled}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#id SesEventDestination#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kinesis_destination: kinesis_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#kinesis_destination SesEventDestination#kinesis_destination}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#region SesEventDestination#region}
-        :param sns_destination: sns_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#sns_destination SesEventDestination#sns_destination}
+        :param configuration_set_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#configuration_set_name SesEventDestination#configuration_set_name}.
+        :param matching_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#matching_types SesEventDestination#matching_types}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#name SesEventDestination#name}.
+        :param cloudwatch_destination: cloudwatch_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#cloudwatch_destination SesEventDestination#cloudwatch_destination}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#enabled SesEventDestination#enabled}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#id SesEventDestination#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kinesis_destination: kinesis_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#kinesis_destination SesEventDestination#kinesis_destination}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#region SesEventDestination#region}
+        :param sns_destination: sns_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#sns_destination SesEventDestination#sns_destination}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -131,7 +131,7 @@ class SesEventDestination(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the SesEventDestination to import.
-        :param import_from_id: The id of the existing SesEventDestination that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing SesEventDestination that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the SesEventDestination to import is found.
         '''
         if __debug__:
@@ -163,8 +163,8 @@ class SesEventDestination(
         stream_arn: builtins.str,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#role_arn SesEventDestination#role_arn}.
-        :param stream_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#stream_arn SesEventDestination#stream_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#role_arn SesEventDestination#role_arn}.
+        :param stream_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#stream_arn SesEventDestination#stream_arn}.
         '''
         value = SesEventDestinationKinesisDestination(
             role_arn=role_arn, stream_arn=stream_arn
@@ -175,7 +175,7 @@ class SesEventDestination(
     @jsii.member(jsii_name="putSnsDestination")
     def put_sns_destination(self, *, topic_arn: builtins.str) -> None:
         '''
-        :param topic_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#topic_arn SesEventDestination#topic_arn}.
+        :param topic_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#topic_arn SesEventDestination#topic_arn}.
         '''
         value = SesEventDestinationSnsDestination(topic_arn=topic_arn)
 
@@ -388,9 +388,9 @@ class SesEventDestinationCloudwatchDestination:
         value_source: builtins.str,
     ) -> None:
         '''
-        :param default_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#default_value SesEventDestination#default_value}.
-        :param dimension_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#dimension_name SesEventDestination#dimension_name}.
-        :param value_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#value_source SesEventDestination#value_source}.
+        :param default_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#default_value SesEventDestination#default_value}.
+        :param dimension_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#dimension_name SesEventDestination#dimension_name}.
+        :param value_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#value_source SesEventDestination#value_source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f2ede0484741f7bd35a772af8fb5260f1be56fb8efc6112d361011d5d3ae7079)
@@ -405,21 +405,21 @@ class SesEventDestinationCloudwatchDestination:
 
     @builtins.property
     def default_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#default_value SesEventDestination#default_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#default_value SesEventDestination#default_value}.'''
         result = self._values.get("default_value")
         assert result is not None, "Required property 'default_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def dimension_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#dimension_name SesEventDestination#dimension_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#dimension_name SesEventDestination#dimension_name}.'''
         result = self._values.get("dimension_name")
         assert result is not None, "Required property 'dimension_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value_source(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#value_source SesEventDestination#value_source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#value_source SesEventDestination#value_source}.'''
         result = self._values.get("value_source")
         assert result is not None, "Required property 'value_source' is missing"
         return typing.cast(builtins.str, result)
@@ -636,15 +636,15 @@ class SesEventDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param configuration_set_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#configuration_set_name SesEventDestination#configuration_set_name}.
-        :param matching_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#matching_types SesEventDestination#matching_types}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#name SesEventDestination#name}.
-        :param cloudwatch_destination: cloudwatch_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#cloudwatch_destination SesEventDestination#cloudwatch_destination}
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#enabled SesEventDestination#enabled}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#id SesEventDestination#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kinesis_destination: kinesis_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#kinesis_destination SesEventDestination#kinesis_destination}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#region SesEventDestination#region}
-        :param sns_destination: sns_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#sns_destination SesEventDestination#sns_destination}
+        :param configuration_set_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#configuration_set_name SesEventDestination#configuration_set_name}.
+        :param matching_types: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#matching_types SesEventDestination#matching_types}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#name SesEventDestination#name}.
+        :param cloudwatch_destination: cloudwatch_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#cloudwatch_destination SesEventDestination#cloudwatch_destination}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#enabled SesEventDestination#enabled}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#id SesEventDestination#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kinesis_destination: kinesis_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#kinesis_destination SesEventDestination#kinesis_destination}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#region SesEventDestination#region}
+        :param sns_destination: sns_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#sns_destination SesEventDestination#sns_destination}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -770,21 +770,21 @@ class SesEventDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def configuration_set_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#configuration_set_name SesEventDestination#configuration_set_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#configuration_set_name SesEventDestination#configuration_set_name}.'''
         result = self._values.get("configuration_set_name")
         assert result is not None, "Required property 'configuration_set_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def matching_types(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#matching_types SesEventDestination#matching_types}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#matching_types SesEventDestination#matching_types}.'''
         result = self._values.get("matching_types")
         assert result is not None, "Required property 'matching_types' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#name SesEventDestination#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#name SesEventDestination#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -795,7 +795,7 @@ class SesEventDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SesEventDestinationCloudwatchDestination"]]]:
         '''cloudwatch_destination block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#cloudwatch_destination SesEventDestination#cloudwatch_destination}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#cloudwatch_destination SesEventDestination#cloudwatch_destination}
         '''
         result = self._values.get("cloudwatch_destination")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SesEventDestinationCloudwatchDestination"]]], result)
@@ -804,13 +804,13 @@ class SesEventDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#enabled SesEventDestination#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#enabled SesEventDestination#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#id SesEventDestination#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#id SesEventDestination#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -824,7 +824,7 @@ class SesEventDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["SesEventDestinationKinesisDestination"]:
         '''kinesis_destination block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#kinesis_destination SesEventDestination#kinesis_destination}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#kinesis_destination SesEventDestination#kinesis_destination}
         '''
         result = self._values.get("kinesis_destination")
         return typing.cast(typing.Optional["SesEventDestinationKinesisDestination"], result)
@@ -833,7 +833,7 @@ class SesEventDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#region SesEventDestination#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#region SesEventDestination#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -842,7 +842,7 @@ class SesEventDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def sns_destination(self) -> typing.Optional["SesEventDestinationSnsDestination"]:
         '''sns_destination block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#sns_destination SesEventDestination#sns_destination}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#sns_destination SesEventDestination#sns_destination}
         '''
         result = self._values.get("sns_destination")
         return typing.cast(typing.Optional["SesEventDestinationSnsDestination"], result)
@@ -867,8 +867,8 @@ class SesEventDestinationConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class SesEventDestinationKinesisDestination:
     def __init__(self, *, role_arn: builtins.str, stream_arn: builtins.str) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#role_arn SesEventDestination#role_arn}.
-        :param stream_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#stream_arn SesEventDestination#stream_arn}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#role_arn SesEventDestination#role_arn}.
+        :param stream_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#stream_arn SesEventDestination#stream_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b1b96cc6e5c103c6c3e32356bae433d01ce198cc00b8b56f9d319219217062b8)
@@ -881,14 +881,14 @@ class SesEventDestinationKinesisDestination:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#role_arn SesEventDestination#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#role_arn SesEventDestination#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def stream_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#stream_arn SesEventDestination#stream_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#stream_arn SesEventDestination#stream_arn}.'''
         result = self._values.get("stream_arn")
         assert result is not None, "Required property 'stream_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -985,7 +985,7 @@ class SesEventDestinationKinesisDestinationOutputReference(
 class SesEventDestinationSnsDestination:
     def __init__(self, *, topic_arn: builtins.str) -> None:
         '''
-        :param topic_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#topic_arn SesEventDestination#topic_arn}.
+        :param topic_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#topic_arn SesEventDestination#topic_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b80a05367d5bdd9dfc710b8aaf82c3316b54866fc0004ffb8028b85b470827f8)
@@ -996,7 +996,7 @@ class SesEventDestinationSnsDestination:
 
     @builtins.property
     def topic_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/ses_event_destination#topic_arn SesEventDestination#topic_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ses_event_destination#topic_arn SesEventDestination#topic_arn}.'''
         result = self._values.get("topic_arn")
         assert result is not None, "Required property 'topic_arn' is missing"
         return typing.cast(builtins.str, result)

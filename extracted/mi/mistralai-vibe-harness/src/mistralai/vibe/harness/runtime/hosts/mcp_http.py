@@ -8,12 +8,12 @@ import json
 import math
 import random
 import re
-import time
 from asyncio import sleep as _sleep
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from http import HTTPStatus
+from time import monotonic as _monotonic
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol, cast
 
 from pydantic import AnyHttpUrl, Field, JsonValue, TypeAdapter, field_validator
@@ -46,9 +46,11 @@ from .mcp import (
     _DEFAULT_CAP,
     MCP_ERROR_NAMES,
     MCP_HTTP,
+    AnswerRefusedPhase,
     McpClientInfo,
     _resolve_max_answer_bytes,
     answer_refusal,
+    build_mcp_read_resource_request,
     build_mcp_remote_tool_definition,
     build_mcp_tool_call_result,
     capped_mcp_stream_options,
@@ -74,7 +76,9 @@ _HTTP_URL_ADAPTER = TypeAdapter(AnyHttpUrl)
 # The statuses of a server that refuses the credential a request sent, or the lack of one.
 _CREDENTIAL_REFUSALS = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)
 _RETRY_STATUSES = frozenset({502, 503, 504})
-_RETRY_METHODS = frozenset({"initialize", "notifications/initialized", "tools/list"})
+_RETRY_METHODS = frozenset(
+    {"initialize", "notifications/initialized", "tools/list", "resources/read"}
+)
 # `WWW-Authenticate` grammar (RFC 9110 section 11.6.1): comma-separated challenges, each a scheme
 # followed by a token68 or by `name=value` parameters, where a value is a token or a quoted string.
 _TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
@@ -154,6 +158,18 @@ class McpHttpToolCallRequest(RuntimeModel):
     arguments: dict[str, JsonValue]
     startup_timeout_seconds: Annotated[float, Field(gt=0)]
     tool_timeout_seconds: Annotated[float, Field(gt=0)]
+    meta: dict[str, JsonValue] | None = None
+
+
+class McpHttpReadResourceRequest(RuntimeModel):
+    endpoint: McpHttpEndpoint
+    uri: Annotated[str, Field(min_length=1)]
+    startup_timeout_seconds: Annotated[float, Field(gt=0)]
+    read_timeout_seconds: Annotated[float, Field(gt=0)]
+
+
+class McpHttpReadResourceResult(RuntimeModel):
+    contents: list[dict[str, JsonValue]]
     meta: dict[str, JsonValue] | None = None
 
 
@@ -268,6 +284,40 @@ class StreamableHttpMcpClient(McpHttpClient):
             # `_open_mcp_session` raises every error of this client as `McpSourceUnavailableError`.
             raise _at_step(error, step) from error.__cause__
 
+    async def read_resource(
+        self,
+        request: McpHttpReadResourceRequest,
+    ) -> McpHttpReadResourceResult:
+        phase: AnswerRefusedPhase = "listing"
+        policy = self._transport_policy or McpHttpTransportPolicy()
+        try:
+            async with _open_mcp_session(
+                request.endpoint,
+                startup_timeout_seconds=request.startup_timeout_seconds,
+                read_timeout_seconds=request.read_timeout_seconds,
+                http_transport_pool=self._http_transport_pool,
+                allow_retry=lambda: True,
+                retry_policy=self._retry_policy,
+                transport_policy=policy,
+            ) as (session, _initialized):
+                phase = "call"
+                result = await session.send_request(
+                    build_mcp_read_resource_request(request.uri),
+                    mcp_types.ReadResourceResult,
+                    request_read_timeout_seconds=mcp_timeout(request.read_timeout_seconds),
+                )
+                payload = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+                raw_meta = payload.get("_meta")
+                return McpHttpReadResourceResult.model_validate(
+                    {
+                        "contents": payload.get("contents", []),
+                        "meta": raw_meta if isinstance(raw_meta, dict) else None,
+                    }
+                )
+        except McpAnswerRefusedError as error:
+            record_answer_refused(phase=phase, refusal=error.refusal)
+            raise
+
 
 async def _iter_tools_pages(
     session: "McpClientSession", *, max_pages: int, strict: bool
@@ -372,7 +422,11 @@ async def _open_mcp_session(
         )
         async with base_cm as base:
             transport = _PreCallRetryTransport(
-                base, allow_retry, time.monotonic() + startup_timeout_seconds, retry_policy
+                base,
+                allow_retry,
+                _monotonic() + startup_timeout_seconds,
+                retry_policy,
+                read_timeout_seconds=read_timeout_seconds,
             )
             async with (
                 MCP_HTTP.AsyncClient(
@@ -406,13 +460,16 @@ class _PreCallRetryTransport(MCP_HTTP.AsyncBaseTransport):
         self,
         transport: Any,
         allow_retry: Callable[[], bool],
-        deadline: float,
+        startup_deadline: float,
         retry_policy: McpHttpRetryPolicy = DEFAULT_MCP_HTTP_RETRY_POLICY,
+        *,
+        read_timeout_seconds: float | None = None,
     ) -> None:
         self._transport = transport
         self._allow_retry = allow_retry
-        self._deadline = deadline
+        self._startup_deadline = startup_deadline
         self._retry_policy = retry_policy
+        self._read_timeout_seconds = read_timeout_seconds
 
     async def handle_async_request(self, request: Any) -> Any:
         policy = self._retry_policy
@@ -423,6 +480,11 @@ class _PreCallRetryTransport(MCP_HTTP.AsyncBaseTransport):
         )
         if not isinstance(method, str) or method not in _RETRY_METHODS:
             return await self._transport.handle_async_request(request)
+        deadline = (
+            _monotonic() + self._read_timeout_seconds
+            if method == "resources/read" and self._read_timeout_seconds is not None
+            else self._startup_deadline
+        )
         attempt = 0
         while True:
             response = await self._transport.handle_async_request(request)
@@ -437,7 +499,7 @@ class _PreCallRetryTransport(MCP_HTTP.AsyncBaseTransport):
             delay = min(
                 base + random.uniform(0.0, policy.base_delay_seconds), policy.max_delay_seconds
             )
-            if delay >= self._deadline - time.monotonic():
+            if delay >= deadline - _monotonic():
                 return response
             attempt += 1
             await response.aclose()
@@ -686,6 +748,51 @@ class McpHttpCapabilityHost(McpCapabilityHost):
             )
             raise
 
+    async def read_resource(
+        self,
+        source: McpSourceConfiguration,
+        uri: str,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> McpHttpReadResourceResult:
+        http_source = _require_http_source(source)
+        raw_read_resource = getattr(self._client, "read_resource", None)
+        if not callable(raw_read_resource):
+            raise NotImplementedError(
+                f"{type(self._client).__name__} does not support reading MCP resources"
+            )
+        read_resource = cast(
+            Callable[[McpHttpReadResourceRequest], Awaitable[McpHttpReadResourceResult]],
+            raw_read_resource,
+        )
+        read_timeout = (
+            timeout_seconds if timeout_seconds is not None else http_source.tool_timeout_seconds
+        )
+        try:
+            with bound_log_ids(source_id=http_source.id, source_name=http_source.name):
+                return await self._run(
+                    http_source,
+                    lambda ep: read_resource(
+                        McpHttpReadResourceRequest(
+                            endpoint=ep,
+                            uri=uri,
+                            startup_timeout_seconds=http_source.startup_timeout_seconds,
+                            read_timeout_seconds=read_timeout,
+                        )
+                    ),
+                )
+        except McpSourceUnavailableError as error:
+            logger.warning(
+                "mcp_resource_read_failed",
+                source_id=http_source.id,
+                source_name=http_source.name,
+                server=shown_origin(http_source.url),
+                reason=error.reason,
+                error=str(error),
+                error_type=type(error).__name__,
+            )
+            raise
+
     async def _run[ResultT](
         self,
         source: McpHttpSourceConfiguration,
@@ -903,6 +1010,8 @@ __all__ = [
     "McpHttpClient",
     "McpHttpEndpoint",
     "McpHttpListToolsRequest",
+    "McpHttpReadResourceRequest",
+    "McpHttpReadResourceResult",
     "McpHttpRetryPolicy",
     "McpHttpToolCallRequest",
     "McpHttpTransportPolicy",

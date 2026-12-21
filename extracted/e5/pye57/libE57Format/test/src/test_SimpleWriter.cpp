@@ -1,8 +1,10 @@
 // libE57Format testing Copyright © 2022 Andy Maloney <asmaloney@gmail.com>
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BSL-1.0
+
+#define _USE_MATH_DEFINES
+#include <cmath>
 
 #include <array>
-#include <fstream>
 
 #include "gtest/gtest.h"
 
@@ -10,7 +12,6 @@
 
 #include "Helpers.h"
 #include "RandomNum.h"
-#include "TestData.h"
 
 namespace
 {
@@ -79,12 +80,8 @@ namespace
    inline void setUsingColouredCartesianPoints( e57::Data3D &ioHeader )
    {
       ioHeader.pointFields.cartesianXField = true;
-      ioHeader.pointFields.cartesianYField = true;
-      ioHeader.pointFields.cartesianZField = true;
 
       ioHeader.pointFields.colorRedField = true;
-      ioHeader.pointFields.colorGreenField = true;
-      ioHeader.pointFields.colorBlueField = true;
 
       ioHeader.colorLimits.colorRedMaximum = 255;
       ioHeader.colorLimits.colorGreenMaximum = 255;
@@ -145,7 +142,7 @@ TEST( SimpleWriter, Empty )
    e57::WriterOptions options;
    options.guid = "Empty File GUID";
 
-   E57_ASSERT_NO_THROW( e57::Writer writer( "./empty.e57", options ) );
+   E57_ASSERT_NO_THROW( e57::Writer writer( "./write-tests/empty.e57", options ) );
 }
 
 TEST( SimpleWriter, ZeroPoints )
@@ -155,7 +152,7 @@ TEST( SimpleWriter, ZeroPoints )
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./ZeroPoints.e57", options ) );
+   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./write-tests/ZeroPoints.e57", options ) );
 
    constexpr uint16_t cNumPoints = 0;
 
@@ -165,9 +162,6 @@ TEST( SimpleWriter, ZeroPoints )
 
    // For a valid file, we need to specify cartesian or spherical.
    header.pointFields.cartesianXField = true;
-   header.pointFields.cartesianYField = true;
-   header.pointFields.cartesianZField = true;
-   header.cartesianBounds.xMinimum = 0.0;
 
    e57::Data3DPointsDouble pointsData( header );
 
@@ -179,20 +173,19 @@ TEST( SimpleWriter, ZeroPoints )
 TEST( SimpleWriter, InvalidData3DValueCartesian )
 {
    e57::WriterOptions options;
-   options.guid = "Invalid Data3D Value GUID";
+   options.guid = "Invalid Data3D Value Cartesian GUID";
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./InvalidData3DValue.e57", options ) );
+   E57_ASSERT_NO_THROW(
+      writer = new e57::Writer( "./write-tests/InvalidData3DValueCartesian.e57", options ) );
 
    constexpr uint16_t cNumPoints = 1;
 
    e57::Data3D header;
-   header.guid = "Invalid Data3D Value Header GUID";
+   header.guid = "Invalid Data3D Value Cartesian Header GUID";
    header.pointCount = cNumPoints;
    header.pointFields.cartesianXField = true;
-   header.pointFields.cartesianYField = true;
-   header.pointFields.cartesianZField = true;
    header.pointFields.pointRangeNodeType = e57::NumericalNodeType::ScaledInteger;
 
    // since we are requesting a scaled int, leaving pointRangeScale as 0.0 should throw an exception
@@ -204,19 +197,20 @@ TEST( SimpleWriter, InvalidData3DValueCartesian )
    delete writer;
 }
 
-TEST( SimpleWriter, InvalidData3DValueSpherical )
+TEST( SimpleWriter, SphericalInvalidData3DValue )
 {
    e57::WriterOptions options;
-   options.guid = "Invalid Data3D Value GUID";
+   options.guid = "Spherical Invalid Data3D Value GUID";
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./InvalidData3DValue.e57", options ) );
+   E57_ASSERT_NO_THROW(
+      writer = new e57::Writer( "./write-tests/SphericalInvalidData3DValue.e57", options ) );
 
    constexpr uint16_t cNumPoints = 1;
 
    e57::Data3D header;
-   header.guid = "Invalid Data3D Value Header GUID";
+   header.guid = "Spherical Invalid Data3D Value Header GUID";
    header.pointCount = cNumPoints;
    header.pointFields.sphericalRangeField = true;
    header.pointFields.sphericalAzimuthField = true;
@@ -232,6 +226,54 @@ TEST( SimpleWriter, InvalidData3DValueSpherical )
    delete writer;
 }
 
+TEST( SimpleWriter, SphericalOutOfRange )
+{
+   e57::WriterOptions options;
+   options.guid = "Spherical Out Of Range GUID";
+
+   e57::Writer *writer = nullptr;
+
+   E57_ASSERT_NO_THROW( writer =
+                           new e57::Writer( "./write-tests/SphericalOutOfRange.e57", options ) );
+
+   constexpr uint16_t cNumPoints = 1;
+
+   e57::Data3D header;
+   header.guid = "Spherical Out Of Range Header GUID";
+   header.pointCount = cNumPoints;
+   header.pointFields.sphericalRangeField = true;
+   header.pointFields.sphericalAzimuthField = true;
+   header.pointFields.sphericalElevationField = true;
+
+   header.sphericalBounds.rangeMinimum = 1.0;
+   header.sphericalBounds.rangeMaximum = 1.0;
+   header.sphericalBounds.elevationMinimum = 1.0;
+   header.sphericalBounds.elevationMaximum = 1.0;
+   header.sphericalBounds.azimuthStart = 1.0;
+   header.sphericalBounds.azimuthEnd = 1.0;
+
+   e57::Data3DPointsDouble pointsData( header );
+   pointsData.sphericalRange[0] = 0.0;
+   pointsData.sphericalElevation[0] = 0.0;
+   pointsData.sphericalAzimuth[0] = 0.0;
+
+   // Throw on range max < min
+   header.sphericalBounds.rangeMaximum = 0.5;
+   E57_ASSERT_THROW( writer->WriteData3DData( header, pointsData ) );
+
+   // Throw on elevation out of range
+   header.sphericalBounds.rangeMaximum = 1.0;
+   header.sphericalBounds.elevationMinimum = -2 * M_PI;
+   E57_ASSERT_THROW( writer->WriteData3DData( header, pointsData ) );
+
+   // Throw on azimuth out of range
+   header.sphericalBounds.elevationMinimum = 1.0;
+   header.sphericalBounds.azimuthEnd = 2 * M_PI;
+   E57_ASSERT_THROW( writer->WriteData3DData( header, pointsData ) );
+
+   delete writer;
+}
+
 // Write a coloured cube of points using doubles.
 TEST( SimpleWriter, ColouredCubeDouble )
 {
@@ -242,7 +284,8 @@ TEST( SimpleWriter, ColouredCubeDouble )
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./ColouredCubeDouble.e57", options ) );
+   E57_ASSERT_NO_THROW( writer =
+                           new e57::Writer( "./write-tests/ColouredCubeDouble.e57", options ) );
 
    constexpr uint16_t cNumPointsPerFace = 1280;
    constexpr uint16_t cNumPoints = cNumPointsPerFace * cNumCubeFaces;
@@ -256,29 +299,11 @@ TEST( SimpleWriter, ColouredCubeDouble )
 
    e57::Data3DPointsDouble pointsData( header );
 
-   // reset these so we can calculate them using min/max
-   header.pointFields.pointRangeMinimum = e57::DOUBLE_MAX;
-   header.pointFields.pointRangeMaximum = e57::DOUBLE_MIN;
-
    int64_t i = 0;
    auto writePointLambda = [&]( uint8_t inFace, const Point &inPoint ) {
       ASSERT_LE( i, cNumPoints );
 
       fillColouredCartesianPoint( pointsData, i, inFace, inPoint );
-
-      header.pointFields.pointRangeMinimum =
-         std::min( pointsData.cartesianX[i], header.pointFields.pointRangeMinimum );
-      header.pointFields.pointRangeMinimum =
-         std::min( pointsData.cartesianY[i], header.pointFields.pointRangeMinimum );
-      header.pointFields.pointRangeMinimum =
-         std::min( pointsData.cartesianZ[i], header.pointFields.pointRangeMinimum );
-
-      header.pointFields.pointRangeMaximum =
-         std::max( pointsData.cartesianX[i], header.pointFields.pointRangeMaximum );
-      header.pointFields.pointRangeMaximum =
-         std::max( pointsData.cartesianY[i], header.pointFields.pointRangeMaximum );
-      header.pointFields.pointRangeMaximum =
-         std::max( pointsData.cartesianZ[i], header.pointFields.pointRangeMaximum );
 
       ++i;
    };
@@ -300,7 +325,8 @@ TEST( SimpleWriter, ColouredCubeFloat )
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./ColouredCubeFloat.e57", options ) );
+   E57_ASSERT_NO_THROW( writer =
+                           new e57::Writer( "./write-tests/ColouredCubeFloat.e57", options ) );
 
    constexpr uint16_t cNumPointsPerFace = 1280;
    constexpr uint16_t cNumPoints = cNumPointsPerFace * cNumCubeFaces;
@@ -314,29 +340,11 @@ TEST( SimpleWriter, ColouredCubeFloat )
 
    e57::Data3DPointsFloat pointsData( header );
 
-   // reset these so we can calculate them using min/max
-   header.pointFields.pointRangeMinimum = e57::FLOAT_MAX;
-   header.pointFields.pointRangeMaximum = e57::FLOAT_MIN;
-
    int64_t i = 0;
    auto writePointLambda = [&]( uint8_t inFace, const Point &inPoint ) {
       ASSERT_LE( i, cNumPoints );
 
       fillColouredCartesianPoint( pointsData, i, inFace, inPoint );
-
-      header.pointFields.pointRangeMinimum = std::min(
-         static_cast<double>( pointsData.cartesianX[i] ), header.pointFields.pointRangeMinimum );
-      header.pointFields.pointRangeMinimum = std::min(
-         static_cast<double>( pointsData.cartesianY[i] ), header.pointFields.pointRangeMinimum );
-      header.pointFields.pointRangeMinimum = std::min(
-         static_cast<double>( pointsData.cartesianZ[i] ), header.pointFields.pointRangeMinimum );
-
-      header.pointFields.pointRangeMaximum = std::max(
-         static_cast<double>( pointsData.cartesianX[i] ), header.pointFields.pointRangeMaximum );
-      header.pointFields.pointRangeMaximum = std::max(
-         static_cast<double>( pointsData.cartesianY[i] ), header.pointFields.pointRangeMaximum );
-      header.pointFields.pointRangeMaximum = std::max(
-         static_cast<double>( pointsData.cartesianZ[i] ), header.pointFields.pointRangeMaximum );
 
       ++i;
    };
@@ -358,7 +366,8 @@ TEST( SimpleWriter, ColouredCubeScaledInt )
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./ColouredCubeScaledInt.e57", options ) );
+   E57_ASSERT_NO_THROW( writer =
+                           new e57::Writer( "./write-tests/ColouredCubeScaledInt.e57", options ) );
 
    constexpr uint16_t cNumPointsPerFace = 1280;
    constexpr uint16_t cNumPoints = cNumPointsPerFace * cNumCubeFaces;
@@ -375,29 +384,11 @@ TEST( SimpleWriter, ColouredCubeScaledInt )
 
    e57::Data3DPointsDouble pointsData( header );
 
-   // reset these so we can calculate them using min/max
-   header.pointFields.pointRangeMinimum = e57::DOUBLE_MAX;
-   header.pointFields.pointRangeMaximum = e57::DOUBLE_MIN;
-
    int64_t i = 0;
    auto writePointLambda = [&]( uint8_t inFace, const Point &inPoint ) {
       ASSERT_LE( i, cNumPoints );
 
       fillColouredCartesianPoint( pointsData, i, inFace, inPoint );
-
-      header.pointFields.pointRangeMinimum =
-         std::min( pointsData.cartesianX[i], header.pointFields.pointRangeMinimum );
-      header.pointFields.pointRangeMinimum =
-         std::min( pointsData.cartesianY[i], header.pointFields.pointRangeMinimum );
-      header.pointFields.pointRangeMinimum =
-         std::min( pointsData.cartesianZ[i], header.pointFields.pointRangeMinimum );
-
-      header.pointFields.pointRangeMaximum =
-         std::max( pointsData.cartesianX[i], header.pointFields.pointRangeMaximum );
-      header.pointFields.pointRangeMaximum =
-         std::max( pointsData.cartesianY[i], header.pointFields.pointRangeMaximum );
-      header.pointFields.pointRangeMaximum =
-         std::max( pointsData.cartesianZ[i], header.pointFields.pointRangeMaximum );
 
       ++i;
    };
@@ -416,15 +407,13 @@ TEST( SimpleWriter, MultipleScans )
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./MultipleScans.e57", options ) );
+   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./write-tests/MultipleScans.e57", options ) );
 
    constexpr int cNumPoints = 8;
 
    e57::Data3D header;
    header.pointCount = cNumPoints;
    header.pointFields.cartesianXField = true;
-   header.pointFields.cartesianYField = true;
-   header.pointFields.cartesianZField = true;
 
    e57::Data3DPointsFloat pointsData( header );
 
@@ -460,7 +449,7 @@ TEST( SimpleWriter, ChineseFileName )
    e57::WriterOptions options;
    options.guid = "Chinese File Name File GUID";
 
-   E57_ASSERT_NO_THROW( e57::Writer writer( "./测试点云.e57", options ) );
+   E57_ASSERT_NO_THROW( e57::Writer writer( "./write-tests/测试点云.e57", options ) );
 }
 
 // https://github.com/asmaloney/libE57Format/issues/69
@@ -469,7 +458,7 @@ TEST( SimpleWriter, WriteUmlautFileName )
    e57::WriterOptions options;
    options.guid = "Umlaut File Name File GUID";
 
-   E57_ASSERT_NO_THROW( e57::Writer writer( "./test filename äöü.e57", options ) );
+   E57_ASSERT_NO_THROW( e57::Writer writer( "./write-tests/test filename äöü.e57", options ) );
 }
 
 TEST( SimpleWriter, CartesianPoints )
@@ -479,7 +468,8 @@ TEST( SimpleWriter, CartesianPoints )
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./CartesianPoints-1025.e57", options ) );
+   E57_ASSERT_NO_THROW( writer =
+                           new e57::Writer( "./write-tests/CartesianPoints-1025.e57", options ) );
 
    constexpr int64_t cNumPoints = 1025;
 
@@ -487,8 +477,6 @@ TEST( SimpleWriter, CartesianPoints )
    header.guid = "Cartesian Points Header GUID";
    header.pointCount = cNumPoints;
    header.pointFields.cartesianXField = true;
-   header.pointFields.cartesianYField = true;
-   header.pointFields.cartesianZField = true;
 
    e57::Data3DPointsFloat pointsData( header );
 
@@ -502,6 +490,14 @@ TEST( SimpleWriter, CartesianPoints )
 
    writer->WriteData3DData( header, pointsData );
 
+   // Check that the cartesian bounds were filled in properly
+   EXPECT_EQ( header.cartesianBounds.xMinimum, 0 );
+   EXPECT_EQ( header.cartesianBounds.xMaximum, cNumPoints - 1 );
+   EXPECT_EQ( header.cartesianBounds.yMinimum, 0 );
+   EXPECT_EQ( header.cartesianBounds.yMaximum, cNumPoints - 1 );
+   EXPECT_EQ( header.cartesianBounds.zMinimum, 0 );
+   EXPECT_EQ( header.cartesianBounds.zMaximum, cNumPoints - 1 );
+
    delete writer;
 }
 
@@ -512,7 +508,8 @@ TEST( SimpleWriter, ColouredCartesianPoints )
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./ColouredCartesianPoints-1025.e57", options ) );
+   E57_ASSERT_NO_THROW(
+      writer = new e57::Writer( "./write-tests/ColouredCartesianPoints-1025.e57", options ) );
 
    constexpr int64_t cNumPoints = 1025;
 
@@ -549,7 +546,8 @@ TEST( SimpleWriter, MinMaxIssuesCartesianFloat )
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./CartesianPointsMinMaxFloat.e57", options ) );
+   E57_ASSERT_NO_THROW(
+      writer = new e57::Writer( "./write-tests/CartesianPointsMinMaxFloat.e57", options ) );
 
    constexpr int64_t cNumPoints = 1025;
 
@@ -557,29 +555,23 @@ TEST( SimpleWriter, MinMaxIssuesCartesianFloat )
    header.guid = "Cartesian Points Min/Max Float Header GUID";
    header.pointCount = cNumPoints;
    header.pointFields.cartesianXField = true;
-   header.pointFields.cartesianYField = true;
-   header.pointFields.cartesianZField = true;
 
-   // Using any of these without setting their min/max explicitly should not fail
+   // Using any of these (as ScaledInteger) without setting their min/max explicitly should not fail
    header.pointFields.pointRangeNodeType = e57::NumericalNodeType::ScaledInteger;
    header.pointFields.pointRangeScale = 0.1;
    header.pointFields.timeStampField = true;
    header.pointFields.timeNodeType = e57::NumericalNodeType::ScaledInteger;
    header.pointFields.timeScale = 0.1;
-   header.pointFields.intensityField = true;
-   header.pointFields.intensityNodeType = e57::NumericalNodeType::ScaledInteger;
-   header.pointFields.intensityScale = 0.1;
 
    e57::Data3DPointsFloat pointsData( header );
 
    for ( int64_t i = 0; i < cNumPoints; ++i )
    {
       auto floati = static_cast<float>( i );
-      pointsData.cartesianX[i] = floati;
-      pointsData.cartesianY[i] = floati;
+      pointsData.cartesianX[i] = floati + i;
+      pointsData.cartesianY[i] = floati - 1;
       pointsData.cartesianZ[i] = floati;
       pointsData.timeStamp[i] = floati;
-      pointsData.intensity[i] = floati + 0.01f;
    }
 
    try
@@ -593,14 +585,15 @@ TEST( SimpleWriter, MinMaxIssuesCartesianFloat )
 
    delete writer;
 
-   EXPECT_NE( header.pointFields.pointRangeMinimum, e57::FLOAT_MIN );
-   EXPECT_NE( header.pointFields.pointRangeMaximum, e57::FLOAT_MAX );
+   EXPECT_EQ( header.cartesianBounds.xMinimum, 0.0 );
+   EXPECT_EQ( header.cartesianBounds.xMaximum, 2048.0 );
+   EXPECT_EQ( header.cartesianBounds.yMinimum, -1.0 );
+   EXPECT_EQ( header.cartesianBounds.yMaximum, 1023.0 );
+   EXPECT_EQ( header.cartesianBounds.zMinimum, 0.0 );
+   EXPECT_EQ( header.cartesianBounds.zMaximum, 1024.0 );
 
-   EXPECT_NE( header.pointFields.timeMinimum, e57::FLOAT_MIN );
-   EXPECT_NE( header.pointFields.timeMaximum, e57::FLOAT_MAX );
-
-   EXPECT_NE( header.intensityLimits.intensityMinimum, 0.0 );
-   EXPECT_NE( header.intensityLimits.intensityMaximum, 0.0 );
+   EXPECT_EQ( header.pointFields.timeMinimum, 0.0 );
+   EXPECT_EQ( header.pointFields.timeMaximum, 1024.0 );
 }
 
 // https://github.com/asmaloney/libE57Format/issues/160
@@ -611,7 +604,8 @@ TEST( SimpleWriter, MinMaxIssuesSphericalDouble )
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./SphericalPointsMinMaxDouble.e57", options ) );
+   E57_ASSERT_NO_THROW(
+      writer = new e57::Writer( "./write-tests/SphericalPointsMinMaxDouble.e57", options ) );
 
    constexpr int64_t cNumPoints = 1025;
 
@@ -622,15 +616,12 @@ TEST( SimpleWriter, MinMaxIssuesSphericalDouble )
    header.pointFields.sphericalAzimuthField = true;
    header.pointFields.sphericalElevationField = true;
 
-   // Using any of these without setting their min/max explicitly should not fail
+   // Using any of these (as ScaledInteger) without setting their min/max explicitly should not fail
    header.pointFields.pointRangeNodeType = e57::NumericalNodeType::ScaledInteger;
    header.pointFields.pointRangeScale = 0.1;
    header.pointFields.timeStampField = true;
    header.pointFields.timeNodeType = e57::NumericalNodeType::ScaledInteger;
    header.pointFields.timeScale = 0.1;
-   header.pointFields.intensityField = true;
-   header.pointFields.intensityNodeType = e57::NumericalNodeType::ScaledInteger;
-   header.pointFields.intensityScale = 0.1;
 
    e57::Data3DPointsDouble pointsData( header );
 
@@ -638,10 +629,9 @@ TEST( SimpleWriter, MinMaxIssuesSphericalDouble )
    {
       auto floati = static_cast<float>( i );
       pointsData.sphericalRange[i] = floati;
-      pointsData.sphericalAzimuth[i] = floati;
-      pointsData.sphericalElevation[i] = floati;
+      pointsData.sphericalAzimuth[i] = -0.5 + floati / cNumPoints;
+      pointsData.sphericalElevation[i] = -0.5 + floati / cNumPoints;
       pointsData.timeStamp[i] = floati;
-      pointsData.intensity[i] = floati + 0.01f;
    }
 
    try
@@ -655,53 +645,254 @@ TEST( SimpleWriter, MinMaxIssuesSphericalDouble )
 
    delete writer;
 
-   EXPECT_NE( header.pointFields.pointRangeMinimum, e57::DOUBLE_MIN );
-   EXPECT_NE( header.pointFields.pointRangeMaximum, e57::DOUBLE_MAX );
+   EXPECT_EQ( header.sphericalBounds.rangeMinimum, 0.0 );
+   EXPECT_EQ( header.sphericalBounds.rangeMaximum, 1024.0 );
 
-   EXPECT_NE( header.pointFields.timeMinimum, e57::DOUBLE_MIN );
-   EXPECT_NE( header.pointFields.timeMaximum, e57::DOUBLE_MAX );
-
-   EXPECT_NE( header.intensityLimits.intensityMinimum, 0.0 );
-   EXPECT_NE( header.intensityLimits.intensityMaximum, 0.0 );
+   EXPECT_EQ( header.pointFields.timeMinimum, 0.0 );
+   EXPECT_EQ( header.pointFields.timeMaximum, 1024.0 );
 }
 
-TEST( SimpleWriterData, VisualRefImage )
+// Check that we don't overwrite the user's min/max data when we use the float version
+TEST( SimpleWriter, MinMaxOverwriteUserDataFloat )
 {
    e57::WriterOptions options;
-   options.guid = "Visual Reference Image File GUID";
+   options.guid = "Min/Max Overwrite User Data Float File GUID";
 
    e57::Writer *writer = nullptr;
 
-   E57_ASSERT_NO_THROW( writer = new e57::Writer( "./VisualRefImage.e57", options ) );
+   E57_ASSERT_NO_THROW(
+      writer = new e57::Writer( "./write-tests/MinMaxOverwriteUserDataFloat.e57", options ) );
 
-   std::ifstream image( TestData::Path() + "/images/image.jpg",
-                        std::ifstream::ate | std::ifstream::binary );
+   constexpr int64_t cNumPoints = 10;
 
-   ASSERT_EQ( image.rdstate(), std::ios_base::goodbit );
+   e57::Data3D header;
+   header.guid = "Min/Max Overwrite User Data Float Header GUID";
+   header.pointCount = cNumPoints;
+   header.pointFields.cartesianXField = true;
 
-   const int64_t cImageSize = image.tellg();
+   // Set a min/max on the time field
+   header.pointFields.timeStampField = true;
+   header.pointFields.timeNodeType = e57::NumericalNodeType::ScaledInteger;
+   header.pointFields.timeScale = 0.1;
+   header.pointFields.timeMinimum = -1.0;
+   header.pointFields.timeMaximum = 2048.0;
 
-   image.clear();
-   image.seekg( 0 );
+   e57::Data3DPointsFloat pointsData( header );
 
-   auto imageBuffer = new char[cImageSize];
+   for ( int64_t i = 0; i < cNumPoints; ++i )
+   {
+      auto floati = static_cast<float>( i );
+      pointsData.cartesianX[i] = floati;
+      pointsData.cartesianY[i] = floati;
+      pointsData.cartesianZ[i] = floati;
+      pointsData.timeStamp[i] = floati + 0.1f;
+   }
 
-   image.read( imageBuffer, cImageSize );
-
-   ASSERT_EQ( image.rdstate(), std::ios_base::goodbit );
-
-   e57::Image2D image2DHeader;
-   image2DHeader.name = "JPEG Image Test";
-   image2DHeader.guid = "Visual Reference Image - JPEG Image GUID";
-   image2DHeader.description = "JPEG image test";
-   image2DHeader.visualReferenceRepresentation.imageWidth = 225;
-   image2DHeader.visualReferenceRepresentation.imageHeight = 300;
-   image2DHeader.visualReferenceRepresentation.jpegImageSize = cImageSize;
-
-   writer->WriteImage2DData( image2DHeader, e57::ImageJPEG, e57::ProjectionVisual, 0, imageBuffer,
-                             cImageSize );
-
-   delete[] imageBuffer;
+   try
+   {
+      writer->WriteData3DData( header, pointsData );
+   }
+   catch ( e57::E57Exception &err )
+   {
+      FAIL() << err.errorStr() << ": " << err.context();
+   }
 
    delete writer;
+
+   EXPECT_EQ( header.pointFields.timeMinimum, -1.0 );
+   EXPECT_EQ( header.pointFields.timeMaximum, 2048.0 );
+}
+
+// Checks that an integer timestamp with a minimum > 0 does not cause an exception
+TEST( SimpleWriter, MinMaxIssuesIntegerNode )
+{
+   e57::WriterOptions options;
+   options.guid = "MinMax Issues Integer File GUID";
+
+   e57::Writer *writer = nullptr;
+
+   E57_ASSERT_NO_THROW(
+      writer = new e57::Writer( "./write-tests/MinMaxIssuesIntegerNode.e57", options ) );
+
+   constexpr int64_t cNumPoints = 8;
+
+   e57::Data3D header;
+   header.guid = "MinMax Issues Integer Header GUID";
+   header.pointCount = cNumPoints;
+   header.pointFields.cartesianXField = true;
+
+   header.pointFields.intensityField = true;
+   header.pointFields.intensityNodeType = e57::NumericalNodeType::Integer;
+
+   header.pointFields.timeStampField = true;
+   header.pointFields.timeNodeType = e57::NumericalNodeType::Integer;
+
+   e57::Data3DPointsFloat pointsData( header );
+
+   for ( int64_t i = 0; i < cNumPoints; ++i )
+   {
+      auto floati = static_cast<float>( i );
+      pointsData.cartesianX[i] = floati;
+      pointsData.cartesianY[i] = floati;
+      pointsData.cartesianZ[i] = floati;
+      pointsData.intensity[i] = ( i % 2 ) ? 1.0 : 0.0;
+      pointsData.timeStamp[i] = floati + 1;
+   }
+
+   try
+   {
+      writer->WriteData3DData( header, pointsData );
+   }
+   catch ( e57::E57Exception &err )
+   {
+      FAIL() << err.errorStr() << ": " << err.context();
+   }
+
+   delete writer;
+
+   EXPECT_EQ( header.pointFields.timeMinimum, 1.0 );
+   EXPECT_EQ( header.pointFields.timeMaximum, 8.0 );
+}
+
+// Checks that a scaled integer timestamp with a minimum > 0 does not cause an exception
+TEST( SimpleWriter, MinMaxIssuesScaledIntegerNode )
+{
+   e57::WriterOptions options;
+   options.guid = "MinMax Issues Scaled Integer File GUID";
+
+   e57::Writer *writer = nullptr;
+
+   E57_ASSERT_NO_THROW(
+      writer = new e57::Writer( "./write-tests/MinMaxIssuesScaledIntegerNode.e57", options ) );
+
+   constexpr int64_t cNumPoints = 8;
+
+   e57::Data3D header;
+   header.guid = "MinMax Issues Scaled Integer Header GUID";
+   header.pointCount = cNumPoints;
+   header.pointFields.cartesianXField = true;
+
+   header.pointFields.timeStampField = true;
+   header.pointFields.timeNodeType = e57::NumericalNodeType::ScaledInteger;
+   header.pointFields.timeScale = 0.1;
+
+   e57::Data3DPointsFloat pointsData( header );
+
+   for ( int64_t i = 0; i < cNumPoints; ++i )
+   {
+      auto floati = static_cast<float>( i );
+      pointsData.cartesianX[i] = floati + 0.22;
+      pointsData.cartesianY[i] = floati;
+      pointsData.cartesianZ[i] = floati;
+      pointsData.timeStamp[i] = floati + 1;
+   }
+
+   try
+   {
+      writer->WriteData3DData( header, pointsData );
+   }
+   catch ( e57::E57Exception &err )
+   {
+      FAIL() << err.errorStr() << ": " << err.context();
+   }
+
+   delete writer;
+
+   EXPECT_EQ( header.pointFields.timeMinimum, 1.0 );
+   EXPECT_EQ( header.pointFields.timeMaximum, 8.0 );
+}
+
+// Checks that a float timestamp with a minimum > 0.0 does not cause an exception
+TEST( SimpleWriter, MinMaxIssuesFloatNode )
+{
+   e57::WriterOptions options;
+   options.guid = "MinMax Issues Float File GUID";
+
+   e57::Writer *writer = nullptr;
+
+   E57_ASSERT_NO_THROW( writer =
+                           new e57::Writer( "./write-tests/MinMaxIssuesFloatNode.e57", options ) );
+
+   constexpr int64_t cNumPoints = 8;
+
+   e57::Data3D header;
+   header.guid = "MinMax Issues Float Header GUID";
+   header.pointCount = cNumPoints;
+   header.pointFields.cartesianXField = true;
+
+   header.pointFields.timeStampField = true;
+
+   e57::Data3DPointsFloat pointsData( header );
+
+   for ( int64_t i = 0; i < cNumPoints; ++i )
+   {
+      auto floati = static_cast<float>( i );
+      pointsData.cartesianX[i] = floati;
+      pointsData.cartesianY[i] = floati;
+      pointsData.cartesianZ[i] = floati;
+      pointsData.timeStamp[i] = floati + 1;
+   }
+
+   try
+   {
+      writer->WriteData3DData( header, pointsData );
+   }
+   catch ( e57::E57Exception &err )
+   {
+      FAIL() << err.errorStr() << ": " << err.context();
+   }
+
+   delete writer;
+
+   EXPECT_EQ( header.pointFields.timeMinimum, 1.0 );
+   EXPECT_EQ( header.pointFields.timeMaximum, 8.0 );
+}
+
+// Checks that a constant timestamp when using ScaledInteger with a scale != 1.0 does not cause an
+// exception
+TEST( SimpleWriter, ConstantIntegerNodeException )
+{
+   e57::WriterOptions options;
+   options.guid = "Constant Integer Node Exception File GUID";
+
+   e57::Writer *writer = nullptr;
+
+   E57_ASSERT_NO_THROW(
+      writer = new e57::Writer( "./write-tests/ConstantIntegerNodeException.e57", options ) );
+
+   constexpr int64_t cNumPoints = 8;
+
+   e57::Data3D header;
+   header.guid = "Constant Integer Node Exception Header GUID";
+   header.pointCount = cNumPoints;
+   header.pointFields.cartesianXField = true;
+
+   header.pointFields.timeStampField = true;
+   header.pointFields.timeNodeType = e57::NumericalNodeType::ScaledInteger;
+   header.pointFields.timeScale = 0.1;
+
+   e57::Data3DPointsFloat pointsData( header );
+
+   for ( int64_t i = 0; i < cNumPoints; ++i )
+   {
+      auto floati = static_cast<float>( i );
+      pointsData.cartesianX[i] = floati;
+      pointsData.cartesianY[i] = floati;
+      pointsData.cartesianZ[i] = floati;
+      pointsData.timeStamp[i] = 42.0;
+   }
+
+   try
+   {
+      writer->WriteData3DData( header, pointsData );
+   }
+   catch ( e57::E57Exception &err )
+   {
+      FAIL() << err.errorStr() << ": " << err.context();
+   }
+
+   delete writer;
+
+   EXPECT_EQ( header.pointFields.timeMinimum, 42 );
+   EXPECT_EQ( header.pointFields.timeMaximum, 42 );
 }

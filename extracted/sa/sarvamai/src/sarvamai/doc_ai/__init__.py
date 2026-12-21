@@ -17,6 +17,7 @@ if typing.TYPE_CHECKING:
         DocAiParseRequestContentType,
         DocAiParseRequestOutputFormat,
         Format,
+        Include,
     )
     from .requests import (
         DocAiGetResultsResponseParams,
@@ -41,6 +42,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DocAiParseRequestContentType": ".types",
     "DocAiParseRequestOutputFormat": ".types",
     "Format": ".types",
+    "Include": ".types",
 }
 
 
@@ -81,4 +83,5 @@ __all__ = [
     "DocAiParseRequestContentType",
     "DocAiParseRequestOutputFormat",
     "Format",
+    "Include",
 ]

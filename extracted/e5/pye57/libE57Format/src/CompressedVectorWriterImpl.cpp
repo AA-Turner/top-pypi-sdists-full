@@ -49,8 +49,7 @@ namespace e57
 
    CompressedVectorWriterImpl::CompressedVectorWriterImpl(
       std::shared_ptr<CompressedVectorNodeImpl> ni, std::vector<SourceDestBuffer> &sbufs ) :
-      cVector_( ni ),
-      isOpen_( false ) // set to true when succeed below
+      cVector_( ni ), isOpen_( false ) // set to true when succeed below
    {
       //???  check if cvector already been written (can't write twice)
 
@@ -184,6 +183,9 @@ namespace e57
          flush();
       }
 
+      // Write one index packet (required by standard).
+      packetWriteIndex();
+
       // Compute length of whole section we just wrote (from section start to
       // current start of free space).
       sectionLogicalLength_ = imf->unusedLogicalStart_ - sectionHeaderLogicalStart_;
@@ -194,11 +196,9 @@ namespace e57
       // Prepare CompressedVectorSectionHeader
       CompressedVectorSectionHeader header;
       header.sectionLogicalLength = sectionLogicalLength_;
-      header.dataPhysicalOffset =
-         dataPhysicalOffset_; //??? can be zero, if no data written ???not set yet
-      header.indexPhysicalOffset =
-         topIndexPhysicalOffset_; //??? can be zero, if no data written ???not set
-                                  // yet
+      header.dataPhysicalOffset = dataPhysicalOffset_;
+      header.indexPhysicalOffset = topIndexPhysicalOffset_;
+
 #ifdef E57_VERBOSE
       std::cout << "  CompressedVectorSectionHeader:" << std::endl;
       header.dump( 4 ); //???
@@ -428,7 +428,7 @@ namespace e57
       const size_t cTotalOutput = totalOutputAvailable();
       if ( cTotalOutput == 0 )
       {
-         return ( 0 );
+         return 0;
       }
 
       // const bytestreams_ so it's clear it isn't modified in this function
@@ -613,7 +613,7 @@ namespace e57
       // !!! update seekIndex here? if started new chunk?
 
       // Return physical offset of data packet for potential use in seekIndex
-      return ( packetPhysicalOffset ); //??? needed
+      return packetPhysicalOffset; //??? needed
    }
 
    // If we don't have any records, write a packet which is only the header + zero padding.
@@ -630,7 +630,7 @@ namespace e57
       auto packetLength = static_cast<unsigned int>( sizeof( DataPacketHeader ) );
 
       // packetLength must be multiple of 4, add zero padding
-      auto data = reinterpret_cast<char *>( &packet[sizeof( DataPacketHeader )] );
+      auto data = &packet[sizeof( DataPacketHeader )];
       while ( packetLength % 4 )
       {
          *data++ = 0;
@@ -661,6 +661,31 @@ namespace e57
       dataPacketsCount_++;
    }
 
+   // Write one index packet.
+   // We don't have an interface to work with index packets, but one is required by the standard, so
+   // write one index packet with one entry pointing to the first data packet.
+   void e57::CompressedVectorWriterImpl::packetWriteIndex()
+   {
+      ImageFileImplSharedPtr imf( cVector_->destImageFile_ );
+
+      IndexPacket indexPacket;
+
+      indexPacket.entries[0].chunkPhysicalOffset = dataPhysicalOffset_;
+
+      const auto cPacketLength = sizeof( IndexPacketHeader ) + sizeof( IndexPacket::Entry );
+
+      indexPacket.header.packetLogicalLengthMinus1 = cPacketLength - 1;
+      indexPacket.header.entryCount = 1;
+
+      uint64_t packetLogicalOffset = imf->allocateSpace( cPacketLength, false );
+      topIndexPhysicalOffset_ = imf->file_->logicalToPhysical( packetLogicalOffset );
+
+      imf->file_->seek( packetLogicalOffset );
+      imf->file_->write( reinterpret_cast<const char *>( &indexPacket ), cPacketLength );
+
+      indexPacketsCount_++;
+   }
+
    void CompressedVectorWriterImpl::flush()
    {
       for ( auto &bytestream : bytestreams_ )
@@ -673,9 +698,9 @@ namespace e57
                                                         const char *srcFunctionName ) const
    {
       // unimplemented...
-      UNUSED( srcFileName );
-      UNUSED( srcLineNumber );
-      UNUSED( srcFunctionName );
+      E57_UNUSED( srcFileName );
+      E57_UNUSED( srcLineNumber );
+      E57_UNUSED( srcFunctionName );
    }
 
    void CompressedVectorWriterImpl::checkWriterOpen( const char *srcFileName, int srcLineNumber,

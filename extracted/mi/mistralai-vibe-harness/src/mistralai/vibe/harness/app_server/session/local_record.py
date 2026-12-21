@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 import uuid
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -718,17 +718,27 @@ class LocalSessionRecord:
         cold = self.cold
         if cold is None or self.state is None or self.state.history is None:
             return
+
+        def read_all() -> tuple[list[HistoryEntry], list[TurnState]]:
+            return cold.entries(keep_unknown_fields=True), cold.turns(keep_unknown_fields=True)
+
         try:
-            entries = await asyncio.to_thread(cold.entries, keep_unknown_fields=True)
+            entries, turns = await asyncio.to_thread(read_all)
         except OSError as error:
             raise SessionControlPlaneError(
                 SESSION_UNREADABLE,
                 f"The saved history of local Session {self.session_id!r} cannot be read",
             ) from error
         history = self.state.history
-        self.state = self.state.model_copy(
-            update={"history": history.model_copy(update={"items": [*entries, *history.items]})}
-        )
+        update: dict[str, object] = {
+            "history": history.model_copy(update={"items": [*entries, *history.items]})
+        }
+        if turns:
+            assert self.state.turns is not None  # cold Turns come only from a read model with Turns
+            update["turns"] = self.state.turns.model_copy(
+                update={"items": [*turns, *self.state.turns.items]}
+            )
+        self.state = self.state.model_copy(update=update)
         self.cold = None
         # The next save rewrites the file: a reader still on the cold entries finishes first,
         # and one that comes later takes its view again.
@@ -795,7 +805,8 @@ class LocalSessionRecord:
                 self._require_session(params.session_id)
                 return await self._reading_history(self._list_history, params)
             case "app_server/session/turns/list", SessionTurnsListParams():
-                return self._list_turns(params)
+                self._require_session(params.session_id)
+                return await self._reading_history(self._list_turns, params)
             case "app_server/session/config/read", ConfigReadParams():
                 return self._read_config(params)
             case "app_server/catalog/rename", CatalogRenameParams():
@@ -926,19 +937,20 @@ class LocalSessionRecord:
         """
 
         async with self.condition:
-            state = self._require_state()
-            published = next(
-                (turn for turn in (state.turns.items if state.turns else []) if turn.id == turn_id),
-                None,
-            )
+            published = await self.find_turn(turn_id)
             if published is not None:
-                return published.model_copy(deep=True)
+                return published
+            state = self._require_state()
             turn = TurnState(id=turn_id, status="running")
             state = with_turn(state, turn, turn_id, "running", int(time.time() * 1000))
             # A process that stops during the Hook must still list the Turn after a reopen.
             await self._save(state)
             self.state = state
             return turn.model_copy()
+
+    async def find_turn(self, turn_id: str) -> TurnState | None:
+        """A copy of the Turn the record lists with this ID, also one left on disk."""
+        return await self._reading_history(_find_turn, turn_id)
 
     async def _update_catalog(self, params: CatalogRenameParams | CatalogArchiveParams) -> Session:
         async with self.condition:
@@ -1461,8 +1473,14 @@ class LocalSessionRecord:
             pages["history"] = state.history.model_copy(
                 update={"items": [*cold.entries(), *state.history.items]}
             )
+        resident_turns = state.turns.items if state.turns else []
         if params.turns is not None:
-            pages["turns"] = _build_page(state.turns.items if state.turns else [], params.turns)
+            pages["turns"] = _build_turn_page(cold, resident_turns, params.turns)
+        elif cold is not None and cold.turn_count:
+            assert state.turns is not None
+            pages["turns"] = state.turns.model_copy(
+                update={"items": [*cold.turns(), *resident_turns]}
+            )
         return SessionReadResponse(
             state=state.model_copy(update=pages).model_copy(deep=True),
             last_event_id=view.last_event_id,
@@ -1480,13 +1498,16 @@ class LocalSessionRecord:
             needle = json.dumps(params.turn_id, ensure_ascii=False)[1:-1].encode()
             items = [*cold.matching(needle), *items]
         items = [entry for entry in items if entry.turn_id == params.turn_id]
-        return SessionHistoryListResponse(page=_build_page(items, params.page))
+        return SessionHistoryListResponse(
+            page=_build_page(items, params.page, position=_entry_index)
+        )
 
-    def _list_turns(self, params: SessionTurnsListParams) -> SessionTurnsListResponse:
-        self._require_session(params.session_id)
-        turns = self._require_state().turns
+    def _list_turns(
+        self, params: SessionTurnsListParams, view: "_HistoryView"
+    ) -> SessionTurnsListResponse:
+        turns = view.state.turns
         items = list(turns.items if turns is not None else [])
-        return SessionTurnsListResponse(page=_build_page(items, params.page))
+        return SessionTurnsListResponse(page=_build_turn_page(view.cold, items, params.page))
 
     @property
     def _last_event_id(self) -> EventId:
@@ -1634,16 +1655,43 @@ def _build_history_page(
     cold: ColdHistory | None, resident: list[HistoryEntry], request: PageRequest
 ) -> Page[HistoryEntry]:
     """``_build_page`` over the whole history: the cold entries, then the resident ones. Reads
-    only the cold entries the page holds."""
+    only the cold entries the page holds. Its cursors name entry indexes."""
     if cold is None:
+        return _build_page(resident, request, position=_entry_index)
+
+    def index_of(offset: int) -> int:
+        return cold.index_at(offset) if offset < cold.count else resident[offset - cold.count].index
+
+    return _build_cold_page(cold.count, cold.entries, resident, request, index_of=index_of)
+
+
+def _entry_index(entry: HistoryEntry) -> int:
+    return entry.index
+
+
+def _build_turn_page(
+    cold: ColdHistory | None, resident: list[TurnState], request: PageRequest
+) -> Page[TurnState]:
+    """``_build_history_page`` for the Turns."""
+    if cold is None or not cold.turn_count:
         return _build_page(resident, request)
-    count = cold.count
-    page = _build_page(list(range(count + len(resident))), request)
+    return _build_cold_page(cold.turn_count, cold.turns, resident, request)
+
+
+def _build_cold_page[ItemT](
+    count: int,
+    read_cold: Callable[[int, int], list[ItemT]],
+    resident: list[ItemT],
+    request: PageRequest,
+    *,
+    index_of: Callable[[int], int] | None = None,
+) -> Page[ItemT]:
+    page = _build_page(range(count + len(resident)), request, position=index_of)
     cold_positions = [position for position in page.items if position < count]
-    read: dict[int, HistoryEntry] = {}
+    read: dict[int, ItemT] = {}
     if cold_positions:
         low, high = min(cold_positions), max(cold_positions) + 1
-        read = dict(zip(range(low, high), cold.entries(low, high), strict=True))
+        read = dict(zip(range(low, high), read_cold(low, high), strict=True))
     return Page(
         items=[
             read[position] if position < count else resident[position - count]
@@ -1654,29 +1702,62 @@ def _build_history_page(
     )
 
 
-def _build_page[ItemT](items: list[ItemT], request: PageRequest) -> Page[ItemT]:
+def _find_turn(turn_id: str, view: "_HistoryView") -> TurnState | None:
+    for turn in view.state.turns.items if view.state.turns is not None else []:
+        if turn.id == turn_id:
+            return turn.model_copy(deep=True)
+    return None if view.cold is None else view.cold.turn(turn_id)
+
+
+def check_page_request(request: PageRequest | None) -> None:
+    """Raise ``LocalSessionPageCursorError`` when ``request`` has a malformed cursor."""
+    if request is not None and request.cursor is not None:
+        _cursor_value(request.cursor)
+
+
+def _build_page[ItemT](
+    items: Sequence[ItemT],
+    request: PageRequest,
+    *,
+    position: Callable[[ItemT], int] | None = None,
+) -> Page[ItemT]:
+    """One page of ``items``. A cursor holds an offset into ``items`` or, with ``position``, an
+    item's own position, which strictly ascends (the event producer allocates increasing indexes
+    and the cold loader refuses any that do not) and may have gaps (a rewind leaves some): a
+    cursor in a gap names the item after it. The history pages take positions (the app server
+    builds their cursors from entry indexes); the Turn pages take offsets."""
     offset = len(items) if request.direction == "backward" else 0
     if request.cursor is not None:
-        raw_offset = request.cursor.removeprefix("offset:")
-        if raw_offset == request.cursor or not raw_offset.isascii() or not raw_offset.isdecimal():
-            raise LocalSessionPageCursorError(request.cursor)
-        offset = int(raw_offset)
+        value = _cursor_value(request.cursor)
+        offset = value if position is None else bisect_left(items, value, key=position)
+
+    def cursor_at(at: int) -> str:
+        if position is None:
+            return f"offset:{at}"
+        return f"offset:{position(items[at]) if at < len(items) else position(items[-1]) + 1}"
 
     if request.direction == "backward":
         next_offset = max(0, offset - request.limit)
         selected = list(reversed(items[next_offset:offset]))
         return Page(
             items=selected,
-            next_cursor=(f"offset:{next_offset}" if next_offset > 0 else None),
+            next_cursor=(cursor_at(next_offset) if next_offset > 0 else None),
             previous_cursor=(
-                f"offset:{min(len(items), offset + request.limit)}" if offset < len(items) else None
+                cursor_at(min(len(items), offset + request.limit)) if offset < len(items) else None
             ),
         )
 
-    selected = items[offset : offset + request.limit]
+    selected = list(items[offset : offset + request.limit])
     next_offset = offset + len(selected)
     return Page(
         items=selected,
-        next_cursor=(f"offset:{next_offset}" if next_offset < len(items) else None),
-        previous_cursor=(f"offset:{max(0, offset - request.limit)}" if offset > 0 else None),
+        next_cursor=(cursor_at(next_offset) if next_offset < len(items) else None),
+        previous_cursor=(cursor_at(max(0, offset - request.limit)) if offset > 0 else None),
     )
+
+
+def _cursor_value(cursor: str) -> int:
+    raw = cursor.removeprefix("offset:")
+    if raw == cursor or not raw.isascii() or not raw.isdecimal():
+        raise LocalSessionPageCursorError(cursor)
+    return int(raw)

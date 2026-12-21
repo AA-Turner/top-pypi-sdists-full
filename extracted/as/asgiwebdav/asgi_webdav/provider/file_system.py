@@ -5,8 +5,10 @@ import errno
 import json
 import os
 import shutil
+from collections.abc import AsyncIterator
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from logging import getLogger
 from pathlib import Path
 from stat import S_ISDIR
@@ -23,21 +25,37 @@ from asgi_webdav.constants import (
     DAV_RESERVED_FILE_SUFFIX_EXTENSION_LEGACY,
     DAV_RESERVED_FILE_SUFFIX_TEMPORARY,
     DAV_RESERVED_FILE_SUFFIXES,
+    DEFAULT_PROVIDER_MAX_DEPTH,
     RESPONSE_DATA_BLOCK_SIZE,
     DAVDepth,
     DAVPath,
-    DAVPropertyIdentity,
-    DAVPropertyPatchEntry,
-    DAVResponseBodyGenerator,
+    DAVResponseBodyStream,
     DAVResponseContentRange,
     DAVTime,
 )
-from asgi_webdav.exceptions import DAVExceptionProviderInitFailed
-from asgi_webdav.helpers import detect_charset, generate_etag, guess_type
+from asgi_webdav.exceptions import (
+    DAVExceptionPropfindFiniteDepth,
+    DAVExceptionProviderInitFailed,
+)
+from asgi_webdav.helpers import (
+    PROPFIND_FANOUT_THRESHOLD,
+    PROPFIND_SHARD_CONCURRENCY,
+    detect_charset_sync,
+    generate_etag,
+    guess_type_from_mappings,
+    run_bounded_executor,
+)
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.property.types import (
+    DAVPropertyIdentity,
+    DAVPropertyPatchEntry,
+    PropfindPolicy,
+    select_propfind_extra,
+)
 from asgi_webdav.provider.common import (
     DAVProvider,
     DAVProviderFeature,
+    clamp_propfind_depth,
     get_response_content_range,
 )
 from asgi_webdav.request import DAVRequest
@@ -427,16 +445,250 @@ def _parser_property_from_json(data: dict[str, Any]) -> dict[DAVPropertyIdentity
 
 
 async def _load_extra_property(file: Path) -> dict[DAVPropertyIdentity, str]:
-    async with aiofiles.open(file, "r") as fp:
-        tmp = await fp.read()
-        try:
-            data = json.loads(tmp)
+    return await aiofiles.os.wrap(_load_extra_property_sync)(file)
 
-        except json.JSONDecodeError as e:
-            logger.warning(f"load extra property failed: {e}")
-            return dict()
 
+def _load_extra_property_sync(file: Path) -> dict[DAVPropertyIdentity, str]:
+    try:
+        with file.open("r", encoding="utf-8") as fp:
+            tmp = fp.read()
+    except FileNotFoundError:
+        return dict()
+    except OSError as e:
+        logger.warning("load extra property failed: %s", e)
+        return dict()
+
+    try:
+        data = json.loads(tmp)
+    except json.JSONDecodeError as e:
+        logger.warning("load extra property failed: %s", e)
+        return dict()
     return _parser_property_from_json(data)
+
+
+def _get_fs_properties_path(path: Path) -> Path:
+    return path.parent.joinpath(f"{path.name}{DAV_RESERVED_FILE_SUFFIX_EXTENSION}")
+
+
+def _load_extra_property_for_policy(
+    fs_path: Path, policy: PropfindPolicy
+) -> tuple[dict[DAVPropertyIdentity, str], list[DAVPropertyIdentity]]:
+    source = (
+        _load_extra_property_sync(_get_fs_properties_path(fs_path))
+        if policy.fetch_extra
+        else None
+    )
+    result = select_propfind_extra(policy, source)
+    return result.data, result.not_found
+
+
+def _create_dav_property_sync(
+    href_path: DAVPath,
+    fs_path: Path,
+    stat_result: os.stat_result,
+    policy: PropfindPolicy,
+) -> DAVProperty:
+    is_collection = S_ISDIR(stat_result.st_mode)
+    need_content_type = policy.needs_content_type
+
+    if is_collection:
+        basic_data = DAVPropertyBasicData(
+            is_collection=True,
+            display_name=href_path.name,
+            creation_date=DAVTime(stat_result.st_ctime),
+            last_modified=DAVTime(stat_result.st_mtime),
+        )
+    else:
+        if need_content_type:
+            content_type, content_encoding = guess_type_from_mappings(
+                fs_path,
+                enable=policy.guess_type.enable,
+                filename_mapping=policy.guess_type.filename_mapping,
+                suffix_mapping=policy.guess_type.suffix_mapping,
+            )
+            if policy.charset_detect_enabled:
+                charset = detect_charset_sync(fs_path, content_type)
+                if charset is None:
+                    charset = policy.charset_detect_default
+            else:
+                charset = None
+        else:
+            content_type, content_encoding, charset = None, None, None
+
+        basic_data = DAVPropertyBasicData(
+            is_collection=False,
+            display_name=href_path.name,
+            creation_date=DAVTime(stat_result.st_ctime),
+            last_modified=DAVTime(stat_result.st_mtime),
+            content_type="" if content_type is None else content_type,
+            content_charset=charset,
+            content_length=stat_result.st_size,
+            content_encoding=content_encoding,
+        )
+
+    dav_property = DAVProperty(
+        href_path=href_path,
+        is_collection=is_collection,
+        basic_data=basic_data,
+    )
+    extra_data, extra_not_found = _load_extra_property_for_policy(fs_path, policy)
+    dav_property.extra_data = extra_data
+    dav_property.extra_not_found = extra_not_found
+    return dav_property
+
+
+@dataclass(frozen=True, slots=True)
+class _ScannedEntry:
+    href_path: DAVPath
+    fs_path: Path
+    stat_result: os.stat_result
+
+
+@dataclass(frozen=True, slots=True)
+class _PropfindScanResult:
+    missing: bool = False
+    depth_exceeded: bool = False
+    properties: dict[DAVPath, DAVProperty] | None = None
+    entries: tuple[_ScannedEntry, ...] = ()
+
+
+def _scan_child_entries_sync(
+    entries: list[_ScannedEntry],
+    href_dir: DAVPath,
+    fs_dir: Path,
+    policy: PropfindPolicy,
+    *,
+    depth: DAVDepth,
+    child_depth: int,
+) -> tuple[bool, list[_ScannedEntry]]:
+    if child_depth > policy.max_depth:
+        # still inspect the directory: an empty / reserved-only collection
+        # does not introduce any out-of-budget response member
+        try:
+            with os.scandir(fs_dir) as scanned_entries:
+                for entry in scanned_entries:
+                    if _is_reserved_file(entry.name) or entry.name.endswith(
+                        DAV_RESERVED_FILE_SUFFIX_EXTENSION_LEGACY
+                    ):
+                        continue
+                    return False, []
+        except OSError:
+            return True, []
+        return True, []
+
+    subdirs: list[_ScannedEntry] = []
+    try:
+        with os.scandir(fs_dir) as scanned_entries:
+            for entry in scanned_entries:
+                if _is_reserved_file(entry.name) or entry.name.endswith(
+                    DAV_RESERVED_FILE_SUFFIX_EXTENSION_LEGACY
+                ):
+                    continue
+
+                try:
+                    stat_result = entry.stat(follow_symlinks=True)
+                except OSError as e:
+                    logger.warning("stat entry failed: %s, %s", entry.path, e)
+                    continue
+
+                scanned_entry = _ScannedEntry(
+                    href_path=href_dir.add_child(entry.name),
+                    fs_path=fs_dir.joinpath(entry.name),
+                    stat_result=stat_result,
+                )
+                entries.append(scanned_entry)
+
+                if depth == DAVDepth.INFINITY and S_ISDIR(stat_result.st_mode):
+                    subdirs.append(scanned_entry)
+    except OSError as e:
+        logger.warning("scandir failed: %s, %s", fs_dir, e)
+        return True, []
+
+    return True, subdirs
+
+
+def _scan_propfind_sync(
+    href_root: DAVPath,
+    fs_root: Path,
+    policy: PropfindPolicy,
+    depth: DAVDepth,
+) -> _PropfindScanResult:
+    try:
+        root_stat = os.stat(fs_root)
+    except OSError:
+        return _PropfindScanResult(missing=True)
+
+    root_is_dir = S_ISDIR(root_stat.st_mode)
+    entries: list[_ScannedEntry] = [
+        _ScannedEntry(href_path=href_root, fs_path=fs_root, stat_result=root_stat)
+    ]
+    if depth != DAVDepth.ZERO and root_is_dir:
+        ok, subdirs = _scan_child_entries_sync(
+            entries,
+            href_root,
+            fs_root,
+            policy,
+            depth=depth,
+            child_depth=1,
+        )
+        if not ok:
+            return _PropfindScanResult(depth_exceeded=True)
+
+        if depth == DAVDepth.INFINITY:
+            visited: set[tuple[int, int]] = {(root_stat.st_dev, root_stat.st_ino)}
+            stack: list[tuple[_ScannedEntry, int]] = [
+                (subdir, 2) for subdir in reversed(subdirs)
+            ]
+            while stack:
+                subdir, child_depth = stack.pop()
+                key = (
+                    subdir.stat_result.st_dev,
+                    subdir.stat_result.st_ino,
+                )
+                if key in visited:
+                    continue
+                visited.add(key)
+
+                ok, more_subdirs = _scan_child_entries_sync(
+                    entries,
+                    subdir.href_path,
+                    subdir.fs_path,
+                    policy,
+                    depth=depth,
+                    child_depth=child_depth,
+                )
+                if not ok:
+                    return _PropfindScanResult(depth_exceeded=True)
+                next_depth = child_depth + 1
+                for more in reversed(more_subdirs):
+                    stack.append((more, next_depth))
+
+    if len(entries) < PROPFIND_FANOUT_THRESHOLD:
+        return _PropfindScanResult(
+            properties={
+                entry.href_path: _create_dav_property_sync(
+                    entry.href_path, entry.fs_path, entry.stat_result, policy
+                )
+                for entry in entries
+            }
+        )
+    return _PropfindScanResult(entries=tuple(entries))
+
+
+def _build_properties_sync(
+    entries: tuple[_ScannedEntry, ...],
+    policy: PropfindPolicy,
+) -> list[DAVProperty]:
+    return [
+        _create_dav_property_sync(
+            entry.href_path, entry.fs_path, entry.stat_result, policy
+        )
+        for entry in entries
+    ]
+
+
+_scan_propfind_sync_async = aiofiles.os.wrap(_scan_propfind_sync)
+_build_properties_sync_async = aiofiles.os.wrap(_build_properties_sync)
 
 
 async def _update_extra_property(
@@ -477,60 +729,139 @@ async def _update_extra_property(
     return True
 
 
-async def _dav_response_body_generator(
+class _FileResponseBodyStream:
+    """Own a probe-opened file and make close safe before first iteration."""
+
+    def __init__(
+        self,
+        probe: _FileProbe,
+        file_size: int,
+        content_range: DAVResponseContentRange | None = None,
+        block_size: int = RESPONSE_DATA_BLOCK_SIZE,
+    ) -> None:
+        self._fp = probe.fp
+        self._first_data = probe.first_data
+        self._file_size = file_size
+        self._content_range = content_range
+        self._block_size = block_size
+        self._first_pending = content_range is None
+        self._served = 0
+        self._seek_to = (
+            content_range.content_start if content_range is not None else None
+        )
+        self._finished = False
+        self._closed = False
+        self._pending_task: asyncio.Future[bytes] | None = None
+        self._pending_requested = 0
+        self._pending_is_last = False
+        self._close_task: asyncio.Future[None] | None = None
+
+    def __aiter__(self) -> AsyncIterator[tuple[bytes, bool]]:
+        return self
+
+    async def __anext__(self) -> tuple[bytes, bool]:
+        if self._closed or self._close_task is not None:
+            raise StopAsyncIteration
+
+        if self._first_pending:
+            self._first_pending = False
+            self._served = len(self._first_data)
+            more_body = self._fp is not None and self._served < self._file_size
+            if not more_body:
+                self._finished = True
+            return self._first_data, more_body
+
+        if self._finished:
+            if self._fp is not None and not self._fp.closed:
+                await self.aclose()
+            else:
+                self._closed = True
+            raise StopAsyncIteration
+
+        if self._content_range is None:
+            requested = min(self._block_size, self._file_size - self._served)
+            is_last = self._served + requested >= self._file_size
+            seek_to: int | None = None
+        else:
+            remain = self._content_range.content_length - self._served
+            if self._fp is None or remain <= 0:
+                self._finished = True
+                raise StopAsyncIteration
+            requested = min(self._block_size, remain)
+            is_last = self._served + requested >= self._content_range.content_length
+            seek_to = self._seek_to
+
+        if self._pending_task is None:
+            new_task = asyncio.ensure_future(
+                _read_block_async(self._fp, requested, is_last, seek_to=seek_to)
+            )
+            self._pending_task = new_task
+            self._pending_requested = requested
+            self._pending_is_last = is_last
+            self._seek_to = None
+
+        pending_task = self._pending_task
+        assert pending_task is not None
+        try:
+            data = await asyncio.shield(pending_task)
+        except asyncio.CancelledError:
+            raise
+        except BaseException:
+            self._pending_task = None
+            self._finished = True
+            raise
+
+        self._pending_task = None
+        self._served += len(data)
+        if self._pending_is_last or len(data) < self._pending_requested:
+            self._finished = True
+        return data, not self._finished
+
+    def _ensure_close_task(self) -> asyncio.Future[None]:
+        if self._close_task is not None:
+            return self._close_task
+
+        async def _drain_and_close() -> None:
+            pending_task = self._pending_task
+            self._pending_task = None
+            if pending_task is not None and not pending_task.done():
+                try:
+                    await pending_task
+                except BaseException:
+                    pass
+            fp = self._fp
+            if fp is not None and not fp.closed:
+                try:
+                    await _close_fp(fp)
+                except Exception as e:
+                    logger.warning(f"close file response stream failed: {e}")
+
+        self._close_task = asyncio.ensure_future(_drain_and_close())
+        return self._close_task
+
+    async def aclose(self) -> None:
+        self._closed = True
+        close_task = self._ensure_close_task()
+        cancelled = False
+        while True:
+            try:
+                await asyncio.shield(close_task)
+            except asyncio.CancelledError:
+                cancelled = True
+                continue
+            else:
+                break
+        if cancelled:
+            raise asyncio.CancelledError
+
+
+def _dav_response_body_stream(
     probe: _FileProbe,
     file_size: int,
     content_range: DAVResponseContentRange | None = None,
     block_size: int = RESPONSE_DATA_BLOCK_SIZE,
-) -> DAVResponseBodyGenerator:
-    """consume the probe: stream first_data plus the remaining blocks of
-    the already-open fp (None -> nothing more to stream).  Reads are
-    ledgered by file_size (or the range span) so the final read closes
-    the fp in its own hop; a short read inside the ledger (file
-    truncated under us) ends the stream with more_body=False."""
-    fp = probe.fp
-    try:
-        if content_range is None:
-            served = len(probe.first_data)
-            more_body = fp is not None and served < file_size
-            yield probe.first_data, more_body
-
-            if fp is None:
-                return
-            while more_body:
-                requested = min(block_size, file_size - served)
-                data = await _read_block_async(
-                    fp, requested, served + requested >= file_size
-                )
-                served += len(data)
-                more_body = served < file_size and len(data) == requested
-                yield data, more_body
-                if len(data) < requested:
-                    # EOF proven inside the ledger (truncation race) —
-                    # the read already closed the fp
-                    break
-
-        else:
-            if fp is None:
-                return
-            remain = content_range.content_length
-            served = 0
-            seek_to: int | None = content_range.content_start
-            while served < remain:
-                requested = min(block_size, remain - served)
-                data = await _read_block_async(
-                    fp, requested, served + requested >= remain, seek_to=seek_to
-                )
-                seek_to = None
-                served += len(data)
-                more_body = served < remain and len(data) == requested
-                yield data, more_body
-                if len(data) < requested:
-                    break
-
-    finally:
-        if fp is not None and not fp.closed:
-            await _close_fp(fp)
+) -> DAVResponseBodyStream:
+    return _FileResponseBodyStream(probe, file_size, content_range, block_size)
 
 
 class FileSystemProvider(DAVProvider):
@@ -583,6 +914,26 @@ class FileSystemProvider(DAVProvider):
         stat_result = await aiofiles.os.stat(fs_path)
         return generate_etag(stat_result.st_size, stat_result.st_mtime)
 
+    async def _parent_collection_exists(
+        self, request: DAVRequest, parent_dist_path: DAVPath
+    ) -> bool:
+        fs_path = self._get_fs_path(parent_dist_path, request.username)
+        try:
+            stat_result = await aiofiles.os.stat(fs_path)
+        except FileNotFoundError:
+            return False
+        return S_ISDIR(stat_result.st_mode)
+
+    async def _lock_target_exists(
+        self, request: DAVRequest, target_dist_path: DAVPath
+    ) -> bool:
+        fs_path = self._get_fs_path(target_dist_path, request.username)
+        try:
+            await aiofiles.os.stat(fs_path)
+        except FileNotFoundError:
+            return False
+        return True
+
     async def _get_res_etag_from_res_dist_path(
         self, res_dist_path: DAVPath, username: str | None = None
     ) -> str:
@@ -592,7 +943,7 @@ class FileSystemProvider(DAVProvider):
 
     @staticmethod
     def _get_fs_properties_path(path: Path) -> Path:
-        return path.parent.joinpath(f"{path.name}{DAV_RESERVED_FILE_SUFFIX_EXTENSION}")
+        return _get_fs_properties_path(path)
 
     async def _create_dav_property_obj(
         self,
@@ -603,70 +954,19 @@ class FileSystemProvider(DAVProvider):
         *,
         fetch_extra: bool = True,
     ) -> DAVProperty:
-        is_collection = S_ISDIR(stat_result.st_mode)
-
-        # basic
-        if is_collection:
-            basic_data = DAVPropertyBasicData(
-                is_collection=is_collection,
-                display_name=href_path.name,
-                creation_date=DAVTime(stat_result.st_ctime),
-                last_modified=DAVTime(stat_result.st_mtime),
-            )
-
-        else:
-            content_type, content_encoding = guess_type(self.config, fs_path)
-            if self.config.text_file_charset_detect.enable:
-                charset = await detect_charset(fs_path, content_type)
-                if charset is None:
-                    charset = self.config.text_file_charset_detect.default
-            else:
-                charset = None
-
-            basic_data = DAVPropertyBasicData(
-                is_collection=is_collection,
-                display_name=href_path.name,
-                creation_date=DAVTime(stat_result.st_ctime),
-                last_modified=DAVTime(stat_result.st_mtime),
-                content_type="" if content_type is None else content_type,
-                content_charset=charset,
-                content_length=stat_result.st_size,
-                content_encoding=content_encoding,
-            )
-
-        dav_property = DAVProperty(
-            href_path=href_path, is_collection=is_collection, basic_data=basic_data
+        policy = self.build_propfind_policy(request)
+        if not fetch_extra:
+            policy = replace(policy, fetch_extra=False)
+        if not fetch_extra and not policy.charset_detect_enabled:
+            return _create_dav_property_sync(href_path, fs_path, stat_result, policy)
+        return await aiofiles.os.wrap(_create_dav_property_sync)(
+            href_path, fs_path, stat_result, policy
         )
-
-        # extra
-        # GET/HEAD pass fetch_extra=False: their responses carry basic data
-        # only, so the sidecar probe would be discarded work
-        if (
-            not fetch_extra
-            or self.ignore_property_extra
-            or request.propfind_only_fetch_basic
-        ):
-            return dav_property
-
-        # extra properties live in a sidecar file; a request for named
-        # properties must report 404 for the missing ones even when no
-        # sidecar exists yet
-        properties_path = self._get_fs_properties_path(fs_path)
-        extra_data: dict[DAVPropertyIdentity, str] = {}
-        if await aiofiles.ospath.exists(properties_path):
-            extra_data = await _load_extra_property(properties_path)
-            dav_property.extra_data = extra_data
-
-        s = set(request.propfind_extra_keys) - set(extra_data.keys())
-        dav_property.extra_not_found = list(s)
-
-        return dav_property
 
     async def _get_dav_property_d0(
         self, request: DAVRequest, href_path: DAVPath, fs_path: Path
     ) -> DAVProperty:
         stat_result = await aiofiles.os.stat(fs_path)
-
         return await self._create_dav_property_obj(
             request, href_path, fs_path, stat_result
         )
@@ -678,70 +978,73 @@ class FileSystemProvider(DAVProvider):
         href_path_base: DAVPath,
         fs_path_base: Path,
         infinity: bool,
-        depth_limit: int = 99,  # TODO into config
+        depth_limit: int = DEFAULT_PROVIDER_MAX_DEPTH,
     ) -> None:
-        sub_dir_names: list[str] = list()
-        dir_entry_iter = await aiofiles.os.scandir(fs_path_base)
-        for dir_entry in dir_entry_iter:
-            # reserved files (the property sidecar and the upload
-            # temporary) and legacy sidecars
-            # from before the .davext rename never surface as resources
-            if _is_reserved_file(dir_entry.name) or dir_entry.name.endswith(
-                DAV_RESERVED_FILE_SUFFIX_EXTENSION_LEGACY
-            ):
-                continue
-
-            href_path = href_path_base.add_child(dir_entry.name)
-            fs_path = fs_path_base.joinpath(dir_entry.name)
-            dav_properties[href_path] = await self._create_dav_property_obj(
-                request, href_path, fs_path, dir_entry.stat()
-            )
-
-            if dir_entry.is_dir() and infinity:
-                sub_dir_names.append(dir_entry.name)
-
-        dir_entry_iter.close()
-
-        if not infinity and depth_limit <= 0:
+        policy = self.build_propfind_policy(request)
+        policy = replace(
+            policy,
+            max_depth=clamp_propfind_depth(depth_limit, policy.max_depth),
+        )
+        depth = DAVDepth.INFINITY if infinity else DAVDepth.ONE
+        result = await _scan_propfind_sync_async(
+            href_path_base, fs_path_base, policy, depth
+        )
+        if result.missing:
             return
+        if result.depth_exceeded:
+            raise DAVExceptionPropfindFiniteDepth("PROPFIND depth limit exceeded")
+        if result.properties is not None:
+            properties = result.properties
+        else:
+            built = await _build_properties_sync_async(result.entries, policy)
+            properties = {prop.href_path: prop for prop in built}
+        for path, dav_property in properties.items():
+            if path == href_path_base:
+                continue
+            dav_properties[path] = dav_property
 
-        for sub_dir_name in sub_dir_names:
-            await self._get_dav_property_d1_infinity(
-                dav_properties=dav_properties,
-                request=request,
-                href_path_base=href_path_base.add_child(sub_dir_name),
-                fs_path_base=fs_path_base.joinpath(sub_dir_name),
-                infinity=infinity,
-                depth_limit=depth_limit - 1,
+    async def _build_propfind_properties_sharded(
+        self,
+        entries: tuple[_ScannedEntry, ...],
+        policy: PropfindPolicy,
+    ) -> list[DAVProperty]:
+        chunk_count = min(PROPFIND_SHARD_CONCURRENCY, len(entries))
+        chunk_size = (len(entries) + chunk_count - 1) // chunk_count
+        chunks = tuple(
+            tuple(entries[index : index + chunk_size])
+            for index in range(0, len(entries), chunk_size)
+        )
+        try:
+            chunk_results = await asyncio.gather(
+                *(
+                    run_bounded_executor(partial(_build_properties_sync, chunk, policy))
+                    for chunk in chunks
+                )
             )
-
-        return
+        except Exception as e:
+            logger.warning(
+                "PROPFIND shard build failed, falling back to single worker: %s", e
+            )
+            return await _build_properties_sync_async(entries, policy)
+        return [prop for chunk_result in chunk_results for prop in chunk_result]
 
     async def _do_propfind(self, request: DAVRequest) -> dict[DAVPath, DAVProperty]:
         if self._request_targets_reserved(request):
             return dict()
 
-        dav_properties: dict[DAVPath, DAVProperty] = dict()
-
-        base_fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
-        if not await aiofiles.ospath.exists(base_fs_path):
-            return dav_properties
-
-        dav_properties[request.src_path] = await self._get_dav_property_d0(
-            request, request.src_path, base_fs_path
+        base_fs_path = self._get_fs_path(request.dist_src_path, request.username)
+        policy = self.build_propfind_policy(request)
+        result = await _scan_propfind_sync_async(
+            request.src_path, base_fs_path, policy, request.depth
         )
-
-        if request.depth != DAVDepth.ZERO and await aiofiles.ospath.isdir(base_fs_path):
-            # is not d0 and is dir
-            await self._get_dav_property_d1_infinity(
-                dav_properties=dav_properties,
-                request=request,
-                href_path_base=request.src_path,
-                fs_path_base=base_fs_path,
-                infinity=request.depth == DAVDepth.INFINITY,
-            )
-
-        return dav_properties
+        if result.depth_exceeded:
+            raise DAVExceptionPropfindFiniteDepth("PROPFIND depth limit exceeded")
+        if result.missing:
+            return dict()
+        if result.properties is not None:
+            return result.properties
+        built = await self._build_propfind_properties_sharded(result.entries, policy)
+        return {prop.href_path: prop for prop in built}
 
     async def _do_proppatch(self, request: DAVRequest) -> int:
         if self._request_targets_reserved(request):
@@ -785,7 +1088,7 @@ class FileSystemProvider(DAVProvider):
     async def _do_get(self, request: DAVRequest) -> tuple[
         int,
         DAVPropertyBasicData | None,
-        DAVResponseBodyGenerator | None,
+        DAVResponseBodyStream | None,
         DAVResponseContentRange | None,
     ]:
         if self._request_targets_reserved(request):
@@ -817,7 +1120,7 @@ class FileSystemProvider(DAVProvider):
             return (
                 200,
                 dav_property.basic_data,
-                _dav_response_body_generator(probe, file_size),
+                _dav_response_body_stream(probe, file_size),
                 None,
             )
 
@@ -847,7 +1150,7 @@ class FileSystemProvider(DAVProvider):
             return (
                 200,
                 dav_property.basic_data,
-                _dav_response_body_generator(probe, file_size),
+                _dav_response_body_stream(probe, file_size),
                 None,
             )
 
@@ -855,7 +1158,7 @@ class FileSystemProvider(DAVProvider):
         return (
             206,
             dav_property.basic_data,
-            _dav_response_body_generator(probe, file_size, response_content_range),
+            _dav_response_body_stream(probe, file_size, response_content_range),
             response_content_range,
         )
 

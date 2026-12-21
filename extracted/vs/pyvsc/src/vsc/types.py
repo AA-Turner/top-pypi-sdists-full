@@ -28,6 +28,7 @@ from vsc.impl.enum_info import EnumInfo
 from vsc.impl.expr_mode import is_expr_mode
 from vsc.model.bin_expr_type import BinExprType
 from vsc.model.enum_field_model import EnumFieldModel
+from vsc.model.field_model import note_rand_mode_change
 from vsc.model.expr_array_subscript_model import ExprArraySubscriptModel
 from vsc.model.expr_array_sum_model import ExprArraySumModel
 from vsc.model.expr_bin_model import ExprBinModel
@@ -438,9 +439,8 @@ def _safe_to_expr_model(value):
 class rangelist(object):
     
     def __init__(self, *args):
-        if len(args) == 0:
-            raise Exception("Empty rangelist specified")
-
+        # An empty rangelist is the empty set: 'inside' it never holds and
+        # 'not_inside' it always does. Fill it later with append()/extend() (#128).
         self.range_l = ExprRangelistModel()
         for i in range(-1,-(len(args)+1), -1):
             a = args[i]
@@ -595,6 +595,7 @@ class type_base(object):
     @rand_mode.setter
     def rand_mode(self, v):
         self._int_field_info.model.rand_mode = bool(v)
+        note_rand_mode_change()
 
     @property
     def val(self):
@@ -1322,7 +1323,7 @@ class list_t(object):
             idx_e = pop_expr()
                  
             return expr_subscript(ExprArraySubscriptModel(
-                ExprFieldRefModel(self.get_model()),
+                self._ref_model(),
                 idx_e))
             
 #             if is_foreach_arr(self):
@@ -1390,7 +1391,22 @@ class list_t(object):
         return ret
 
     def to_expr(self):
-        return expr(ExprFieldRefModel(self.get_model()))
+        return expr(self._ref_model())
+
+    def _ref_model(self):
+        """Reference to this list. A covergroup sample argument (or a field
+        of one) is referenced through its index path from the covergroup,
+        since sample() replaces the argument's model with the one passed in.
+        """
+        fi = self._int_field_info
+        if fi.id != -1:
+            id_l = []
+            while fi.parent is not None:
+                id_l.insert(0, fi.id)
+                fi = fi.parent
+            if fi.root_e is not None:
+                return ExprIndexedFieldRefModel(fi.root_e, id_l)
+        return ExprFieldRefModel(self.get_model())
 
     
 class rand_list_t(list_t):

@@ -31,6 +31,12 @@ _SKILL_ENTRY_FILE = "SKILL.md"
 _SKILL_ROOT = ".vibe/skills"
 _NON_NAME_CHARS = re.compile(r"[^a-z0-9]+")
 _MAX_SKILL_NAME_LENGTH = 64
+# A file or folder name a sandbox holds as it is: no separator, no dot segment, nothing a shell or a
+# URL would change.
+_SAFE_PATH_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+type Sha256Hex = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+"""A SHA-256 digest as lowercase hex."""
 
 
 class SkillSourceFile(RuntimeModel):
@@ -61,7 +67,7 @@ type SkillSourceConfiguration = Annotated[
 class RegistrySkillPin(RuntimeModel):
     id: UUID
     version: Annotated[int, Field(ge=1)]
-    digest: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    digest: Sha256Hex
 
 
 class RegistrySkillAsset(RuntimeModel):
@@ -75,7 +81,7 @@ class RegistrySkillAsset(RuntimeModel):
 class RegistrySkillContent(RuntimeModel):
     id: UUID
     version: Annotated[int, Field(ge=1)]
-    digest: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    digest: Sha256Hex
     name: str | None = None
     display_name: Annotated[str, Field(min_length=1)]
     description: Annotated[str, Field(min_length=1)]
@@ -98,7 +104,7 @@ class SkillMaterializationReceipt(RuntimeModel):
     entry: SkillCatalogEntry
     mountpoint: Annotated[str, Field(min_length=1)]
     workspace: Annotated[str, Field(min_length=1)]
-    digest: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    digest: Sha256Hex
     files: list[MaterializedSkillFile] = Field(default_factory=list)
 
 
@@ -110,7 +116,7 @@ class SkillSourceMaterialization(RuntimeModel):
 
 class SkillSnapshot(RuntimeModel):
     materializations: list[SkillSourceMaterialization] = Field(default_factory=list)
-    fingerprint: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] = "0" * 64
+    fingerprint: Sha256Hex = "0" * 64
 
     @property
     def entries(self) -> list[SkillCatalogEntry]:
@@ -750,22 +756,23 @@ def _normalized_source_files(
     return dict(sorted(normalized.items(), key=lambda item: item[0].encode("utf-8")))
 
 
+def skill_md_frontmatter_source(markdown: bytes) -> str:
+    """The YAML source of a ``SKILL.md``'s frontmatter: the lines between its two ``---`` lines,
+    each with its line break.
+
+    Raises ``SkillMaterializationError`` for a file that is not UTF-8 or has no frontmatter.
+    """
+
+    # YAML 1.2 breaks lines only on \n, \r\n and \r, so the frontmatter's lines are split as it
+    # does: a U+2028 inside a quoted value stays in that value.
+    frontmatter, _body = _split_skill_markdown(markdown, yaml_1_2_line_breaks=True)
+    return "".join(f"{line}\n" for line in frontmatter)
+
+
 def _parse_local_skill_markdown(markdown: bytes) -> tuple[str, str, str]:
+    frontmatter, body_lines = _split_skill_markdown(markdown)
     try:
-        text = markdown.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise SkillMaterializationError(f"{_SKILL_ENTRY_FILE} must be valid UTF-8") from exc
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        raise SkillMaterializationError(f"{_SKILL_ENTRY_FILE} must start with YAML frontmatter")
-    try:
-        closing = next(
-            index for index, line in enumerate(lines[1:], start=1) if line.rstrip() == "---"
-        )
-    except StopIteration as exc:
-        raise SkillMaterializationError(f"{_SKILL_ENTRY_FILE} must close YAML frontmatter") from exc
-    try:
-        metadata = yaml.safe_load("\n".join(lines[1:closing]))
+        metadata = yaml.safe_load("\n".join(frontmatter))
     except yaml.YAMLError as exc:
         raise SkillMaterializationError(
             f"{_SKILL_ENTRY_FILE} frontmatter is not valid YAML: {exc}"
@@ -778,7 +785,7 @@ def _parse_local_skill_markdown(markdown: bytes) -> tuple[str, str, str]:
     if not isinstance(metadata, dict):
         raise SkillMaterializationError(f"{_SKILL_ENTRY_FILE} frontmatter must be a YAML mapping")
 
-    body = "\n".join(lines[closing + 1 :]).strip()
+    body = "\n".join(body_lines).strip()
     if not body:
         raise SkillMaterializationError(f"{_SKILL_ENTRY_FILE} metadata or content is invalid")
     try:
@@ -804,6 +811,27 @@ def _parse_local_skill_markdown(markdown: bytes) -> tuple[str, str, str]:
             f" over the {MAX_SKILL_DESCRIPTION_LENGTH}-character limit"
         )
     return definition.name, definition.description, body
+
+
+def _split_skill_markdown(
+    markdown: bytes, *, yaml_1_2_line_breaks: bool = False
+) -> tuple[list[str], list[str]]:
+    """The lines of a ``SKILL.md``'s frontmatter and of its body."""
+
+    try:
+        text = markdown.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SkillMaterializationError(f"{_SKILL_ENTRY_FILE} must be valid UTF-8") from exc
+    lines = re.split(r"\r\n|\r|\n", text) if yaml_1_2_line_breaks else text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        raise SkillMaterializationError(f"{_SKILL_ENTRY_FILE} must start with YAML frontmatter")
+    try:
+        closing = next(
+            index for index, line in enumerate(lines[1:], start=1) if line.rstrip() == "---"
+        )
+    except StopIteration as exc:
+        raise SkillMaterializationError(f"{_SKILL_ENTRY_FILE} must close YAML frontmatter") from exc
+    return lines[1:closing], lines[closing + 1 :]
 
 
 def _format_size(count: int) -> str:
@@ -944,6 +972,13 @@ def normalized_skill_file_path(path: str) -> str:
     return normalized
 
 
+def is_safe_path_segment(segment: str) -> bool:
+    """Whether ``segment`` can name a file or folder in a sandbox as it is, as a skill's folder
+    under the skills root does."""
+
+    return _SAFE_PATH_SEGMENT.fullmatch(segment) is not None
+
+
 def _absolute_path(path: str, *, label: str) -> str:
     pure_path = PurePosixPath(path)
     if not path or "\0" in path or not pure_path.is_absolute() or ".." in pure_path.parts:
@@ -1037,6 +1072,7 @@ __all__ = [
     "RegistrySkillAsset",
     "RegistrySkillPin",
     "RegistrySkillSource",
+    "Sha256Hex",
     "SkillCatalogEntry",
     "SkillCatalogState",
     "SkillFolder",
@@ -1051,8 +1087,10 @@ __all__ = [
     "SkillVerificationRequest",
     "SkillWriteFile",
     "SkillWriteRequest",
+    "is_safe_path_segment",
     "local_skill_folder",
     "normalized_skill_file_path",
+    "skill_md_frontmatter_source",
     "prepare_skill_sources",
     "registry_skill_folder",
     "skill_catalog_fingerprint",

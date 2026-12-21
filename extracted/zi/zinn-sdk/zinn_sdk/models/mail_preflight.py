@@ -36,7 +36,8 @@ class MailPreflight:
             reason_code (MailPreflightReasonCode): What was found, as a stable code the client translates: `ready` (no mail
                 anywhere else, safe), `already_ours` (already points here, safe), `foreign_mx` (live mail elsewhere would be
                 replaced), `zone_unreadable` (the zone could not be read), `no_nameservers` (the domain has no public
-                nameservers, so it receives no mail and cannot be set up yet).
+                nameservers, so it receives no mail and cannot be set up yet), `has_mail_service` (the domain already has a live
+                mail service in this organisation; one per domain, so open that one).
             warnings (list[str]): Non-blocking observations about the zone.
     """
 

@@ -41,6 +41,8 @@ class HyperLogLog:
             It takes the input passed to the `update` method and
             returns an integer that can be encoded with 32 bits.
             The default hash function is based on SHA1 from hashlib_.
+            Pickling keeps a custom hash function, so it must be picklable
+            itself, for example a module-level function rather than a lambda.
         hashobj (**deprecated**): This argument is deprecated since version
             1.4.0. It is a no-op and has been replaced by `hashfunc`.
 
@@ -51,6 +53,7 @@ class HyperLogLog:
     # The range of the hash values used for HyperLogLog
     _hash_range_bit = 32
     _hash_range_byte = 4
+    _default_hashfunc = staticmethod(sha1_hash32)
 
     def _get_alpha(self, p):
         if not (4 <= p <= 16):
@@ -78,6 +81,8 @@ class HyperLogLog:
             # Check if the register has the correct type
             if not isinstance(reg, np.ndarray):
                 raise ValueError("The imported register must be a numpy.ndarray.")
+            if reg.ndim != 1:
+                raise ValueError("The imported register must be a 1-dimensional array.")
             # We have to check if the imported register has the correct length.
             self.m = reg.size
             self.p = _bit_length(self.m) - 1
@@ -148,8 +153,8 @@ class HyperLogLog:
             float: The estimated cardinality.
 
         """
-        # Use HyperLogLog estimation function
-        e = self.alpha * float(self.m**2) / np.sum(2.0 ** (-self.reg))
+        # Cast before negation so unsigned imported registers do not wrap.
+        e = self.alpha * float(self.m**2) / np.sum(2.0 ** (-self.reg.astype(np.float64)))
         # Small range correction
         small_range_threshold = (5.0 / 2.0) * self.m
         if abs(e - small_range_threshold) / small_range_threshold < 0.15:
@@ -160,7 +165,10 @@ class HyperLogLog:
             )
         if e <= small_range_threshold:
             num_zero = self.m - np.count_nonzero(self.reg)
-            return self._linearcounting(num_zero)
+            # Linear counting is only defined when at least one register is zero;
+            # otherwise the raw estimate is used (Flajolet et al., 2007, Figure 3).
+            if num_zero > 0:
+                return self._linearcounting(num_zero)
         # Normal range, no correction
         if e <= (1.0 / 30.0) * (1 << 32):
             return e
@@ -278,7 +286,7 @@ class HyperLogLog:
         return p_size + reg_val_size * self.m
 
     def serialize(self, buf):
-        if len(buf) < self.bytesize():
+        if memoryview(buf).nbytes < self.bytesize():
             raise ValueError(
                 "The buffer does not have enough space\
                     for holding this HyperLogLog."
@@ -304,15 +312,25 @@ class HyperLogLog:
     def __getstate__(self):
         buf = bytearray(self.bytesize())
         self.serialize(buf)
-        return buf
+        # A sketch with the default hash function keeps the buffer-only
+        # state, so earlier versions can still read it.
+        if self.hashfunc is self._default_hashfunc:
+            return buf
+        return (buf, self.hashfunc)
 
-    def __setstate__(self, buf):
+    def __setstate__(self, state):
+        # State written by earlier versions, or for the default hash
+        # function, is the buffer alone.
+        if isinstance(state, tuple):
+            buf, hashfunc = state
+        else:
+            buf, hashfunc = state, self._default_hashfunc
         size = struct.calcsize("B")
         try:
             p = struct.unpack_from("B", buf, 0)[0]
         except TypeError:
             p = struct.unpack_from("B", memoryview(buf), 0)[0]
-        self.__init__(p=p)
+        self.__init__(p=p, hashfunc=hashfunc)
         offset = size
         try:
             self.reg = np.array(struct.unpack_from("%dB" % self.m, buf, offset), dtype=np.int8)
@@ -340,6 +358,8 @@ class HyperLogLogPlusPlus(HyperLogLog):
             It takes the input passed to the `update` method and
             returns an integer that can be encoded with 64 bits.
             The default hash function is based on SHA1 from hashlib_.
+            Pickling keeps a custom hash function, so it must be picklable
+            itself, for example a module-level function rather than a lambda.
         hashobj (**deprecated**): This argument is deprecated since version
             1.4.0. It is a no-op and has been replaced by `hashfunc`.
 
@@ -347,6 +367,7 @@ class HyperLogLogPlusPlus(HyperLogLog):
 
     _hash_range_bit = 64
     _hash_range_byte = 8
+    _default_hashfunc = staticmethod(sha1_hash64)
 
     def __init__(
         self,
@@ -374,8 +395,8 @@ class HyperLogLogPlusPlus(HyperLogLog):
             lc = self._linearcounting(num_zero)
             if lc <= self._get_threshold(self.p):
                 return lc
-        # Use HyperLogLog estimation function
-        e = self.alpha * float(self.m**2) / np.sum(2.0 ** (-self.reg))
+        # Cast before negation so unsigned imported registers do not wrap.
+        e = self.alpha * float(self.m**2) / np.sum(2.0 ** (-self.reg.astype(np.float64)))
         if e <= 5 * self.m:
             return e - self._estimate_bias(e, self.p)
         return e

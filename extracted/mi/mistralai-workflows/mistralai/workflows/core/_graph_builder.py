@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import inspect
+import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Literal, get_type_hints
@@ -193,8 +194,19 @@ def _resolve(expr: ast.expr, module_ns: dict[str, Any]) -> Any:
         obj = _resolve(expr.value, module_ns)
         if obj is None:
             return None
+        # On an instance, read its own __dict__ then its class, never the instance itself:
+        # that would run its __getattr__, and a structlog proxy would bind on first access
+        # and take this module's name as its logger name.
         try:
-            return getattr(obj, expr.attr)
+            if isinstance(obj, (types.ModuleType, type)):
+                return getattr(obj, expr.attr)
+            try:
+                instance_attrs = object.__getattribute__(obj, "__dict__")
+            except AttributeError:
+                instance_attrs = {}
+            if expr.attr in instance_attrs:
+                return instance_attrs[expr.attr]
+            return getattr(type(obj), expr.attr)
         except Exception:
             return None
     return None

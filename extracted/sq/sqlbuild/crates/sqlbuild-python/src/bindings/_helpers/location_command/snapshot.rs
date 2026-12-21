@@ -15,11 +15,14 @@ use sqlbuild_discovery::project_validation::main::validate_orchestration_names::
 use sqlbuild_orchestration::discovered_sets::constants::{
     DISCOVERED_ASSETS_DOCUMENT, DISCOVERED_DOCUMENT,
 };
-use sqlbuild_orchestration::snapshots::constants::{JANITOR_DOCUMENT, VARIABLES_DOCUMENT};
+use sqlbuild_orchestration::snapshots::constants::{
+    JANITOR_DOCUMENT, SEMANTIC_DOCUMENT, VARIABLES_DOCUMENT,
+};
 use sqlbuild_orchestration::snapshots::models::{SnapshotInput, SnapshotNode};
 use sqlbuild_python_base::boundary::models::KeywordArguments;
 use sqlbuild_python_base::orchestration_reads::main::environment_hash::environment_hash;
 use sqlbuild_python_base::records::main::fields::field::field;
+use sqlbuild_python_compile::manifest::main::semantic_text::semantic_text;
 use sqlbuild_python_front::command_runtime::main::published_concurrency::published_concurrency;
 use sqlbuild_python_front::discovered_sets::main::for_each_assets::for_each_assets;
 use sqlbuild_python_front::discovered_sets::main::used_discovered_sets::used_discovered_sets;
@@ -37,6 +40,7 @@ use sqlbuild_python_project::project_snapshot::main::compile_declarations::compi
 use sqlbuild_python_project::project_snapshot::main::compile_project_roles::compile_project_roles;
 use sqlbuild_python_project::project_snapshot::main::model_nodes::model_nodes;
 use sqlbuild_python_project::project_snapshot::main::providers_document::providers_document;
+use sqlbuild_python_project::project_snapshot::main::published_upstream::published_upstream;
 use sqlbuild_python_project::project_snapshot::main::python_declarations::python_declarations;
 use sqlbuild_python_project::project_snapshot::main::resource_nodes::resource_nodes;
 use sqlbuild_python_project::project_snapshot::models::NativeOrchestrationSnapshot;
@@ -99,19 +103,17 @@ pub(crate) fn orchestration_snapshot<'py>(
     }
     input.sqb_version = env!("CARGO_PKG_VERSION").into();
     input.environment_hash = environment_hash(py, &project_dir, env!("CARGO_PKG_VERSION"))?;
-    let owner = project.owner().bind(py).borrow();
-    let (nodes, columns) = model_nodes(py, &project, &owner, input.nodes)?;
+    let (nodes, columns, selected) = snapshot_nodes(
+        &project,
+        &discovered_inputs,
+        std::mem::take(&mut input.nodes),
+    )?;
     input.nodes = nodes;
     if !columns.is_empty() {
         input
             .documents
             .insert("columns".into(), serde_json::Value::Object(columns));
     }
-    input.nodes = resource_nodes(py, &project, &owner, input.nodes)?;
-    drop(owner);
-    let selected =
-        ProjectSelection::new((&project).into_pyobject(py)?.as_any(), &discovered_inputs)?;
-    input.nodes = python_nodes(&selected, input.nodes)?;
     if let Some(providers) = providers_document(&discovered_inputs, &input.nodes)? {
         input.documents.insert("providers".into(), providers);
     }
@@ -174,6 +176,11 @@ pub(crate) fn orchestration_snapshot<'py>(
     if let Some(lineage) = column_lineage_document(project.as_any())? {
         input.documents.insert("lineage".into(), lineage);
     }
+    if let Some(semantic) = semantic_text(project.as_any(), &discovered_inputs)? {
+        let document: Value = serde_json::from_str(&semantic)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        input.documents.insert(SEMANTIC_DOCUMENT.into(), document);
+    }
     input.nodes = identity_nodes(project.as_any(), input.nodes)?;
     input.nodes = load_nodes(project.as_any(), input.nodes)?;
     if let Some(variables) = variables_document(
@@ -187,6 +194,39 @@ pub(crate) fn orchestration_snapshot<'py>(
         input.documents.insert(VARIABLES_DOCUMENT.into(), variables);
     }
     Ok(NativeOrchestrationSnapshot { input })
+}
+
+/// A snapshot's published nodes, its models' columns and the project's selection.
+type SnapshotNodes = (
+    BTreeMap<String, SnapshotNode>,
+    serde_json::Map<String, Value>,
+    ProjectSelection,
+);
+
+/// The compiled project's model, resource and Python nodes, the passes that give every published node its `deps`, with the models' columns and the project's selection.
+fn snapshot_nodes(
+    project: &PyRef<'_, NativeProjectView>,
+    discovered_inputs: &Bound<'_, PyAny>,
+    nodes: BTreeMap<String, SnapshotNode>,
+) -> PyResult<SnapshotNodes> {
+    let py = project.py();
+    let owner = project.owner().bind(py).borrow();
+    let (nodes, columns) = model_nodes(py, project, &owner, nodes)?;
+    let nodes = resource_nodes(py, project, &owner, nodes)?;
+    drop(owner);
+    let selected = ProjectSelection::new(project.into_pyobject(py)?.as_any(), discovered_inputs)?;
+    Ok((python_nodes(&selected, nodes)?, columns, selected))
+}
+
+/// Each node's direct upstream keys in the compiled project inside `compiled`, a `CompiledProjectPhaseResult`, as a snapshot of it would publish them.
+pub(crate) fn compiled_upstream(
+    compiled: &Bound<'_, PyAny>,
+    discovered_inputs: &Bound<'_, PyAny>,
+) -> PyResult<BTreeMap<String, Vec<String>>> {
+    let project = field(compiled, "project")?;
+    let view = project.cast::<NativeProjectView>()?.borrow();
+    let (nodes, _, _) = snapshot_nodes(&view, discovered_inputs, BTreeMap::new())?;
+    Ok(published_upstream(&nodes))
 }
 
 /// Python nodes publish their `deps` and tags, and each intermediate loader publishes the source it writes, so the server orders, selects and grants them as the CLI does.

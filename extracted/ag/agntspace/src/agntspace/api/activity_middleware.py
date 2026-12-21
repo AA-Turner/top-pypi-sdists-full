@@ -173,6 +173,11 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     ("PUT",    "/api/file-inboxes/setup",              "user",          "file_inbox_policy", "User changed file inbox rules",      "high"),
     ("POST",   "/api/focus",                           "user",          "focus_session",     "User used the focus timer",          "low"),
     ("PUT",    "/api/focus",                           "user",          "focus_goal_updated","User changed the focus daily goal",  "low"),
+    ("PUT",    "/api/agent-runs/ci/learning/lessons", "user", "ci_registry_edited", "User edited a registry lesson", "medium"),
+    ("PUT",    "/api/agent-runs/ci/learning",          "user",          "ci_lesson_reviewed", "User reviewed a CI prevention rule", "medium"),
+    ("POST",   "/api/agent-runs/ci/learning/check",    "user",          "ci_lesson_checked", "User requested CI guidance or checked paths", "low"),
+    ("PUT",    "/api/agent-runs/ci/github-app",        "user",          "github_app_connected", "User connected or refreshed a GitHub App", "medium"),
+    ("DELETE", "/api/agent-runs/ci/github-app",        "user",          "github_app_disconnected", "User disconnected a GitHub App", "medium"),
     ("PUT",    "/api/agent-runs/ci/settings",          "user",          "agent_runs_ci_settings", "User changed which GitHub repositories Agent runs watches", "low"),
     ("POST",   "/api/agent-runs/{run_id}/cancel",      "user",          "agent_run_cancel_requested", "User asked a coding agent run to stop", "medium"),
     # The routes log their own richer event (run title, repo, PRs) and mark it recorded.

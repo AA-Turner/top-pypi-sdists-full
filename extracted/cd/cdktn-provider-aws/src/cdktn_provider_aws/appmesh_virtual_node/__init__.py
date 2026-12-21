@@ -1,7 +1,7 @@
 r'''
 # `aws_appmesh_virtual_node`
 
-Refer to the Terraform Registry for docs: [`aws_appmesh_virtual_node`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node).
+Refer to the Terraform Registry for docs: [`aws_appmesh_virtual_node`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class AppmeshVirtualNode(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNode",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node aws_appmesh_virtual_node}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node aws_appmesh_virtual_node}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class AppmeshVirtualNode(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node aws_appmesh_virtual_node} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node aws_appmesh_virtual_node} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#mesh_name AppmeshVirtualNode#mesh_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#name AppmeshVirtualNode#name}.
-        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#spec AppmeshVirtualNode#spec}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#id AppmeshVirtualNode#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#mesh_owner AppmeshVirtualNode#mesh_owner}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#region AppmeshVirtualNode#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tags AppmeshVirtualNode#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tags_all AppmeshVirtualNode#tags_all}.
+        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#mesh_name AppmeshVirtualNode#mesh_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#name AppmeshVirtualNode#name}.
+        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#spec AppmeshVirtualNode#spec}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#id AppmeshVirtualNode#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#mesh_owner AppmeshVirtualNode#mesh_owner}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#region AppmeshVirtualNode#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tags AppmeshVirtualNode#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tags_all AppmeshVirtualNode#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class AppmeshVirtualNode(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the AppmeshVirtualNode to import.
-        :param import_from_id: The id of the existing AppmeshVirtualNode that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing AppmeshVirtualNode that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the AppmeshVirtualNode to import is found.
         '''
         if __debug__:
@@ -150,11 +150,11 @@ class AppmeshVirtualNode(
         service_discovery: typing.Optional[typing.Union["AppmeshVirtualNodeSpecServiceDiscovery", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param backend: backend block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#backend AppmeshVirtualNode#backend}
-        :param backend_defaults: backend_defaults block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#backend_defaults AppmeshVirtualNode#backend_defaults}
-        :param listener: listener block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#listener AppmeshVirtualNode#listener}
-        :param logging: logging block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#logging AppmeshVirtualNode#logging}
-        :param service_discovery: service_discovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#service_discovery AppmeshVirtualNode#service_discovery}
+        :param backend: backend block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#backend AppmeshVirtualNode#backend}
+        :param backend_defaults: backend_defaults block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#backend_defaults AppmeshVirtualNode#backend_defaults}
+        :param listener: listener block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#listener AppmeshVirtualNode#listener}
+        :param logging: logging block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#logging AppmeshVirtualNode#logging}
+        :param service_discovery: service_discovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#service_discovery AppmeshVirtualNode#service_discovery}
         '''
         value = AppmeshVirtualNodeSpec(
             backend=backend,
@@ -401,14 +401,14 @@ class AppmeshVirtualNodeConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#mesh_name AppmeshVirtualNode#mesh_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#name AppmeshVirtualNode#name}.
-        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#spec AppmeshVirtualNode#spec}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#id AppmeshVirtualNode#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#mesh_owner AppmeshVirtualNode#mesh_owner}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#region AppmeshVirtualNode#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tags AppmeshVirtualNode#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tags_all AppmeshVirtualNode#tags_all}.
+        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#mesh_name AppmeshVirtualNode#mesh_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#name AppmeshVirtualNode#name}.
+        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#spec AppmeshVirtualNode#spec}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#id AppmeshVirtualNode#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#mesh_owner AppmeshVirtualNode#mesh_owner}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#region AppmeshVirtualNode#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tags AppmeshVirtualNode#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tags_all AppmeshVirtualNode#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -529,14 +529,14 @@ class AppmeshVirtualNodeConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def mesh_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#mesh_name AppmeshVirtualNode#mesh_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#mesh_name AppmeshVirtualNode#mesh_name}.'''
         result = self._values.get("mesh_name")
         assert result is not None, "Required property 'mesh_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#name AppmeshVirtualNode#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#name AppmeshVirtualNode#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -545,7 +545,7 @@ class AppmeshVirtualNodeConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def spec(self) -> "AppmeshVirtualNodeSpec":
         '''spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#spec AppmeshVirtualNode#spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#spec AppmeshVirtualNode#spec}
         '''
         result = self._values.get("spec")
         assert result is not None, "Required property 'spec' is missing"
@@ -553,7 +553,7 @@ class AppmeshVirtualNodeConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#id AppmeshVirtualNode#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#id AppmeshVirtualNode#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -563,7 +563,7 @@ class AppmeshVirtualNodeConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def mesh_owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#mesh_owner AppmeshVirtualNode#mesh_owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#mesh_owner AppmeshVirtualNode#mesh_owner}.'''
         result = self._values.get("mesh_owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -571,20 +571,20 @@ class AppmeshVirtualNodeConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#region AppmeshVirtualNode#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#region AppmeshVirtualNode#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tags AppmeshVirtualNode#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tags AppmeshVirtualNode#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tags_all AppmeshVirtualNode#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tags_all AppmeshVirtualNode#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -622,11 +622,11 @@ class AppmeshVirtualNodeSpec:
         service_discovery: typing.Optional[typing.Union["AppmeshVirtualNodeSpecServiceDiscovery", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param backend: backend block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#backend AppmeshVirtualNode#backend}
-        :param backend_defaults: backend_defaults block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#backend_defaults AppmeshVirtualNode#backend_defaults}
-        :param listener: listener block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#listener AppmeshVirtualNode#listener}
-        :param logging: logging block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#logging AppmeshVirtualNode#logging}
-        :param service_discovery: service_discovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#service_discovery AppmeshVirtualNode#service_discovery}
+        :param backend: backend block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#backend AppmeshVirtualNode#backend}
+        :param backend_defaults: backend_defaults block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#backend_defaults AppmeshVirtualNode#backend_defaults}
+        :param listener: listener block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#listener AppmeshVirtualNode#listener}
+        :param logging: logging block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#logging AppmeshVirtualNode#logging}
+        :param service_discovery: service_discovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#service_discovery AppmeshVirtualNode#service_discovery}
         '''
         if isinstance(backend_defaults, dict):
             backend_defaults = AppmeshVirtualNodeSpecBackendDefaults(**backend_defaults)
@@ -659,7 +659,7 @@ class AppmeshVirtualNodeSpec:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecBackend"]]]:
         '''backend block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#backend AppmeshVirtualNode#backend}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#backend AppmeshVirtualNode#backend}
         '''
         result = self._values.get("backend")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecBackend"]]], result)
@@ -670,7 +670,7 @@ class AppmeshVirtualNodeSpec:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaults"]:
         '''backend_defaults block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#backend_defaults AppmeshVirtualNode#backend_defaults}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#backend_defaults AppmeshVirtualNode#backend_defaults}
         '''
         result = self._values.get("backend_defaults")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaults"], result)
@@ -681,7 +681,7 @@ class AppmeshVirtualNodeSpec:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecListener"]]]:
         '''listener block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#listener AppmeshVirtualNode#listener}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#listener AppmeshVirtualNode#listener}
         '''
         result = self._values.get("listener")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecListener"]]], result)
@@ -690,7 +690,7 @@ class AppmeshVirtualNodeSpec:
     def logging(self) -> typing.Optional["AppmeshVirtualNodeSpecLogging"]:
         '''logging block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#logging AppmeshVirtualNode#logging}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#logging AppmeshVirtualNode#logging}
         '''
         result = self._values.get("logging")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecLogging"], result)
@@ -701,7 +701,7 @@ class AppmeshVirtualNodeSpec:
     ) -> typing.Optional["AppmeshVirtualNodeSpecServiceDiscovery"]:
         '''service_discovery block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#service_discovery AppmeshVirtualNode#service_discovery}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#service_discovery AppmeshVirtualNode#service_discovery}
         '''
         result = self._values.get("service_discovery")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecServiceDiscovery"], result)
@@ -730,7 +730,7 @@ class AppmeshVirtualNodeSpecBackend:
         virtual_service: typing.Union["AppmeshVirtualNodeSpecBackendVirtualService", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#virtual_service AppmeshVirtualNode#virtual_service}
+        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#virtual_service AppmeshVirtualNode#virtual_service}
         '''
         if isinstance(virtual_service, dict):
             virtual_service = AppmeshVirtualNodeSpecBackendVirtualService(**virtual_service)
@@ -745,7 +745,7 @@ class AppmeshVirtualNodeSpecBackend:
     def virtual_service(self) -> "AppmeshVirtualNodeSpecBackendVirtualService":
         '''virtual_service block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#virtual_service AppmeshVirtualNode#virtual_service}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#virtual_service AppmeshVirtualNode#virtual_service}
         '''
         result = self._values.get("virtual_service")
         assert result is not None, "Required property 'virtual_service' is missing"
@@ -775,7 +775,7 @@ class AppmeshVirtualNodeSpecBackendDefaults:
         client_policy: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicy", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
+        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
         '''
         if isinstance(client_policy, dict):
             client_policy = AppmeshVirtualNodeSpecBackendDefaultsClientPolicy(**client_policy)
@@ -792,7 +792,7 @@ class AppmeshVirtualNodeSpecBackendDefaults:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicy"]:
         '''client_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
         '''
         result = self._values.get("client_policy")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicy"], result)
@@ -821,7 +821,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicy:
         tls: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
         '''
         if isinstance(tls, dict):
             tls = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls(**tls)
@@ -838,7 +838,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicy:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls"]:
         '''tls block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
         '''
         result = self._values.get("tls")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls"], result)
@@ -885,10 +885,10 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyOutputReference(
         ports: typing.Optional[typing.Sequence[jsii.Number]] = None,
     ) -> None:
         '''
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
-        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.
-        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.
+        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
+        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
+        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.
+        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls(
             validation=validation,
@@ -955,10 +955,10 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls:
         ports: typing.Optional[typing.Sequence[jsii.Number]] = None,
     ) -> None:
         '''
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
-        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.
-        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.
+        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
+        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
+        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.
+        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.
         '''
         if isinstance(validation, dict):
             validation = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidation(**validation)
@@ -986,7 +986,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls:
     ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidation":
         '''validation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
         '''
         result = self._values.get("validation")
         assert result is not None, "Required property 'validation' is missing"
@@ -998,7 +998,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificate"]:
         '''certificate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
         '''
         result = self._values.get("certificate")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificate"], result)
@@ -1007,13 +1007,13 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls:
     def enforce(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.'''
         result = self._values.get("enforce")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def ports(self) -> typing.Optional[typing.List[jsii.Number]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.'''
         result = self._values.get("ports")
         return typing.cast(typing.Optional[typing.List[jsii.Number]], result)
 
@@ -1042,8 +1042,8 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificate:
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         if isinstance(file, dict):
             file = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile(**file)
@@ -1065,7 +1065,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile"], result)
@@ -1076,7 +1076,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds"], result)
@@ -1109,8 +1109,8 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile:
         private_key: builtins.str,
     ) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2aaf37ec87517ea7d5b1cc5fff355189e3240d330cc1cbd0fa5bf92490533679)
@@ -1123,14 +1123,14 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile:
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def private_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.'''
         result = self._values.get("private_key")
         assert result is not None, "Required property 'private_key' is missing"
         return typing.cast(builtins.str, result)
@@ -1145,78 +1145,6 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile:
         return "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__517309efa9fa546a6205c45172ee9381f9e668ec77a054276e84b670b24222c7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChainInput")
-    def certificate_chain_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "certificateChainInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="privateKeyInput")
-    def private_key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "privateKeyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChain")
-    def certificate_chain(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "certificateChain"))
-
-    @certificate_chain.setter
-    def certificate_chain(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__318eb6bb5c288ee05af2dcedf11bdfaac94601e33b09278ced698f1150cf90a4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateChain", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="privateKey")
-    def private_key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "privateKey"))
-
-    @private_key.setter
-    def private_key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2c4491ab2f0fdcafa407522517c48aae87ea0f700e360ab1915f0c6c074a1c4f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "privateKey", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__815e74f988ad73a9e5c0e32f50b2ba667ff5fdcfe56a712aa65baecc88184361)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateOutputReference(
@@ -1247,8 +1175,8 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateOutputRefer
         private_key: builtins.str,
     ) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile(
             certificate_chain=certificate_chain, private_key=private_key
@@ -1259,7 +1187,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateOutputRefer
     @jsii.member(jsii_name="putSds")
     def put_sds(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds(
             secret_name=secret_name
@@ -1277,17 +1205,13 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateOutputRefer
 
     @builtins.property
     @jsii.member(jsii_name="file")
-    def file(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference", jsii.get(self, "file"))
+    def file(self) -> "AppmeshVirtualNodeSpecListenerTlsCertificateFileOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTlsCertificateFileOutputReference", jsii.get(self, "file"))
 
     @builtins.property
     @jsii.member(jsii_name="sds")
-    def sds(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference", jsii.get(self, "sds"))
+    def sds(self) -> "AppmeshVirtualNodeSpecListenerTlsCertificateSdsOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTlsCertificateSdsOutputReference", jsii.get(self, "sds"))
 
     @builtins.property
     @jsii.member(jsii_name="fileInput")
@@ -1329,7 +1253,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateOutputRefer
 class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__635d855d0edb6ef7acaab392b973833cb5b96cb0caa05f84585136f79bd42f45)
@@ -1340,7 +1264,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1355,61 +1279,6 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds:
         return "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b925886256fdf896462d51e5b5c0d44586f67bbe3bbcb8809c4851882d827f1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="secretNameInput")
-    def secret_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretName")
-    def secret_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretName"))
-
-    @secret_name.setter
-    def secret_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__887ac4834ec91e3021e9f400769c5e5cadab78876b8ddabcbe22b9b467cde638)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__70ee46dc18be4a92668f70126a88af9e403a59bbe0ffef1ee2d9445466495137)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsOutputReference(
@@ -1440,8 +1309,8 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsOutputReference(
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificate(
             file=file, sds=sds
@@ -1457,8 +1326,8 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsOutputReference(
         subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
+        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
+        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidation(
             trust=trust, subject_alternative_names=subject_alternative_names
@@ -1579,8 +1448,8 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidation:
         subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
+        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
+        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
         '''
         if isinstance(trust, dict):
             trust = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrust(**trust)
@@ -1602,7 +1471,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidation:
     ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrust":
         '''trust block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
         '''
         result = self._values.get("trust")
         assert result is not None, "Required property 'trust' is missing"
@@ -1614,7 +1483,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidation:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"]:
         '''subject_alternative_names block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
         '''
         result = self._values.get("subject_alternative_names")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"], result)
@@ -1658,7 +1527,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationOutputRefere
         match: typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames(
             match=match
@@ -1675,9 +1544,9 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationOutputRefere
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrust(
             acm=acm, file=file, sds=sds
@@ -1693,8 +1562,8 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationOutputRefere
     @jsii.member(jsii_name="subjectAlternativeNames")
     def subject_alternative_names(
         self,
-    ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference", jsii.get(self, "subjectAlternativeNames"))
+    ) -> "AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesOutputReference", jsii.get(self, "subjectAlternativeNames"))
 
     @builtins.property
     @jsii.member(jsii_name="trust")
@@ -1747,7 +1616,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlter
         match: typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
         '''
         if isinstance(match, dict):
             match = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch(**match)
@@ -1764,7 +1633,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlter
     ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch":
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
         '''
         result = self._values.get("match")
         assert result is not None, "Required property 'match' is missing"
@@ -1790,7 +1659,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlter
 class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch:
     def __init__(self, *, exact: typing.Sequence[builtins.str]) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d1419ff5226d4ed1dafe5bb14ccf1d54586e40cf21bedffc8ca8fd04edb32664)
@@ -1801,7 +1670,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlter
 
     @builtins.property
     def exact(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.'''
         result = self._values.get("exact")
         assert result is not None, "Required property 'exact' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -1818,124 +1687,6 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlter
         )
 
 
-class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__93432844e7f980123477d73a54997639ae497f709e5b018909bc44d8e18d1fa2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="exactInput")
-    def exact_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "exactInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "exact"))
-
-    @exact.setter
-    def exact(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__64dfca17f0c8760593659a0973a47143aae737b004e0d5fb5c0452fc33a7a159)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "exact", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c3bc738c5eb46220677d58539b0bcffeeac3db18d66777a402f56c88730b083)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e2435dac827fde8d8157e21eea4e2da469d27fe216eca847b944e8e8504ce03a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putMatch")
-    def put_match(self, *, exact: typing.Sequence[builtins.str]) -> None:
-        '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
-        '''
-        value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch(
-            exact=exact
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putMatch", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="match")
-    def match(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference", jsii.get(self, "match"))
-
-    @builtins.property
-    @jsii.member(jsii_name="matchInput")
-    def match_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch"], jsii.get(self, "matchInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__44252b818b779626eff76f36063e46bee38fe6882b45d1d7160ace1302c03c4f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrust",
     jsii_struct_bases=[],
@@ -1950,9 +1701,9 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrust:
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         if isinstance(acm, dict):
             acm = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcm(**acm)
@@ -1979,7 +1730,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcm"]:
         '''acm block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
         '''
         result = self._values.get("acm")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcm"], result)
@@ -1990,7 +1741,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile"], result)
@@ -2001,7 +1752,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds"], result)
@@ -2030,7 +1781,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcm:
         certificate_authority_arns: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.
+        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5b6538d1437f2ffea5c8607bef33e77816bd952990d2e45d7dcdf192f3225880)
@@ -2041,7 +1792,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcm:
 
     @builtins.property
     def certificate_authority_arns(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.'''
         result = self._values.get("certificate_authority_arns")
         assert result is not None, "Required property 'certificate_authority_arns' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2123,7 +1874,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcmOutp
 class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile:
     def __init__(self, *, certificate_chain: builtins.str) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3b19fe038617776975a77d91ce46c75f93072cc4fd1a6d9f1df858f35e8e8976)
@@ -2134,7 +1885,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile:
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
@@ -2149,61 +1900,6 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile:
         return "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__80680ff1cefe20e72a434038ed9534051975914b25d1d90b186fe9b54bdc188b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChainInput")
-    def certificate_chain_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "certificateChainInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChain")
-    def certificate_chain(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "certificateChain"))
-
-    @certificate_chain.setter
-    def certificate_chain(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__268c047408d1016b18d0a77063ef3cf233d73ec2b74998d0f40589f3e90e3a2e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateChain", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3acaba05a4dda01e34052963e169738fdeca5441bd9af5992fba926ffd6020f4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustOutputReference(
@@ -2233,7 +1929,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustOutputR
         certificate_authority_arns: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.
+        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcm(
             certificate_authority_arns=certificate_authority_arns
@@ -2244,7 +1940,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustOutputR
     @jsii.member(jsii_name="putFile")
     def put_file(self, *, certificate_chain: builtins.str) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile(
             certificate_chain=certificate_chain
@@ -2255,7 +1951,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustOutputR
     @jsii.member(jsii_name="putSds")
     def put_sds(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds(
             secret_name=secret_name
@@ -2286,15 +1982,13 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustOutputR
     @jsii.member(jsii_name="file")
     def file(
         self,
-    ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference", jsii.get(self, "file"))
+    ) -> "AppmeshVirtualNodeSpecListenerTlsValidationTrustFileOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTlsValidationTrustFileOutputReference", jsii.get(self, "file"))
 
     @builtins.property
     @jsii.member(jsii_name="sds")
-    def sds(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference", jsii.get(self, "sds"))
+    def sds(self) -> "AppmeshVirtualNodeSpecListenerTlsCertificateSdsOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTlsCertificateSdsOutputReference", jsii.get(self, "sds"))
 
     @builtins.property
     @jsii.member(jsii_name="acmInput")
@@ -2343,7 +2037,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustOutputR
 class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5e0c7779a137dd298d0cc0a9e2479e8ece96c29da94ba28ac2f5bcad22f7b634)
@@ -2354,7 +2048,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -2369,61 +2063,6 @@ class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds:
         return "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9867bbd527aeb05631a7876e890cf24d7a92a1b4980c9beb7f67ad726dce7cd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="secretNameInput")
-    def secret_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretName")
-    def secret_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretName"))
-
-    @secret_name.setter
-    def secret_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__194730bcd1d931eac156bef92f4c15fed5bcca90a069ff148fd842602b9ea45c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f320eab480bf8547961df17ff8e07ee519ffe8ad2aeb06fbbd8ccb4fbedcf8a0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualNodeSpecBackendDefaultsOutputReference(
@@ -2453,7 +2092,7 @@ class AppmeshVirtualNodeSpecBackendDefaultsOutputReference(
         tls: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
         '''
         value = AppmeshVirtualNodeSpecBackendDefaultsClientPolicy(tls=tls)
 
@@ -2580,8 +2219,8 @@ class AppmeshVirtualNodeSpecBackendOutputReference(
         client_policy: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#virtual_service_name AppmeshVirtualNode#virtual_service_name}.
-        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
+        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#virtual_service_name AppmeshVirtualNode#virtual_service_name}.
+        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
         '''
         value = AppmeshVirtualNodeSpecBackendVirtualService(
             virtual_service_name=virtual_service_name, client_policy=client_policy
@@ -2637,8 +2276,8 @@ class AppmeshVirtualNodeSpecBackendVirtualService:
         client_policy: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#virtual_service_name AppmeshVirtualNode#virtual_service_name}.
-        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
+        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#virtual_service_name AppmeshVirtualNode#virtual_service_name}.
+        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
         '''
         if isinstance(client_policy, dict):
             client_policy = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy(**client_policy)
@@ -2654,7 +2293,7 @@ class AppmeshVirtualNodeSpecBackendVirtualService:
 
     @builtins.property
     def virtual_service_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#virtual_service_name AppmeshVirtualNode#virtual_service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#virtual_service_name AppmeshVirtualNode#virtual_service_name}.'''
         result = self._values.get("virtual_service_name")
         assert result is not None, "Required property 'virtual_service_name' is missing"
         return typing.cast(builtins.str, result)
@@ -2665,7 +2304,7 @@ class AppmeshVirtualNodeSpecBackendVirtualService:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy"]:
         '''client_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
         '''
         result = self._values.get("client_policy")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy"], result)
@@ -2694,7 +2333,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy:
         tls: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
         '''
         if isinstance(tls, dict):
             tls = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls(**tls)
@@ -2711,7 +2350,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls"]:
         '''tls block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
         '''
         result = self._values.get("tls")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls"], result)
@@ -2726,86 +2365,6 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy:
         return "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b6c6b67381d596d301f0c9abbd044218268a8a7e6d44326d36a790853aca4f5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putTls")
-    def put_tls(
-        self,
-        *,
-        validation: typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation", typing.Dict[builtins.str, typing.Any]],
-        certificate: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate", typing.Dict[builtins.str, typing.Any]]] = None,
-        enforce: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
-        ports: typing.Optional[typing.Sequence[jsii.Number]] = None,
-    ) -> None:
-        '''
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
-        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.
-        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls(
-            validation=validation,
-            certificate=certificate,
-            enforce=enforce,
-            ports=ports,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putTls", [value]))
-
-    @jsii.member(jsii_name="resetTls")
-    def reset_tls(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTls", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="tls")
-    def tls(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsOutputReference", jsii.get(self, "tls"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tlsInput")
-    def tls_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls"], jsii.get(self, "tlsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0451640a4e83ff92a38bf279ed9e69e1d58c31ac426d007e0bc281f6429a890a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2828,10 +2387,10 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls:
         ports: typing.Optional[typing.Sequence[jsii.Number]] = None,
     ) -> None:
         '''
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
-        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.
-        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.
+        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
+        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
+        :param enforce: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.
+        :param ports: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.
         '''
         if isinstance(validation, dict):
             validation = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation(**validation)
@@ -2859,7 +2418,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls:
     ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation":
         '''validation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
         '''
         result = self._values.get("validation")
         assert result is not None, "Required property 'validation' is missing"
@@ -2871,7 +2430,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate"]:
         '''certificate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
         '''
         result = self._values.get("certificate")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate"], result)
@@ -2880,13 +2439,13 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls:
     def enforce(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#enforce AppmeshVirtualNode#enforce}.'''
         result = self._values.get("enforce")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def ports(self) -> typing.Optional[typing.List[jsii.Number]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#ports AppmeshVirtualNode#ports}.'''
         result = self._values.get("ports")
         return typing.cast(typing.Optional[typing.List[jsii.Number]], result)
 
@@ -2915,8 +2474,8 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate:
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         if isinstance(file, dict):
             file = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile(**file)
@@ -2938,7 +2497,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile"], result)
@@ -2949,7 +2508,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds"], result)
@@ -2982,8 +2541,8 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile:
         private_key: builtins.str,
     ) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e393e077d51e815c2046f7ef4b46a3d90802d9d45a151176d2dec4419d5c42cc)
@@ -2996,14 +2555,14 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile:
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def private_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.'''
         result = self._values.get("private_key")
         assert result is not None, "Required property 'private_key' is missing"
         return typing.cast(builtins.str, result)
@@ -3020,180 +2579,6 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile:
         )
 
 
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFileOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFileOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__18460e055ae4a6c34641122028a298bfffe32152a0ba6b98cd02719acea7d3fc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChainInput")
-    def certificate_chain_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "certificateChainInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="privateKeyInput")
-    def private_key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "privateKeyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChain")
-    def certificate_chain(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "certificateChain"))
-
-    @certificate_chain.setter
-    def certificate_chain(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e5aa248349b8894e0b7e64e8eadd1840adc889436d4f0a236f8e00463ebfdaf4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateChain", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="privateKey")
-    def private_key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "privateKey"))
-
-    @private_key.setter
-    def private_key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0927540cd8978b9c4795a649819a46a4aee6614b3f607479a3ad8671de4e4a8a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "privateKey", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__95fb331bc3f44f8a99a4e4e7ec6f1fb23d14fe24214bcff5458e7c4484609c7a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6f6e8ffc8b3f9791cdd5b2de841f59e3060ef33cafbec3dae14059b8f08d64a5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putFile")
-    def put_file(
-        self,
-        *,
-        certificate_chain: builtins.str,
-        private_key: builtins.str,
-    ) -> None:
-        '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile(
-            certificate_chain=certificate_chain, private_key=private_key
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putFile", [value]))
-
-    @jsii.member(jsii_name="putSds")
-    def put_sds(self, *, secret_name: builtins.str) -> None:
-        '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds(
-            secret_name=secret_name
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putSds", [value]))
-
-    @jsii.member(jsii_name="resetFile")
-    def reset_file(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFile", []))
-
-    @jsii.member(jsii_name="resetSds")
-    def reset_sds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSds", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="file")
-    def file(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFileOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFileOutputReference", jsii.get(self, "file"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sds")
-    def sds(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSdsOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSdsOutputReference", jsii.get(self, "sds"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileInput")
-    def file_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile"], jsii.get(self, "fileInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sdsInput")
-    def sds_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds"], jsii.get(self, "sdsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__59a2e3a7db8586b2d77652ec963c9c182641d2cce8cc7fb50cc1a6551b824d6c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds",
     jsii_struct_bases=[],
@@ -3202,7 +2587,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateOutpu
 class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5470222945e75caa1b29e0feef2eaf2a484f96450a3d68a706abbf8cf55651a9)
@@ -3213,7 +2598,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -3228,212 +2613,6 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds:
         return "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSdsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSdsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__83bcffd9228f83bd1860005fd335ef4e9fb60d9d050bdd712fc1da2220919b43)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="secretNameInput")
-    def secret_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretName")
-    def secret_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretName"))
-
-    @secret_name.setter
-    def secret_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ebdbfb109eaa9cbab82b00d1f16e12593ad286944841aeecc13fde2290634ae0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a2333cf273c824f793ea32163592dd659b11ab1c1250981904ea8a0b8a8e0d5d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5ff03d13d6e5dad00a2a4722813d7a732ffc125097b7dbbf97a0596161cd6fbd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putCertificate")
-    def put_certificate(
-        self,
-        *,
-        file: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile", typing.Dict[builtins.str, typing.Any]]] = None,
-        sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate(
-            file=file, sds=sds
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putCertificate", [value]))
-
-    @jsii.member(jsii_name="putValidation")
-    def put_validation(
-        self,
-        *,
-        trust: typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust", typing.Dict[builtins.str, typing.Any]],
-        subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation(
-            trust=trust, subject_alternative_names=subject_alternative_names
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putValidation", [value]))
-
-    @jsii.member(jsii_name="resetCertificate")
-    def reset_certificate(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCertificate", []))
-
-    @jsii.member(jsii_name="resetEnforce")
-    def reset_enforce(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnforce", []))
-
-    @jsii.member(jsii_name="resetPorts")
-    def reset_ports(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPorts", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificate")
-    def certificate(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateOutputReference", jsii.get(self, "certificate"))
-
-    @builtins.property
-    @jsii.member(jsii_name="validation")
-    def validation(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationOutputReference", jsii.get(self, "validation"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateInput")
-    def certificate_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate"], jsii.get(self, "certificateInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enforceInput")
-    def enforce_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enforceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="portsInput")
-    def ports_input(self) -> typing.Optional[typing.List[jsii.Number]]:
-        return typing.cast(typing.Optional[typing.List[jsii.Number]], jsii.get(self, "portsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="validationInput")
-    def validation_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation"], jsii.get(self, "validationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enforce")
-    def enforce(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enforce"))
-
-    @enforce.setter
-    def enforce(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__45b2be19d0305e24dfc1c66afbe7f114772e320eaa8635844fa2d40d8171a54c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enforce", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="ports")
-    def ports(self) -> typing.List[jsii.Number]:
-        return typing.cast(typing.List[jsii.Number], jsii.get(self, "ports"))
-
-    @ports.setter
-    def ports(self, value: typing.List[jsii.Number]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6ba02b28e4bd0d3b998b7718afb5a7e26349168780051b85bceaa87582c4b1a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ports", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cdfec02b9bad6a1aff766d51c89f0ca17a2013ba2739ad6aa5e5bf65b0e080aa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3452,8 +2631,8 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation:
         subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
+        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
+        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
         '''
         if isinstance(trust, dict):
             trust = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust(**trust)
@@ -3475,7 +2654,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation:
     ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust":
         '''trust block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
         '''
         result = self._values.get("trust")
         assert result is not None, "Required property 'trust' is missing"
@@ -3487,7 +2666,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames"]:
         '''subject_alternative_names block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
         '''
         result = self._values.get("subject_alternative_names")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames"], result)
@@ -3504,110 +2683,6 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation:
         )
 
 
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3ab5bae7e6a2f303fad030d1be235f2f9ba5e212852df3e69e5187e106977c8c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putSubjectAlternativeNames")
-    def put_subject_alternative_names(
-        self,
-        *,
-        match: typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
-    ) -> None:
-        '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames(
-            match=match
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putSubjectAlternativeNames", [value]))
-
-    @jsii.member(jsii_name="putTrust")
-    def put_trust(
-        self,
-        *,
-        acm: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm", typing.Dict[builtins.str, typing.Any]]] = None,
-        file: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile", typing.Dict[builtins.str, typing.Any]]] = None,
-        sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust(
-            acm=acm, file=file, sds=sds
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putTrust", [value]))
-
-    @jsii.member(jsii_name="resetSubjectAlternativeNames")
-    def reset_subject_alternative_names(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSubjectAlternativeNames", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="subjectAlternativeNames")
-    def subject_alternative_names(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesOutputReference", jsii.get(self, "subjectAlternativeNames"))
-
-    @builtins.property
-    @jsii.member(jsii_name="trust")
-    def trust(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustOutputReference", jsii.get(self, "trust"))
-
-    @builtins.property
-    @jsii.member(jsii_name="subjectAlternativeNamesInput")
-    def subject_alternative_names_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames"], jsii.get(self, "subjectAlternativeNamesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="trustInput")
-    def trust_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust"], jsii.get(self, "trustInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c427c48774bf4db3d65c27b440f830dfc6628ffc74fd0597ba6f5df0cecc2d5a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames",
     jsii_struct_bases=[],
@@ -3620,7 +2695,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjec
         match: typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
         '''
         if isinstance(match, dict):
             match = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch(**match)
@@ -3637,7 +2712,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjec
     ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch":
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
         '''
         result = self._values.get("match")
         assert result is not None, "Required property 'match' is missing"
@@ -3663,7 +2738,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjec
 class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch:
     def __init__(self, *, exact: typing.Sequence[builtins.str]) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2a5f2ee50c4681f7381af10bcaed2a169b8cb8211a46690c6c74d921ec225236)
@@ -3674,7 +2749,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjec
 
     @builtins.property
     def exact(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.'''
         result = self._values.get("exact")
         assert result is not None, "Required property 'exact' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -3691,124 +2766,6 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjec
         )
 
 
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f21a2744a3ea44861f697c5c6cd3c98171382445e09eb6498b5409ef6c9453e8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="exactInput")
-    def exact_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "exactInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "exact"))
-
-    @exact.setter
-    def exact(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__922522833177aacd4026e2be619f6ff80712d32d2fa3affded8cc0240180b464)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "exact", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c2d3e1d133f7d75c6d3f748956544fcb0cba9c65cf0c42723e6356af9969f47b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c3a11961755ea0808f73ec2b56f8479b95d68c696ab9e5f10b45ae401da9982d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putMatch")
-    def put_match(self, *, exact: typing.Sequence[builtins.str]) -> None:
-        '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch(
-            exact=exact
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putMatch", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="match")
-    def match(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference", jsii.get(self, "match"))
-
-    @builtins.property
-    @jsii.member(jsii_name="matchInput")
-    def match_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch"], jsii.get(self, "matchInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1a55257f574576600529746acae425ea36274f73581b838308b3825bc5eb9d6a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust",
     jsii_struct_bases=[],
@@ -3823,9 +2780,9 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust:
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         if isinstance(acm, dict):
             acm = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm(**acm)
@@ -3852,7 +2809,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm"]:
         '''acm block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
         '''
         result = self._values.get("acm")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm"], result)
@@ -3863,7 +2820,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile"], result)
@@ -3874,7 +2831,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds"], result)
@@ -3903,7 +2860,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustA
         certificate_authority_arns: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.
+        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6e471341ada4d946d4bc2d08752d910916e317c294455c7d4a58f90e602dfa70)
@@ -3914,7 +2871,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustA
 
     @builtins.property
     def certificate_authority_arns(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.'''
         result = self._values.get("certificate_authority_arns")
         assert result is not None, "Required property 'certificate_authority_arns' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -3931,63 +2888,6 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustA
         )
 
 
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcmOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcmOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ad3ba2e86c451e14d52a36b0aecacefcc87d28871a9f9c37dc29ee9629b06118)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateAuthorityArnsInput")
-    def certificate_authority_arns_input(
-        self,
-    ) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "certificateAuthorityArnsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateAuthorityArns")
-    def certificate_authority_arns(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "certificateAuthorityArns"))
-
-    @certificate_authority_arns.setter
-    def certificate_authority_arns(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5fd4fae775a4c4e9980e95e512ad5e3edac465b9f5effd6db1d0f98c6df05f2a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateAuthorityArns", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d0cb072c7d7088fbdf555be7efea808af6e1bbad04e22947fb5bc93b425409df)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile",
     jsii_struct_bases=[],
@@ -3996,7 +2896,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustA
 class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile:
     def __init__(self, *, certificate_chain: builtins.str) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__87020fefaaf68ce26a570fb41ec040d243ba528210743dd54d4cd0106c2ec8dc)
@@ -4007,7 +2907,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustF
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
@@ -4024,190 +2924,6 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustF
         )
 
 
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFileOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFileOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__10dc30d8a2c34396f37e68e618097a9bce4255c1f04d50e8cd0393c6fc7516be)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChainInput")
-    def certificate_chain_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "certificateChainInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="certificateChain")
-    def certificate_chain(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "certificateChain"))
-
-    @certificate_chain.setter
-    def certificate_chain(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__121de9584e9375fcffa55702785e73a52f0bd917be093af6fea2f573bb0e7d3c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "certificateChain", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3839ccd190ed67ef0e7704d85962830e455c2eb914ed21c3740f1da2fe03dacd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db9863588a4a3947b6feb327a22e8e0ae5455d25331cc95b7e1f491b5b34f1bd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putAcm")
-    def put_acm(
-        self,
-        *,
-        certificate_authority_arns: typing.Sequence[builtins.str],
-    ) -> None:
-        '''
-        :param certificate_authority_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_authority_arns AppmeshVirtualNode#certificate_authority_arns}.
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm(
-            certificate_authority_arns=certificate_authority_arns
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putAcm", [value]))
-
-    @jsii.member(jsii_name="putFile")
-    def put_file(self, *, certificate_chain: builtins.str) -> None:
-        '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile(
-            certificate_chain=certificate_chain
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putFile", [value]))
-
-    @jsii.member(jsii_name="putSds")
-    def put_sds(self, *, secret_name: builtins.str) -> None:
-        '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
-        '''
-        value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds(
-            secret_name=secret_name
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putSds", [value]))
-
-    @jsii.member(jsii_name="resetAcm")
-    def reset_acm(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAcm", []))
-
-    @jsii.member(jsii_name="resetFile")
-    def reset_file(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFile", []))
-
-    @jsii.member(jsii_name="resetSds")
-    def reset_sds(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSds", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="acm")
-    def acm(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcmOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcmOutputReference", jsii.get(self, "acm"))
-
-    @builtins.property
-    @jsii.member(jsii_name="file")
-    def file(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFileOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFileOutputReference", jsii.get(self, "file"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sds")
-    def sds(
-        self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSdsOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSdsOutputReference", jsii.get(self, "sds"))
-
-    @builtins.property
-    @jsii.member(jsii_name="acmInput")
-    def acm_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm"], jsii.get(self, "acmInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileInput")
-    def file_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile"], jsii.get(self, "fileInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sdsInput")
-    def sds_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds"], jsii.get(self, "sdsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__18a18442cab100a7dff0896835744ee34b778c6023acdaf0c57bb9da7ef1549a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds",
     jsii_struct_bases=[],
@@ -4216,7 +2932,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustO
 class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__32ae7a895ac0787b4fe99fe127a16e863061bf492472f0525a932372908cf2f5)
@@ -4227,7 +2943,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustS
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -4242,61 +2958,6 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustS
         return "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSdsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSdsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__72dab4b57c830efec642b6277d8ea4ca552afb03830c46510224051916fc4d16)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="secretNameInput")
-    def secret_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretName")
-    def secret_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretName"))
-
-    @secret_name.setter
-    def secret_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__956690f54bb1a7ba44f0eea89c5deb40d6ceaf3b6041a3056e6cccddf375c663)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__efbeee29f6594b043d3aa7db58a8119c3d8635ab33fd5afe55de63bea7a0b058)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualNodeSpecBackendVirtualServiceOutputReference(
@@ -4326,7 +2987,7 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceOutputReference(
         tls: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
         '''
         value = AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy(tls=tls)
 
@@ -4340,8 +3001,8 @@ class AppmeshVirtualNodeSpecBackendVirtualServiceOutputReference(
     @jsii.member(jsii_name="clientPolicy")
     def client_policy(
         self,
-    ) -> "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyOutputReference", jsii.get(self, "clientPolicy"))
+    ) -> "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecBackendDefaultsClientPolicyOutputReference", jsii.get(self, "clientPolicy"))
 
     @builtins.property
     @jsii.member(jsii_name="clientPolicyInput")
@@ -4409,12 +3070,12 @@ class AppmeshVirtualNodeSpecListener:
         tls: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTls", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param port_mapping: port_mapping block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#port_mapping AppmeshVirtualNode#port_mapping}
-        :param connection_pool: connection_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#connection_pool AppmeshVirtualNode#connection_pool}
-        :param health_check: health_check block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#health_check AppmeshVirtualNode#health_check}
-        :param outlier_detection: outlier_detection block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#outlier_detection AppmeshVirtualNode#outlier_detection}
-        :param timeout: timeout block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#timeout AppmeshVirtualNode#timeout}
-        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
+        :param port_mapping: port_mapping block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#port_mapping AppmeshVirtualNode#port_mapping}
+        :param connection_pool: connection_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#connection_pool AppmeshVirtualNode#connection_pool}
+        :param health_check: health_check block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#health_check AppmeshVirtualNode#health_check}
+        :param outlier_detection: outlier_detection block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#outlier_detection AppmeshVirtualNode#outlier_detection}
+        :param timeout: timeout block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#timeout AppmeshVirtualNode#timeout}
+        :param tls: tls block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
         '''
         if isinstance(port_mapping, dict):
             port_mapping = AppmeshVirtualNodeSpecListenerPortMapping(**port_mapping)
@@ -4454,7 +3115,7 @@ class AppmeshVirtualNodeSpecListener:
     def port_mapping(self) -> "AppmeshVirtualNodeSpecListenerPortMapping":
         '''port_mapping block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#port_mapping AppmeshVirtualNode#port_mapping}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#port_mapping AppmeshVirtualNode#port_mapping}
         '''
         result = self._values.get("port_mapping")
         assert result is not None, "Required property 'port_mapping' is missing"
@@ -4466,7 +3127,7 @@ class AppmeshVirtualNodeSpecListener:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerConnectionPool"]:
         '''connection_pool block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#connection_pool AppmeshVirtualNode#connection_pool}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#connection_pool AppmeshVirtualNode#connection_pool}
         '''
         result = self._values.get("connection_pool")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerConnectionPool"], result)
@@ -4477,7 +3138,7 @@ class AppmeshVirtualNodeSpecListener:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerHealthCheck"]:
         '''health_check block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#health_check AppmeshVirtualNode#health_check}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#health_check AppmeshVirtualNode#health_check}
         '''
         result = self._values.get("health_check")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerHealthCheck"], result)
@@ -4488,7 +3149,7 @@ class AppmeshVirtualNodeSpecListener:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerOutlierDetection"]:
         '''outlier_detection block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#outlier_detection AppmeshVirtualNode#outlier_detection}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#outlier_detection AppmeshVirtualNode#outlier_detection}
         '''
         result = self._values.get("outlier_detection")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerOutlierDetection"], result)
@@ -4497,7 +3158,7 @@ class AppmeshVirtualNodeSpecListener:
     def timeout(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeout"]:
         '''timeout block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#timeout AppmeshVirtualNode#timeout}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#timeout AppmeshVirtualNode#timeout}
         '''
         result = self._values.get("timeout")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeout"], result)
@@ -4506,7 +3167,7 @@ class AppmeshVirtualNodeSpecListener:
     def tls(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTls"]:
         '''tls block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tls AppmeshVirtualNode#tls}
         '''
         result = self._values.get("tls")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTls"], result)
@@ -4538,10 +3199,10 @@ class AppmeshVirtualNodeSpecListenerConnectionPool:
         tcp: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppmeshVirtualNodeSpecListenerConnectionPoolTcp", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
-        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
-        :param tcp: tcp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
+        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
+        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
+        :param tcp: tcp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
         '''
         if isinstance(grpc, dict):
             grpc = AppmeshVirtualNodeSpecListenerConnectionPoolGrpc(**grpc)
@@ -4567,7 +3228,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPool:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerConnectionPoolGrpc"]:
         '''grpc block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
         '''
         result = self._values.get("grpc")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerConnectionPoolGrpc"], result)
@@ -4578,7 +3239,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPool:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecListenerConnectionPoolHttp"]]]:
         '''http block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
         '''
         result = self._values.get("http")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecListenerConnectionPoolHttp"]]], result)
@@ -4589,7 +3250,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPool:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecListenerConnectionPoolHttp2"]]]:
         '''http2 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
         '''
         result = self._values.get("http2")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecListenerConnectionPoolHttp2"]]], result)
@@ -4600,7 +3261,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPool:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecListenerConnectionPoolTcp"]]]:
         '''tcp block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
         '''
         result = self._values.get("tcp")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecListenerConnectionPoolTcp"]]], result)
@@ -4625,7 +3286,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPool:
 class AppmeshVirtualNodeSpecListenerConnectionPoolGrpc:
     def __init__(self, *, max_requests: jsii.Number) -> None:
         '''
-        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.
+        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8a2d614fa081e6102e7eb5137e1ad148c9079759d739808a7faba950beac7980)
@@ -4636,7 +3297,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPoolGrpc:
 
     @builtins.property
     def max_requests(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.'''
         result = self._values.get("max_requests")
         assert result is not None, "Required property 'max_requests' is missing"
         return typing.cast(jsii.Number, result)
@@ -4724,8 +3385,8 @@ class AppmeshVirtualNodeSpecListenerConnectionPoolHttp:
         max_pending_requests: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_connections: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_connections AppmeshVirtualNode#max_connections}.
-        :param max_pending_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_pending_requests AppmeshVirtualNode#max_pending_requests}.
+        :param max_connections: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_connections AppmeshVirtualNode#max_connections}.
+        :param max_pending_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_pending_requests AppmeshVirtualNode#max_pending_requests}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2f34b42558abed1bf46bd1217b972fead89b015a89e308d378cc5768b5d7d61a)
@@ -4739,14 +3400,14 @@ class AppmeshVirtualNodeSpecListenerConnectionPoolHttp:
 
     @builtins.property
     def max_connections(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_connections AppmeshVirtualNode#max_connections}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_connections AppmeshVirtualNode#max_connections}.'''
         result = self._values.get("max_connections")
         assert result is not None, "Required property 'max_connections' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def max_pending_requests(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_pending_requests AppmeshVirtualNode#max_pending_requests}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_pending_requests AppmeshVirtualNode#max_pending_requests}.'''
         result = self._values.get("max_pending_requests")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4770,7 +3431,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPoolHttp:
 class AppmeshVirtualNodeSpecListenerConnectionPoolHttp2:
     def __init__(self, *, max_requests: jsii.Number) -> None:
         '''
-        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.
+        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5ba5903882d9fe88fb0a675c700703c36880f574e54bcec0165c890116ad138a)
@@ -4781,7 +3442,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPoolHttp2:
 
     @builtins.property
     def max_requests(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.'''
         result = self._values.get("max_requests")
         assert result is not None, "Required property 'max_requests' is missing"
         return typing.cast(jsii.Number, result)
@@ -5072,7 +3733,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPoolOutputReference(
     @jsii.member(jsii_name="putGrpc")
     def put_grpc(self, *, max_requests: jsii.Number) -> None:
         '''
-        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.
+        :param max_requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_requests AppmeshVirtualNode#max_requests}.
         '''
         value = AppmeshVirtualNodeSpecListenerConnectionPoolGrpc(
             max_requests=max_requests
@@ -5209,7 +3870,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPoolOutputReference(
 class AppmeshVirtualNodeSpecListenerConnectionPoolTcp:
     def __init__(self, *, max_connections: jsii.Number) -> None:
         '''
-        :param max_connections: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_connections AppmeshVirtualNode#max_connections}.
+        :param max_connections: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_connections AppmeshVirtualNode#max_connections}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1daabf9db4ed7214bf52ab8d60f32b14a0cfa1f5227326a63e9ad0d425da1e3c)
@@ -5220,7 +3881,7 @@ class AppmeshVirtualNodeSpecListenerConnectionPoolTcp:
 
     @builtins.property
     def max_connections(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_connections AppmeshVirtualNode#max_connections}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_connections AppmeshVirtualNode#max_connections}.'''
         result = self._values.get("max_connections")
         assert result is not None, "Required property 'max_connections' is missing"
         return typing.cast(jsii.Number, result)
@@ -5378,13 +4039,13 @@ class AppmeshVirtualNodeSpecListenerHealthCheck:
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#healthy_threshold AppmeshVirtualNode#healthy_threshold}.
-        :param interval_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#interval_millis AppmeshVirtualNode#interval_millis}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.
-        :param timeout_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#timeout_millis AppmeshVirtualNode#timeout_millis}.
-        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unhealthy_threshold AppmeshVirtualNode#unhealthy_threshold}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.
+        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#healthy_threshold AppmeshVirtualNode#healthy_threshold}.
+        :param interval_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#interval_millis AppmeshVirtualNode#interval_millis}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.
+        :param timeout_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#timeout_millis AppmeshVirtualNode#timeout_millis}.
+        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unhealthy_threshold AppmeshVirtualNode#unhealthy_threshold}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d85f643d8d3b5c4563f3fad129a21467cfb050601dfd9612f13469c81b59a91e)
@@ -5409,48 +4070,48 @@ class AppmeshVirtualNodeSpecListenerHealthCheck:
 
     @builtins.property
     def healthy_threshold(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#healthy_threshold AppmeshVirtualNode#healthy_threshold}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#healthy_threshold AppmeshVirtualNode#healthy_threshold}.'''
         result = self._values.get("healthy_threshold")
         assert result is not None, "Required property 'healthy_threshold' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def interval_millis(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#interval_millis AppmeshVirtualNode#interval_millis}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#interval_millis AppmeshVirtualNode#interval_millis}.'''
         result = self._values.get("interval_millis")
         assert result is not None, "Required property 'interval_millis' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def protocol(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.'''
         result = self._values.get("protocol")
         assert result is not None, "Required property 'protocol' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def timeout_millis(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#timeout_millis AppmeshVirtualNode#timeout_millis}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#timeout_millis AppmeshVirtualNode#timeout_millis}.'''
         result = self._values.get("timeout_millis")
         assert result is not None, "Required property 'timeout_millis' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def unhealthy_threshold(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unhealthy_threshold AppmeshVirtualNode#unhealthy_threshold}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unhealthy_threshold AppmeshVirtualNode#unhealthy_threshold}.'''
         result = self._values.get("unhealthy_threshold")
         assert result is not None, "Required property 'unhealthy_threshold' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.'''
         result = self._values.get("path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5705,10 +4366,10 @@ class AppmeshVirtualNodeSpecListenerOutlierDetection:
         max_server_errors: jsii.Number,
     ) -> None:
         '''
-        :param base_ejection_duration: base_ejection_duration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#base_ejection_duration AppmeshVirtualNode#base_ejection_duration}
-        :param interval: interval block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#interval AppmeshVirtualNode#interval}
-        :param max_ejection_percent: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_ejection_percent AppmeshVirtualNode#max_ejection_percent}.
-        :param max_server_errors: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_server_errors AppmeshVirtualNode#max_server_errors}.
+        :param base_ejection_duration: base_ejection_duration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#base_ejection_duration AppmeshVirtualNode#base_ejection_duration}
+        :param interval: interval block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#interval AppmeshVirtualNode#interval}
+        :param max_ejection_percent: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_ejection_percent AppmeshVirtualNode#max_ejection_percent}.
+        :param max_server_errors: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_server_errors AppmeshVirtualNode#max_server_errors}.
         '''
         if isinstance(base_ejection_duration, dict):
             base_ejection_duration = AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration(**base_ejection_duration)
@@ -5733,7 +4394,7 @@ class AppmeshVirtualNodeSpecListenerOutlierDetection:
     ) -> "AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration":
         '''base_ejection_duration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#base_ejection_duration AppmeshVirtualNode#base_ejection_duration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#base_ejection_duration AppmeshVirtualNode#base_ejection_duration}
         '''
         result = self._values.get("base_ejection_duration")
         assert result is not None, "Required property 'base_ejection_duration' is missing"
@@ -5743,7 +4404,7 @@ class AppmeshVirtualNodeSpecListenerOutlierDetection:
     def interval(self) -> "AppmeshVirtualNodeSpecListenerOutlierDetectionInterval":
         '''interval block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#interval AppmeshVirtualNode#interval}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#interval AppmeshVirtualNode#interval}
         '''
         result = self._values.get("interval")
         assert result is not None, "Required property 'interval' is missing"
@@ -5751,14 +4412,14 @@ class AppmeshVirtualNodeSpecListenerOutlierDetection:
 
     @builtins.property
     def max_ejection_percent(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_ejection_percent AppmeshVirtualNode#max_ejection_percent}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_ejection_percent AppmeshVirtualNode#max_ejection_percent}.'''
         result = self._values.get("max_ejection_percent")
         assert result is not None, "Required property 'max_ejection_percent' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def max_server_errors(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_server_errors AppmeshVirtualNode#max_server_errors}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_server_errors AppmeshVirtualNode#max_server_errors}.'''
         result = self._values.get("max_server_errors")
         assert result is not None, "Required property 'max_server_errors' is missing"
         return typing.cast(jsii.Number, result)
@@ -5783,8 +4444,8 @@ class AppmeshVirtualNodeSpecListenerOutlierDetection:
 class AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f802836bc379bfd9b425ea3e35685362edf326b7b5e6131cbc91f25b294b9e28)
@@ -5797,14 +4458,14 @@ class AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -5821,78 +4482,6 @@ class AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration:
         )
 
 
-class AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e9ead37a9a8a6a011f062ee91f60673320b3bccc38229a709d1c717b808aa041)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="unitInput")
-    def unit_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "unitInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="unit")
-    def unit(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "unit"))
-
-    @unit.setter
-    def unit(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0f89ebc62f4c60e047189e7570b28b4db96c5f738ad019c17783e93f1fa3f74e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "unit", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ca3f79215e97f94448e1e801b4cb5a62b56e56d1a8d2fa86fa401610da0f00c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__27ec5aa8b77fa3776c5028b067be6eeadacc8e7bb4e2788f8bd27c441cf8b7f1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerOutlierDetectionInterval",
     jsii_struct_bases=[],
@@ -5901,8 +4490,8 @@ class AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDurationOutputRe
 class AppmeshVirtualNodeSpecListenerOutlierDetectionInterval:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__606ec4b20c12614d7bc452e3554b3ffe7c6d3a164285beacb533e8cef9721876)
@@ -5915,14 +4504,14 @@ class AppmeshVirtualNodeSpecListenerOutlierDetectionInterval:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -5937,78 +4526,6 @@ class AppmeshVirtualNodeSpecListenerOutlierDetectionInterval:
         return "AppmeshVirtualNodeSpecListenerOutlierDetectionInterval(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecListenerOutlierDetectionIntervalOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerOutlierDetectionIntervalOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__16547425888639a057f8223a558aa7a7393ee0196be9925cd03a579dee30d6f7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="unitInput")
-    def unit_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "unitInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="unit")
-    def unit(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "unit"))
-
-    @unit.setter
-    def unit(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ccf716140f7279c41759bf4c06032bb7ec8f1bf1f10b42cd3a404e0a73dc4af4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "unit", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f624742ce97fc68f47196c74f0f745cc29002a8d8a0ca49522a53a53f6c83188)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerOutlierDetectionInterval"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerOutlierDetectionInterval"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerOutlierDetectionInterval"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__68dbc9b097ee50f9ebdc8656243445a8798ea9381a0c5faae418ab5d7f2b7330)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualNodeSpecListenerOutlierDetectionOutputReference(
@@ -6039,8 +4556,8 @@ class AppmeshVirtualNodeSpecListenerOutlierDetectionOutputReference(
         value: jsii.Number,
     ) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         value_ = AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration(
             unit=unit, value=value
@@ -6051,8 +4568,8 @@ class AppmeshVirtualNodeSpecListenerOutlierDetectionOutputReference(
     @jsii.member(jsii_name="putInterval")
     def put_interval(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         value_ = AppmeshVirtualNodeSpecListenerOutlierDetectionInterval(
             unit=unit, value=value
@@ -6064,15 +4581,13 @@ class AppmeshVirtualNodeSpecListenerOutlierDetectionOutputReference(
     @jsii.member(jsii_name="baseEjectionDuration")
     def base_ejection_duration(
         self,
-    ) -> "AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDurationOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDurationOutputReference", jsii.get(self, "baseEjectionDuration"))
+    ) -> "AppmeshVirtualNodeSpecListenerTimeoutTcpIdleOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutTcpIdleOutputReference", jsii.get(self, "baseEjectionDuration"))
 
     @builtins.property
     @jsii.member(jsii_name="interval")
-    def interval(
-        self,
-    ) -> "AppmeshVirtualNodeSpecListenerOutlierDetectionIntervalOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerOutlierDetectionIntervalOutputReference", jsii.get(self, "interval"))
+    def interval(self) -> "AppmeshVirtualNodeSpecListenerTimeoutTcpIdleOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutTcpIdleOutputReference", jsii.get(self, "interval"))
 
     @builtins.property
     @jsii.member(jsii_name="baseEjectionDurationInput")
@@ -6176,10 +4691,10 @@ class AppmeshVirtualNodeSpecListenerOutputReference(
         tcp: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppmeshVirtualNodeSpecListenerConnectionPoolTcp", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
-        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
-        :param tcp: tcp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
+        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
+        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
+        :param tcp: tcp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
         '''
         value = AppmeshVirtualNodeSpecListenerConnectionPool(
             grpc=grpc, http=http, http2=http2, tcp=tcp
@@ -6200,13 +4715,13 @@ class AppmeshVirtualNodeSpecListenerOutputReference(
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#healthy_threshold AppmeshVirtualNode#healthy_threshold}.
-        :param interval_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#interval_millis AppmeshVirtualNode#interval_millis}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.
-        :param timeout_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#timeout_millis AppmeshVirtualNode#timeout_millis}.
-        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unhealthy_threshold AppmeshVirtualNode#unhealthy_threshold}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.
+        :param healthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#healthy_threshold AppmeshVirtualNode#healthy_threshold}.
+        :param interval_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#interval_millis AppmeshVirtualNode#interval_millis}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.
+        :param timeout_millis: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#timeout_millis AppmeshVirtualNode#timeout_millis}.
+        :param unhealthy_threshold: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unhealthy_threshold AppmeshVirtualNode#unhealthy_threshold}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.
         '''
         value = AppmeshVirtualNodeSpecListenerHealthCheck(
             healthy_threshold=healthy_threshold,
@@ -6230,10 +4745,10 @@ class AppmeshVirtualNodeSpecListenerOutputReference(
         max_server_errors: jsii.Number,
     ) -> None:
         '''
-        :param base_ejection_duration: base_ejection_duration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#base_ejection_duration AppmeshVirtualNode#base_ejection_duration}
-        :param interval: interval block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#interval AppmeshVirtualNode#interval}
-        :param max_ejection_percent: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_ejection_percent AppmeshVirtualNode#max_ejection_percent}.
-        :param max_server_errors: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#max_server_errors AppmeshVirtualNode#max_server_errors}.
+        :param base_ejection_duration: base_ejection_duration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#base_ejection_duration AppmeshVirtualNode#base_ejection_duration}
+        :param interval: interval block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#interval AppmeshVirtualNode#interval}
+        :param max_ejection_percent: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_ejection_percent AppmeshVirtualNode#max_ejection_percent}.
+        :param max_server_errors: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#max_server_errors AppmeshVirtualNode#max_server_errors}.
         '''
         value = AppmeshVirtualNodeSpecListenerOutlierDetection(
             base_ejection_duration=base_ejection_duration,
@@ -6247,8 +4762,8 @@ class AppmeshVirtualNodeSpecListenerOutputReference(
     @jsii.member(jsii_name="putPortMapping")
     def put_port_mapping(self, *, port: jsii.Number, protocol: builtins.str) -> None:
         '''
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.
         '''
         value = AppmeshVirtualNodeSpecListenerPortMapping(port=port, protocol=protocol)
 
@@ -6264,10 +4779,10 @@ class AppmeshVirtualNodeSpecListenerOutputReference(
         tcp: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutTcp", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
-        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
-        :param tcp: tcp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
+        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
+        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
+        :param tcp: tcp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
         '''
         value = AppmeshVirtualNodeSpecListenerTimeout(
             grpc=grpc, http=http, http2=http2, tcp=tcp
@@ -6284,9 +4799,9 @@ class AppmeshVirtualNodeSpecListenerOutputReference(
         validation: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTlsValidation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#mode AppmeshVirtualNode#mode}.
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
+        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#mode AppmeshVirtualNode#mode}.
+        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
         '''
         value = AppmeshVirtualNodeSpecListenerTls(
             certificate=certificate, mode=mode, validation=validation
@@ -6416,8 +4931,8 @@ class AppmeshVirtualNodeSpecListenerOutputReference(
 class AppmeshVirtualNodeSpecListenerPortMapping:
     def __init__(self, *, port: jsii.Number, protocol: builtins.str) -> None:
         '''
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.
-        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.
+        :param protocol: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c6c1c21670687f0f070a441165738cd45499f4b3d09912695d30bf79ad5b0508)
@@ -6430,14 +4945,14 @@ class AppmeshVirtualNodeSpecListenerPortMapping:
 
     @builtins.property
     def port(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#port AppmeshVirtualNode#port}.'''
         result = self._values.get("port")
         assert result is not None, "Required property 'port' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def protocol(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#protocol AppmeshVirtualNode#protocol}.'''
         result = self._values.get("protocol")
         assert result is not None, "Required property 'protocol' is missing"
         return typing.cast(builtins.str, result)
@@ -6541,10 +5056,10 @@ class AppmeshVirtualNodeSpecListenerTimeout:
         tcp: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutTcp", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
-        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
-        :param tcp: tcp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
+        :param grpc: grpc block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
+        :param http2: http2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
+        :param tcp: tcp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
         '''
         if isinstance(grpc, dict):
             grpc = AppmeshVirtualNodeSpecListenerTimeoutGrpc(**grpc)
@@ -6574,7 +5089,7 @@ class AppmeshVirtualNodeSpecListenerTimeout:
     def grpc(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpc"]:
         '''grpc block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#grpc AppmeshVirtualNode#grpc}
         '''
         result = self._values.get("grpc")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpc"], result)
@@ -6583,7 +5098,7 @@ class AppmeshVirtualNodeSpecListenerTimeout:
     def http(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp"]:
         '''http block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http AppmeshVirtualNode#http}
         '''
         result = self._values.get("http")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp"], result)
@@ -6592,7 +5107,7 @@ class AppmeshVirtualNodeSpecListenerTimeout:
     def http2(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2"]:
         '''http2 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#http2 AppmeshVirtualNode#http2}
         '''
         result = self._values.get("http2")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2"], result)
@@ -6601,7 +5116,7 @@ class AppmeshVirtualNodeSpecListenerTimeout:
     def tcp(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutTcp"]:
         '''tcp block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#tcp AppmeshVirtualNode#tcp}
         '''
         result = self._values.get("tcp")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutTcp"], result)
@@ -6631,8 +5146,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpc:
         per_request: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
-        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
+        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
         '''
         if isinstance(idle, dict):
             idle = AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle(**idle)
@@ -6652,7 +5167,7 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpc:
     def idle(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle"]:
         '''idle block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
         '''
         result = self._values.get("idle")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle"], result)
@@ -6663,7 +5178,7 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpc:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest"]:
         '''per_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
         '''
         result = self._values.get("per_request")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest"], result)
@@ -6688,8 +5203,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpc:
 class AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__47ebb1815705321677556f7bd18a92416c07efb7f4e3798c4e3864de0439bec5)
@@ -6702,14 +5217,14 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -6724,78 +5239,6 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle:
         return "AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecListenerTimeoutGrpcIdleOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutGrpcIdleOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__68979f9e310de626f542e4879829255d1cef3783a3e8c92d18b828fba6993970)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="unitInput")
-    def unit_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "unitInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="unit")
-    def unit(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "unit"))
-
-    @unit.setter
-    def unit(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8ec0dd9a7da54ec48e9e1c103b4fc6bbccea5681745c98c34268d88270fdfd24)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "unit", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__992676e144eedb5e45249f40440cea4764eef22c8e3175fa9088c8bb8de306b5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__174e7e09c9477093e242cc4aaf31c4e385f33cee56a3fa15c143be65f4225664)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference(
@@ -6821,8 +5264,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference(
     @jsii.member(jsii_name="putIdle")
     def put_idle(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         value_ = AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle(unit=unit, value=value)
 
@@ -6831,8 +5274,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference(
     @jsii.member(jsii_name="putPerRequest")
     def put_per_request(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         value_ = AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest(
             unit=unit, value=value
@@ -6850,15 +5293,15 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="idle")
-    def idle(self) -> "AppmeshVirtualNodeSpecListenerTimeoutGrpcIdleOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutGrpcIdleOutputReference", jsii.get(self, "idle"))
+    def idle(self) -> "AppmeshVirtualNodeSpecListenerTimeoutTcpIdleOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutTcpIdleOutputReference", jsii.get(self, "idle"))
 
     @builtins.property
     @jsii.member(jsii_name="perRequest")
     def per_request(
         self,
-    ) -> "AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequestOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequestOutputReference", jsii.get(self, "perRequest"))
+    ) -> "AppmeshVirtualNodeSpecListenerTimeoutTcpIdleOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutTcpIdleOutputReference", jsii.get(self, "perRequest"))
 
     @builtins.property
     @jsii.member(jsii_name="idleInput")
@@ -6900,8 +5343,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference(
 class AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__13dc0c135eb1f47ef5a791fc98e26d4df5c28b6d80818d1c27fe24e2991ec451)
@@ -6914,14 +5357,14 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -6938,78 +5381,6 @@ class AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest:
         )
 
 
-class AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0320183d1b8cc5abe0841644492fea4cf0aa166052e0d750168b38c57ace8a5b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="unitInput")
-    def unit_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "unitInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="unit")
-    def unit(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "unit"))
-
-    @unit.setter
-    def unit(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__77bbde38e2eb0bf85010e3227e482c31f1f498dff73218925ab353ce3c80ae55)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "unit", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d8a9840f81b9452b155ef20fbdf5bd854755faeccd6836e65867be67aa854d3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__513bfbbb87665b64fb806c1ced08d93663bfcf67343ec67b1c5ea771b8780e02)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttp",
     jsii_struct_bases=[],
@@ -7023,8 +5394,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp:
         per_request: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
-        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
+        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
         '''
         if isinstance(idle, dict):
             idle = AppmeshVirtualNodeSpecListenerTimeoutHttpIdle(**idle)
@@ -7044,7 +5415,7 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp:
     def idle(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpIdle"]:
         '''idle block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
         '''
         result = self._values.get("idle")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpIdle"], result)
@@ -7055,7 +5426,7 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest"]:
         '''per_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
         '''
         result = self._values.get("per_request")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest"], result)
@@ -7085,8 +5456,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2:
         per_request: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
-        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
+        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
         '''
         if isinstance(idle, dict):
             idle = AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle(**idle)
@@ -7106,7 +5477,7 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2:
     def idle(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle"]:
         '''idle block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
         '''
         result = self._values.get("idle")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle"], result)
@@ -7117,7 +5488,7 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest"]:
         '''per_request block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
         '''
         result = self._values.get("per_request")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest"], result)
@@ -7142,8 +5513,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2:
 class AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__30476edec9a9ad78f6e0746b78e07810362346ced0f10e341a118b375f61466c)
@@ -7156,14 +5527,14 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -7180,172 +5551,6 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle:
         )
 
 
-class AppmeshVirtualNodeSpecListenerTimeoutHttp2IdleOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttp2IdleOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f64f2d002ccf274db0f13068384f1d13957f34c48e28927c59867e6550e5f685)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="unitInput")
-    def unit_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "unitInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="unit")
-    def unit(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "unit"))
-
-    @unit.setter
-    def unit(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fef0f31e3917dcf9bdc9d0ac08dad97da596725b797a6183cf8cfe36bfc02e9e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "unit", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a83c22e49d297f4d2be6f54916587f17a812b118ab2f58a804ee8e71b18f407a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ac15d1c3ed0d8fd8cb22d5242a1f92776cd4f9cfeed7f6a799eaffd00c36b1e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshVirtualNodeSpecListenerTimeoutHttp2OutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttp2OutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__041f4efc8991afb2c8bbb7da16b2326ab7f8575f641d57ac2156b05370b6f46b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putIdle")
-    def put_idle(self, *, unit: builtins.str, value: jsii.Number) -> None:
-        '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
-        '''
-        value_ = AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle(unit=unit, value=value)
-
-        return typing.cast(None, jsii.invoke(self, "putIdle", [value_]))
-
-    @jsii.member(jsii_name="putPerRequest")
-    def put_per_request(self, *, unit: builtins.str, value: jsii.Number) -> None:
-        '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
-        '''
-        value_ = AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest(
-            unit=unit, value=value
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putPerRequest", [value_]))
-
-    @jsii.member(jsii_name="resetIdle")
-    def reset_idle(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIdle", []))
-
-    @jsii.member(jsii_name="resetPerRequest")
-    def reset_per_request(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPerRequest", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="idle")
-    def idle(self) -> "AppmeshVirtualNodeSpecListenerTimeoutHttp2IdleOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutHttp2IdleOutputReference", jsii.get(self, "idle"))
-
-    @builtins.property
-    @jsii.member(jsii_name="perRequest")
-    def per_request(
-        self,
-    ) -> "AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequestOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequestOutputReference", jsii.get(self, "perRequest"))
-
-    @builtins.property
-    @jsii.member(jsii_name="idleInput")
-    def idle_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle"], jsii.get(self, "idleInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="perRequestInput")
-    def per_request_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest"], jsii.get(self, "perRequestInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d742bd1e52273c6052834d63f1f26e076cdf09f06c2d0e708b47dbf2f70560d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest",
     jsii_struct_bases=[],
@@ -7354,8 +5559,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2OutputReference(
 class AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ee78dffe70fbe3a5a52a6777677d1dd254ca1404adfa5ece5df14288a98bbcf1)
@@ -7368,14 +5573,14 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -7392,78 +5597,6 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest:
         )
 
 
-class AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__18bdb8561d417fd6faf74afde077d8c76acbdc5e861fd95e5932274b1095e8a6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="unitInput")
-    def unit_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "unitInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="unit")
-    def unit(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "unit"))
-
-    @unit.setter
-    def unit(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4ec66165dd3782a49d680edd1af4f3e97feb5e631dd7ac91567e6e3e011be3b7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "unit", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8798140b1c0cf9986f23ac10b953ae1b7819e1d2c28cd4a98d5e089ef78d5a57)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f814b8cad6ffdb08a9da52ed1ddcbcf54a8011a509709afa8a7d3a89e0bcf389)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttpIdle",
     jsii_struct_bases=[],
@@ -7472,8 +5605,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequestOutputReference(
 class AppmeshVirtualNodeSpecListenerTimeoutHttpIdle:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8c657ee4dde23aad2d9fd5c2e28eb505ed40e55872093e6024fdcfa69efba55f)
@@ -7486,14 +5619,14 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttpIdle:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -7510,172 +5643,6 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttpIdle:
         )
 
 
-class AppmeshVirtualNodeSpecListenerTimeoutHttpIdleOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttpIdleOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24c13424b42a248eec2268cbfae0b0da69215f1ed551cdbdf618d08a86528a87)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="unitInput")
-    def unit_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "unitInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="unit")
-    def unit(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "unit"))
-
-    @unit.setter
-    def unit(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__58cac95dfd8e29de08d5d080350e64a3b4dfd8d2d6e7b3e1f3ed925a4e30087f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "unit", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b243303a170e632aadd3be8aa4827501ceff56c0ce50f7b0a043eb20a09f1b29)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpIdle"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpIdle"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpIdle"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6360349cec12b28e78535887b53a154ae6771dae66ceb76f93bf2d52254e13a0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshVirtualNodeSpecListenerTimeoutHttpOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttpOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3bb6d02002fc2418b0f5c123cbdf8096519cef88f88987eed4cdc531004e26cb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putIdle")
-    def put_idle(self, *, unit: builtins.str, value: jsii.Number) -> None:
-        '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
-        '''
-        value_ = AppmeshVirtualNodeSpecListenerTimeoutHttpIdle(unit=unit, value=value)
-
-        return typing.cast(None, jsii.invoke(self, "putIdle", [value_]))
-
-    @jsii.member(jsii_name="putPerRequest")
-    def put_per_request(self, *, unit: builtins.str, value: jsii.Number) -> None:
-        '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
-        '''
-        value_ = AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest(
-            unit=unit, value=value
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putPerRequest", [value_]))
-
-    @jsii.member(jsii_name="resetIdle")
-    def reset_idle(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIdle", []))
-
-    @jsii.member(jsii_name="resetPerRequest")
-    def reset_per_request(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPerRequest", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="idle")
-    def idle(self) -> "AppmeshVirtualNodeSpecListenerTimeoutHttpIdleOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutHttpIdleOutputReference", jsii.get(self, "idle"))
-
-    @builtins.property
-    @jsii.member(jsii_name="perRequest")
-    def per_request(
-        self,
-    ) -> "AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequestOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequestOutputReference", jsii.get(self, "perRequest"))
-
-    @builtins.property
-    @jsii.member(jsii_name="idleInput")
-    def idle_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpIdle"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpIdle"], jsii.get(self, "idleInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="perRequestInput")
-    def per_request_input(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest"], jsii.get(self, "perRequestInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttp"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee9d62a69e2ba32eca35d9ee3e864ed47384b6ec69153b7900a9396738ebc65b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest",
     jsii_struct_bases=[],
@@ -7684,8 +5651,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttpOutputReference(
 class AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9d2c15b1b093bd7f4b0ec55b6dc6dcb42dbdfe530de4f2b2c55f856a641c02cc)
@@ -7698,14 +5665,14 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -7720,78 +5687,6 @@ class AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest:
         return "AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequestOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequestOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__50fe3c9e47e98b087efe2064c864f4f598b8018eed314bbe662cccb42d2c0943)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="unitInput")
-    def unit_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "unitInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="unit")
-    def unit(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "unit"))
-
-    @unit.setter
-    def unit(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ff714090fa8fd9e95d80003623a333ded332ccaeeb130fd106d0fad0f89b06bf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "unit", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b0131a2730ed9a05fb417553d1ac62ffcef6bd45e4449fc86d88162fe396b9b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d6816e40befc4d7c7203a300d63c947fa070bd71d887ec70dd913f3a32230ac3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class AppmeshVirtualNodeSpecListenerTimeoutOutputReference(
@@ -7822,8 +5717,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutOutputReference(
         per_request: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
-        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
+        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
         '''
         value = AppmeshVirtualNodeSpecListenerTimeoutGrpc(
             idle=idle, per_request=per_request
@@ -7839,8 +5734,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutOutputReference(
         per_request: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
-        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
+        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
         '''
         value = AppmeshVirtualNodeSpecListenerTimeoutHttp(
             idle=idle, per_request=per_request
@@ -7856,8 +5751,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutOutputReference(
         per_request: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
-        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
+        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        :param per_request: per_request block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#per_request AppmeshVirtualNode#per_request}
         '''
         value = AppmeshVirtualNodeSpecListenerTimeoutHttp2(
             idle=idle, per_request=per_request
@@ -7872,7 +5767,7 @@ class AppmeshVirtualNodeSpecListenerTimeoutOutputReference(
         idle: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutTcpIdle", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
         '''
         value = AppmeshVirtualNodeSpecListenerTimeoutTcp(idle=idle)
 
@@ -7901,13 +5796,13 @@ class AppmeshVirtualNodeSpecListenerTimeoutOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="http")
-    def http(self) -> "AppmeshVirtualNodeSpecListenerTimeoutHttpOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutHttpOutputReference", jsii.get(self, "http"))
+    def http(self) -> "AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference", jsii.get(self, "http"))
 
     @builtins.property
     @jsii.member(jsii_name="http2")
-    def http2(self) -> "AppmeshVirtualNodeSpecListenerTimeoutHttp2OutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutHttp2OutputReference", jsii.get(self, "http2"))
+    def http2(self) -> "AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference", jsii.get(self, "http2"))
 
     @builtins.property
     @jsii.member(jsii_name="tcp")
@@ -7970,7 +5865,7 @@ class AppmeshVirtualNodeSpecListenerTimeoutTcp:
         idle: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTimeoutTcpIdle", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        :param idle: idle block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
         '''
         if isinstance(idle, dict):
             idle = AppmeshVirtualNodeSpecListenerTimeoutTcpIdle(**idle)
@@ -7985,7 +5880,7 @@ class AppmeshVirtualNodeSpecListenerTimeoutTcp:
     def idle(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutTcpIdle"]:
         '''idle block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#idle AppmeshVirtualNode#idle}
         '''
         result = self._values.get("idle")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTimeoutTcpIdle"], result)
@@ -8010,8 +5905,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutTcp:
 class AppmeshVirtualNodeSpecListenerTimeoutTcpIdle:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__eefd315f8342b82ceb436942ca903e88e49f109364d4f82c268440cb8f19c01e)
@@ -8024,14 +5919,14 @@ class AppmeshVirtualNodeSpecListenerTimeoutTcpIdle:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -8143,8 +6038,8 @@ class AppmeshVirtualNodeSpecListenerTimeoutTcpOutputReference(
     @jsii.member(jsii_name="putIdle")
     def put_idle(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#unit AppmeshVirtualNode#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         value_ = AppmeshVirtualNodeSpecListenerTimeoutTcpIdle(unit=unit, value=value)
 
@@ -8202,9 +6097,9 @@ class AppmeshVirtualNodeSpecListenerTls:
         validation: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTlsValidation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#mode AppmeshVirtualNode#mode}.
-        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
+        :param certificate: certificate block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#mode AppmeshVirtualNode#mode}.
+        :param validation: validation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
         '''
         if isinstance(certificate, dict):
             certificate = AppmeshVirtualNodeSpecListenerTlsCertificate(**certificate)
@@ -8226,7 +6121,7 @@ class AppmeshVirtualNodeSpecListenerTls:
     def certificate(self) -> "AppmeshVirtualNodeSpecListenerTlsCertificate":
         '''certificate block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate AppmeshVirtualNode#certificate}
         '''
         result = self._values.get("certificate")
         assert result is not None, "Required property 'certificate' is missing"
@@ -8234,7 +6129,7 @@ class AppmeshVirtualNodeSpecListenerTls:
 
     @builtins.property
     def mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#mode AppmeshVirtualNode#mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#mode AppmeshVirtualNode#mode}.'''
         result = self._values.get("mode")
         assert result is not None, "Required property 'mode' is missing"
         return typing.cast(builtins.str, result)
@@ -8245,7 +6140,7 @@ class AppmeshVirtualNodeSpecListenerTls:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidation"]:
         '''validation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#validation AppmeshVirtualNode#validation}
         '''
         result = self._values.get("validation")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidation"], result)
@@ -8276,9 +6171,9 @@ class AppmeshVirtualNodeSpecListenerTlsCertificate:
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         if isinstance(acm, dict):
             acm = AppmeshVirtualNodeSpecListenerTlsCertificateAcm(**acm)
@@ -8303,7 +6198,7 @@ class AppmeshVirtualNodeSpecListenerTlsCertificate:
     def acm(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTlsCertificateAcm"]:
         '''acm block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
         '''
         result = self._values.get("acm")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTlsCertificateAcm"], result)
@@ -8314,7 +6209,7 @@ class AppmeshVirtualNodeSpecListenerTlsCertificate:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTlsCertificateFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTlsCertificateFile"], result)
@@ -8323,7 +6218,7 @@ class AppmeshVirtualNodeSpecListenerTlsCertificate:
     def sds(self) -> typing.Optional["AppmeshVirtualNodeSpecListenerTlsCertificateSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTlsCertificateSds"], result)
@@ -8348,7 +6243,7 @@ class AppmeshVirtualNodeSpecListenerTlsCertificate:
 class AppmeshVirtualNodeSpecListenerTlsCertificateAcm:
     def __init__(self, *, certificate_arn: builtins.str) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_arn AppmeshVirtualNode#certificate_arn}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_arn AppmeshVirtualNode#certificate_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a671216257ea7674c0a41da6f94ce94819789a641d84c572da4af4da95ccb021)
@@ -8359,7 +6254,7 @@ class AppmeshVirtualNodeSpecListenerTlsCertificateAcm:
 
     @builtins.property
     def certificate_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_arn AppmeshVirtualNode#certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_arn AppmeshVirtualNode#certificate_arn}.'''
         result = self._values.get("certificate_arn")
         assert result is not None, "Required property 'certificate_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -8447,8 +6342,8 @@ class AppmeshVirtualNodeSpecListenerTlsCertificateFile:
         private_key: builtins.str,
     ) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__186828500702a7b2f6466b6cf824e8df0cef7828750305030d8400cdc1b3b406)
@@ -8461,14 +6356,14 @@ class AppmeshVirtualNodeSpecListenerTlsCertificateFile:
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def private_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.'''
         result = self._values.get("private_key")
         assert result is not None, "Required property 'private_key' is missing"
         return typing.cast(builtins.str, result)
@@ -8580,7 +6475,7 @@ class AppmeshVirtualNodeSpecListenerTlsCertificateOutputReference(
     @jsii.member(jsii_name="putAcm")
     def put_acm(self, *, certificate_arn: builtins.str) -> None:
         '''
-        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_arn AppmeshVirtualNode#certificate_arn}.
+        :param certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_arn AppmeshVirtualNode#certificate_arn}.
         '''
         value = AppmeshVirtualNodeSpecListenerTlsCertificateAcm(
             certificate_arn=certificate_arn
@@ -8596,8 +6491,8 @@ class AppmeshVirtualNodeSpecListenerTlsCertificateOutputReference(
         private_key: builtins.str,
     ) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
-        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param private_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#private_key AppmeshVirtualNode#private_key}.
         '''
         value = AppmeshVirtualNodeSpecListenerTlsCertificateFile(
             certificate_chain=certificate_chain, private_key=private_key
@@ -8608,7 +6503,7 @@ class AppmeshVirtualNodeSpecListenerTlsCertificateOutputReference(
     @jsii.member(jsii_name="putSds")
     def put_sds(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         value = AppmeshVirtualNodeSpecListenerTlsCertificateSds(
             secret_name=secret_name
@@ -8690,7 +6585,7 @@ class AppmeshVirtualNodeSpecListenerTlsCertificateOutputReference(
 class AppmeshVirtualNodeSpecListenerTlsCertificateSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d16e5887610ce342e6114abd83e3adb62e5abb9a070e8e74046767e0b990e137)
@@ -8701,7 +6596,7 @@ class AppmeshVirtualNodeSpecListenerTlsCertificateSds:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -8802,9 +6697,9 @@ class AppmeshVirtualNodeSpecListenerTlsOutputReference(
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTlsCertificateSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param acm: acm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#acm AppmeshVirtualNode#acm}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         value = AppmeshVirtualNodeSpecListenerTlsCertificate(
             acm=acm, file=file, sds=sds
@@ -8820,8 +6715,8 @@ class AppmeshVirtualNodeSpecListenerTlsOutputReference(
         subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
+        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
+        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
         '''
         value = AppmeshVirtualNodeSpecListenerTlsValidation(
             trust=trust, subject_alternative_names=subject_alternative_names
@@ -8910,8 +6805,8 @@ class AppmeshVirtualNodeSpecListenerTlsValidation:
         subject_alternative_names: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNames", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
-        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
+        :param trust: trust block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
+        :param subject_alternative_names: subject_alternative_names block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
         '''
         if isinstance(trust, dict):
             trust = AppmeshVirtualNodeSpecListenerTlsValidationTrust(**trust)
@@ -8931,7 +6826,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidation:
     def trust(self) -> "AppmeshVirtualNodeSpecListenerTlsValidationTrust":
         '''trust block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#trust AppmeshVirtualNode#trust}
         '''
         result = self._values.get("trust")
         assert result is not None, "Required property 'trust' is missing"
@@ -8943,7 +6838,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidation:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNames"]:
         '''subject_alternative_names block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#subject_alternative_names AppmeshVirtualNode#subject_alternative_names}
         '''
         result = self._values.get("subject_alternative_names")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNames"], result)
@@ -8987,7 +6882,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationOutputReference(
         match: typing.Union["AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
         '''
         value = AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNames(
             match=match
@@ -9003,8 +6898,8 @@ class AppmeshVirtualNodeSpecListenerTlsValidationOutputReference(
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         value = AppmeshVirtualNodeSpecListenerTlsValidationTrust(file=file, sds=sds)
 
@@ -9072,7 +6967,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNames:
         match: typing.Union["AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
         '''
         if isinstance(match, dict):
             match = AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesMatch(**match)
@@ -9089,7 +6984,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNames:
     ) -> "AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesMatch":
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#match AppmeshVirtualNode#match}
         '''
         result = self._values.get("match")
         assert result is not None, "Required property 'match' is missing"
@@ -9115,7 +7010,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNames:
 class AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesMatch:
     def __init__(self, *, exact: typing.Sequence[builtins.str]) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b159023ca6dddf90287e68de492ddde382ae9e0761ceed04dad00cf5c788b3ab)
@@ -9126,7 +7021,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesMatch:
 
     @builtins.property
     def exact(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.'''
         result = self._values.get("exact")
         assert result is not None, "Required property 'exact' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -9221,7 +7116,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesOutputRe
     @jsii.member(jsii_name="putMatch")
     def put_match(self, *, exact: typing.Sequence[builtins.str]) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#exact AppmeshVirtualNode#exact}.
         '''
         value = AppmeshVirtualNodeSpecListenerTlsValidationSubjectAlternativeNamesMatch(
             exact=exact
@@ -9274,8 +7169,8 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrust:
         sds: typing.Optional[typing.Union["AppmeshVirtualNodeSpecListenerTlsValidationTrustSds", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
-        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param sds: sds block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         if isinstance(file, dict):
             file = AppmeshVirtualNodeSpecListenerTlsValidationTrustFile(**file)
@@ -9297,7 +7192,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidationTrustFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidationTrustFile"], result)
@@ -9308,7 +7203,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrust:
     ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidationTrustSds"]:
         '''sds block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#sds AppmeshVirtualNode#sds}
         '''
         result = self._values.get("sds")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidationTrustSds"], result)
@@ -9333,7 +7228,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrust:
 class AppmeshVirtualNodeSpecListenerTlsValidationTrustFile:
     def __init__(self, *, certificate_chain: builtins.str) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7f1e3458672d50d85e4e02c2ad8cecaa56027bbf8b0249dddda2f5bc90941f5e)
@@ -9344,7 +7239,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrustFile:
 
     @builtins.property
     def certificate_chain(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.'''
         result = self._values.get("certificate_chain")
         assert result is not None, "Required property 'certificate_chain' is missing"
         return typing.cast(builtins.str, result)
@@ -9439,7 +7334,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrustOutputReference(
     @jsii.member(jsii_name="putFile")
     def put_file(self, *, certificate_chain: builtins.str) -> None:
         '''
-        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
+        :param certificate_chain: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#certificate_chain AppmeshVirtualNode#certificate_chain}.
         '''
         value = AppmeshVirtualNodeSpecListenerTlsValidationTrustFile(
             certificate_chain=certificate_chain
@@ -9450,7 +7345,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrustOutputReference(
     @jsii.member(jsii_name="putSds")
     def put_sds(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         value = AppmeshVirtualNodeSpecListenerTlsValidationTrustSds(
             secret_name=secret_name
@@ -9475,10 +7370,8 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrustOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="sds")
-    def sds(
-        self,
-    ) -> "AppmeshVirtualNodeSpecListenerTlsValidationTrustSdsOutputReference":
-        return typing.cast("AppmeshVirtualNodeSpecListenerTlsValidationTrustSdsOutputReference", jsii.get(self, "sds"))
+    def sds(self) -> "AppmeshVirtualNodeSpecListenerTlsCertificateSdsOutputReference":
+        return typing.cast("AppmeshVirtualNodeSpecListenerTlsCertificateSdsOutputReference", jsii.get(self, "sds"))
 
     @builtins.property
     @jsii.member(jsii_name="fileInput")
@@ -9520,7 +7413,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrustOutputReference(
 class AppmeshVirtualNodeSpecListenerTlsValidationTrustSds:
     def __init__(self, *, secret_name: builtins.str) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c5fc50a3e346769122ea48e89997f981d4ab20d622a40b554fddb6e831aa6c42)
@@ -9531,7 +7424,7 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrustSds:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#secret_name AppmeshVirtualNode#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -9548,61 +7441,6 @@ class AppmeshVirtualNodeSpecListenerTlsValidationTrustSds:
         )
 
 
-class AppmeshVirtualNodeSpecListenerTlsValidationTrustSdsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecListenerTlsValidationTrustSdsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__89e34aab2bc4d844fd5fa5e6dbac8d27f7fb746a33be82144177818c85910f86)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="secretNameInput")
-    def secret_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretName")
-    def secret_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretName"))
-
-    @secret_name.setter
-    def secret_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__434d82beced3be62259436409d4dc5dad232213be473a6017781a3a9e7de8ef6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidationTrustSds"]:
-        return typing.cast(typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidationTrustSds"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshVirtualNodeSpecListenerTlsValidationTrustSds"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c9714ac784ed88e06ef5441d4d8fd0908bb1e4bdd75c6b9021fca52623018bd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshVirtualNode.AppmeshVirtualNodeSpecLogging",
     jsii_struct_bases=[],
@@ -9615,7 +7453,7 @@ class AppmeshVirtualNodeSpecLogging:
         access_log: typing.Optional[typing.Union["AppmeshVirtualNodeSpecLoggingAccessLog", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param access_log: access_log block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#access_log AppmeshVirtualNode#access_log}
+        :param access_log: access_log block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#access_log AppmeshVirtualNode#access_log}
         '''
         if isinstance(access_log, dict):
             access_log = AppmeshVirtualNodeSpecLoggingAccessLog(**access_log)
@@ -9630,7 +7468,7 @@ class AppmeshVirtualNodeSpecLogging:
     def access_log(self) -> typing.Optional["AppmeshVirtualNodeSpecLoggingAccessLog"]:
         '''access_log block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#access_log AppmeshVirtualNode#access_log}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#access_log AppmeshVirtualNode#access_log}
         '''
         result = self._values.get("access_log")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecLoggingAccessLog"], result)
@@ -9659,7 +7497,7 @@ class AppmeshVirtualNodeSpecLoggingAccessLog:
         file: typing.Optional[typing.Union["AppmeshVirtualNodeSpecLoggingAccessLogFile", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
         '''
         if isinstance(file, dict):
             file = AppmeshVirtualNodeSpecLoggingAccessLogFile(**file)
@@ -9674,7 +7512,7 @@ class AppmeshVirtualNodeSpecLoggingAccessLog:
     def file(self) -> typing.Optional["AppmeshVirtualNodeSpecLoggingAccessLogFile"]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecLoggingAccessLogFile"], result)
@@ -9704,8 +7542,8 @@ class AppmeshVirtualNodeSpecLoggingAccessLogFile:
         format: typing.Optional[typing.Union["AppmeshVirtualNodeSpecLoggingAccessLogFileFormat", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.
-        :param format: format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#format AppmeshVirtualNode#format}
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.
+        :param format: format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#format AppmeshVirtualNode#format}
         '''
         if isinstance(format, dict):
             format = AppmeshVirtualNodeSpecLoggingAccessLogFileFormat(**format)
@@ -9721,7 +7559,7 @@ class AppmeshVirtualNodeSpecLoggingAccessLogFile:
 
     @builtins.property
     def path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.'''
         result = self._values.get("path")
         assert result is not None, "Required property 'path' is missing"
         return typing.cast(builtins.str, result)
@@ -9732,7 +7570,7 @@ class AppmeshVirtualNodeSpecLoggingAccessLogFile:
     ) -> typing.Optional["AppmeshVirtualNodeSpecLoggingAccessLogFileFormat"]:
         '''format block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#format AppmeshVirtualNode#format}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#format AppmeshVirtualNode#format}
         '''
         result = self._values.get("format")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecLoggingAccessLogFileFormat"], result)
@@ -9762,8 +7600,8 @@ class AppmeshVirtualNodeSpecLoggingAccessLogFileFormat:
         text: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#json AppmeshVirtualNode#json}
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#text AppmeshVirtualNode#text}.
+        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#json AppmeshVirtualNode#json}
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#text AppmeshVirtualNode#text}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9b5ae4168c4ae5b3d276016fb1f7c2e2a46053381881e8bb4cb9ee2a4a41c1f6)
@@ -9781,14 +7619,14 @@ class AppmeshVirtualNodeSpecLoggingAccessLogFileFormat:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecLoggingAccessLogFileFormatJson"]]]:
         '''json block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#json AppmeshVirtualNode#json}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#json AppmeshVirtualNode#json}
         '''
         result = self._values.get("json")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshVirtualNodeSpecLoggingAccessLogFileFormatJson"]]], result)
 
     @builtins.property
     def text(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#text AppmeshVirtualNode#text}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#text AppmeshVirtualNode#text}.'''
         result = self._values.get("text")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -9812,8 +7650,8 @@ class AppmeshVirtualNodeSpecLoggingAccessLogFileFormat:
 class AppmeshVirtualNodeSpecLoggingAccessLogFileFormatJson:
     def __init__(self, *, key: builtins.str, value: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#key AppmeshVirtualNode#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#key AppmeshVirtualNode#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9b00d0079832070fefa149922c999da01361faf1719e42b3e69103109a67fbbd)
@@ -9826,14 +7664,14 @@ class AppmeshVirtualNodeSpecLoggingAccessLogFileFormatJson:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#key AppmeshVirtualNode#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#key AppmeshVirtualNode#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#value AppmeshVirtualNode#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -10098,8 +7936,8 @@ class AppmeshVirtualNodeSpecLoggingAccessLogFileOutputReference(
         text: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#json AppmeshVirtualNode#json}
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#text AppmeshVirtualNode#text}.
+        :param json: json block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#json AppmeshVirtualNode#json}
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#text AppmeshVirtualNode#text}.
         '''
         value = AppmeshVirtualNodeSpecLoggingAccessLogFileFormat(json=json, text=text)
 
@@ -10186,8 +8024,8 @@ class AppmeshVirtualNodeSpecLoggingAccessLogOutputReference(
         format: typing.Optional[typing.Union["AppmeshVirtualNodeSpecLoggingAccessLogFileFormat", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.
-        :param format: format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#format AppmeshVirtualNode#format}
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#path AppmeshVirtualNode#path}.
+        :param format: format block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#format AppmeshVirtualNode#format}
         '''
         value = AppmeshVirtualNodeSpecLoggingAccessLogFile(path=path, format=format)
 
@@ -10254,7 +8092,7 @@ class AppmeshVirtualNodeSpecLoggingOutputReference(
         file: typing.Optional[typing.Union["AppmeshVirtualNodeSpecLoggingAccessLogFile", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#file AppmeshVirtualNode#file}
         '''
         value = AppmeshVirtualNodeSpecLoggingAccessLog(file=file)
 
@@ -10332,7 +8170,7 @@ class AppmeshVirtualNodeSpecOutputReference(
         client_policy: typing.Optional[typing.Union["AppmeshVirtualNodeSpecBackendDefaultsClientPolicy", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
+        :param client_policy: client_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#client_policy AppmeshVirtualNode#client_policy}
         '''
         value = AppmeshVirtualNodeSpecBackendDefaults(client_policy=client_policy)
 
@@ -10358,7 +8196,7 @@ class AppmeshVirtualNodeSpecOutputReference(
         access_log: typing.Optional[typing.Union["AppmeshVirtualNodeSpecLoggingAccessLog", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param access_log: access_log block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#access_log AppmeshVirtualNode#access_log}
+        :param access_log: access_log block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#access_log AppmeshVirtualNode#access_log}
         '''
         value = AppmeshVirtualNodeSpecLogging(access_log=access_log)
 
@@ -10372,8 +8210,8 @@ class AppmeshVirtualNodeSpecOutputReference(
         dns: typing.Optional[typing.Union["AppmeshVirtualNodeSpecServiceDiscoveryDns", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param aws_cloud_map: aws_cloud_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#aws_cloud_map AppmeshVirtualNode#aws_cloud_map}
-        :param dns: dns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#dns AppmeshVirtualNode#dns}
+        :param aws_cloud_map: aws_cloud_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#aws_cloud_map AppmeshVirtualNode#aws_cloud_map}
+        :param dns: dns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#dns AppmeshVirtualNode#dns}
         '''
         value = AppmeshVirtualNodeSpecServiceDiscovery(
             aws_cloud_map=aws_cloud_map, dns=dns
@@ -10489,8 +8327,8 @@ class AppmeshVirtualNodeSpecServiceDiscovery:
         dns: typing.Optional[typing.Union["AppmeshVirtualNodeSpecServiceDiscoveryDns", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param aws_cloud_map: aws_cloud_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#aws_cloud_map AppmeshVirtualNode#aws_cloud_map}
-        :param dns: dns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#dns AppmeshVirtualNode#dns}
+        :param aws_cloud_map: aws_cloud_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#aws_cloud_map AppmeshVirtualNode#aws_cloud_map}
+        :param dns: dns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#dns AppmeshVirtualNode#dns}
         '''
         if isinstance(aws_cloud_map, dict):
             aws_cloud_map = AppmeshVirtualNodeSpecServiceDiscoveryAwsCloudMap(**aws_cloud_map)
@@ -10512,7 +8350,7 @@ class AppmeshVirtualNodeSpecServiceDiscovery:
     ) -> typing.Optional["AppmeshVirtualNodeSpecServiceDiscoveryAwsCloudMap"]:
         '''aws_cloud_map block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#aws_cloud_map AppmeshVirtualNode#aws_cloud_map}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#aws_cloud_map AppmeshVirtualNode#aws_cloud_map}
         '''
         result = self._values.get("aws_cloud_map")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecServiceDiscoveryAwsCloudMap"], result)
@@ -10521,7 +8359,7 @@ class AppmeshVirtualNodeSpecServiceDiscovery:
     def dns(self) -> typing.Optional["AppmeshVirtualNodeSpecServiceDiscoveryDns"]:
         '''dns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#dns AppmeshVirtualNode#dns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#dns AppmeshVirtualNode#dns}
         '''
         result = self._values.get("dns")
         return typing.cast(typing.Optional["AppmeshVirtualNodeSpecServiceDiscoveryDns"], result)
@@ -10556,9 +8394,9 @@ class AppmeshVirtualNodeSpecServiceDiscoveryAwsCloudMap:
         attributes: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param namespace_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#namespace_name AppmeshVirtualNode#namespace_name}.
-        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#service_name AppmeshVirtualNode#service_name}.
-        :param attributes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#attributes AppmeshVirtualNode#attributes}.
+        :param namespace_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#namespace_name AppmeshVirtualNode#namespace_name}.
+        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#service_name AppmeshVirtualNode#service_name}.
+        :param attributes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#attributes AppmeshVirtualNode#attributes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a70df3b670a0916b3a76c1641af2584a8317b66ff98cfc11276b2d9b8748e4ad)
@@ -10574,21 +8412,21 @@ class AppmeshVirtualNodeSpecServiceDiscoveryAwsCloudMap:
 
     @builtins.property
     def namespace_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#namespace_name AppmeshVirtualNode#namespace_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#namespace_name AppmeshVirtualNode#namespace_name}.'''
         result = self._values.get("namespace_name")
         assert result is not None, "Required property 'namespace_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def service_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#service_name AppmeshVirtualNode#service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#service_name AppmeshVirtualNode#service_name}.'''
         result = self._values.get("service_name")
         assert result is not None, "Required property 'service_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def attributes(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#attributes AppmeshVirtualNode#attributes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#attributes AppmeshVirtualNode#attributes}.'''
         result = self._values.get("attributes")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -10717,9 +8555,9 @@ class AppmeshVirtualNodeSpecServiceDiscoveryDns:
         response_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#hostname AppmeshVirtualNode#hostname}.
-        :param ip_preference: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#ip_preference AppmeshVirtualNode#ip_preference}.
-        :param response_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#response_type AppmeshVirtualNode#response_type}.
+        :param hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#hostname AppmeshVirtualNode#hostname}.
+        :param ip_preference: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#ip_preference AppmeshVirtualNode#ip_preference}.
+        :param response_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#response_type AppmeshVirtualNode#response_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c63dd2396854b3bd687cbf77664cf100d478bcf3c875f5c6a039b4bc45a5cbc1)
@@ -10736,20 +8574,20 @@ class AppmeshVirtualNodeSpecServiceDiscoveryDns:
 
     @builtins.property
     def hostname(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#hostname AppmeshVirtualNode#hostname}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#hostname AppmeshVirtualNode#hostname}.'''
         result = self._values.get("hostname")
         assert result is not None, "Required property 'hostname' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def ip_preference(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#ip_preference AppmeshVirtualNode#ip_preference}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#ip_preference AppmeshVirtualNode#ip_preference}.'''
         result = self._values.get("ip_preference")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def response_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#response_type AppmeshVirtualNode#response_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#response_type AppmeshVirtualNode#response_type}.'''
         result = self._values.get("response_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -10891,9 +8729,9 @@ class AppmeshVirtualNodeSpecServiceDiscoveryOutputReference(
         attributes: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param namespace_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#namespace_name AppmeshVirtualNode#namespace_name}.
-        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#service_name AppmeshVirtualNode#service_name}.
-        :param attributes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#attributes AppmeshVirtualNode#attributes}.
+        :param namespace_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#namespace_name AppmeshVirtualNode#namespace_name}.
+        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#service_name AppmeshVirtualNode#service_name}.
+        :param attributes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#attributes AppmeshVirtualNode#attributes}.
         '''
         value = AppmeshVirtualNodeSpecServiceDiscoveryAwsCloudMap(
             namespace_name=namespace_name,
@@ -10912,9 +8750,9 @@ class AppmeshVirtualNodeSpecServiceDiscoveryOutputReference(
         response_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#hostname AppmeshVirtualNode#hostname}.
-        :param ip_preference: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#ip_preference AppmeshVirtualNode#ip_preference}.
-        :param response_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_virtual_node#response_type AppmeshVirtualNode#response_type}.
+        :param hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#hostname AppmeshVirtualNode#hostname}.
+        :param ip_preference: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#ip_preference AppmeshVirtualNode#ip_preference}.
+        :param response_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_virtual_node#response_type AppmeshVirtualNode#response_type}.
         '''
         value = AppmeshVirtualNodeSpecServiceDiscoveryDns(
             hostname=hostname, ip_preference=ip_preference, response_type=response_type
@@ -10983,53 +8821,35 @@ __all__ = [
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTls",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificate",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile",
-    "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFileOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds",
-    "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSdsOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidation",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch",
-    "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference",
-    "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrust",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcm",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcmOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile",
-    "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFileOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds",
-    "AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSdsOutputReference",
     "AppmeshVirtualNodeSpecBackendDefaultsOutputReference",
     "AppmeshVirtualNodeSpecBackendList",
     "AppmeshVirtualNodeSpecBackendOutputReference",
     "AppmeshVirtualNodeSpecBackendVirtualService",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyOutputReference",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFileOutputReference",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateOutputReference",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSdsOutputReference",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsOutputReference",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationOutputReference",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatchOutputReference",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesOutputReference",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcmOutputReference",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFileOutputReference",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustOutputReference",
     "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds",
-    "AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSdsOutputReference",
     "AppmeshVirtualNodeSpecBackendVirtualServiceOutputReference",
     "AppmeshVirtualNodeSpecListener",
     "AppmeshVirtualNodeSpecListenerConnectionPool",
@@ -11050,9 +8870,7 @@ __all__ = [
     "AppmeshVirtualNodeSpecListenerList",
     "AppmeshVirtualNodeSpecListenerOutlierDetection",
     "AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration",
-    "AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDurationOutputReference",
     "AppmeshVirtualNodeSpecListenerOutlierDetectionInterval",
-    "AppmeshVirtualNodeSpecListenerOutlierDetectionIntervalOutputReference",
     "AppmeshVirtualNodeSpecListenerOutlierDetectionOutputReference",
     "AppmeshVirtualNodeSpecListenerOutputReference",
     "AppmeshVirtualNodeSpecListenerPortMapping",
@@ -11060,22 +8878,14 @@ __all__ = [
     "AppmeshVirtualNodeSpecListenerTimeout",
     "AppmeshVirtualNodeSpecListenerTimeoutGrpc",
     "AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle",
-    "AppmeshVirtualNodeSpecListenerTimeoutGrpcIdleOutputReference",
     "AppmeshVirtualNodeSpecListenerTimeoutGrpcOutputReference",
     "AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest",
-    "AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequestOutputReference",
     "AppmeshVirtualNodeSpecListenerTimeoutHttp",
     "AppmeshVirtualNodeSpecListenerTimeoutHttp2",
     "AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle",
-    "AppmeshVirtualNodeSpecListenerTimeoutHttp2IdleOutputReference",
-    "AppmeshVirtualNodeSpecListenerTimeoutHttp2OutputReference",
     "AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest",
-    "AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequestOutputReference",
     "AppmeshVirtualNodeSpecListenerTimeoutHttpIdle",
-    "AppmeshVirtualNodeSpecListenerTimeoutHttpIdleOutputReference",
-    "AppmeshVirtualNodeSpecListenerTimeoutHttpOutputReference",
     "AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest",
-    "AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequestOutputReference",
     "AppmeshVirtualNodeSpecListenerTimeoutOutputReference",
     "AppmeshVirtualNodeSpecListenerTimeoutTcp",
     "AppmeshVirtualNodeSpecListenerTimeoutTcpIdle",
@@ -11102,7 +8912,6 @@ __all__ = [
     "AppmeshVirtualNodeSpecListenerTlsValidationTrustFileOutputReference",
     "AppmeshVirtualNodeSpecListenerTlsValidationTrustOutputReference",
     "AppmeshVirtualNodeSpecListenerTlsValidationTrustSds",
-    "AppmeshVirtualNodeSpecListenerTlsValidationTrustSdsOutputReference",
     "AppmeshVirtualNodeSpecLogging",
     "AppmeshVirtualNodeSpecLoggingAccessLog",
     "AppmeshVirtualNodeSpecLoggingAccessLogFile",
@@ -11291,31 +9100,6 @@ def _typecheckingstub__2aaf37ec87517ea7d5b1cc5fff355189e3240d330cc1cbd0fa5bf9249
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__517309efa9fa546a6205c45172ee9381f9e668ec77a054276e84b670b24222c7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__318eb6bb5c288ee05af2dcedf11bdfaac94601e33b09278ced698f1150cf90a4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2c4491ab2f0fdcafa407522517c48aae87ea0f700e360ab1915f0c6c074a1c4f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__815e74f988ad73a9e5c0e32f50b2ba667ff5fdcfe56a712aa65baecc88184361(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateFile],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__0442697b2f95d0f87fd75f76bfcd155313fdbe838ddd07aa570930ff0bc432e3(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -11332,25 +9116,6 @@ def _typecheckingstub__85abbe0adcb67fc57d0ce27c04737b3c05ab072af253385631cab24be
 def _typecheckingstub__635d855d0edb6ef7acaab392b973833cb5b96cb0caa05f84585136f79bd42f45(
     *,
     secret_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b925886256fdf896462d51e5b5c0d44586f67bbe3bbcb8809c4851882d827f1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__887ac4834ec91e3021e9f400769c5e5cadab78876b8ddabcbe22b9b467cde638(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__70ee46dc18be4a92668f70126a88af9e403a59bbe0ffef1ee2d9445466495137(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsCertificateSds],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11415,38 +9180,6 @@ def _typecheckingstub__d1419ff5226d4ed1dafe5bb14ccf1d54586e40cf21bedffc8ca8fd04e
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__93432844e7f980123477d73a54997639ae497f709e5b018909bc44d8e18d1fa2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__64dfca17f0c8760593659a0973a47143aae737b004e0d5fb5c0452fc33a7a159(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c3bc738c5eb46220677d58539b0bcffeeac3db18d66777a402f56c88730b083(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNamesMatch],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e2435dac827fde8d8157e21eea4e2da469d27fe216eca847b944e8e8504ce03a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__44252b818b779626eff76f36063e46bee38fe6882b45d1d7160ace1302c03c4f(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationSubjectAlternativeNames],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__4e16b470e76136ee369e35c40c934e2f12c2b510553b2bcc6fc49590b1801273(
     *,
     acm: typing.Optional[typing.Union[AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustAcm, typing.Dict[builtins.str, typing.Any]]] = None,
@@ -11489,25 +9222,6 @@ def _typecheckingstub__3b19fe038617776975a77d91ce46c75f93072cc4fd1a6d9f1df858f35
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__80680ff1cefe20e72a434038ed9534051975914b25d1d90b186fe9b54bdc188b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__268c047408d1016b18d0a77063ef3cf233d73ec2b74998d0f40589f3e90e3a2e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3acaba05a4dda01e34052963e169738fdeca5441bd9af5992fba926ffd6020f4(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustFile],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__b2b790162650c87a8cee2a9a205a79876a55578df769ad0ebc226b71e215cd05(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -11524,25 +9238,6 @@ def _typecheckingstub__bf1eb3f231ce2587c22cef2b12597bb55362e0501c9746c82539bfac9
 def _typecheckingstub__5e0c7779a137dd298d0cc0a9e2479e8ece96c29da94ba28ac2f5bcad22f7b634(
     *,
     secret_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9867bbd527aeb05631a7876e890cf24d7a92a1b4980c9beb7f67ad726dce7cd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__194730bcd1d931eac156bef92f4c15fed5bcca90a069ff148fd842602b9ea45c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f320eab480bf8547961df17ff8e07ee519ffe8ad2aeb06fbbd8ccb4fbedcf8a0(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendDefaultsClientPolicyTlsValidationTrustSds],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11610,19 +9305,6 @@ def _typecheckingstub__775fc1aa60f57f5ace1c7515a4df3912fd83cb78168342e06d5668038
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__0b6c6b67381d596d301f0c9abbd044218268a8a7e6d44326d36a790853aca4f5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0451640a4e83ff92a38bf279ed9e69e1d58c31ac426d007e0bc281f6429a890a(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicy],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__1526cec49cfb192e2f8617340468da15ee2c3afa005fb4b4d307d56f6070be62(
     *,
     validation: typing.Union[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation, typing.Dict[builtins.str, typing.Any]],
@@ -11649,91 +9331,9 @@ def _typecheckingstub__e393e077d51e815c2046f7ef4b46a3d90802d9d45a151176d2dec4419
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__18460e055ae4a6c34641122028a298bfffe32152a0ba6b98cd02719acea7d3fc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e5aa248349b8894e0b7e64e8eadd1840adc889436d4f0a236f8e00463ebfdaf4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0927540cd8978b9c4795a649819a46a4aee6614b3f607479a3ad8671de4e4a8a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__95fb331bc3f44f8a99a4e4e7ec6f1fb23d14fe24214bcff5458e7c4484609c7a(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateFile],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6f6e8ffc8b3f9791cdd5b2de841f59e3060ef33cafbec3dae14059b8f08d64a5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__59a2e3a7db8586b2d77652ec963c9c182641d2cce8cc7fb50cc1a6551b824d6c(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificate],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__5470222945e75caa1b29e0feef2eaf2a484f96450a3d68a706abbf8cf55651a9(
     *,
     secret_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__83bcffd9228f83bd1860005fd335ef4e9fb60d9d050bdd712fc1da2220919b43(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ebdbfb109eaa9cbab82b00d1f16e12593ad286944841aeecc13fde2290634ae0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a2333cf273c824f793ea32163592dd659b11ab1c1250981904ea8a0b8a8e0d5d(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsCertificateSds],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5ff03d13d6e5dad00a2a4722813d7a732ffc125097b7dbbf97a0596161cd6fbd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__45b2be19d0305e24dfc1c66afbe7f114772e320eaa8635844fa2d40d8171a54c(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6ba02b28e4bd0d3b998b7718afb5a7e26349168780051b85bceaa87582c4b1a(
-    value: typing.List[jsii.Number],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cdfec02b9bad6a1aff766d51c89f0ca17a2013ba2739ad6aa5e5bf65b0e080aa(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTls],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11742,19 +9342,6 @@ def _typecheckingstub__3c1469043d2d41b6388729253eb5e711e779d0a8ba4af5a4ed6ecd8f6
     *,
     trust: typing.Union[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust, typing.Dict[builtins.str, typing.Any]],
     subject_alternative_names: typing.Optional[typing.Union[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames, typing.Dict[builtins.str, typing.Any]]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3ab5bae7e6a2f303fad030d1be235f2f9ba5e212852df3e69e5187e106977c8c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c427c48774bf4db3d65c27b440f830dfc6628ffc74fd0597ba6f5df0cecc2d5a(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidation],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11769,38 +9356,6 @@ def _typecheckingstub__ab2faad516a91946fd71e7883add8638663e7d678cd500b42211bdbcc
 def _typecheckingstub__2a5f2ee50c4681f7381af10bcaed2a169b8cb8211a46690c6c74d921ec225236(
     *,
     exact: typing.Sequence[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f21a2744a3ea44861f697c5c6cd3c98171382445e09eb6498b5409ef6c9453e8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__922522833177aacd4026e2be619f6ff80712d32d2fa3affded8cc0240180b464(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c2d3e1d133f7d75c6d3f748956544fcb0cba9c65cf0c42723e6356af9969f47b(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNamesMatch],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c3a11961755ea0808f73ec2b56f8479b95d68c696ab9e5f10b45ae401da9982d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1a55257f574576600529746acae425ea36274f73581b838308b3825bc5eb9d6a(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationSubjectAlternativeNames],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -11821,25 +9376,6 @@ def _typecheckingstub__6e471341ada4d946d4bc2d08752d910916e317c294455c7d4a58f90e6
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__ad3ba2e86c451e14d52a36b0aecacefcc87d28871a9f9c37dc29ee9629b06118(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5fd4fae775a4c4e9980e95e512ad5e3edac465b9f5effd6db1d0f98c6df05f2a(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d0cb072c7d7088fbdf555be7efea808af6e1bbad04e22947fb5bc93b425409df(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustAcm],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__87020fefaaf68ce26a570fb41ec040d243ba528210743dd54d4cd0106c2ec8dc(
     *,
     certificate_chain: builtins.str,
@@ -11847,60 +9383,9 @@ def _typecheckingstub__87020fefaaf68ce26a570fb41ec040d243ba528210743dd54d4cd0106
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__10dc30d8a2c34396f37e68e618097a9bce4255c1f04d50e8cd0393c6fc7516be(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__121de9584e9375fcffa55702785e73a52f0bd917be093af6fea2f573bb0e7d3c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3839ccd190ed67ef0e7704d85962830e455c2eb914ed21c3740f1da2fe03dacd(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustFile],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db9863588a4a3947b6feb327a22e8e0ae5455d25331cc95b7e1f491b5b34f1bd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__18a18442cab100a7dff0896835744ee34b778c6023acdaf0c57bb9da7ef1549a(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrust],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__32ae7a895ac0787b4fe99fe127a16e863061bf492472f0525a932372908cf2f5(
     *,
     secret_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__72dab4b57c830efec642b6277d8ea4ca552afb03830c46510224051916fc4d16(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__956690f54bb1a7ba44f0eea89c5deb40d6ceaf3b6041a3056e6cccddf375c663(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__efbeee29f6594b043d3aa7db58a8119c3d8635ab33fd5afe55de63bea7a0b058(
-    value: typing.Optional[AppmeshVirtualNodeSpecBackendVirtualServiceClientPolicyTlsValidationTrustSds],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12260,60 +9745,10 @@ def _typecheckingstub__f802836bc379bfd9b425ea3e35685362edf326b7b5e6131cbc91f25b2
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__e9ead37a9a8a6a011f062ee91f60673320b3bccc38229a709d1c717b808aa041(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0f89ebc62f4c60e047189e7570b28b4db96c5f738ad019c17783e93f1fa3f74e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ca3f79215e97f94448e1e801b4cb5a62b56e56d1a8d2fa86fa401610da0f00c(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__27ec5aa8b77fa3776c5028b067be6eeadacc8e7bb4e2788f8bd27c441cf8b7f1(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerOutlierDetectionBaseEjectionDuration],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__606ec4b20c12614d7bc452e3554b3ffe7c6d3a164285beacb533e8cef9721876(
     *,
     unit: builtins.str,
     value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__16547425888639a057f8223a558aa7a7393ee0196be9925cd03a579dee30d6f7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ccf716140f7279c41759bf4c06032bb7ec8f1bf1f10b42cd3a404e0a73dc4af4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f624742ce97fc68f47196c74f0f745cc29002a8d8a0ca49522a53a53f6c83188(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__68dbc9b097ee50f9ebdc8656243445a8798ea9381a0c5faae418ab5d7f2b7330(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerOutlierDetectionInterval],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12417,31 +9852,6 @@ def _typecheckingstub__47ebb1815705321677556f7bd18a92416c07efb7f4e3798c4e3864de0
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__68979f9e310de626f542e4879829255d1cef3783a3e8c92d18b828fba6993970(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8ec0dd9a7da54ec48e9e1c103b4fc6bbccea5681745c98c34268d88270fdfd24(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__992676e144eedb5e45249f40440cea4764eef22c8e3175fa9088c8bb8de306b5(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__174e7e09c9477093e242cc4aaf31c4e385f33cee56a3fa15c143be65f4225664(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerTimeoutGrpcIdle],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__47acb1cb0095eee4643fd6126194ef644e550fc79f38225c5d5f5e96e862ec31(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -12459,31 +9869,6 @@ def _typecheckingstub__13dc0c135eb1f47ef5a791fc98e26d4df5c28b6d80818d1c27fe24e29
     *,
     unit: builtins.str,
     value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0320183d1b8cc5abe0841644492fea4cf0aa166052e0d750168b38c57ace8a5b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__77bbde38e2eb0bf85010e3227e482c31f1f498dff73218925ab353ce3c80ae55(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d8a9840f81b9452b155ef20fbdf5bd854755faeccd6836e65867be67aa854d3(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__513bfbbb87665b64fb806c1ced08d93663bfcf67343ec67b1c5ea771b8780e02(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerTimeoutGrpcPerRequest],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12512,73 +9897,10 @@ def _typecheckingstub__30476edec9a9ad78f6e0746b78e07810362346ced0f10e341a118b375
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__f64f2d002ccf274db0f13068384f1d13957f34c48e28927c59867e6550e5f685(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fef0f31e3917dcf9bdc9d0ac08dad97da596725b797a6183cf8cfe36bfc02e9e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a83c22e49d297f4d2be6f54916587f17a812b118ab2f58a804ee8e71b18f407a(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ac15d1c3ed0d8fd8cb22d5242a1f92776cd4f9cfeed7f6a799eaffd00c36b1e(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerTimeoutHttp2Idle],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__041f4efc8991afb2c8bbb7da16b2326ab7f8575f641d57ac2156b05370b6f46b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d742bd1e52273c6052834d63f1f26e076cdf09f06c2d0e708b47dbf2f70560d(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerTimeoutHttp2],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__ee78dffe70fbe3a5a52a6777677d1dd254ca1404adfa5ece5df14288a98bbcf1(
     *,
     unit: builtins.str,
     value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__18bdb8561d417fd6faf74afde077d8c76acbdc5e861fd95e5932274b1095e8a6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4ec66165dd3782a49d680edd1af4f3e97feb5e631dd7ac91567e6e3e011be3b7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8798140b1c0cf9986f23ac10b953ae1b7819e1d2c28cd4a98d5e089ef78d5a57(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f814b8cad6ffdb08a9da52ed1ddcbcf54a8011a509709afa8a7d3a89e0bcf389(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerTimeoutHttp2PerRequest],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12591,73 +9913,10 @@ def _typecheckingstub__8c657ee4dde23aad2d9fd5c2e28eb505ed40e55872093e6024fdcfa69
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__24c13424b42a248eec2268cbfae0b0da69215f1ed551cdbdf618d08a86528a87(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__58cac95dfd8e29de08d5d080350e64a3b4dfd8d2d6e7b3e1f3ed925a4e30087f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b243303a170e632aadd3be8aa4827501ceff56c0ce50f7b0a043eb20a09f1b29(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6360349cec12b28e78535887b53a154ae6771dae66ceb76f93bf2d52254e13a0(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerTimeoutHttpIdle],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3bb6d02002fc2418b0f5c123cbdf8096519cef88f88987eed4cdc531004e26cb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ee9d62a69e2ba32eca35d9ee3e864ed47384b6ec69153b7900a9396738ebc65b(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerTimeoutHttp],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__9d2c15b1b093bd7f4b0ec55b6dc6dcb42dbdfe530de4f2b2c55f856a641c02cc(
     *,
     unit: builtins.str,
     value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__50fe3c9e47e98b087efe2064c864f4f598b8018eed314bbe662cccb42d2c0943(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ff714090fa8fd9e95d80003623a333ded332ccaeeb130fd106d0fad0f89b06bf(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b0131a2730ed9a05fb417553d1ac62ffcef6bd45e4449fc86d88162fe396b9b(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d6816e40befc4d7c7203a300d63c947fa070bd71d887ec70dd913f3a32230ac3(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerTimeoutHttpPerRequest],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -12980,25 +10239,6 @@ def _typecheckingstub__4baeb1f3f84c8cf32c8f822209f7d60bd1f4a42f3ad9aecef0d6796e9
 def _typecheckingstub__c5fc50a3e346769122ea48e89997f981d4ab20d622a40b554fddb6e831aa6c42(
     *,
     secret_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__89e34aab2bc4d844fd5fa5e6dbac8d27f7fb746a33be82144177818c85910f86(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__434d82beced3be62259436409d4dc5dad232213be473a6017781a3a9e7de8ef6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c9714ac784ed88e06ef5441d4d8fd0908bb1e4bdd75c6b9021fca52623018bd(
-    value: typing.Optional[AppmeshVirtualNodeSpecListenerTlsValidationTrustSds],
 ) -> None:
     """Type checking stubs"""
     pass

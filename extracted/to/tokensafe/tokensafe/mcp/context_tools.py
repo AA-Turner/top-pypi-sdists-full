@@ -1,4 +1,5 @@
 """Session context, prompt compression, compute, dict, web, and diagnostic helpers."""
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import atexit
 from collections import OrderedDict
@@ -80,157 +81,28 @@ def _screen_web_content(content: str, origin: str) -> str:
 
 
 from tokensafe.mcp._shared import (
-    _DIGEST_CACHE, _FINGERPRINT_EXTS, _FINGERPRINT_SKIP, _QUALITY_AUDIT_CACHE,
-    _file_digest, _quality_score_for_budget, _repo_fingerprint, _repo_fingerprint_from_root,
-    SERVER_INFO,
-    _MCP_CLIENT_NAME,
+    _quality_score_for_budget,
     _HOST_CONVERSATION,
     _HOST_BINDING_REASON,
-    _TOOLS_LISTED,
-    _EPOCH_GEN,
-    _IN_PROCESS_DELIVERED,
-    _KNOWN_POINTER_CLIENTS,
-    _DELIVERED_SESSION,
-    _DELIVERED_MAX_ENTRIES,
-    _DELIVERED_SESSION_CACHE,
-    _DELIVERED_SESSION_CACHE_MAX,
-    _DELIVERED_FLUSH_DELAY,
-    _DELIVERED_LOCK,
-    _delivered_dirty,
-    _delivered_last_write,
-    _delivered_timer,
-    _delivered_snapshot_path,
-    _delivered_key,
-    _ensure_delivered_loaded,
-    _ensure_delivered_loaded_locked,
-    _save_delivered_snapshot,
-    _flush_delivered_snapshot,
-    _schedule_delivered_save,
-    _read_cache_key,
-    _resolve_read_cache_path,
-    _remember_delivered,
-    _forget_delivered_for_read,
     _bump_delivered_epoch,
-    _set_mcp_client,
     _host_agent_hint,
     _mcp_session_id,
-    _delivered_session_id,
-    _LAST_GOOD_WORKSPACE,
-    _remember_workspace_root,
-    _cwd_is_workspace,
     _workspace_root,
     _recent_hook_workspace,
-    _FOREIGN_ROOT_NOTIFIED,
-    _OUMV_USED_SESSIONS,
-    _oumv_session_key,
-    _note_oumv_used,
-    _oumv_used_in_session,
-    _foreign_root_note,
-    _plausible_project_root,
-    _oumv_default_workspace,
-    _client_supports_pointers,
-    _REPO_MARKER_NAMES,
-    _multi_repo_children,
-    _resolve_project_root,
-    _shared_batch_root,
-    _oumv_request_id,
-    _oumv_workspace_arg,
-    MCP_TOOL_TIMEOUT,
-    MCP_GRAPH_TIMEOUT,
-    _GRAPH_TOOLS,
     _input_error,
-    _apply_edit_miss_kind,
     _dict_error,
     _fallback_error,
-    _NoOpTracker,
-    _SafeTrackerProxy,
     _get_safe_tracker,
     _safe_int,
-    _LAST_READ_WINDOWS,
-    _LAST_READ_WINDOWS_LOCK,
-    _MAX_READ_WINDOWS,
-    _IMAGE_DELIVERED,
-    _MAX_IMAGE_DELIVERED,
-    _READ_SNAPSHOTS,
-    _MAX_READ_SNAPSHOTS,
-    _file_signature,
-    _remap_windows,
-    _sync_read_windows,
-    _remember_symbol_window,
-    _remember_read_window,
-    _remember_rendered_windows,
-    _invalidate_read_windows,
-    _slice_coverage,
-    _slice_dedup_response,
-    _read_line_slice,
-    _resolve_dep_mode,
-    _graph_for_read,
-    _default_read_text,
     _runtime_identity,
     _quota_banner_if_due,
     _tier_quota_limit_msg,
-    _oumv_primary_mode,
-    _oumv_read_mode,
-    _oumv_workspace_from_args,
-    _oumv_live,
-    _oumv_supported_path,
-    _quota_paused_result,
-    _oumv_cold_graph_response,
-    _oumv_await_warm,
-    _oumv_graph_warm,
-    _oumv_warm_async,
-    _oumv_brief_text,
-    _oumv_observe_text,
-    _oumv_record_delegated,
-    _parse_if_modified_since,
-    _stamp_matches,
-    _version_token,
-    _parse_diff_since,
-    _render_diff_read,
-    _redact_result_secrets,
-    _ENVELOPE_HEADROOM_BYTES,
     _wire_bytes,
     _fit_prefix,
-    _fit_suffix,
-    _is_expand_call,
-    _SLICE_TOOLS,
-    _drop_slice_prelude,
-    _symbol_norm,
-    _symbol_declaration,
-    _DECL_LINE_RE,
-    _declaration_matchers,
-    _enclosed_by_owner,
-    _rendered_block_end,
-    _TOP_LEVEL_RE,
-    _find_rendered_declaration,
-    _verbatim_symbol_block,
-    _declaration_missing_note,
-    _focus_source_block,
-    _JSON_TOP_KEYS,
-    _json_clip,
-    _json_compact,
-    _fold_json_preview,
-    _fold_text_for_guard,
-    _cap_mcp_output_size,
     _RESPONSE_BUDGET_BYTES,
-    _slice_continuation,
-    _page_range_slice,
     _expand_page_bytes,
     _expand_page_lines,
-    _verify_default_enabled,
-    _default_verify_timeout,
-    _tool_timeout,
-    _LAST_ACTIVITY,
-    _RELOAD_PENDING,
-    _SERVER_ACTIVE,
-    _CLIENT_HAS_ROOTS,
-    _env_float,
-    _WORKER_SLOTS,
-    _SERVER_CLOSED,
-    BASE_DIR,
     fget,
-    fset,
-    gset,
 )
 
 
@@ -293,8 +165,8 @@ def _project_memory_action(action: str, args: dict) -> dict:
                 )
             if shared:
                 payload["shared"] = shared.get("id")
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.context_tools', _ts_exc)
     elif action == "recall":
         payload = memory.recall(str(args.get("query") or ""), limit=int(args.get("limit") or 10))
         payload["ok"] = True
@@ -417,8 +289,8 @@ def _run_compute_action(args: dict) -> dict:
                 "elapsed_ms": int(result.get("elapsed_ms") or 0),
             },
         )
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.context_tools', _ts_exc)
     return {"content": [{"type": "text", "text": fget("json", json).dumps(result, indent=2, ensure_ascii=False)}]}
 
 
@@ -444,7 +316,104 @@ _HELPER_ACTIONS = {
     "dict": "dict_catalog",
     "bundle-probe": "bundle_probe",
     "review": "review_gatekeeper",
+    "help": "tool_help",
 }
+
+
+def handle_tool_help(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
+    """On-demand schema lookup from FULL_TOOLS (zero-config progressive disclosure)."""
+    from tokensafe.mcp.schemas import FULL_TOOLS
+
+    raw_query = str(args.get("query") or args.get("command") or args.get("text") or "").strip().lower()
+    topic_aliases = {
+        "pdf": "smart_read_file",
+        "image": "smart_read_file",
+        "images": "smart_read_file",
+        "diff_since": "smart_read_file",
+        "search": "scoped_search",
+        "grep": "scoped_search",
+        "edit": "apply_edits",
+        "rename": "apply_edits",
+        "delete": "apply_edits",
+        "move": "apply_edits",
+        "dry_run": "apply_edits",
+        "overwrite": "apply_edits",
+        "review": "review_gatekeeper",
+        "dict": "dict_catalog",
+        "i18n": "dict_catalog",
+        "guard": "guard_inspect",
+        "sanitize": "sanitize_command",
+        "web": "read_web_page",
+        "diff": "slice_diff",
+        "deps": "query_dependency",
+        "expand": "expand_ref",
+        "compress": "compress_prompt",
+        "bundle-probe": "bundle_probe",
+    }
+    by_name = {t["name"]: t for t in FULL_TOOLS if isinstance(t, dict) and t.get("name")}
+    if not raw_query:
+        summary = {
+            "core_tools": [
+                "smart_read_file (code, AST, .d.ts, PDF, image, diff_since)",
+                "scoped_search (text/regex/glob/symbol/git + batch queries[] + include='skeleton')",
+                "apply_edits (hunks, create/overwrite, dry_run, op=delete|move|rename, inline verify)",
+                "repo_map (view=graph|api|tree|importers)",
+                "session_context (budget, compact, prune, mistakes, metrics, turn, remember, recall, forget, recall_transcript)",
+                "oumv (status, observe, brief, understand, verify, mutate, graph, index, preview, build, cancel)",
+                "run_helper (guard, review, web, compute, sanitize, diff, expand, deps, compress, dict, image, bundle-probe, help)",
+            ],
+            "all_full_tools": sorted(by_name),
+            "usage": "Call run_helper(action='help', query='<tool_or_topic>') for full parameters.",
+        }
+        return {"content": [{"type": "text", "text": json.dumps(summary, ensure_ascii=False)}]}
+    target_name = topic_aliases.get(raw_query, raw_query)
+    tool = by_name.get(target_name)
+    if tool is None:
+        # Also allow substring lookup across FULL_TOOLS names.
+        matches = [n for n in sorted(by_name) if raw_query in n.lower()]
+        if len(matches) == 1:
+            tool = by_name[matches[0]]
+        else:
+            return {"content": [{"type": "text", "text": json.dumps({
+                "error": f"No tool matched {raw_query!r}",
+                "matches": matches[:12],
+                "available": sorted(by_name),
+            }, ensure_ascii=False)}]}
+    payload = {
+        "name": tool.get("name"),
+        "description": tool.get("description"),
+        "inputSchema": tool.get("inputSchema"),
+    }
+    if tool.get("name") == "smart_read_file":
+        payload["extra_params"] = {
+            "endpoint": "'METHOD /path' (read route handler directly)",
+            "targets": "[{path, symbol?}] (batch 2-8 reads)",
+            "package_name": "read third-party .d.ts / dependency declaration",
+            "if_modified_since": "version/mtime -> unchanged stub",
+            "diff_since": "version/mtime -> changed hunks only",
+            "include_image": "boolean — attach rendered preview for image or PDF page",
+            "page": "1-based PDF page integer",
+            "pages": "PDF page range string, e.g. '1-3'",
+            "region": "crop 'x,y,w,h' for image/PDF preview",
+            "max_edge": "preview max edge px (256-1024)",
+            "root": "workspace root for relative paths",
+        }
+    elif tool.get("name") == "apply_edits":
+        payload["structural_ops"] = {
+            "op=delete": "edits=[{path, op:'delete', start, end}]",
+            "op=move": "edits=[{path, op:'move', from, to, dest}]",
+            "op=rename": "edits=[{path, op:'rename', old, new}] (identifiers [A-Za-z_$][\\w$]*)",
+        }
+        payload["extra_params"] = {
+            "dry_run": "boolean — validate hunks, touch nothing",
+            "overwrite": "boolean (per edit) — allow create to overwrite existing file",
+            "strict_verify": "boolean — roll back files when inline verify fails",
+            "verify_timeout_sec": "integer — override inline verify timeout",
+            "allow_unread_range": "boolean — allow target-less ranges not yet read",
+            "replacement_file": "string (per hunk) — UTF-8 file holding replacement (cap 256 KB)",
+            "best_effort": "boolean — apply valid files even if another fails",
+        }
+    return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
 
 
 def handle_compress_prompt(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
@@ -546,8 +515,8 @@ def handle_context_budget(name: str, args: dict, tracker: Any, quota: dict, is_q
         serving = _serving_version() or _current_version
         budget_root = str(args.get("root") or args.get("project_path") or "") or fget("_workspace_root", _workspace_root)()
         budget["install_notice"] = _install_drift_notice(serving, budget_root)
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.context_tools', _ts_exc)
     return {"content": [{"type": "text", "text": fget("json", json).dumps(budget, indent=2, ensure_ascii=False)}]}
 
 
@@ -702,8 +671,8 @@ def handle_dict_catalog(name: str, args: dict, tracker: Any, quota: dict, is_quo
                     details={"locale": locale, "command": sub},
                     measurement="estimated",
                 )
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.context_tools', _ts_exc)
     if flags.get("json"):
         return {"content": [{"type": "text", "text": fget("json", json).dumps(payload, indent=2, ensure_ascii=False)}]}
     return {"content": [{"type": "text", "text": text}]}
@@ -844,8 +813,8 @@ def handle_guard_inspect(name: str, args: dict, tracker: Any, quota: dict, is_qu
                             "reason": advisory[1],
                             "warning_only": True
                         })
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mcp.context_tools', _ts_exc)
 
     if code is not None:
         w_res = fget("TokenSafeGuard", TokenSafeGuard).inspect_file_write(file_path, code)
@@ -1002,8 +971,8 @@ def handle_get_turn_savings(name: str, args: dict, tracker: Any, quota: dict, is
                 turn["footer"] = turn["footer"].replace(
                     " | Lifetime", f" | {label} | Lifetime", 1
                 )
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.context_tools', _ts_exc)
     # Zero-value marker for the Stop audit: this turn did call the footer
     # tool. Excluded from the turn aggregation (see get_turn_summary), so
     # it cannot change the numbers the footer just returned.
@@ -1018,8 +987,8 @@ def handle_get_turn_savings(name: str, args: dict, tracker: Any, quota: dict, is
                 measurement="estimated",
                 conversation_id=turn_conv,
             )
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.context_tools', _ts_exc)
     return {"content": [{"type": "text", "text": fget("json", json).dumps(turn, indent=2, ensure_ascii=False)}]}
 
 

@@ -40,7 +40,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import glob
+import ipaddress
 import json
 import os
 import re
@@ -346,43 +348,298 @@ def publishable(snapshot: dict) -> dict:
 FRAGMENT_META_KEYS = ("group", "machine", "commit", "toolchain")
 
 
-def hostname_problems(doc, hostname=None, path="$") -> list:
-    """Paths in ``doc`` that name the measuring machine's host, at any depth.
+#: Shortest name the derived set keeps. A ``Host`` alias such as ``dev`` or a
+#: short tailnet node occurs in ordinary text, so a name this short cannot be
+#: flagged by value without refusing words that are not machines.
+MIN_NAME_LEN = 5
 
-    A key ``UNPUBLISHED_MACHINE_KEYS`` names is a hostname wherever it sits,
-    and so is a string that CONTAINS this machine's hostname: a ``uname -a``
-    line or a path holds it inside a longer value. The second test catches a
-    hostname stored under a key nobody named, which is how one reached a
-    public file before (#3545). Only the machine that wrote the document
-    knows its own name, so the check runs on the writer's side. Names under
-    three characters are not matched by value, since they occur in ordinary
-    text; the key test still applies to them.
+#: Public services an ssh config names as hosts. They are not this machine's
+#: neighbours, so their names never enter the set.
+PUBLIC_SSH_HOSTS = (
+    "github.com",
+    "gitlab.com",
+    "bitbucket.org",
+    "codeberg.org",
+    "git.sr.ht",
+    "ssh.dev.azure.com",
+)
 
-    >>> hostname_problems({"a": [{"x": "box-7"}]}, hostname="box-7")
-    ["$.a[0].x: names this machine's hostname"]
-    >>> hostname_problems({"u": "Linux box-7 6.18 x86_64"}, hostname="box-7")
-    ["$.u: names this machine's hostname"]
-    >>> hostname_problems({"machine_info": {"node": "h"}}, hostname="zz")
-    ['$.machine_info.node: key "node" records a hostname']
-    >>> hostname_problems({"group": "box-a", "commit": "8a72c5f92"}, "box-7")
-    []
+
+#: ``HostName`` values that name the machine itself, not a neighbour. Every
+#: ssh config on every machine has them, so flagging them would flag every
+#: file that says "localhost".
+LOOPBACK_NAMES = ("localhost", "127.0.0.1", "::1")
+
+
+def _is_address(value: str) -> bool:
+    """Whether *value* is a loopback name or a raw IPv4/IPv6 literal.
+
+    A literal names a route, not a machine, and one ssh config can give the
+    same address to many aliases, so it identifies nothing a file could name.
+
+    >>> _is_address("10.0.0.9"), _is_address("::1"), _is_address("box-7")
+    (True, True, False)
+    """
+    if value.lower() in LOOPBACK_NAMES:
+        return True
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _ssh_config_names(path) -> set[str]:
+    """The ``Host`` aliases and ``HostName`` values in one ssh config file.
+
+    Wildcard patterns (``*``, ``?``, ``!``) name no machine, and a public
+    forge is not a neighbour; both are dropped. A ``HostName`` that is a
+    loopback name or an IP literal is dropped too (see :func:`_is_address`):
+    it is an address, not a machine name. An absent or unreadable file
+    contributes nothing, silently: the set is derived, not required.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    out: set[str] = set()
+    for raw in text.splitlines():
+        parts = raw.split("#", 1)[0].split()
+        if len(parts) < 2:
+            continue
+        key = parts[0].lower()
+        if key == "host":
+            out.update(parts[1:])
+        elif key == "hostname":
+            out.update(v for v in parts[1:] if not _is_address(v))
+    keep = set()
+    for v in out:
+        if any(c in v for c in "*?!"):
+            continue
+        if v.lower() in PUBLIC_SSH_HOSTS:
+            continue
+        keep.add(v)
+    return keep
+
+
+def _tailscale_names(cmd: str = "tailscale") -> set[str]:
+    """This node's and its peers' short tailnet names, if tailscale answers.
+
+    *cmd* is the tailscale command, injected so a test can name a binary that
+    does not exist and the source is then absent on any platform, without a
+    fake executable on PATH (which Windows cannot run).
+
+    A missing binary, a stopped daemon, or output that is not JSON all mean
+    the same thing here: the source contributes nothing.
+    """
+    import json
+    import subprocess
+
+    try:
+        run = subprocess.run(
+            [cmd, "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        doc = json.loads(run.stdout) if run.returncode == 0 else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return set()
+    out: set[str] = set()
+    nodes = [doc.get("Self") or {}, *((doc.get("Peer") or {}).values())]
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        host = node.get("HostName")
+        if isinstance(host, str) and host:
+            out.add(host)
+        dns = node.get("DNSName")
+        if isinstance(dns, str) and dns:
+            out.add(dns.rstrip(".").split(".", 1)[0])
+    return out
+
+
+def tracked_components(repo) -> set[str]:
+    """Every path component of a file tracked in *repo*, lower-cased.
+
+    ``git ls-files`` names what the repository itself uses as a directory or
+    file name: ``example-projects/uno-q/main.c`` contributes
+    ``example-projects``, ``uno-q`` and ``main.c``. Empty when git cannot
+    answer, so a failure keeps every candidate name rather than dropping one.
+
+    >>> isinstance(tracked_components("/nonexistent"), set)
+    True
+    """
+    try:
+        run = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "-z"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if run.returncode != 0:
+        return set()
+    out: set[str] = set()
+    for path in run.stdout.split("\0"):
+        out.update(part.lower() for part in path.split("/") if part)
+    return out
+
+
+def machine_names(
+    home=None, repo=None, tailscale_cmd="tailscale"
+) -> frozenset:
+    """Every name this machine knows for itself and its neighbours.
+
+    The set is derived at run time and never written to the repo, because a
+    list of machine names committed here would be the leak it guards
+    against. It is the union of three optional sources:
+
+    * ``socket.gethostname()``, this machine's own name;
+    * the ``Host`` aliases and ``HostName`` values in ``~/.ssh/config``, minus
+      wildcards and public forges (:data:`PUBLIC_SSH_HOSTS`);
+    * the node names of ``tailscale status --json``, when tailscale answers.
+
+    Every source is optional. Names are lower-cased and kept only when they
+    are at least :data:`MIN_NAME_LEN` characters, so an alias like ``dev``
+    cannot flag ordinary words. ``home`` exists so a test can point the
+    ssh config at a temporary HOME.
+
+    A candidate that equals a path component of a file tracked in *repo*
+    (default: the repository this module lives in) is dropped. The repository
+    already publishes that name as a directory or file name, so it is public
+    and is not what the gate protects. The product-name case is the reason:
+    an ssh alias that is also the example project's name would flag every
+    file that names the example. The rule has a consequence, stated plainly:
+    a machine named after something the tree contains is not caught.
+
+    In CI the set is the runner's own name and nothing else, so a check
+    built on it passes there. That is the intent: CI cannot know the names a
+    developer's machine knows, and the local run is the one that matters.
+
+    >>> isinstance(machine_names(home="/nonexistent"), frozenset)
+    True
     """
     import socket
 
+    # A platform can have no home to find: on Windows Path.home() needs
+    # USERPROFILE, and a stripped environment has neither that nor HOME. An
+    # undeterminable home is an absent ssh config, not a crash: the own-host
+    # leg and tailscale still run, so the gate keeps working there.
+    try:
+        base = Path(home) if home is not None else Path.home()
+    except RuntimeError:
+        base = None
+    root = (
+        Path(repo) if repo is not None else Path(__file__).resolve().parents[1]
+    )
+    raw: set[str] = {socket.gethostname()}
+    if base is not None:
+        raw |= _ssh_config_names(base / ".ssh" / "config")
+    raw |= _tailscale_names(tailscale_cmd)
+    public = tracked_components(root)
+    return frozenset(
+        n.lower()
+        for n in raw
+        if len(n) >= MIN_NAME_LEN and n.lower() not in public
+    )
+
+
+@functools.lru_cache(maxsize=16)
+def _name_alternation(lowered: frozenset) -> re.Pattern:
+    """One compiled pattern that finds every name of a names set in a text.
+
+    The alternation is built and compiled once per set, not once per name
+    per file. Each name is wrapped in the whole-name lookarounds, and the
+    whole thing is a zero-width lookahead, so ``finditer`` reports every
+    start position, including overlapping names: ``a.b`` and ``b`` both
+    occur in ``a.b``, and a consuming match would report only the first.
+    Longer names come first, so the longest alternative wins at a position.
+
+    >>> _name_alternation(frozenset({"box-7"})).search("x box-7 y") is not None
+    True
+    """
+    alt = "|".join(
+        re.escape(n) for n in sorted(lowered, key=len, reverse=True)
+    )
+    return re.compile(rf"(?=(?<![a-z0-9-])({alt})(?![a-z0-9-]))")
+
+
+def name_hits(text: str, names) -> list[str]:
+    """The names in *names* that occur in *text* as WHOLE names.
+
+    Matching is case-insensitive and whole-name: a letter, digit or hyphen on
+    either side means the name is only part of a longer word, so ``box-7``
+    does not match ``box-70`` or ``mybox-7``. A dot on either side still
+    matches, so ``box-7.local`` names ``box-7``.
+
+    >>> name_hits("Linux Box-7 6.18 x86_64", {"box-7"})
+    ['box-7']
+    >>> name_hits("box-70 and mybox-7", {"box-7"})
+    []
+    """
+    if not names:
+        return []
+    pattern = _name_alternation(frozenset(n.lower() for n in names))
+    seen = {m.group(1) for m in pattern.finditer(text.lower())}
+    return sorted(n for n in names if n.lower() in seen)
+
+
+def hostname_problems(doc, hostname=None, path="$") -> list:
+    """Paths in ``doc`` that name a machine this checkout knows, at any depth.
+
+    ``hostname`` is the set :func:`machine_names` returns, or one name as a
+    string, or None to derive the set now. A key ``UNPUBLISHED_MACHINE_KEYS``
+    names is a hostname wherever it sits, and so is a string that holds one
+    of the names as a whole name (see :func:`name_hits`): a ``uname -a`` line
+    or a path holds it inside a longer value. The value test catches a
+    hostname stored under a key nobody named, which is how one reached a
+    public file before (#3545). The value and key tests do not depend on how
+    the name was learned, so a name that came from the ssh config is refused
+    in the same way as the machine's own.
+
+    The report prints the first characters of a matched name, never the
+    name, so the output of a failing check does not itself leak the set.
+
+    >>> hostname_problems({"a": [{"x": "box-7"}]}, hostname={"box-7"})
+    ["$.a[0].x: names a machine this checkout knows (begins 'box')"]
+    >>> hostname_problems({"u": "Linux box-7 6.18 x86_64"}, hostname={"box-7"})
+    ["$.u: names a machine this checkout knows (begins 'box')"]
+    >>> hostname_problems({"machine_info": {"node": "h"}}, hostname={"zz"})
+    ['$.machine_info.node: key "node" records a hostname']
+    >>> hostname_problems({"group": "box-a", "commit": "8a72c5f92"}, {"box-7"})
+    []
+    """
     if hostname is None:
-        hostname = socket.gethostname()
+        names = machine_names()
+    elif isinstance(hostname, str):
+        names = frozenset([hostname])
+    else:
+        names = frozenset(hostname)
+    names = frozenset(n.lower() for n in names if len(n) >= 3)
+    return _walk(doc, names, path)
+
+
+def _walk(doc, names, path) -> list:
     out = []
     if isinstance(doc, dict):
         for k, v in doc.items():
             where = f"{path}.{k}"
             if k in UNPUBLISHED_MACHINE_KEYS or k == "hostname":
                 out.append(f'{where}: key "{k}" records a hostname')
-            out.extend(hostname_problems(v, hostname, where))
+            out.extend(_walk(v, names, where))
     elif isinstance(doc, list):
         for i, v in enumerate(doc):
-            out.extend(hostname_problems(v, hostname, f"{path}[{i}]"))
-    elif isinstance(doc, str) and len(hostname) >= 3 and hostname in doc:
-        out.append(f"{path}: names this machine's hostname")
+            out.extend(_walk(v, names, f"{path}[{i}]"))
+    elif isinstance(doc, str):
+        for hit in name_hits(doc, names):
+            out.append(
+                f"{path}: names a machine this checkout knows "
+                f"(begins {hit[:3]!r})"
+            )
     return out
 
 
@@ -1338,6 +1595,9 @@ FAMILIES = (
 #: the manifest's `[module.*].objects`, not through a second list here.
 MODULE_FAMILY = {
     "spectral": "spectral",
+    # The matrix DFT: a direct evaluation of FFT-adjacent bins, read with the
+    # spectral rows it is compared against.
+    "dft": "spectral",
     # The Correlator (#2752 step 4): its component's rows were spectral's
     # before the class left that module, and they stay on that tab.
     "correlation": "spectral",
@@ -1391,6 +1651,10 @@ MODULE_FAMILY = {
 COMPONENT_MODULE = {
     "ccsds_tm": "ccsds",
     "conv": "coding",
+    # The worker pool the threaded objects run on: plumbing, as buffers are.
+    "dp_parallel": "buffer",
+    # Its rows are the matrix DFT's dot-rows kernel.
+    "dp_simd": "dft",
     "resamp": "resample",
     "rs": "coding",
     "timing": "sample_clock",

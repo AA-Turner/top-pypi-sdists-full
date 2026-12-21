@@ -5,7 +5,7 @@ from typing import IO, TYPE_CHECKING, Any, override
 
 import yaml
 
-from .yaml_tag_resolution import resolved_tag
+from .yaml_tag_resolution import ImplicitTagResolver, resolved_tag
 
 if TYPE_CHECKING:
     from _typeshed import SupportsRead as SupportsReadT, SupportsWrite as SupportsWriteT
@@ -254,31 +254,83 @@ def _node_events(
             raise TypeError(f"Unsupported YAML node type: {type(node).__name__}")
 
 
-def _streamed_sequence_events(
-    *, dumper: _StorageFormatLibyamlSafeDumper, items: Iterable[object]
-) -> Iterator[yaml.Event]:
-    yield yaml.SequenceStartEvent(None, _YAML_SEQUENCE_TAG, True, flow_style=False)
-    for item in items:
-        yield from _node_events(
-            dumper=dumper, node=_represent_uncached(dumper=dumper, data=item)
+class _StorageValueEmitter:
+    def __init__(self, *, dumper: _StorageFormatLibyamlSafeDumper) -> None:
+        self._dumper = dumper
+        resolver: ImplicitTagResolver = dumper
+        self._resolve = resolver.resolve
+        self._string_tag = self._resolve(yaml.ScalarNode, "", (False, True))
+        self._mapping_tag = self._resolve(yaml.MappingNode, [], True)
+
+    def _emit_scalar(self, *, value: str, tag: str) -> None:
+        resolved = self._resolve(yaml.ScalarNode, value, (True, False))
+        self._dumper.emit(
+            yaml.ScalarEvent(
+                None, tag, (tag == resolved, tag == self._string_tag), value
+            )
         )
-    yield yaml.SequenceEndEvent()
+
+    def emit_value(self, value: object) -> None:
+        if type(value) is str:
+            self._emit_scalar(value=value, tag=self._string_tag)
+        elif type(value) is dict and all(type(key) is str for key in value):
+            self._dumper.emit(
+                yaml.MappingStartEvent(None, self._mapping_tag, True, flow_style=False)
+            )
+            entries = sorted(value.items()) if self._dumper.sort_keys else value.items()
+            for key, item in entries:
+                self._emit_scalar(value=key, tag=self._string_tag)
+                self.emit_value(item)
+            self._dumper.emit(yaml.MappingEndEvent())
+        elif type(value) is list:
+            self._dumper.emit(
+                yaml.SequenceStartEvent(
+                    None, _YAML_SEQUENCE_TAG, True, flow_style=False
+                )
+            )
+            for item in value:
+                self.emit_value(item)
+            self._dumper.emit(yaml.SequenceEndEvent())
+        elif value is None:
+            self._emit_scalar(value="null", tag="tag:yaml.org,2002:null")
+        elif type(value) is bool:
+            self._emit_scalar(
+                value="true" if value else "false", tag="tag:yaml.org,2002:bool"
+            )
+        elif type(value) is int:
+            self._emit_scalar(value=str(value), tag="tag:yaml.org,2002:int")
+        elif type(value) is Decimal:
+            self._emit_scalar(value=str(value), tag=self._string_tag)
+        elif isinstance(value, StrEnum):
+            self._emit_scalar(value=value.value, tag=self._string_tag)
+        else:
+            for event in _node_events(
+                dumper=self._dumper,
+                node=_represent_uncached(dumper=self._dumper, data=value),
+            ):
+                self._dumper.emit(event)
 
 
-def _envelope_events(
+def _emit_envelope(
     *,
     dumper: _StorageFormatLibyamlSafeDumper,
+    emitter: _StorageValueEmitter,
     node: yaml.Node,
     key_path: tuple[str, ...],
     remaining_key_path: Sequence[str],
     items: Iterable[object],
     deferred_values: Mapping[tuple[str, ...], Callable[[], object]],
     resolved_deferred_paths: set[tuple[str, ...]],
-) -> Iterator[yaml.Event]:
+) -> None:
     if len(remaining_key_path) == 0:
         if not (isinstance(node, yaml.SequenceNode) and len(node.value) == 0):
             raise ValueError("The streamed sequence key must hold an empty list")
-        yield from _streamed_sequence_events(dumper=dumper, items=items)
+        dumper.emit(
+            yaml.SequenceStartEvent(None, _YAML_SEQUENCE_TAG, True, flow_style=False)
+        )
+        for item in items:
+            emitter.emit_value(item)
+        dumper.emit(yaml.SequenceEndEvent())
         return
     if not isinstance(node, yaml.MappingNode):
         raise ValueError(f"No mapping holds the key '{remaining_key_path[0]}'")
@@ -289,13 +341,15 @@ def _envelope_events(
     ]
     if len(matching_keys) != 1:
         raise ValueError(f"No mapping holds the key '{remaining_key_path[0]}'")
-    yield _mapping_start_event(dumper=dumper, node=node)
+    dumper.emit(_mapping_start_event(dumper=dumper, node=node))
     for key_node, value_node in node.value:
-        yield from _node_events(dumper=dumper, node=key_node)
+        for event in _node_events(dumper=dumper, node=key_node):
+            dumper.emit(event)
         value_key_path = (*key_path, key_node.value)
         if key_node is matching_keys[0]:
-            yield from _envelope_events(
+            _emit_envelope(
                 dumper=dumper,
+                emitter=emitter,
                 node=value_node,
                 key_path=value_key_path,
                 remaining_key_path=remaining_key_path[1:],
@@ -305,15 +359,11 @@ def _envelope_events(
             )
         elif value_key_path in deferred_values:
             resolved_deferred_paths.add(value_key_path)
-            yield from _node_events(
-                dumper=dumper,
-                node=_represent_uncached(
-                    dumper=dumper, data=deferred_values[value_key_path]()
-                ),
-            )
+            emitter.emit_value(deferred_values[value_key_path]())
         else:
-            yield from _node_events(dumper=dumper, node=value_node)
-    yield yaml.MappingEndEvent()
+            for event in _node_events(dumper=dumper, node=value_node):
+                dumper.emit(event)
+    dumper.emit(yaml.MappingEndEvent())
 
 
 def libyaml_safe_dump_with_streamed_sequence(
@@ -331,16 +381,16 @@ def libyaml_safe_dump_with_streamed_sequence(
     try:
         dumper.open()
         dumper.emit(yaml.DocumentStartEvent(explicit=False))
-        for event in _envelope_events(
+        _emit_envelope(
             dumper=dumper,
+            emitter=_StorageValueEmitter(dumper=dumper),
             node=_represent_uncached(dumper=dumper, data=envelope),
             key_path=(),
             remaining_key_path=sequence_key_path,
             items=items,
             deferred_values=deferred_values,
             resolved_deferred_paths=resolved_deferred_paths,
-        ):
-            dumper.emit(event)
+        )
         if resolved_deferred_paths != deferred_values.keys():
             raise ValueError("A deferred value key is missing from the envelope")
         dumper.emit(yaml.DocumentEndEvent(explicit=False))

@@ -99,9 +99,10 @@ def sync_detailed(
 
      Accepted only when the move says `retryable: true` — it failed after its site was built
     (`archive_unreachable`, `archive_checksum_mismatch`, `import_failed`, `preview_not_serving`,
-    `health_check_failed`), so the slot is already spent. Send a new `archive_url` + `archive_sha256`
-    when the old link may have expired. Anything else is `422 move_not_retryable`: start a new move.
-    Same move id, a new attempt. Requires `partner.domains`.
+    `health_check_failed`, and `replace_site_not_empty` on a retry whose earlier attempt already issued
+    the preview), so the slot is already spent. Send a new `archive_url` + `archive_sha256` when the old
+    link may have expired. Anything else is `422 move_not_retryable`: start a new move. Same move id, a
+    new attempt. Requires `partner.domains`.
 
     Args:
         external_id (str):
@@ -140,9 +141,10 @@ def sync(
 
      Accepted only when the move says `retryable: true` — it failed after its site was built
     (`archive_unreachable`, `archive_checksum_mismatch`, `import_failed`, `preview_not_serving`,
-    `health_check_failed`), so the slot is already spent. Send a new `archive_url` + `archive_sha256`
-    when the old link may have expired. Anything else is `422 move_not_retryable`: start a new move.
-    Same move id, a new attempt. Requires `partner.domains`.
+    `health_check_failed`, and `replace_site_not_empty` on a retry whose earlier attempt already issued
+    the preview), so the slot is already spent. Send a new `archive_url` + `archive_sha256` when the old
+    link may have expired. Anything else is `422 move_not_retryable`: start a new move. Same move id, a
+    new attempt. Requires `partner.domains`.
 
     Args:
         external_id (str):
@@ -176,9 +178,10 @@ async def asyncio_detailed(
 
      Accepted only when the move says `retryable: true` — it failed after its site was built
     (`archive_unreachable`, `archive_checksum_mismatch`, `import_failed`, `preview_not_serving`,
-    `health_check_failed`), so the slot is already spent. Send a new `archive_url` + `archive_sha256`
-    when the old link may have expired. Anything else is `422 move_not_retryable`: start a new move.
-    Same move id, a new attempt. Requires `partner.domains`.
+    `health_check_failed`, and `replace_site_not_empty` on a retry whose earlier attempt already issued
+    the preview), so the slot is already spent. Send a new `archive_url` + `archive_sha256` when the old
+    link may have expired. Anything else is `422 move_not_retryable`: start a new move. Same move id, a
+    new attempt. Requires `partner.domains`.
 
     Args:
         external_id (str):
@@ -215,9 +218,10 @@ async def asyncio(
 
      Accepted only when the move says `retryable: true` — it failed after its site was built
     (`archive_unreachable`, `archive_checksum_mismatch`, `import_failed`, `preview_not_serving`,
-    `health_check_failed`), so the slot is already spent. Send a new `archive_url` + `archive_sha256`
-    when the old link may have expired. Anything else is `422 move_not_retryable`: start a new move.
-    Same move id, a new attempt. Requires `partner.domains`.
+    `health_check_failed`, and `replace_site_not_empty` on a retry whose earlier attempt already issued
+    the preview), so the slot is already spent. Send a new `archive_url` + `archive_sha256` when the old
+    link may have expired. Anything else is `422 move_not_retryable`: start a new move. Same move id, a
+    new attempt. Requires `partner.domains`.
 
     Args:
         external_id (str):

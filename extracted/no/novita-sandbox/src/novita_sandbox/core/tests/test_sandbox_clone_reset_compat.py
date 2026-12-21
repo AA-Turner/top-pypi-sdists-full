@@ -66,7 +66,7 @@ def test_connect_model_keeps_deprecated_network_and_new_option():
     assert preferred.to_dict()["allowPublicTraffic"] is True
 
 
-def test_create_defaults_secure_to_true_when_not_set(monkeypatch):
+def test_create_omits_secure_when_not_set(monkeypatch):
     captured = {}
 
     def fake_create_sandbox(**kwargs):
@@ -96,7 +96,7 @@ def test_create_defaults_secure_to_true_when_not_set(monkeypatch):
         api_key="test-key",
     )
 
-    assert captured["secure"] is True
+    assert captured["secure"] is None
 
 
 def test_create_forwards_explicit_secure(monkeypatch):
@@ -132,7 +132,7 @@ def test_create_forwards_explicit_secure(monkeypatch):
     assert captured["secure"] is False
 
 
-def test_legacy_create_body_defaults_secure_to_true_when_none(monkeypatch):
+def test_legacy_create_body_defaults_secure_to_true(monkeypatch):
     captured = {}
 
     class FakeHttp:
@@ -363,7 +363,7 @@ async def test_async_sandbox_set_network_puts_expected_payload(monkeypatch):
     ]
 
 
-def test_sandbox_connect_sends_secure_and_public_traffic(monkeypatch):
+def test_sandbox_connect_sends_public_traffic_and_secure(monkeypatch):
     calls = []
 
     def fake_sync_detailed(sandbox_id, client, body):
@@ -405,8 +405,8 @@ def test_sandbox_connect_sends_secure_and_public_traffic(monkeypatch):
         (
             "sandbox-id",
             {
-                "timeout": 321,
                 "secure": False,
+                "timeout": 321,
                 "allowPublicTraffic": False,
             },
         )
@@ -414,7 +414,7 @@ def test_sandbox_connect_sends_secure_and_public_traffic(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_async_sandbox_connect_sends_secure_and_public_traffic(monkeypatch):
+async def test_async_sandbox_connect_sends_public_traffic_and_secure(monkeypatch):
     calls = []
 
     async def fake_asyncio_detailed(sandbox_id, client, body):
@@ -456,15 +456,15 @@ async def test_async_sandbox_connect_sends_secure_and_public_traffic(monkeypatch
         (
             "sandbox-id",
             {
-                "timeout": 321,
                 "secure": True,
+                "timeout": 321,
                 "allowPublicTraffic": True,
             },
         )
     ]
 
 
-def test_sandbox_reset_sends_secure_and_public_traffic(monkeypatch):
+def test_sandbox_reset_sends_public_traffic_and_secure(monkeypatch):
     calls = []
 
     class FakeHttpxClient:
@@ -523,7 +523,7 @@ def test_sandbox_reset_parses_traffic_access_token(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_async_sandbox_reset_sends_secure_and_public_traffic(monkeypatch):
+async def test_async_sandbox_reset_sends_public_traffic_and_secure(monkeypatch):
     calls = []
 
     class FakeAsyncHttpxClient:

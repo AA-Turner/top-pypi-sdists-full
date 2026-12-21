@@ -23,6 +23,7 @@ def test_sync_transport_retry_decoding_and_cli():
 
     def multi(req):
         if req.url.path == "/empty": return httpx2.Response(204)
+        if req.url.path == "/problem": return httpx2.Response(200, json={"a": 1}, headers={"content-type": "application/problem+json; charset=utf-8"})
         if req.url.path == "/text": return httpx2.Response(200, text="hi", headers={"content-type": "text/plain"})
         if req.url.path == "/bin": return httpx2.Response(200, content=b"\x00\x01", headers={"content-type": "application/octet-stream"})
         if req.url.path == "/err": return httpx2.Response(400, json={"error": {"message": "bad input", "type": "invalid_request_error"}})
@@ -31,7 +32,9 @@ def test_sync_transport_retry_decoding_and_cli():
     cli = HttpCli("https://example.com", client=httpx2.Client(transport=httpx2.MockTransport(multi)), base_headers={"Content-Type": "application/json"})
     assert cli.get("items", page=2)["query"] == "page=2"
     assert json.loads(cli.post("items", title="hi")["body"]) == {"title": "hi"}
+    assert cli.transport.request("GET", "https://example.com/items", headers={"content-type":"text/csv"})["ct"] == "text/csv"
     assert cli.transport.request("GET", "https://example.com/empty") is None
+    assert cli.transport.request("GET", "https://example.com/problem") == {"a": 1}
     assert cli.transport.request("GET", "https://example.com/text") == "hi"
     assert cli.transport.request("GET", "https://example.com/bin") == b"\x00\x01"
     up = cli.transport.request("POST", "https://example.com/up", files={"f": ("a.txt", b"hello")})

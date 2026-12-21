@@ -50,6 +50,7 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from cayu._resource_access_errors import ResourceAccessDenied
 from cayu.knowledge._cannot_tell_flags import RECHECK_CANNOT_TELL_REASON, publish_question
+from cayu.knowledge._recheck_charge import KnowledgeRecheckCharge, recheck_charge_scope
 from cayu.knowledge.base import KnowledgeStore
 from cayu.knowledge.flags import (
     KnowledgeFlag,
@@ -169,6 +170,10 @@ class KnowledgeFlagScan(BaseModel):
     producer's that is still on a current revision only when the scan covered that entry;
     without ``covered`` it assumes the scan covered every entry in the pass's namespace,
     labels and access scope, and nothing outside them.
+
+    ``undecided`` names the revisions and reasons the scan covered but didn't judge (a check
+    that couldn't tell, or wasn't due). A flag found there afterwards was raised by someone
+    else meanwhile, such as another pass, so this scan doesn't resolve it.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -176,6 +181,7 @@ class KnowledgeFlagScan(BaseModel):
     findings: tuple[KnowledgeFlagFinding, ...] = ()
     complete: bool = True
     covered: frozenset[str] | None = None
+    undecided: frozenset[tuple[KnowledgeRevisionRef, str]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -288,17 +294,28 @@ class KnowledgeFlagMaintenance:
 
         return tuple(producer.id for producer in self._producers)
 
-    async def run(self, *, now: datetime | None = None) -> KnowledgeFlagMaintenanceResult:
-        """Scan with every producer, then raise and resolve flags. Safe to repeat."""
+    async def run(
+        self, *, now: datetime | None = None, rechecks: KnowledgeRecheckCharge | None = None
+    ) -> KnowledgeFlagMaintenanceResult:
+        """Scan with every producer, then raise and resolve flags. Safe to repeat.
+
+        ``rechecks`` says who pays for the agent rechecks this pass starts
+        (``cayu.knowledge.agent_checks``): the caller's causal budget and its limits,
+        instead of the budget each check names. A recheck those limits refuse counts as
+        can't tell, so its entry waits for a later pass.
+        """
 
         at = now or datetime.now(UTC)
         found: list[tuple[KnowledgeFlagProducer, KnowledgeFlagFinding]] = []
         complete: list[KnowledgeFlagProducer] = []
         covered: dict[str, frozenset[str] | None] = {}
+        undecided: set[tuple[KnowledgeRevisionRef, str]] = set()
         incomplete: list[str] = []
         for producer in self._producers:
-            scan = await producer.scan()
+            with recheck_charge_scope(rechecks):
+                scan = await producer.scan()
             covered[producer.id] = scan.covered
+            undecided |= scan.undecided
             for finding in scan.findings:
                 if finding.reason not in producer.reasons:
                     raise ValueError(
@@ -345,6 +362,14 @@ class KnowledgeFlagMaintenance:
             for producer in self._producers
             for reason in producer.reasons
         }
+
+        def settles_in(flag: KnowledgeFlag) -> frozenset[str] | None:
+            # Undecided on this revision, the scan vouches for nothing: its flag settles
+            # only once the revision is replaced or gone.
+            if (flag.ref, flag.reason) in undecided:
+                return frozenset()
+            return coverage[flag.reason]
+
         resolved: list[KnowledgeFlag] = []
         truncated = False
         if coverage:
@@ -355,7 +380,7 @@ class KnowledgeFlagMaintenance:
             ):
                 if flag.reason not in coverage or (flag.ref, flag.reason) in keep:
                     continue
-                covered_ids = coverage[flag.reason]
+                covered_ids = settles_in(flag)
                 if covered_ids is not None and flag.ref.entry_id in covered_ids:
                     # The scan read this entry in the pass's scope and didn't find it again.
                     settle.append(flag)
@@ -394,7 +419,7 @@ class KnowledgeFlagMaintenance:
                 settle += [
                     flag
                     for flag in to_read[entry_id]
-                    if self._settled(flag, entry_state, coverage[flag.reason])
+                    if self._settled(flag, entry_state, settles_in(flag))
                 ]
             for flag in settle:
                 done = await resolve_knowledge_flag(self._writer, flag.ref, flag.reason)
@@ -596,6 +621,7 @@ async def run_knowledge_flag_maintenance_worker(
     *,
     interval_seconds: float,
     on_result: Callable[[KnowledgeFlagMaintenanceResult], object] | None = None,
+    rechecks: KnowledgeRecheckCharge | None = None,
 ) -> None:
     """Run ``maintenance`` every ``interval_seconds`` until ``stop`` is set.
 
@@ -603,7 +629,8 @@ async def run_knowledge_flag_maintenance_worker(
     ``(app, stop)`` signature wraps this loop (``cayu worker``), and nothing starts it
     implicitly. A pass with no producers has nothing to check, so the loop returns at
     once. A failed pass is logged and retried on the next interval; ``on_result`` (sync
-    or async) receives every result.
+    or async) receives every result. ``rechecks`` is each pass's
+    (``KnowledgeFlagMaintenance.run``); a limit in it with a calendar window renews itself.
     """
 
     if not isinstance(maintenance, KnowledgeFlagMaintenance):
@@ -612,12 +639,14 @@ async def run_knowledge_flag_maintenance_worker(
         raise TypeError("interval_seconds must be a number.")
     if not 1 <= float(interval_seconds) <= 7 * 86_400:
         raise ValueError("interval_seconds must be between 1 second and 7 days.")
+    if rechecks is not None and type(rechecks) is not KnowledgeRecheckCharge:
+        raise TypeError("rechecks must be a KnowledgeRecheckCharge or None.")
     if not maintenance.producer_ids:
         _LOG.info("Knowledge flag maintenance has no producers; not running.")
         return
     while not stop.is_set():
         try:
-            result = await maintenance.run()
+            result = await maintenance.run(rechecks=rechecks)
         except Exception:
             _LOG.exception("Knowledge flag maintenance pass failed.")
         else:

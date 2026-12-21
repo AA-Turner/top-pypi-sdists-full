@@ -3,6 +3,10 @@
 import typing
 
 import typing_extensions
+from ..types.doc_ai_split_config_attachment_policy import DocAiSplitConfigAttachmentPolicy
+from ..types.doc_ai_split_config_blank_policy import DocAiSplitConfigBlankPolicy
+from ..types.doc_ai_split_config_cover_policy import DocAiSplitConfigCoverPolicy
+from ..types.doc_ai_split_config_special_pages import DocAiSplitConfigSpecialPages
 from .doc_ai_classify_category import DocAiClassifyCategoryParams
 from .doc_ai_page_ranges import DocAiPageRangesParams
 from .doc_ai_review_policy import DocAiReviewPolicyParams
@@ -28,3 +32,22 @@ class DocAiSplitConfigParams(typing_extensions.TypedDict):
     page_ranges: typing_extensions.NotRequired[DocAiPageRangesParams]
     constraints: typing_extensions.NotRequired[DocAiSplitConstraintsParams]
     review_policy: typing_extensions.NotRequired[DocAiReviewPolicyParams]
+    special_pages: typing_extensions.NotRequired[DocAiSplitConfigSpecialPages]
+    """
+    How cover, blank and attachment pages are handled. `attach` joins a cover to the next document and a blank or attachment page to the previous one. `separate` gives covers and blank pages their own segments and keeps attachments as their own segments. The per-role policies below override this.
+    """
+
+    cover_policy: typing_extensions.NotRequired[DocAiSplitConfigCoverPolicy]
+    """
+    `attach_next` joins a cover page to the next document; `separate` keeps it as its own segment.
+    """
+
+    blank_policy: typing_extensions.NotRequired[DocAiSplitConfigBlankPolicy]
+    """
+    `attach_previous` joins a blank page to the previous document; `separate` keeps it as its own segment; `exclude` leaves it out and lists it in `coverage.excluded_pages`. `exclude` is not available on every deployment and otherwise returns `422 UNSUPPORTED_CAPABILITY`.
+    """
+
+    attachment_policy: typing_extensions.NotRequired[DocAiSplitConfigAttachmentPolicy]
+    """
+    `attach_previous` joins an attachment page to the previous document; `separate` keeps it as its own segment.
+    """

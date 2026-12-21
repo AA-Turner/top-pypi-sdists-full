@@ -5,7 +5,6 @@ from unittest.mock import Mock, patch
 from xero import Xero
 from xero.exceptions import (
     XeroBadRequest,
-    XeroExceptionUnknown,
     XeroForbidden,
     XeroInternalError,
     XeroNotAvailable,
@@ -67,11 +66,11 @@ class ExceptionsTest(unittest.TestCase):
             self.assertEqual(e.response.status_code, 400)
             self.assertTrue(e.response.text.startswith("<ApiException"))
         except Exception as e:
-            self.fail("Should raise a XeroBadRequest, not %s" % e)
+            self.fail(f"Should raise a XeroBadRequest, not {e}")
 
     @patch("requests.put")
     def test_bad_request_invalid_response(self, r_put):
-        "If the error response from the backend is malformed (or truncated), raise a XeroExceptionUnknown"
+        """A truncated error body retains the HTTP error and original response."""
         # Same error as before, but the response got cut off prematurely
         bad_response = mock_data.bad_request_text[:1000]
 
@@ -85,9 +84,7 @@ class ExceptionsTest(unittest.TestCase):
         credentials = Mock(base_url="")
         xero = Xero(credentials)
 
-        with self.assertRaises(
-            XeroExceptionUnknown, msg="Should raise a XeroExceptionUnknown"
-        ):
+        with self.assertRaises(XeroBadRequest) as caught:
             xero.invoices.put(
                 {
                     "Type": "ACCREC",
@@ -103,14 +100,23 @@ class ExceptionsTest(unittest.TestCase):
                     "SubTotal": "18.00",
                 }
             )
+        self.assertEqual(str(caught.exception), bad_response)
+        self.assertEqual(caught.exception.errors, [bad_response])
+        self.assertEqual(caught.exception.problem, bad_response)
+        self.assertIs(caught.exception.response, r_put.return_value)
 
     @patch("requests.get")
     def test_unregistered_app(self, r_get):
-        "An app without a signature raises a BadRequest exception, but with HTML payload"
+        """An app without a signature raises a BadRequest exception, but with HTML
+        payload."""
         # Verified response from the live API
         r_get.return_value = Mock(
             status_code=400,
-            text="oauth_problem=signature_method_rejected&oauth_problem_advice=No%20certificates%20have%20been%20registered%20for%20the%20consumer",
+            text=(
+                "oauth_problem=signature_method_rejected&"
+                "oauth_problem_advice=No%20certificates%20have%20been"
+                "%20registered%20for%20the%20consumer"
+            ),
             headers={"content-type": "text/html; charset=utf-8"},
         )
 
@@ -132,11 +138,15 @@ class ExceptionsTest(unittest.TestCase):
             self.assertEqual(e.response.status_code, 400)
             self.assertEqual(
                 e.response.text,
-                "oauth_problem=signature_method_rejected&oauth_problem_advice=No%20certificates%20have%20been%20registered%20for%20the%20consumer",
+                (
+                    "oauth_problem=signature_method_rejected&"
+                    "oauth_problem_advice=No%20certificates%20have%20been"
+                    "%20registered%20for%20the%20consumer"
+                ),
             )
 
         except Exception as e:
-            self.fail("Should raise a XeroBadRequest, not %s" % e)
+            self.fail(f"Should raise a XeroBadRequest, not {e}")
 
     @patch("requests.get")
     def test_unauthorized_invalid(self, r_get):
@@ -167,7 +177,7 @@ class ExceptionsTest(unittest.TestCase):
                 "oauth_problem=signature_invalid&oauth_problem_advice=Failed%20to%20validate%20signature",
             )
         except Exception as e:
-            self.fail("Should raise a XeroUnauthorized, not %s" % e)
+            self.fail(f"Should raise a XeroUnauthorized, not {e}")
 
     @patch("requests.get")
     def test_unauthorized_expired_text(self, r_get):
@@ -198,7 +208,7 @@ class ExceptionsTest(unittest.TestCase):
                 "oauth_problem=token_expired&oauth_problem_advice=The%20access%20token%20has%20expired",
             )
         except Exception as e:
-            self.fail("Should raise a XeroUnauthorized, not %s" % e)
+            self.fail(f"Should raise a XeroUnauthorized, not {e}")
 
     @patch("requests.get")
     def test_unauthorized_expired_json(self, r_get):
@@ -206,7 +216,10 @@ class ExceptionsTest(unittest.TestCase):
         # Verified response from the live API
         r_get.return_value = Mock(
             status_code=401,
-            text='{"Type":null,"Title":"Unauthorized","Status":401,"Detail":"TokenExpired: token expired at 01/01/2001 00:00:00"}',
+            text=(
+                '{"Type":null,"Title":"Unauthorized","Status":401,'
+                '"Detail":"TokenExpired: token expired at 01/01/2001 00:00:00"}'
+            ),
             headers={"content-type": "application/json; charset=utf-8"},
         )
 
@@ -228,10 +241,123 @@ class ExceptionsTest(unittest.TestCase):
             self.assertEqual(e.response.status_code, 401)
             self.assertEqual(
                 e.response.text,
-                '{"Type":null,"Title":"Unauthorized","Status":401,"Detail":"TokenExpired: token expired at 01/01/2001 00:00:00"}',
+                (
+                    '{"Type":null,"Title":"Unauthorized","Status":401,'
+                    '"Detail":"TokenExpired: token expired at 01/01/2001 00:00:00"}'
+                ),
             )
         except Exception as e:
-            self.fail("Should raise a XeroUnauthorized, not %s" % e)
+            self.fail(f"Should raise a XeroUnauthorized, not {e}")
+
+    @patch("requests.get")
+    def test_unauthorized_plain_text(self, r_get):
+        """A 401 without an OAuth problem payload raises XeroUnauthorized."""
+        r_get.return_value = Mock(
+            status_code=401,
+            text="Unauthorized",
+            headers={"content-type": "text/plain; charset=utf-8"},
+        )
+
+        xero = Xero(Mock(base_url=""))
+
+        with self.assertRaises(XeroUnauthorized) as cm:
+            xero.contacts.all()
+
+        self.assertEqual(str(cm.exception), "Unauthorized")
+        self.assertEqual(cm.exception.errors, ["Unauthorized"])
+
+    @patch("requests.get")
+    def test_unauthorized_without_content_type(self, r_get):
+        """A 401 with no body or content type raises XeroUnauthorized."""
+        r_get.return_value = Mock(status_code=401, text="", headers={})
+
+        xero = Xero(Mock(base_url=""))
+
+        with self.assertRaises(XeroUnauthorized) as cm:
+            xero.contacts.all()
+
+        self.assertEqual(cm.exception.response.status_code, 401)
+
+    @patch("requests.get")
+    def test_bad_request_problem_details_json(self, r_get):
+        """A 400 problem details body reports its title and detail."""
+        r_get.return_value = Mock(
+            status_code=400,
+            text=(
+                '{"Type":null,"Title":"Bad Request","Status":400,'
+                '"Detail":"The request is invalid"}'
+            ),
+            headers={"content-type": "application/json; charset=utf-8"},
+        )
+
+        xero = Xero(Mock(base_url=""))
+
+        with self.assertRaises(XeroBadRequest) as cm:
+            xero.contacts.all()
+
+        self.assertEqual(str(cm.exception), "Bad Request: The request is invalid")
+        self.assertEqual(cm.exception.errors, [])
+        self.assertIsNone(cm.exception.problem)
+
+    @patch("requests.get")
+    def test_bad_request_json_without_type(self, r_get):
+        """A 400 JSON body without a Type field raises XeroBadRequest, not KeyError."""
+        r_get.return_value = Mock(
+            status_code=400,
+            text='{"Message":"A validation exception occurred"}',
+            headers={"content-type": "application/json; charset=utf-8"},
+        )
+
+        xero = Xero(Mock(base_url=""))
+
+        with self.assertRaises(XeroBadRequest) as cm:
+            xero.contacts.all()
+
+        self.assertEqual(str(cm.exception), "Error: A validation exception occurred")
+
+    @patch("requests.get")
+    def test_bad_request_html_without_oauth_problem(self, r_get):
+        """An HTML 400 page containing '=' raises XeroBadRequest with the page text."""
+        page = (
+            '<html><head><meta charset="utf-8"></head><body>Bad Request</body></html>'
+        )
+        r_get.return_value = Mock(
+            status_code=400,
+            text=page,
+            headers={"content-type": "text/html; charset=utf-8"},
+        )
+
+        xero = Xero(Mock(base_url=""))
+
+        with self.assertRaises(XeroBadRequest) as cm:
+            xero.contacts.all()
+
+        self.assertEqual(str(cm.exception), page)
+        self.assertEqual(cm.exception.errors, [page])
+
+    @patch("requests.get")
+    def test_bad_request_single_message_xml(self, r_get):
+        """An ApiException with a single message raises XeroBadRequest."""
+        r_get.return_value = Mock(
+            status_code=400,
+            encoding="utf-8",
+            text=(
+                "<ApiException><ErrorNumber>16</ErrorNumber>"
+                "<Type>QueryParseException</Type>"
+                "<Message>No property or field 'Foo' exists</Message>"
+                "</ApiException>"
+            ),
+            headers={"content-type": "text/xml; charset=utf-8"},
+        )
+
+        xero = Xero(Mock(base_url=""))
+
+        with self.assertRaises(XeroBadRequest) as cm:
+            xero.contacts.all()
+
+        self.assertEqual(str(cm.exception), "No property or field 'Foo' exists")
+        self.assertEqual(cm.exception.errors, [])
+        self.assertIsNone(cm.exception.problem)
 
     @patch("requests.get")
     def test_forbidden(self, r_get):
@@ -260,7 +386,7 @@ class ExceptionsTest(unittest.TestCase):
                 e.response.text, "The client SSL certificate was not valid."
             )
         except Exception as e:
-            self.fail("Should raise a XeroForbidden, not %s" % e)
+            self.fail(f"Should raise a XeroForbidden, not {e}")
 
     @patch("requests.get")
     def test_not_found(self, r_get):
@@ -289,7 +415,7 @@ class ExceptionsTest(unittest.TestCase):
                 e.response.text, "The resource you're looking for cannot be found"
             )
         except Exception as e:
-            self.fail("Should raise a XeroNotFound, not %s" % e)
+            self.fail(f"Should raise a XeroNotFound, not {e}")
 
     @patch("requests.get")
     def test_rate_limit_exceeded_429(self, r_get):
@@ -326,7 +452,7 @@ class ExceptionsTest(unittest.TestCase):
                 "oauth_problem=rate%20limit%20exceeded&oauth_problem_advice=please%20wait%20before%20retrying%20the%20xero%20api",
             )
         except Exception as e:
-            self.fail("Should raise a XeroRateLimitExceeded, not %s" % e)
+            self.fail(f"Should raise a XeroRateLimitExceeded, not {e}")
 
     @patch("requests.get")
     def test_internal_error(self, r_get):
@@ -334,7 +460,10 @@ class ExceptionsTest(unittest.TestCase):
         # This is unconfirmed; haven't been able to verify this response from API.
         r_get.return_value = Mock(
             status_code=500,
-            text="An unhandled error with the Xero API occurred. Contact the Xero API team if problems persist.",
+            text=(
+                "An unhandled error with the Xero API occurred. "
+                "Contact the Xero API team if problems persist."
+            ),
             headers={"content-type": "text/html; charset=utf-8"},
         )
 
@@ -349,17 +478,23 @@ class ExceptionsTest(unittest.TestCase):
             # Error messages have been extracted
             self.assertEqual(
                 str(e),
-                "An unhandled error with the Xero API occurred. Contact the Xero API team if problems persist.",
+                (
+                    "An unhandled error with the Xero API occurred. "
+                    "Contact the Xero API team if problems persist."
+                ),
             )
 
             # The response has also been stored
             self.assertEqual(e.response.status_code, 500)
             self.assertEqual(
                 e.response.text,
-                "An unhandled error with the Xero API occurred. Contact the Xero API team if problems persist.",
+                (
+                    "An unhandled error with the Xero API occurred. "
+                    "Contact the Xero API team if problems persist."
+                ),
             )
         except Exception as e:
-            self.fail("Should raise a XeroInternalError, not %s" % e)
+            self.fail(f"Should raise a XeroInternalError, not {e}")
 
     @patch("requests.post")
     def test_not_implemented(self, r_post):
@@ -387,7 +522,7 @@ class ExceptionsTest(unittest.TestCase):
             self.assertEqual(e.response.status_code, 501)
             self.assertTrue(e.response.text.startswith, "<ApiException")
         except Exception as e:
-            self.fail("Should raise a XeroNotImplemented, not %s" % e)
+            self.fail(f"Should raise a XeroNotImplemented, not {e}")
 
     @patch("requests.get")
     def test_rate_limit_exceeded(self, r_get):
@@ -418,7 +553,33 @@ class ExceptionsTest(unittest.TestCase):
                 "oauth_problem=rate%20limit%20exceeded&oauth_problem_advice=please%20wait%20before%20retrying%20the%20xero%20api",
             )
         except Exception as e:
-            self.fail("Should raise a XeroRateLimitExceeded, not %s" % e)
+            self.fail(f"Should raise a XeroRateLimitExceeded, not {e}")
+
+    @patch("requests.get")
+    def test_not_available_html_page(self, r_get):
+        "A 503 HTML error page is not mistaken for a rate limit error"
+        r_get.return_value = Mock(
+            status_code=503,
+            text=(
+                '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN"'
+                '"http://www.w3.org/TR/html4/strict.dtd">\n'
+                "<HTML><HEAD><TITLE>Service Unavailable</TITLE>\n"
+                '<META HTTP-EQUIV="Content-Type" Content="text/html; '
+                'charset=us-ascii"></HEAD>\n'
+                "<BODY><h2>Service Unavailable</h2>\n"
+                "<hr><p>HTTP Error 503. The service is unavailable.</p>\n"
+                "</BODY></HTML>\n"
+            ),
+            headers={"content-type": "text/html; charset=us-ascii"},
+        )
+
+        credentials = Mock(base_url="")
+        xero = Xero(credentials)
+
+        with self.assertRaises(XeroNotAvailable) as cm:
+            xero.contacts.all()
+
+        self.assertEqual(cm.exception.response.status_code, 503)
 
     @patch("requests.get")
     def test_not_available(self, r_get):
@@ -449,4 +610,4 @@ class ExceptionsTest(unittest.TestCase):
                 e.response.text, "The Xero API is currently offline for maintenance"
             )
         except Exception as e:
-            self.fail("Should raise a XeroNotAvailable, not %s" % e)
+            self.fail(f"Should raise a XeroNotAvailable, not {e}")

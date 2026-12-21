@@ -522,7 +522,9 @@ def ledger_phase(phase: str, title: Optional[str] = None):
                           summary=summary,
                           data=_jsonable(result_dict))
                 trace_update = None
-                if phase == "recon":   # first phase: the mission's input (name, session and tags: every span)
+                if not obs.owns_run_io(session_id):
+                    pass               # a gate's session: its input and answer are not the run's
+                elif phase == "recon":   # first phase: the mission's input (name, session and tags: every span)
                     trace_update = {"input": contract.get("sub_objective") or contract.get("objective")}
                 elif phase == "debrief":  # the mission's answer is the trace output evaluators judge
                     trace_update = {"output": result_dict.get("narrative_summary") or summary}

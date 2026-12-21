@@ -27,7 +27,7 @@ use crate::config::MarkdownFlavor;
 use crate::markdownlint_config::markdownlint_to_rumdl_rule_key;
 use crate::utils::code_block_utils::CodeBlockUtils;
 use serde_json::Value as JsonValue;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Normalize a rule name to its canonical form (e.g., "line-length" -> "MD013").
 /// If the rule name is not recognized, returns it uppercase (for forward compatibility).
@@ -403,6 +403,16 @@ impl InlineConfig {
         // inside an inline code span, each configure nothing.
         let parsed = CodeBlockUtils::detect_code_blocks_and_spans(content);
         Self::from_content_with_code_blocks_internal(content, &parsed.code_blocks, &parsed.code_spans)
+    }
+
+    /// Resolve hidden directives when the caller has no prepared context.
+    pub fn from_content_with_flavor(content: &str, flavor: MarkdownFlavor) -> Self {
+        if flavor == MarkdownFlavor::Obsidian && content.contains("%%") && has_inline_config_markers(content) {
+            let (structure, _) =
+                crate::lint_context::LintContext::prepare_native_structure(content, flavor, None, None, None);
+            return structure.inline_config;
+        }
+        Self::from_content(content)
     }
 
     /// Process all inline comments in the content with precomputed code ranges.
@@ -1104,7 +1114,7 @@ fn drop_warnings_inside_code(
     if warnings.is_empty() {
         return Vec::new();
     }
-    let code = crate::lint_context::code_ranges(content, flavor);
+    let code = crate::lint_context::directive_ranges(content, flavor);
     if !code.blocks.is_empty() {
         let blocks = CodeRangeIndex::new(&code.blocks);
         // Lines measured over `split('\n')`, whose pieces keep any `\r`, so a
@@ -1612,19 +1622,44 @@ fn collect_inline_config_warnings(
                     let canonical = normalize_rule_name(rule_name);
                     // Do not initialize the schema registry for enable/disable
                     // comments or boolean configure-file entries.
-                    if let Some(valid_keys) = crate::config::default_registry().config_keys_for(&canonical) {
-                        let valid_keys_vec: Vec<String> = valid_keys.iter().cloned().collect();
-                        for key in options.keys().filter(|key| !valid_keys.contains(*key)) {
+                    let registry = crate::config::default_registry();
+                    if let Some(valid_keys) = registry.config_keys_for(&canonical) {
+                        // `shown` is how the message names the key, `key` is
+                        // the key as written in its table.
+                        let mut unknown = |shown: String, key: &str, valid_keys: &BTreeSet<String>| {
+                            let valid_keys_vec: Vec<String> = valid_keys.iter().cloned().collect();
+                            let suggestion = suggest_similar_key(key, &valid_keys_vec);
                             warnings.push((
                                 InlineConfigWarning {
                                     line_number,
                                     rule_name: canonical.clone(),
                                     comment_type: "configure-file".to_string(),
-                                    suggestion: suggest_similar_key(key, &valid_keys_vec),
-                                    problem: InlineConfigProblem::UnknownOption { key: key.clone() },
+                                    suggestion,
+                                    problem: InlineConfigProblem::UnknownOption { key: shown },
                                 },
                                 offset,
                             ));
+                        };
+                        for (key, value) in options {
+                            if !valid_keys.contains(key) {
+                                unknown(key.clone(), key, &valid_keys);
+                                continue;
+                            }
+                            // A key in a table of an array option, such as
+                            // `reasn` in an MD102 boundary.
+                            let (Some(table_keys), Some(tables)) =
+                                (registry.table_array_keys_for(&canonical, key), value.as_array())
+                            else {
+                                continue;
+                            };
+                            for table_key in tables
+                                .iter()
+                                .filter_map(serde_json::Value::as_object)
+                                .flat_map(serde_json::Map::keys)
+                                .filter(|table_key| !table_keys.contains(*table_key))
+                            {
+                                unknown(format!("{key}.{table_key}"), table_key, &table_keys);
+                            }
                         }
                     }
                 }
@@ -1659,7 +1694,7 @@ fn collect_inline_config_warnings(
     let multiline_in_code = |open: usize| {
         code_test
             .get_or_init(|| {
-                let ranges = code.get_or_init(|| crate::lint_context::code_ranges(content, flavor));
+                let ranges = code.get_or_init(|| crate::lint_context::directive_ranges(content, flavor));
                 CommentCodeTest::new(content, &ranges.blocks, &ranges.spans)
             })
             .contains(open)
@@ -2793,6 +2828,19 @@ This is a test line."#;
             warnings[0].format_message().contains("Unknown option for rule MD013"),
             "message was: {}",
             warnings[0].format_message()
+        );
+    }
+
+    #[test]
+    fn test_unknown_key_in_a_table_array_in_configure_file_warns() {
+        let content = r#"<!-- rumdl-configure-file {"MD102": {"boundaries": [{"source": ["a/**"], "deny": ["b/**"], "reasn": "x"}]}} -->"#;
+
+        let warnings = validate_inline_config_rules(content, MarkdownFlavor::Standard);
+
+        assert_eq!(warnings.len(), 1, "expected one option warning: {warnings:?}");
+        assert_eq!(
+            warnings[0].format_message(),
+            "Unknown option for rule MD102: boundaries.reasn (did you mean: reason?)"
         );
     }
 

@@ -9,6 +9,7 @@ from arviz_base.utils import _var_names
 
 # from xarray_einstats.numba import ecdf
 from arviz_stats.utils import get_function
+from arviz_stats.validate import validate_dims
 
 __all__ = ["AzStatsDsAccessor", "AzStatsDaAccessor", "AzStatsDtAccessor"]
 
@@ -41,8 +42,18 @@ def check_var_name_subset(obj, var_name):
     if isinstance(obj, xr.Dataset):
         return obj[var_name]
     if isinstance(obj, xr.DataTree):
-        return obj.ds[var_name]
+        return obj.dataset[var_name]
     return obj
+
+
+def select_draws(da, log_weights, sample_dims, indices):
+    """Select draws of a variable using precomputed sample indices."""
+    da, _ = xr.align(da, log_weights, join="exact", copy=False)
+    sample_coords = [name for name, c in da.coords.items() if set(sample_dims) & set(c.dims)]
+    conflicts = [d for d in da.dims if d in indices.coords and d not in indices.dims]
+    samples = da.drop_vars(sample_coords).stack(__sample__=sample_dims, create_index=False)
+    selected = samples.isel(__sample__=indices.drop_vars(conflicts)).transpose(*sample_dims, ...)
+    return selected
 
 
 def apply_function_to_dataset(func, ds, kwargs):
@@ -256,6 +267,40 @@ class _BaseAccessor:
             **kwargs,
         )
 
+    def loo_resample(
+        self,
+        log_weights,
+        sample_dims=None,
+        random_state=None,
+        **kwargs,
+    ):
+        """Resample PSIS-LOO draws jointly when variables share a log weight DataArray."""
+        if isinstance(log_weights, xr.DataArray) and not isinstance(self._obj, xr.DataArray):
+            dims = validate_dims(sample_dims)
+            shape = tuple(log_weights.sizes[dim] for dim in dims)
+            positions = xr.DataArray(np.arange(np.prod(shape)).reshape(shape), dims=dims)
+            indices = get_function("loo_resample")(
+                positions, log_weights, sample_dims=dims, random_state=random_state
+            )
+            return self._apply(
+                select_draws,
+                log_weights=log_weights,
+                sample_dims=dims,
+                indices=indices,
+                **kwargs,
+            )
+
+        if isinstance(log_weights, (xr.Dataset, xr.DataTree)):
+            random_state = np.random.default_rng(31247 if random_state is None else random_state)
+
+        return self._apply(
+            "loo_resample",
+            log_weights=log_weights,
+            sample_dims=sample_dims,
+            random_state=random_state,
+            **kwargs,
+        )
+
     def loo_expectation(
         self,
         log_ratios=None,
@@ -320,6 +365,49 @@ class _BaseAccessor:
             circular=circular,
             random_state=random_state,
             **kwargs,
+        )
+
+    def log_lik_nonfactorized(
+        self,
+        mean,
+        cov=None,
+        prec=None,
+        chol=None,
+        lower=True,
+        df=None,
+        dims=None,
+        sample_dims=None,
+        **kwargs,
+    ):
+        """Compute pointwise conditional log-likelihoods of a multivariate normal or Student-t."""
+        return self._apply(
+            "log_lik_nonfactorized",
+            mean=mean,
+            cov=cov,
+            prec=prec,
+            chol=chol,
+            lower=lower,
+            df=df,
+            dims=dims,
+            sample_dims=sample_dims,
+            **kwargs,
+        )
+
+    def bayesian_r2(self, scale, sample_dims=None, scale_kind="sd", circular=False, **kwargs):
+        """Compute Bayesian :math:`R^2`."""
+        return self._apply(
+            "bayesian_r2",
+            scale=scale,
+            sample_dims=sample_dims,
+            scale_kind=scale_kind,
+            circular=circular,
+            **kwargs,
+        )
+
+    def residual_r2(self, y_obs, sample_dims=None, circular=False, **kwargs):
+        """Compute residual :math:`R^2`."""
+        return self._apply(
+            "residual_r2", y_obs=y_obs, sample_dims=sample_dims, circular=circular, **kwargs
         )
 
     def power_scale_lw(self, dim=None, **kwargs):
@@ -453,7 +541,7 @@ class AzStatsDsAccessor(_BaseAccessor):
     def thin_factor(self, **kwargs):
         """Get thinning factor for all the variables in the dataset."""
         reduce_func = kwargs.get("reduce_func", "mean")
-        thin_factors = self._apply("thin_factor", **kwargs).to_array()
+        thin_factors = self._apply("thin_factor", **kwargs).to_dataarray()
         if reduce_func == "mean":
             return int(np.floor(thin_factors.mean().item()))
         if reduce_func == "min":
@@ -560,7 +648,7 @@ class AzStatsDtAccessor(_BaseAccessor):
         if not isinstance(group, str):
             raise ValueError("Thin factor can only be applied over a single group.")
         reduce_func = kwargs.get("reduce_func", "mean")
-        thin_factors = self._apply("thin_factor", group=group, **kwargs).ds.to_array()
+        thin_factors = self._apply("thin_factor", group=group, **kwargs).dataset.to_dataarray()
         if reduce_func == "mean":
             return int(np.floor(thin_factors.mean().item()))
         if reduce_func == "min":
@@ -572,6 +660,12 @@ class AzStatsDtAccessor(_BaseAccessor):
     def thin(self, sample_dims=None, group="posterior", **kwargs):
         """Perform thinning for all variables in a group of the DataTree."""
         if kwargs.get("factor", "auto") == "auto":
-            kwargs["factor"] = self.thin_factor()
+            if group not in ("posterior", "unconstrained_posterior"):
+                raise ValueError(
+                    'factor="auto" can only be used with the "posterior" and '
+                    f'"unconstrained_posterior" groups, not with "{group}". '
+                    "Provide an explicit integer factor to thin other groups."
+                )
+            kwargs["factor"] = self.thin_factor(group=group)
             sample_dims = "draw"
         return self._apply("thin", sample_dims=sample_dims, group=group, **kwargs)

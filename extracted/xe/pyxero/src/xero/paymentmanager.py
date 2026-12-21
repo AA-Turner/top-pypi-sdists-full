@@ -15,11 +15,11 @@ class PaymentManager(BaseManager):
         )
 
         for method_name in self.DECORATED_METHODS:
-            method = getattr(self, "_%s" % method_name)
+            method = getattr(self, f"_{method_name}")
             setattr(self, method_name, self._get_data(method))
 
     def _delete(self, id):
-        uri = "/".join([self.base_url, self.name, id])
+        uri = f"{self.base_url}/{self.name}/{id}"
         data = {"Status": "DELETED"}
         body = self._prepare_data_for_save(data)
         return uri, {}, "post", body, None, False

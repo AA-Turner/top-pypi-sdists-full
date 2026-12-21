@@ -1,5 +1,7 @@
 from collections import defaultdict
 from igraph import Graph as IGraph
+from . import Graph
+from .utils import intersects_linestring
 
 
 def path_ix_to_name(g, path):
@@ -7,6 +9,22 @@ def path_ix_to_name(g, path):
     Convert vertex indices to vertex names
     """
     return [g.vs[ix]["name"] for ix in path]
+
+
+def avoid_passages(g, avoid=None):
+    base_weights = g.es["weight"]
+
+    if not avoid:
+        return base_weights
+
+    weights = base_weights.copy()
+    passage_to_edges = g.passage_to_edges
+
+    for passage in avoid:
+        for eid in passage_to_edges.get(passage, ()):
+            weights[eid] = float("inf")
+
+    return weights
 
 
 class NodeAccessor:
@@ -96,7 +114,7 @@ class EdgeAccessor:
 
 
 
-class GraphIG(IGraph):
+class GraphIG(Graph, IGraph, backend="igraph"):
     def __init__(self, *args, **kwargs):
         """
         Optimized igraph wrapper
@@ -301,103 +319,90 @@ class GraphIG(IGraph):
             return default
 
 
+    # -----------------------------------
+    # SHORTEST PATH
+    # -----------------------------------
+    def bidirectional_dijkstra(self, source, target, weight="weight"):
+        """
+        Optimized shortest path:
+        - only runs Dijkstra once
+        - uses cached weights
+        """
 
-def avoid_passages0(g, avoid=None):
-    if not avoid:
-        return g.es["weight"]  # no copy needed — read only
+        source_idx = self.name_to_idx[source]
+        target_idx = self.name_to_idx[target]
 
-    avoid_set = set(avoid)  # O(1) lookup, already a set but safety
-    return [
-        float("inf") if p in avoid_set else w
-        for p, w in zip(g.es["passage"], g.es["weight"])
-    ]
+        weights = avoid_passages(self, self.restrictions)
 
-def avoid_passages(g, avoid=None):
-    base_wights = g.es["weight"]
-    if not avoid:
-        return base_wights  # no copy needed — read only
-
-    avoid_set = set(avoid)  # O(1) lookup, already a set but safety
-
-    weights = base_wights.copy()
-
-    for restricted_passage in avoid_set:
-        for eid in g.passage_to_edges.get(restricted_passage, []):
-            weights[eid] = float("inf")
-
-    return weights
-
-# -----------------------------------
-# SHORTEST PATH
-# -----------------------------------
-def bidirectional_dijkstra(G:IGraph, source, target, weight="weight"):
-    """
-    Optimized shortest path:
-    - only runs Dijkstra once
-    - uses cached weights
-    """
-
-    source_idx = G.name_to_idx[source]
-    target_idx = G.name_to_idx[target]
-
-    path_idx = G.get_shortest_paths(
-        source_idx,
-        target_idx,
-        algorithm="dijkstra", 
-        weights = avoid_passages(G, G.restrictions)
-    )[0]
-
-    if not path_idx:
-        return float("inf"), []
-
-    # Compute total distance without running Dijkstra again
-    total_distance = sum(
-        float("inf") if edge["passage"] in G.restrictions else edge["weight"]
-        for u, v in zip(path_idx, path_idx[1:])
-        for edge in [G.es[G.get_eid(u, v)]]
-    )
-
-    return total_distance, path_ix_to_name(G, path_idx)
-
-# -----------------------------------
-# A*
-# -----------------------------------
-def astar_path(G:IGraph, source, target, heuristic=None, weight="weight"):
-    """
-    Optimized shortest path:
-    - only runs A* once
-    - uses cached weights
-    """
-
-    return bidirectional_dijkstra(G, source, target, weight)
-
-    source_idx = G.name_to_idx[source]
-    target_idx = G.name_to_idx[target]
-
-    def custom_heuristic(graph, u, v):
-        if heuristic is None:
-            return 1
-        return heuristic(
-            graph.vs[u]["name"],
-            graph.vs[v]["name"]
+        edge_paths = self.get_shortest_paths(
+            source_idx,
+            to=target_idx,
+            weights=weights,
+            mode="out",
+            output="epath",
+            algorithm="dijkstra"
         )
 
-    path_idx = G.get_shortest_path_astar(
-        source_idx,
-        target_idx,
-        heuristics=custom_heuristic, 
-        weights = avoid_passages(G, G.restrictions),
-    )
+        edge_path = edge_paths[0]
 
-    if not path_idx:
-        return float("inf"), []
-    
+        if not edge_path:
+            return float("inf"), []
 
-    # Compute total distance without running Dijkstra again
-    total_distance = sum(
-        float("inf") if edge["passage"] in G.restrictions else edge["weight"]
-        for u, v in zip(path_idx, path_idx[1:])
-        for edge in [G.es[G.get_eid(u, v)]]
-    )
+        # Calculate distance directly from edge IDs
+        total_distance = sum(weights[eid] for eid in edge_path)
 
-    return total_distance, path_ix_to_name(G, path_idx)
+        # Reconstruct vertex path
+        path_idx = [source_idx]
+        current = source_idx
+
+        for eid in edge_path:
+            edge = self.es[eid]
+
+            if edge.source == current:
+                current = edge.target
+            elif edge.target == current:
+                current = edge.source
+            else:
+                raise RuntimeError("Invalid edge path")
+
+            path_idx.append(current)
+
+        if total_distance == float("inf"):
+            return float("inf"), []
+
+        return total_distance, path_ix_to_name(self, path_idx)
+
+    # -----------------------------------
+    # A*
+    # -----------------------------------
+    def astar_path(self, source, target, heuristic=None, weight="weight"):
+        """
+        Optimized shortest path:
+        - only runs A* once
+        - uses cached weights
+        """
+
+        return self.bidirectional_dijkstra( source, target, weight)
+
+
+
+    def apply_attribute_intersection(self, L, attribute, id):
+
+        if attribute is None or id is None:
+            return
+
+        for edge in self.es:
+            u_idx, v_idx = edge.tuple
+
+            # Recover original node identifiers
+            u = self.vs[u_idx]["name"]
+            v = self.vs[v_idx]["name"]
+
+            if intersects_linestring(u, v, L):
+                # Apply the attribute to the edge
+                edge[attribute] = id
+
+                e_id = edge.index
+                # Update the passage_to_edges mapping
+                if attribute == "passage" and e_id not in self.passage_to_edges[id]:
+                    self.passage_to_edges[id].append(e_id)

@@ -47,6 +47,7 @@ warnings = [
 
 [[RateConverter.methods]]
 name = "execute"
+nogil = true
 arg_type = "void"
 return_type = "float _Complex"
 variable_output = true
@@ -55,6 +56,7 @@ params = [{ name = "x", type = "float _Complex[]" }]
 
 [[RateConverter.methods]]
 name = "execute_ctrl"
+nogil = true
 arg_type = "void"
 return_type = "float _Complex"
 variable_output = true
@@ -66,6 +68,7 @@ params = [
 
 [[RateConverter.methods]]
 name = "execute_ctrl_push"
+nogil = true
 arg_type = "void"
 return_type = "float _Complex"
 variable_output = true
@@ -92,6 +95,11 @@ writable = true
 # `dp_RateConverter__view_matchedrateconverter_set_rate` while the runtime
 # names `dp_RateConverter_set_rate`, so the doc-face-parity gate fails
 # (just-makeit#2406). Flip both once jm renders the real setter on a view.
+
+[[RateConverter.properties]]
+name = "group_delay"
+type = "double"
+doc = "The converter's group delay, in its input samples: output `k`, counted from create or `reset()`, carries input `k / rate - group_delay`. The sum of each stage's own delay divided by the rate before it, with the droop compensator's centre when one was built. With a pulse it is the figure with no control applied."
 
 [[RateConverter.properties]]
 name = "clipped"

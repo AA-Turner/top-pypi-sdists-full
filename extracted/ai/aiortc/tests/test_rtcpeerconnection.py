@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional, Union
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import aioice.stun
 from aiortc import (
@@ -45,12 +45,13 @@ from aiortc.sdp import ExtmapDescription, SessionDescription
 from aiortc.stats import (
     RTCInboundRtpStreamStats,
     RTCOutboundRtpStreamStats,
+    RTCRemoteOutboundRtpStreamStats,
     RTCStatsReport,
 )
 from av import AudioFrame
 
 from .test_contrib_media import MediaTestCase
-from .utils import asynctest, lf2crlf
+from .utils import asynctest, lf2crlf, stats_of_type, track_exceptions
 
 LONG_DATA = b"\xff" * 2000
 ICE_STATS_TYPES = ["candidate-pair", "local-candidate", "remote-candidate"]
@@ -760,6 +761,37 @@ class RTCPeerConnectionTest(TestCase):
         self.assertEqual(pc.remoteDescription.sdp.count("a=candidate:"), 2)
 
     @asynctest
+    async def test_addIceCandidate_closed(self) -> None:
+        pc = RTCPeerConnection()
+        pc.createDataChannel("test")
+        offer = await pc.createOffer()
+        await pc.setRemoteDescription(offer)
+        await pc.close()
+
+        candidate = RTCIceCandidate(
+            component=1,
+            foundation="0",
+            ip="192.168.99.7",
+            port=33543,
+            priority=2122252543,
+            protocol="UDP",
+            type="host",
+            sdpMLineIndex=0,
+        )
+        for value in [candidate, None]:
+            with self.subTest(candidate=value):
+                with self.assertRaises(InvalidStateError) as cm:
+                    await pc.addIceCandidate(value)
+                self.assertEqual(str(cm.exception), "RTCPeerConnection is closed")
+        self.assertNotIn("a=candidate:", pc.remoteDescription.sdp)
+        self.assertNotIn("a=end-of-candidates", pc.remoteDescription.sdp)
+
+        # The candidate is checked before the state.
+        candidate.sdpMLineIndex = None
+        with self.assertRaises(ValueError):
+            await pc.addIceCandidate(candidate)
+
+    @asynctest
     async def test_addIceCandidate_no_sdpMid_or_sdpMLineIndex(self) -> None:
         pc = RTCPeerConnection()
         with self.assertRaises(ValueError) as cm:
@@ -1045,6 +1077,51 @@ class RTCPeerConnectionTest(TestCase):
             gc.collect()
 
         await pc1.close()
+
+    @asynctest
+    async def test_close_with_data_channel(self) -> None:
+        pc = RTCPeerConnection()
+        channel = pc.createDataChannel("chat")
+        self.assertEqual(channel.readyState, "connecting")
+
+        await pc.close()
+        self.assertEqual(channel.readyState, "closed")
+
+    @asynctest
+    async def test_close_with_handler_error(self) -> None:
+        pc = RTCPeerConnection()
+        channel = pc.createDataChannel("chat", negotiated=True, id=100)
+        error = Exception("some error")
+        exceptions = track_exceptions()
+
+        @channel.on("close")
+        def on_close() -> None:
+            raise error
+
+        await pc.close()
+        self.assertClosed(pc)
+        self.assertEqual(channel.readyState, "closed")
+        self.assertEqual(channel.listeners("close"), [])
+        self.assertEqual(
+            exceptions, [('Exception in RTCDataChannel "close" event handler', error)]
+        )
+
+    @asynctest
+    async def test_close_with_handler_creating_data_channel(self) -> None:
+        pc = RTCPeerConnection()
+        channel = pc.createDataChannel("chat")
+        exceptions = track_exceptions()
+
+        @channel.on("close")
+        def on_close() -> None:
+            pc.createDataChannel("chat")
+
+        # The new data channel is refused, this does not prevent closing.
+        await pc.close()
+        self.assertClosed(pc)
+        self.assertEqual(channel.readyState, "closed")
+        self.assertEqual(len(exceptions), 1)
+        self.assertIsInstance(exceptions[0][1], InvalidStateError)
 
     async def _test_connect_audio_bidirectional(
         self, pc1: RTCPeerConnection, pc2: RTCPeerConnection
@@ -2841,6 +2918,41 @@ a=rtpmap:8 PCMA/8000
         await pc1.close()
         await pc2.close()
 
+    @patch("aiortc.rtcrtpreceiver.random")
+    @patch("aiortc.rtcrtpsender.random")
+    @asynctest
+    async def test_connect_audio_and_video_round_trip_time(
+        self, mock_sender_random: MagicMock, mock_receiver_random: MagicMock
+    ) -> None:
+        # Send RTCP every 0.5 seconds.
+        mock_receiver_random.random.return_value = 0
+        mock_sender_random.random.return_value = 0
+
+        pc1 = RTCPeerConnection()
+        pc1.addTrack(AudioStreamTrack())
+        pc1.addTrack(VideoStreamTrack())
+        pc2 = RTCPeerConnection()
+
+        await negotiate(pc1, pc2)
+        await self.assertIceCompleted(pc1, pc2)
+
+        # Check the receiving end measures the round-trip time, without sending media.
+        async def wait_for_round_trip_time(receiver: RTCRtpReceiver) -> float:
+            while True:
+                for stats in stats_of_type(
+                    await receiver.getStats(), RTCRemoteOutboundRtpStreamStats
+                ):
+                    if stats.roundTripTime is not None:
+                        return stats.roundTripTime
+                await asyncio.sleep(0.05)
+
+        for receiver in pc2.getReceivers():
+            rtt = await asyncio.wait_for(wait_for_round_trip_time(receiver), 10)
+            self.assertTrue(0 <= rtt < 0.5, rtt)
+
+        await pc1.close()
+        await pc2.close()
+
     @asynctest
     async def test_connect_audio_and_video_video_rejected_minimal(self) -> None:
         pc1 = RTCPeerConnection()
@@ -2877,6 +2989,7 @@ a=rtpmap:8 PCMA/8000
         await pc1.setRemoteDescription(pc2.localDescription)
         self.assertEqual(media_ports(pc2.localDescription)[1], 0)
         self.assertNotIn("a=extmap", pc2.localDescription.sdp.split("m=video")[1])
+        self.assertNotIn("a=rtcp-xr", pc1.localDescription.sdp.split("m=video")[1])
         self.assertEqual(
             bundle_groups(pc2.localDescription), [[parsed.media[0].rtp.muxId]]
         )
@@ -4854,6 +4967,41 @@ a=rtpmap:8 PCMA/8000
         self.assertClosed(pc1)
         self.assertClosed(pc2)
 
+    @asynctest
+    async def test_create_datachannel_closed(self) -> None:
+        pc = RTCPeerConnection()
+        await pc.close()
+        with self.assertRaises(InvalidStateError) as cm:
+            pc.createDataChannel("chat")
+        self.assertEqual(str(cm.exception), "RTCPeerConnection is closed")
+        self.assertIsNone(pc.sctp)
+
+    @asynctest
+    async def test_create_datachannel_with_long_label_or_protocol(self) -> None:
+        pc = RTCPeerConnection()
+
+        # The limit is in bytes, and "é" takes two bytes in UTF-8.
+        too_long = "é" * 32768
+        with self.assertRaises(ValueError) as cm:
+            pc.createDataChannel(too_long)
+        self.assertEqual(
+            str(cm.exception), "Data channel label cannot exceed 65535 bytes"
+        )
+        with self.assertRaises(ValueError) as cm:
+            pc.createDataChannel("chat", protocol=too_long)
+        self.assertEqual(
+            str(cm.exception), "Data channel protocol cannot exceed 65535 bytes"
+        )
+        self.assertIsNone(pc.sctp)
+
+        # The longest label and protocol are accepted.
+        longest = "é" * 32767 + "a"
+        channel = pc.createDataChannel(longest, protocol=longest)
+        self.assertEqual(channel.label, longest)
+        self.assertEqual(channel.protocol, longest)
+
+        await pc.close()
+
     def test_create_datachannel_with_maxpacketlifetime_and_maxretransmits(self) -> None:
         pc = RTCPeerConnection()
         with self.assertRaises(ValueError) as cm:
@@ -5897,6 +6045,43 @@ a=rtpmap:8 PCMA/8000
         await pc2.close()
 
     @asynctest
+    async def test_setRemoteDescription_extmap_unusable_id(self) -> None:
+        pc1 = RTCPeerConnection()
+        pc2 = RTCPeerConnection()
+
+        # Create an offer with IDs which cannot be used in packets.
+        pc1.addTrack(AudioStreamTrack())
+        await pc1.setLocalDescription(await pc1.createOffer())
+        parsed = SessionDescription.parse(pc1.localDescription.sdp)
+        parsed.media[0].extmap = [
+            ExtmapDescription(id=4096, uri="urn:ietf:params:rtp-hdrext:sdes:mid"),
+            ExtmapDescription(
+                id=256, uri="urn:ietf:params:rtp-hdrext:ssrc-audio-level"
+            ),
+            ExtmapDescription(
+                id=255, uri="urn:ietf:params:rtp-hdrext:ssrc-audio-level"
+            ),
+        ]
+        offer = RTCSessionDescription(sdp=str(parsed), type="offer")
+
+        # Check the answer only accepts the usable ID.
+        await pc2.setRemoteDescription(offer)
+        await pc2.setLocalDescription(await pc2.createAnswer())
+        answer = SessionDescription.parse(pc2.localDescription.sdp)
+        self.assertEqual(
+            answer.media[0].extmap,
+            [
+                ExtmapDescription(
+                    id=255, uri="urn:ietf:params:rtp-hdrext:ssrc-audio-level"
+                ),
+            ],
+        )
+
+        # Close the connections.
+        await pc1.close()
+        await pc2.close()
+
+    @asynctest
     async def test_setRemoteDescription_no_common_audio(self) -> None:
         pc1 = RTCPeerConnection()
         pc2 = RTCPeerConnection()
@@ -6000,6 +6185,122 @@ a=rtpmap:8 PCMA/8000
         await pc2.close()
 
     @asynctest
+    async def test_setRemoteDescription_duplicate_mid(self) -> None:
+        pc1 = RTCPeerConnection()
+        pc2 = RTCPeerConnection()
+
+        pc1.addTrack(AudioStreamTrack())
+        pc1.addTrack(VideoStreamTrack())
+        offer = await pc1.createOffer()
+        mangled = RTCSessionDescription(
+            sdp=offer.sdp.replace("a=mid:1", "a=mid:0"), type=offer.type
+        )
+        with self.assertRaises(ValueError) as cm:
+            await pc2.setRemoteDescription(mangled)
+        self.assertEqual(str(cm.exception), "Duplicate MID in description")
+
+        await pc1.close()
+        await pc2.close()
+
+    @asynctest
+    async def test_setRemoteDescription_long_mid(self) -> None:
+        pc1 = RTCPeerConnection()
+        pc2 = RTCPeerConnection()
+
+        pc1.addTrack(AudioStreamTrack())
+        offer = await pc1.createOffer()
+
+        def mangle(mid: str) -> RTCSessionDescription:
+            return RTCSessionDescription(
+                sdp=offer.sdp.replace("a=mid:0", f"a=mid:{mid}").replace(
+                    "a=group:BUNDLE 0", f"a=group:BUNDLE {mid}"
+                ),
+                type=offer.type,
+            )
+
+        # The limit applies to the UTF-8 encoded MID.
+        for mid in ["x" * 256, "\u00e9" * 128]:
+            with self.subTest(mid=mid):
+                with self.assertRaises(ValueError) as cm:
+                    await pc2.setRemoteDescription(mangle(mid))
+                self.assertEqual(str(cm.exception), "MID in description is too long")
+
+        # The longest MID is accepted.
+        await pc2.setRemoteDescription(mangle("x" * 255))
+        self.assertEqual(pc2.getTransceivers()[0].mid, "x" * 255)
+
+        await pc1.close()
+        await pc2.close()
+
+    @asynctest
+    async def test_setRemoteDescription_reoffer_media_mismatch(self) -> None:
+        pc1 = RTCPeerConnection()
+        pc2 = RTCPeerConnection()
+
+        pc1.addTrack(AudioStreamTrack())
+        await pc1.setLocalDescription(await pc1.createOffer())
+        await pc2.setRemoteDescription(pc1.localDescription)
+        await pc2.setLocalDescription(await pc2.createAnswer())
+        await pc1.setRemoteDescription(pc2.localDescription)
+
+        offer = await pc1.createOffer()
+        mangled = RTCSessionDescription(
+            sdp=offer.sdp.replace("m=audio", "m=video"), type=offer.type
+        )
+        with self.assertRaises(ValueError) as cm:
+            await pc2.setRemoteDescription(mangled)
+        self.assertEqual(
+            str(cm.exception), "Media sections in offer do not match previous"
+        )
+
+        mangled = RTCSessionDescription(
+            sdp=offer.sdp.split("m=audio")[0], type=offer.type
+        )
+        with self.assertRaises(ValueError) as cm:
+            await pc2.setRemoteDescription(mangled)
+        self.assertEqual(
+            str(cm.exception), "Media sections in offer do not match previous"
+        )
+
+        await pc1.close()
+        await pc2.close()
+
+    @asynctest
+    async def test_setRemoteDescription_reoffer_recycled(self) -> None:
+        pc1 = RTCPeerConnection()
+        pc2 = RTCPeerConnection()
+
+        pc1.addTrack(AudioStreamTrack())
+        pc1.addTrack(VideoStreamTrack())
+        await pc1.setLocalDescription(await pc1.createOffer())
+        await pc2.setRemoteDescription(pc1.localDescription)
+        await pc2.setLocalDescription(await pc2.createAnswer())
+        await pc1.setRemoteDescription(pc2.localDescription)
+
+        await pc1.getTransceivers()[1].stop()
+        await pc1.setLocalDescription(await pc1.createOffer())
+        await pc2.setRemoteDescription(pc1.localDescription)
+        await pc2.setLocalDescription(await pc2.createAnswer())
+        await pc1.setRemoteDescription(pc2.localDescription)
+
+        # recycle the rejected video section for audio with a new MID
+        offer = await pc1.createOffer()
+        session, audio, video = re.split(r"(?=^m=)", offer.sdp, flags=re.M)
+        recycled = audio.replace("a=mid:0", "a=mid:2")
+        await pc2.setRemoteDescription(
+            RTCSessionDescription(
+                sdp=session.replace("BUNDLE 0", "BUNDLE 0 2") + audio + recycled,
+                type=offer.type,
+            )
+        )
+        self.assertEqual(
+            [t.mid for t in pc2.getTransceivers() if not t.stopped], ["0", "2"]
+        )
+
+        await pc1.close()
+        await pc2.close()
+
+    @asynctest
     async def test_setRemoteDescription_with_invalid_dtls_setup_for_answer(
         self,
     ) -> None:
@@ -6057,6 +6358,46 @@ a=rtpmap:8 PCMA/8000
         # close
         await pc1.close()
         await pc2.close()
+
+    @asynctest
+    async def test_setRemoteDescription_rtcp_xr(self) -> None:
+        for offered, answered, requests in [
+            (["rcvr-rtt=all"], ["rcvr-rtt=all"], True),
+            (["stat-summary=loss", "rcvr-rtt=sender:100"], ["rcvr-rtt=all"], True),
+            # Without the attribute, requests are sent but we do not answer any.
+            (None, None, True),
+            # With the attribute, only the blocks it lists should be sent
+            # (RFC 3611 section 5.1).
+            ([], None, False),
+            (["stat-summary=loss"], None, False),
+        ]:
+            with self.subTest(offered=offered):
+                pc1 = RTCPeerConnection()
+                pc1.addTrack(AudioStreamTrack())
+                pc2 = RTCPeerConnection()
+                pc2.addTrack(AudioStreamTrack())
+
+                await pc1.setLocalDescription(await pc1.createOffer())
+                parsed = SessionDescription.parse(pc1.localDescription.sdp)
+                self.assertEqual(parsed.media[0].rtcp_xr, ["rcvr-rtt=all"])
+                parsed.media[0].rtcp_xr = offered
+                await pc2.setRemoteDescription(
+                    RTCSessionDescription(sdp=str(parsed), type="offer")
+                )
+                await pc2.setLocalDescription(await pc2.createAnswer())
+                answer = SessionDescription.parse(pc2.localDescription.sdp)
+                self.assertEqual(answer.media[0].rtcp_xr, answered)
+                await pc1.setRemoteDescription(pc2.localDescription)
+                await self.assertIceCompleted(pc1, pc2)
+                await self.sleepWhile(lambda: pc2.connectionState != "connected")
+
+                [transceiver] = pc2.getTransceivers()
+                self.assertEqual(transceiver.receiver._rcvr_rtt, requests)
+                self.assertEqual(transceiver.sender._rcvr_rtt, answered is not None)
+
+                # Close the connections.
+                await pc1.close()
+                await pc2.close()
 
     @asynctest
     async def test_setRemoteDescription_without_rtcp_mux(self) -> None:

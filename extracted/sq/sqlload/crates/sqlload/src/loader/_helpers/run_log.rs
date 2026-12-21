@@ -1722,7 +1722,7 @@ impl Publisher {
         Ok(())
     }
 
-    /// Before a merge rebuilding its table beside itself swaps it in: copy into it the table's rows whose key it lacks, which the merge leaves, in pieces of up to [`COPIED_VECTORS`] vectors whose strings one commit holds, each piece's rows found by a query of their keys alone and the build table's last row group checked before it commits (the copied strings counted as this load's), DuckDB checkpointing once the pieces copied as many strings as its share checkpoints at. Every vector is checked first ([`copied_vectors`]), so where one doesn't fit the table stops before anything is copied, and stays as it was.
+    /// Before a merge rebuilding its table beside itself swaps it in: checkpoint first, so deletes any load committed (a load beside it on the same database too) are vacuumed before a row id is read, as vacuuming them renumbers the rows after them (a checkpoint other transactions keep refusing is left, and [`Self::check_copied`] stops a copy whose row ids moved); then copy into it the table's rows whose key it lacks, which the merge leaves, in pieces of up to [`COPIED_VECTORS`] vectors whose strings one commit holds, each piece's rows found by a query of their keys alone and the build table's last row group checked before it commits (the copied strings counted as this load's), DuckDB checkpointing once the pieces copied as many strings as its share checkpoints at. Every vector is checked first ([`copied_vectors`]), so where one doesn't fit the table stops before anything is copied, and stays as it was.
     pub(in crate::loader) async fn copy_kept_rows(&mut self) -> Result<(), LoaderError> {
         let Some(build) = (self.rebuild.as_ref())
             .filter(|rebuild| rebuild.keeps)
@@ -1740,6 +1740,7 @@ impl Publisher {
                 "{table}: the rebuilt table's rows can't be copied without DuckDB's memory share"
             )));
         };
+        self.writer.checkpoint(true).await?;
         let text = (single_text(&self.destination, query).await?).unwrap_or_default();
         let (merged, text) = text.split_once(',').unwrap_or_default();
         let merged = (merged.parse::<u64>()).map_err(|error| {
@@ -1781,12 +1782,18 @@ impl Publisher {
         }
     }
 
-    /// In a test build, after the first piece is copied, delete the table's rows `SQLLOAD_TEST_MOVE_ROWS` (a condition on them) chooses and insert them again in their order, so their row ids move past the others'.
+    /// In a test build, after the first piece is copied, delete the table's rows `SQLLOAD_TEST_MOVE_ROWS` (a condition on them) chooses and insert them again in their order, so their row ids move past the others', then checkpoint (failing if DuckDB refuses), so a checkpoint that renumbers them does so before the next piece, and log how many rows the table then holds from its row id past its last before the move, their row ids and the table's row groups, for the test to check that the move put them where it means to.
     async fn move_rows(&self, piece: usize) -> Result<(), LoaderError> {
         #[cfg(feature = "container-tests")]
         if let (0, Ok(condition)) = (piece, std::env::var("SQLLOAD_TEST_MOVE_ROWS")) {
             let table = sql_adapter(self.table.spec.warehouse)
                 .render_qualified_name(&self.table.spec.destination);
+            let end = single_text(
+                &self.destination,
+                format!("SELECT CAST(coalesce(max(rowid) + 1, 0) AS VARCHAR) FROM {table}"),
+            )
+            .await?
+            .unwrap_or_default();
             let rows = format!("FROM {table} WHERE {condition}");
             let statements = [
                 "BEGIN".to_owned(),
@@ -1801,6 +1808,17 @@ impl Publisher {
                 "COMMIT".to_owned(),
             ];
             execute(&self.destination, statements.to_vec()).await?;
+            execute(&self.destination, vec!["CHECKPOINT".to_owned()]).await?;
+            let moved = single_text(
+                &self.destination,
+                format!(
+                    "SELECT count(*) || ' rows at row ids ' || coalesce(min(rowid), -1) || '..' || coalesce(max(rowid), -1) || ' of ' || (SELECT count(DISTINCT row_group_id) FROM pragma_storage_info('{}')) || ' row groups' FROM {table} WHERE rowid >= {end}",
+                    table.replace('\'', "''")
+                ),
+            )
+            .await?
+            .unwrap_or_default();
+            tracing::info!("SQLLOAD_TEST_MOVE_ROWS moved {moved}");
         }
         #[cfg(not(feature = "container-tests"))]
         let _ = piece;

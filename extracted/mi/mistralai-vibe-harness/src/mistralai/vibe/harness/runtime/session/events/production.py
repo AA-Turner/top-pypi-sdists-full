@@ -31,6 +31,7 @@ from ....app_server.session import (
     HistoryEntryAddedEvent,
     HistoryEntryCompletedEvent,
     HistoryRewoundEvent,
+    HookRunDetails,
     InputContextMessageHistoryEntry,
     MessageHistoryEntry,
     NoticeHistoryEntry,
@@ -103,6 +104,7 @@ from ...content import is_runtime_meta_key, to_session_content
 from ...logging import get_logger
 from ..commands import ContextMessage
 from ..continuation import SHOWN_NOTICES_ANNOTATION
+from ..hook_runs import HookRun, HookRunOutcome
 from ..preview import first_prompt_preview
 from ..state import (
     CompletedRuntimeTurn,
@@ -143,6 +145,14 @@ from .state import (
 # Core no longer filters private wrapper calls from committed completions, so the Runtime
 # keeps them out of public history.
 _PRIVATE_WRAPPER_TOOL_NAME = "run_typescript"
+_HOOK_RUN_VERBS: Mapping[HookRunOutcome, str] = {
+    "continue": "continued",
+    "skip": "skipped",
+    "accept": "accepted",
+    "retry": "asked for a retry",
+    "reject": "rejected",
+    "failed": "failed",
+}
 
 logger = get_logger(__name__)
 
@@ -153,6 +163,7 @@ def project_transition(
     emitted_at: int,
     *,
     action_annotations: dict[str, JsonValue] | None = None,
+    hook_runs: Sequence[HookRun] = (),
     public_user_message: PublicInputMessage | None = None,
     settled_call_revisions: Mapping[str, int],
     live_completions: Mapping[str, CompletionEventState] | None = None,
@@ -181,6 +192,9 @@ def project_transition(
     dispatching keeps the owner it was reviewed with. Calls missing from it use the active
     revision.
 
+    `hook_runs` are the Hooks the consumed Hook Action ran: their entries open the batch, so they
+    come before what the Hooks' result led to, and need no post of their own.
+
     `live_completions` holds the live state of the model calls the Host streams, by Action id,
     so the entries of a call that ends with no result, as an interrupted one does, close as
     shown. A Host that streams in another process passes none.
@@ -194,7 +208,9 @@ def project_transition(
         state.event_producer.pending_public_user_messages[public_user_message.turn_id] = (
             public_user_message.model_copy(deep=True)
         )
-    events: list[SessionEvent] = []
+    events: list[SessionEvent] = [
+        build_hook_run_checkpoint_event(state, run, emitted_at=emitted_at) for run in hook_runs
+    ]
     model_calls: dict[str, ModelToolCallPart] = {}
     # The model-call Action that produced each call: a provider may reuse a call id
     # in a later model message of the same turn.
@@ -716,12 +732,7 @@ def build_session_notice_event(
     active_turn = state.event_producer.active_turn
     active_turn_id = active_turn.turn_id if active_turn is not None else None
     resolved_turn_id = turn_id if turn_id is not None else active_turn_id
-    if active_turn is not None and active_turn.turn_id == resolved_turn_id:
-        active_turn.history_entry_ids.append(entry_id)
-    elif resolved_turn_id is not None:
-        state.event_producer.pending_turn_history_entry_ids.setdefault(resolved_turn_id, []).append(
-            entry_id
-        )
+    _join_turn(state, entry_id, resolved_turn_id)
     return HistoryEntryAddedEvent(
         entry=NoticeHistoryEntry(
             id=entry_id,
@@ -891,13 +902,13 @@ def build_app_tool_call_checkpoint_event(
     index = _allocate_history_index(state)
     entry_id = f"history:app_tool_call:{state.event_producer.counted_id_part(index)}"
     active_turn = state.event_producer.active_turn
-    if active_turn is not None:
-        active_turn.history_entry_ids.append(entry_id)
+    turn_id = active_turn.turn_id if active_turn is not None else None
+    _join_turn(state, entry_id, turn_id)
     return HistoryEntryAddedEvent(
         entry=CheckpointHistoryEntry(
             id=entry_id,
             index=index,
-            turn_id=active_turn.turn_id if active_turn is not None else None,
+            turn_id=turn_id,
             generation_status="complete",
             created_at=emitted_at,
             updated_at=emitted_at,
@@ -920,6 +931,59 @@ def build_app_tool_call_checkpoint_event(
                 if isinstance(kept, core_protocol.ToolFailureResult)
                 else None,
             },
+        )
+    )
+
+
+def _join_turn(state: RuntimeSessionState, entry_id: str, turn_id: str | None) -> None:
+    """Add ``entry_id`` to its Turn: the running one, or the one ``turn_id`` opens next."""
+
+    active_turn = state.event_producer.active_turn
+    if active_turn is not None and active_turn.turn_id == turn_id:
+        active_turn.history_entry_ids.append(entry_id)
+    elif turn_id is not None:
+        state.event_producer.pending_turn_history_entry_ids.setdefault(turn_id, []).append(entry_id)
+
+
+def build_hook_run_checkpoint_event(
+    state: RuntimeSessionState, run: HookRun, *, emitted_at: int
+) -> HistoryEntryAddedEvent:
+    """Record one Hook that ran, or a Hook Action that failed before any did.
+
+    Display-only: the model does not see it. A pre-Turn Hook runs before its Turn opens, so its
+    entry joins the Turn when it does.
+    """
+
+    index = _allocate_history_index(state)
+    entry_id = f"history:hook_run:{state.event_producer.counted_id_part(index)}"
+    active_turn = state.event_producer.active_turn
+    turn_id = run.turn_id or (active_turn.turn_id if active_turn is not None else None)
+    _join_turn(state, entry_id, turn_id)
+    return HistoryEntryAddedEvent(
+        entry=CheckpointHistoryEntry(
+            id=entry_id,
+            index=index,
+            turn_id=turn_id,
+            generation_status="complete",
+            created_at=emitted_at,
+            updated_at=emitted_at,
+            checkpoint_kind="hook_run",
+            message=(
+                f"Hook {run.hook_id} {_HOOK_RUN_VERBS[run.outcome]}"
+                if run.hook_id is not None
+                else f"The {run.point} Hooks failed before running"
+            ),
+            details=HookRunDetails(
+                hook=run.hook_id,
+                point=run.point,
+                outcome=run.outcome,
+                reason=run.reason,
+                error=ProtocolError.model_validate(run.error.model_dump(mode="json"))
+                if run.error is not None
+                else None,
+                tool_call_id=run.tool_call_id,
+                duration_ms=run.duration_ms,
+            ).model_dump(mode="json", by_alias=True),
         )
     )
 

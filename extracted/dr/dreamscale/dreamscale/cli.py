@@ -269,6 +269,15 @@ def _smoothing_reference_speed_option():
     )
 
 
+def _savgol_option():
+    return typer.Option(
+        False,
+        "--savgol",
+        help="Apply Savitzky-Golay smoothing to continuous arm joints within each chunk "
+        "(default: off).",
+    )
+
+
 def _trace_dir_option():
     return typer.Option(
         "--trace-dir", help="Save a recording of each task under this directory."
@@ -305,7 +314,8 @@ def _max_cost_option():
 _POLICY_OPTIONS = (
     "mode", "max_actions", "keep_warm", "region", "provider", "rtc", "checkpoint", "context",
     "action_smoothing", "smoothing_new_weight", "smoothing_correction_steps",
-    "smoothing_reference_speed", "smoothing_time_scale", "trace_dir", "trace_images", "hud",
+    "smoothing_reference_speed", "smoothing_time_scale", "savgol", "trace_dir", "trace_images",
+    "hud",
     "hud_job",
     "steady_send", "steady_send_ms",
 )
@@ -2676,6 +2686,7 @@ def _robot_run_command(embodiment):
         ("smoothing_correction_steps", int | None, _smoothing_correction_steps_option()),
         ("smoothing_reference_speed", float | None, _smoothing_reference_speed_option()),
         ("smoothing_time_scale", float | None, _smoothing_time_scale_option()),
+        ("savgol", bool, _savgol_option()),
         ("trace_dir", Annotated[Path | None, _trace_dir_option()], None),
         ("trace_images", bool, _trace_images_option()),
         ("hud", bool, _hud_options()[0]),

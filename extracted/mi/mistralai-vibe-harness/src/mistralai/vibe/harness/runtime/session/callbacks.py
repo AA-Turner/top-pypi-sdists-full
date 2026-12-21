@@ -60,6 +60,7 @@ from ..capabilities.models import (
     CapabilityInvocationResult,
     HookInvocationBase,
     PostAgentTurnHookInvocation,
+    PostCompactionHookInvocation,
     PostLlmCallHookInvocation,
     PostToolCallHookInvocation,
     PreAgentTurnHookInvocation,
@@ -197,6 +198,7 @@ def callback_kind(invocation: CallbackInvocation) -> CallbackKind:
         case (
             PreAgentTurnHookInvocation()
             | PreLlmCallHookInvocation()
+            | PostCompactionHookInvocation()
             | PostLlmCallHookInvocation()
             | PostAgentTurnHookInvocation()
             | PostToolCallHookInvocation()
@@ -218,6 +220,7 @@ def _callback_call_id(invocation: CallbackInvocation) -> str | None:
         case (
             PreAgentTurnHookInvocation()
             | PreLlmCallHookInvocation()
+            | PostCompactionHookInvocation()
             | PostLlmCallHookInvocation()
             | PostAgentTurnHookInvocation()
             | PostToolCallHookInvocation()

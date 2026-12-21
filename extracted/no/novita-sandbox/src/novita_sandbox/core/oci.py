@@ -22,7 +22,7 @@ def oci_fingerprint(image: str, build: dict) -> str:
         "image": normalize_oci_image(image),
         "build": {
             key: build.get(key)
-            for key in ("cmd", "ready_cmd", "patch_cmd", "cpu_count", "memory_mb", "skip_cache", "no_cache", "tags")
+            for key in ("cmd", "ready_cmd", "patch_cmd", "cpu_count", "memory_mb", "disk_size_mb", "skip_cache", "no_cache", "tags")
             if build.get(key) is not None
         },
     }

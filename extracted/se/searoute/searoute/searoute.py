@@ -5,7 +5,6 @@ from .utils import get_duration, distance_length, from_nodes_edges_set, process_
 from geojson import Feature, LineString
 
 from functools import lru_cache
-#from copy import copy
 
 
 @lru_cache(maxsize=None)
@@ -22,15 +21,29 @@ def setup_M(backend = None):
 
 def get_graphs(M = None, P = None, backend = None):
     if M is None:
-        M = setup_M(backend)#copy(setup_M())
+        M = setup_M(backend)
 
     if P is None:
-        P = setup_P(backend)#copy(setup_P())
+        P = setup_P(backend)
 
     return M, P
 
 
-def searoute(origin, destination, units='km', speed_knot=24, append_orig_dest=False, restrictions=[passages.Passage.northwest], include_ports=False, port_params={}, M:marnet.Marnet=None, P:ports.Ports=None, return_passages:bool = False, algorithm = None, backend="networkx"):
+def searoute(
+        origin, 
+        destination, 
+        units='km', 
+        speed_knot=24, 
+        append_orig_dest=False, 
+        restrictions=[passages.Passage.northwest], 
+        include_ports=False, 
+        port_params={}, 
+        M:marnet.Marnet=None, 
+        P:ports.Ports=None, 
+        return_passages:bool = False, 
+        algorithm = None, 
+        backend="networkx"
+    ):
     """
     Calculates the shortest sea route between two points on Earth.
 

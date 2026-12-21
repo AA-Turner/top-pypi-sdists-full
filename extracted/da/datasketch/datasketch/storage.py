@@ -5,8 +5,15 @@ import operator
 import os
 import random
 import string
+import warnings
 from abc import ABC, abstractmethod
 from collections import defaultdict
+
+_DEFAULT_BUFFER_SIZE = 50000
+_RANDOM_NAME_LENGTH = 11
+_BUCKET_NAME_MARKER = b"bucket"
+_BUCKET_NAME_SUFFIX = b"_" + _BUCKET_NAME_MARKER + b"_"
+_KEYS_NAME_SUFFIX = b"_keys"
 
 try:
     import redis
@@ -148,6 +155,12 @@ class Storage(ABC):
         """Remove `keys` from storage."""
         pass
 
+    def _clear(self):
+        """Remove all keys and their values from this storage container."""
+        keys = self.keys()
+        if keys:
+            self.remove(*keys)
+
     @abstractmethod
     def remove_val(self, key, val):
         """Remove `val` from list of values under `key`."""
@@ -170,7 +183,7 @@ class Storage(ABC):
 
     @property
     def buffer_size(self) -> int:
-        return getattr(self, "_buffer_size", 50000)
+        return getattr(self, "_buffer_size", _DEFAULT_BUFFER_SIZE)
 
     @buffer_size.setter
     def buffer_size(self, value: int):
@@ -223,6 +236,9 @@ class DictListStorage(OrderedStorage):
     def remove(self, *keys, **kwargs):
         for key in keys:
             del self._dict[key]
+
+    def _clear(self):
+        self._dict.clear()
 
     def remove_val(self, key, val, **kwargs):
         self._dict[key].remove(val)
@@ -330,6 +346,21 @@ if cassandra is not None:
             ) WITH CLUSTERING ORDER BY (value DESC)
         """
 
+        QUERY_CREATE_ORDERED_TABLE = """
+            CREATE TABLE IF NOT EXISTS {}  (
+                key blob,
+                value blob,
+                ts bigint,
+                PRIMARY KEY (key, value, ts)
+            ) WITH CLUSTERING ORDER BY (value DESC, ts ASC)
+        """
+
+        QUERY_GET_TABLE_SCHEMA = """
+            SELECT column_name, kind, position
+            FROM system_schema.columns
+            WHERE keyspace_name = ? AND table_name = ?
+        """
+
         QUERY_DROP_TABLE = "DROP TABLE IF EXISTS {}"
 
         QUERY_GET_KEYS = """
@@ -366,15 +397,11 @@ if cassandra is not None:
             WHERE key = ? AND value  = ?
         """
 
-        QUERY_UPSERT = """
-            UPDATE {}
-            SET ts = ?
-            WHERE key = ? AND value = ?
-        """
+        QUERY_UPSERT = "INSERT INTO {} (key, value, ts) VALUES (?, ?, 0)"
 
         QUERY_INSERT = "INSERT INTO {} (key, value, ts) VALUES (?, ?, ?)"
 
-        def __init__(self, cassandra_params, name, buffer_size):
+        def __init__(self, cassandra_params, name, buffer_size, storage_kind="ordered"):
             """Constructor.
 
             :param dict[str, any] cassandra_params: Cassandra parameters
@@ -382,6 +409,7 @@ if cassandra is not None:
             :param int buffer_size: the buffer size
             """
             self._buffer_size = buffer_size
+            self.storage_kind = storage_kind
             self._session = CassandraSharedSession.get_session(**cassandra_params)
             # This timestamp generator allows us to sort different values for the same key
             self._ts = c_cluster.MonotonicTimestampGenerator()
@@ -397,15 +425,20 @@ if cassandra is not None:
 
             # Both bucket tables and keys tables use byte strings as keys and values.
             # Since prepickle=False requires bytes, we use one Cassandra table for both types.
-            if b"bucket" in name:
-                basename, _, ret = name.split(b"_", 2)
-                name = basename + b"_bucket_" + binascii.hexlify(ret)
+            # Keep the historical split for persisted tables. A key table name
+            # such as mybucket_keys contains the marker but has no third part.
+            parts = name.split(b"_", 2)
+            if len(parts) == 3 and _BUCKET_NAME_MARKER in name:
+                basename, _, ret = parts
+                name = basename + _BUCKET_NAME_SUFFIX + binascii.hexlify(ret)
             table_name = "lsh_" + name.decode("ascii")
 
             # Drop the table if are instructed to do so
             if cassandra_params.get("drop_tables", False):
                 self._session.execute(self.QUERY_DROP_TABLE.format(table_name))
-            self._session.execute(self.QUERY_CREATE_TABLE.format(table_name))
+            create_table = self.QUERY_CREATE_ORDERED_TABLE if storage_kind == "ordered" else self.QUERY_CREATE_TABLE
+            self._session.execute(create_table.format(table_name))
+            self._validate_table_schema(table_name)
 
             # Prepare all the statements for this table
             self._stmt_insert = self._session.prepare(self.QUERY_INSERT.format(table_name))
@@ -416,6 +449,43 @@ if cassandra is not None:
             self._stmt_get_count = self._session.prepare(self.QUERY_GET_COUNTS.format(table_name))
             self._stmt_delete_key = self._session.prepare(self.QUERY_DELETE_KEY.format(table_name))
             self._stmt_delete_val = self._session.prepare(self.QUERY_DELETE_VAL.format(table_name))
+
+        def _validate_table_schema(self, table_name):
+            """Detect legacy and duplicate-preserving tables without rebuilding them."""
+            statement = self._session.prepare(self.QUERY_GET_TABLE_SCHEMA)
+            # CREATE TABLE uses an unquoted identifier. The driver already
+            # reports the actual keyspace name, including any quoted case.
+            rows = self._session.execute(
+                statement,
+                (self._session.keyspace, table_name.lower()),
+            )
+            primary_key = {
+                (row.kind, row.position): row.column_name
+                for row in rows
+                if row.kind in ("partition_key", "clustering")
+            }
+            legacy = {
+                ("partition_key", 0): "key",
+                ("clustering", 0): "value",
+            }
+            ordered = {**legacy, ("clustering", 1): "ts"}
+            if primary_key == legacy:
+                self.schema_version = 1
+                if self.storage_kind == "ordered":
+                    warnings.warn(
+                        "Cassandra ordered table %r uses legacy schema version 1, which collapses duplicate "
+                        "values and can leave stale LSH bucket entries on deletion. Rebuild from trusted "
+                        "source sketches or records into a fresh basename to preserve duplicates." % table_name,
+                        RuntimeWarning,
+                        stacklevel=3,
+                    )
+            elif primary_key == ordered:
+                self.schema_version = 2
+            else:
+                raise RuntimeError(
+                    "Cassandra table %r uses an incompatible primary key. "
+                    "Expected a legacy (key, value) or ordered (key, value, ts) table." % table_name
+                )
 
         @property
         def buffer_size(self):
@@ -527,7 +597,10 @@ if cassandra is not None:
             :param iterable[byte|str] vals: the iterable of values
             :param boolean buffer: whether the upsert statements should be buffered
             """
-            statements_and_parameters = [(self._stmt_upsert, (self._ts(), key, val)) for val in vals]
+            # The timestamp is part of the primary key so ordered storage can
+            # preserve duplicates. Sets use the fixed timestamp in
+            # QUERY_UPSERT, making repeated (key, value) inserts idempotent.
+            statements_and_parameters = [(self._stmt_upsert, (key, val)) for val in vals]
             if buffer:
                 self._buffer(statements_and_parameters)
             else:
@@ -658,6 +731,7 @@ if cassandra is not None:
         """
 
         DEFAULT_BUFFER_SIZE = 5000
+        _storage_kind = "ordered"
 
         def __init__(self, config, name=None, buffer_size=None):
             """Constructor.
@@ -685,9 +759,9 @@ if cassandra is not None:
             if buffer_size is None:
                 buffer_size = CassandraStorage.DEFAULT_BUFFER_SIZE
             cassandra_param = self._parse_config(self._config["cassandra"])
-            self._name = name if name else _random_name(11).decode("utf-8")
+            self._name = name if name else _random_name(_RANDOM_NAME_LENGTH).decode("utf-8")
             self._buffer_size = buffer_size
-            self._client = CassandraClient(cassandra_param, name, self._buffer_size)
+            self._client = CassandraClient(cassandra_param, name, self._buffer_size, self._storage_kind)
 
         @staticmethod
         def _parse_config(config):
@@ -802,9 +876,11 @@ if cassandra is not None:
     class CassandraSetStorage(UnorderedStorage, CassandraListStorage):
         """OrderedStorage storage implementation using Cassandra as backend.
 
-        Note: since we are interested in keeping duplicates or ordered data, we upsert the data
+        Note: since we are not interested in keeping duplicates or ordered data, we upsert the data
             ignoring what the timestamp actually means.
         """
+
+        _storage_kind = "unordered"
 
         def get(self, key):
             """Implement interface and override super-class."""
@@ -876,7 +952,7 @@ if redis is not None:
 
         def __init__(self, config, name=None):
             self.config = config
-            self._buffer_size = 50000
+            self._buffer_size = _DEFAULT_BUFFER_SIZE
             redis_param = self._parse_config(self.config["redis"])
             self._redis = redis.Redis(**redis_param)
             redis_buffer_param = self._parse_config(self.config.get("redis_buffer", {}))
@@ -887,7 +963,7 @@ if redis is not None:
                 buffer_size=self._buffer_size,
             )
             if name is None:
-                name = _random_name(11)
+                name = _random_name(_RANDOM_NAME_LENGTH)
             self._name = name
 
         @property
@@ -898,6 +974,15 @@ if redis is not None:
         def buffer_size(self, value):
             self._buffer_size = value
             self._buffer.buffer_size = value
+
+        # In a pipeline the client cannot inspect the list until after the
+        # flush. Remove its directory entry in the same Redis operation.
+        _REMOVE_LIST_VALUE = """
+            redis.call('LREM', KEYS[1], 1, ARGV[1])
+            if redis.call('EXISTS', KEYS[1]) == 0 then
+                redis.call('HDEL', KEYS[2], ARGV[2])
+            end
+        """
 
         def redis_key(self, key):
             if isinstance(key, str):
@@ -941,6 +1026,32 @@ if redis is not None:
         def redis_keys(self):
             return self._redis.hvals(self._name)
 
+        def _clear(self):
+            pool = self._redis.connection_pool
+            if not getattr(pool, "connection_kwargs", {}).get("decode_responses"):
+                self._clear_keys(self._redis)
+                return
+
+            # A text decoder can lose information in binary bucket or item keys.
+            options = {**pool.connection_kwargs, "decode_responses": False}
+            binary_pool = redis.ConnectionPool(connection_class=pool.connection_class, **options)
+            try:
+                self._clear_keys(redis.Redis(connection_pool=binary_pool))
+            finally:
+                binary_pool.disconnect()
+
+        def _clear_keys(self, client):
+            # Keep the directory until all its child keys are deleted so an
+            # interrupted clear can be retried without leaving orphaned data.
+            cursor = 0
+            while True:
+                cursor, entries = client.hscan(self._name, cursor=cursor, count=self.buffer_size)
+                if entries:
+                    client.delete(*(self.redis_key(key) for key in entries))
+                if cursor == 0:
+                    break
+            client.delete(self._name)
+
         def status(self):
             status = self._parse_config(self.config["redis"])
             status.update(Storage.status(self))
@@ -975,11 +1086,11 @@ if redis is not None:
             buffer = kwargs.pop("buffer", False)
             redis_key = self.redis_key(key)
             if buffer:
-                self._buffer.lrem(redis_key, val)
+                self._buffer.eval(self._REMOVE_LIST_VALUE, 2, redis_key, self._name, val, key)
             else:
-                self._redis.lrem(redis_key, val)
+                self._redis.lrem(redis_key, 1, val)
                 if not self._redis.exists(redis_key):
-                    self._redis.hdel(self._name, redis_key)
+                    self._redis.hdel(self._name, key)
 
         def insert(self, key, *vals, **kwargs):
             # Using buffer=True outside of an `insertion_session`

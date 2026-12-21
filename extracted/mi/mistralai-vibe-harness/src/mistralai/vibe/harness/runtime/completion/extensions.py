@@ -56,7 +56,9 @@ class CompletionConfigBase(ModelFactSettings, ABC):
 
     Every field of a subclass enters the serialized payload that crosses process
     and Workflow boundaries, so store credential references (an environment
-    variable name) rather than credentials or live provider clients.
+    variable name) rather than credentials or live provider clients. A parse error of a config
+    hides the values written in it but keeps each validator's message as written, so a validator
+    must not quote a value that may hold a key.
 
     A subclass may override `adapter_capabilities` to state what its transport can do.
     The default allows images, as a custom provider did before facts were compiled,

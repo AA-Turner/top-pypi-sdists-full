@@ -43,6 +43,7 @@ from .models import (
     TemplateBuildProgressEvent,
     TemplateBuildProvenance,
     TemplateBuildStepReference,
+    TemplateContextArchive,
     TemplateResources,
     TailnetState,
     TailnetStatus,
@@ -324,6 +325,7 @@ def sandbox_info(proto) -> SandboxInfo:
         if proto.HasField("source_template_id")
         else None,
         guest_control_denied=proto.guest_control_denied,
+        zero_data_retention=proto.zero_data_retention,
         has_runtime_secrets=proto.has_runtime_secrets,
         runtime_state=template_pb.TemplateRuntimeState.Name(proto.runtime_state).removeprefix(
             "TEMPLATE_RUNTIME_STATE_"
@@ -543,6 +545,12 @@ def template_build(proto) -> TemplateBuild | None:
             build_secret_keys=tuple(proto.provenance.build_secret_keys),
             default_user=proto.provenance.default_user
             if proto.provenance.HasField("default_user")
+            else None,
+            container_image_ref=proto.provenance.container_image_ref
+            if proto.provenance.HasField("container_image_ref")
+            else None,
+            container_image_digest=proto.provenance.container_image_digest
+            if proto.provenance.HasField("container_image_digest")
             else None,
         )
         if proto.HasField("provenance")
@@ -806,6 +814,17 @@ def template(proto) -> Template:
         if proto.HasField("builder_spec")
         else None,
         spec_hash=proto.spec_hash if proto.HasField("spec_hash") else None,
+    )
+
+
+def template_context_archive(proto, *, uploaded: bool) -> TemplateContextArchive:
+    return TemplateContextArchive(
+        sha256=proto.sha256,
+        workspace_id=proto.workspace_id,
+        size_bytes=proto.size_bytes,
+        created_at=datetime_from_proto(proto.created_at) if proto.HasField("created_at") else None,
+        expires_at=datetime_from_proto(proto.expires_at) if proto.HasField("expires_at") else None,
+        uploaded=uploaded,
     )
 
 def public_egress_acknowledged(requested, actual):

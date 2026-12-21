@@ -1,7 +1,7 @@
 r'''
 # `aws_securityhub_automation_rule_v2`
 
-Refer to the Terraform Registry for docs: [`aws_securityhub_automation_rule_v2`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2).
+Refer to the Terraform Registry for docs: [`aws_securityhub_automation_rule_v2`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SecurityhubAutomationRuleV2(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.securityhubAutomationRuleV2.SecurityhubAutomationRuleV2",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2 aws_securityhub_automation_rule_v2}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2 aws_securityhub_automation_rule_v2}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class SecurityhubAutomationRuleV2(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2 aws_securityhub_automation_rule_v2} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2 aws_securityhub_automation_rule_v2} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param description: A description of the automation rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#description SecurityhubAutomationRuleV2#description}
-        :param rule_name: The name of the automation rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#rule_name SecurityhubAutomationRuleV2#rule_name}
-        :param rule_order: The priority of the rule (lower values = higher priority). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#rule_order SecurityhubAutomationRuleV2#rule_order}
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#action SecurityhubAutomationRuleV2#action}
-        :param criteria: criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#criteria SecurityhubAutomationRuleV2#criteria}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#region SecurityhubAutomationRuleV2#region}
-        :param rule_status: The status of the rule: ENABLED or DISABLED. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#rule_status SecurityhubAutomationRuleV2#rule_status}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#tags SecurityhubAutomationRuleV2#tags}.
+        :param description: A description of the automation rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#description SecurityhubAutomationRuleV2#description}
+        :param rule_name: The name of the automation rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#rule_name SecurityhubAutomationRuleV2#rule_name}
+        :param rule_order: The priority of the rule (lower values = higher priority). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#rule_order SecurityhubAutomationRuleV2#rule_order}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#action SecurityhubAutomationRuleV2#action}
+        :param criteria: criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#criteria SecurityhubAutomationRuleV2#criteria}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#region SecurityhubAutomationRuleV2#region}
+        :param rule_status: The status of the rule: ENABLED or DISABLED. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#rule_status SecurityhubAutomationRuleV2#rule_status}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#tags SecurityhubAutomationRuleV2#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class SecurityhubAutomationRuleV2(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the SecurityhubAutomationRuleV2 to import.
-        :param import_from_id: The id of the existing SecurityhubAutomationRuleV2 that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing SecurityhubAutomationRuleV2 that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the SecurityhubAutomationRuleV2 to import is found.
         '''
         if __debug__:
@@ -359,9 +359,9 @@ class SecurityhubAutomationRuleV2Action:
         finding_fields_update: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SecurityhubAutomationRuleV2ActionFindingFieldsUpdate", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param type: The action type: FINDING_FIELDS_UPDATE or EXTERNAL_INTEGRATION. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#type SecurityhubAutomationRuleV2#type}
-        :param external_integration_configuration: external_integration_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#external_integration_configuration SecurityhubAutomationRuleV2#external_integration_configuration}
-        :param finding_fields_update: finding_fields_update block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#finding_fields_update SecurityhubAutomationRuleV2#finding_fields_update}
+        :param type: The action type: FINDING_FIELDS_UPDATE or EXTERNAL_INTEGRATION. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#type SecurityhubAutomationRuleV2#type}
+        :param external_integration_configuration: external_integration_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#external_integration_configuration SecurityhubAutomationRuleV2#external_integration_configuration}
+        :param finding_fields_update: finding_fields_update block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#finding_fields_update SecurityhubAutomationRuleV2#finding_fields_update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e7c9e44a24f78bd87ae5398ffdf8312d78b6f195f66cf1ac1f21b668580a2b13)
@@ -380,7 +380,7 @@ class SecurityhubAutomationRuleV2Action:
     def type(self) -> builtins.str:
         '''The action type: FINDING_FIELDS_UPDATE or EXTERNAL_INTEGRATION.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#type SecurityhubAutomationRuleV2#type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#type SecurityhubAutomationRuleV2#type}
         '''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
@@ -392,7 +392,7 @@ class SecurityhubAutomationRuleV2Action:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SecurityhubAutomationRuleV2ActionExternalIntegrationConfiguration"]]]:
         '''external_integration_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#external_integration_configuration SecurityhubAutomationRuleV2#external_integration_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#external_integration_configuration SecurityhubAutomationRuleV2#external_integration_configuration}
         '''
         result = self._values.get("external_integration_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SecurityhubAutomationRuleV2ActionExternalIntegrationConfiguration"]]], result)
@@ -403,7 +403,7 @@ class SecurityhubAutomationRuleV2Action:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SecurityhubAutomationRuleV2ActionFindingFieldsUpdate"]]]:
         '''finding_fields_update block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#finding_fields_update SecurityhubAutomationRuleV2#finding_fields_update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#finding_fields_update SecurityhubAutomationRuleV2#finding_fields_update}
         '''
         result = self._values.get("finding_fields_update")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SecurityhubAutomationRuleV2ActionFindingFieldsUpdate"]]], result)
@@ -428,7 +428,7 @@ class SecurityhubAutomationRuleV2Action:
 class SecurityhubAutomationRuleV2ActionExternalIntegrationConfiguration:
     def __init__(self, *, connector_arn: builtins.str) -> None:
         '''
-        :param connector_arn: The ARN of the connector. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#connector_arn SecurityhubAutomationRuleV2#connector_arn}
+        :param connector_arn: The ARN of the connector. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#connector_arn SecurityhubAutomationRuleV2#connector_arn}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0229e4dd3767fda00dcf71556ea3f787d4c888850d3684e8c496532d31e0ca70)
@@ -441,7 +441,7 @@ class SecurityhubAutomationRuleV2ActionExternalIntegrationConfiguration:
     def connector_arn(self) -> builtins.str:
         '''The ARN of the connector.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#connector_arn SecurityhubAutomationRuleV2#connector_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#connector_arn SecurityhubAutomationRuleV2#connector_arn}
         '''
         result = self._values.get("connector_arn")
         assert result is not None, "Required property 'connector_arn' is missing"
@@ -592,9 +592,9 @@ class SecurityhubAutomationRuleV2ActionFindingFieldsUpdate:
         status_id: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param comment: A comment for the finding. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#comment SecurityhubAutomationRuleV2#comment}
-        :param severity_id: The severity ID to assign. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#severity_id SecurityhubAutomationRuleV2#severity_id}
-        :param status_id: The status ID to assign. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#status_id SecurityhubAutomationRuleV2#status_id}
+        :param comment: A comment for the finding. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#comment SecurityhubAutomationRuleV2#comment}
+        :param severity_id: The severity ID to assign. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#severity_id SecurityhubAutomationRuleV2#severity_id}
+        :param status_id: The status ID to assign. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#status_id SecurityhubAutomationRuleV2#status_id}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cb080ff80991d594e6ea3ea6fa0e406922ace3655fd3c2c451c95cbb432f5ae0)
@@ -613,7 +613,7 @@ class SecurityhubAutomationRuleV2ActionFindingFieldsUpdate:
     def comment(self) -> typing.Optional[builtins.str]:
         '''A comment for the finding.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#comment SecurityhubAutomationRuleV2#comment}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#comment SecurityhubAutomationRuleV2#comment}
         '''
         result = self._values.get("comment")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -622,7 +622,7 @@ class SecurityhubAutomationRuleV2ActionFindingFieldsUpdate:
     def severity_id(self) -> typing.Optional[jsii.Number]:
         '''The severity ID to assign.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#severity_id SecurityhubAutomationRuleV2#severity_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#severity_id SecurityhubAutomationRuleV2#severity_id}
         '''
         result = self._values.get("severity_id")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -631,7 +631,7 @@ class SecurityhubAutomationRuleV2ActionFindingFieldsUpdate:
     def status_id(self) -> typing.Optional[jsii.Number]:
         '''The status ID to assign.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#status_id SecurityhubAutomationRuleV2#status_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#status_id SecurityhubAutomationRuleV2#status_id}
         '''
         result = self._values.get("status_id")
         return typing.cast(typing.Optional[jsii.Number], result)
@@ -1035,14 +1035,14 @@ class SecurityhubAutomationRuleV2Config(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param description: A description of the automation rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#description SecurityhubAutomationRuleV2#description}
-        :param rule_name: The name of the automation rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#rule_name SecurityhubAutomationRuleV2#rule_name}
-        :param rule_order: The priority of the rule (lower values = higher priority). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#rule_order SecurityhubAutomationRuleV2#rule_order}
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#action SecurityhubAutomationRuleV2#action}
-        :param criteria: criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#criteria SecurityhubAutomationRuleV2#criteria}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#region SecurityhubAutomationRuleV2#region}
-        :param rule_status: The status of the rule: ENABLED or DISABLED. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#rule_status SecurityhubAutomationRuleV2#rule_status}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#tags SecurityhubAutomationRuleV2#tags}.
+        :param description: A description of the automation rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#description SecurityhubAutomationRuleV2#description}
+        :param rule_name: The name of the automation rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#rule_name SecurityhubAutomationRuleV2#rule_name}
+        :param rule_order: The priority of the rule (lower values = higher priority). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#rule_order SecurityhubAutomationRuleV2#rule_order}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#action SecurityhubAutomationRuleV2#action}
+        :param criteria: criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#criteria SecurityhubAutomationRuleV2#criteria}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#region SecurityhubAutomationRuleV2#region}
+        :param rule_status: The status of the rule: ENABLED or DISABLED. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#rule_status SecurityhubAutomationRuleV2#rule_status}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#tags SecurityhubAutomationRuleV2#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1163,7 +1163,7 @@ class SecurityhubAutomationRuleV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     def description(self) -> builtins.str:
         '''A description of the automation rule.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#description SecurityhubAutomationRuleV2#description}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#description SecurityhubAutomationRuleV2#description}
         '''
         result = self._values.get("description")
         assert result is not None, "Required property 'description' is missing"
@@ -1173,7 +1173,7 @@ class SecurityhubAutomationRuleV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     def rule_name(self) -> builtins.str:
         '''The name of the automation rule.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#rule_name SecurityhubAutomationRuleV2#rule_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#rule_name SecurityhubAutomationRuleV2#rule_name}
         '''
         result = self._values.get("rule_name")
         assert result is not None, "Required property 'rule_name' is missing"
@@ -1183,7 +1183,7 @@ class SecurityhubAutomationRuleV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     def rule_order(self) -> jsii.Number:
         '''The priority of the rule (lower values = higher priority).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#rule_order SecurityhubAutomationRuleV2#rule_order}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#rule_order SecurityhubAutomationRuleV2#rule_order}
         '''
         result = self._values.get("rule_order")
         assert result is not None, "Required property 'rule_order' is missing"
@@ -1195,7 +1195,7 @@ class SecurityhubAutomationRuleV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SecurityhubAutomationRuleV2Action"]]]:
         '''action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#action SecurityhubAutomationRuleV2#action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#action SecurityhubAutomationRuleV2#action}
         '''
         result = self._values.get("action")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SecurityhubAutomationRuleV2Action"]]], result)
@@ -1206,7 +1206,7 @@ class SecurityhubAutomationRuleV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SecurityhubAutomationRuleV2Criteria"]]]:
         '''criteria block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#criteria SecurityhubAutomationRuleV2#criteria}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#criteria SecurityhubAutomationRuleV2#criteria}
         '''
         result = self._values.get("criteria")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SecurityhubAutomationRuleV2Criteria"]]], result)
@@ -1215,7 +1215,7 @@ class SecurityhubAutomationRuleV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#region SecurityhubAutomationRuleV2#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#region SecurityhubAutomationRuleV2#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1224,14 +1224,14 @@ class SecurityhubAutomationRuleV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     def rule_status(self) -> typing.Optional[builtins.str]:
         '''The status of the rule: ENABLED or DISABLED.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#rule_status SecurityhubAutomationRuleV2#rule_status}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#rule_status SecurityhubAutomationRuleV2#rule_status}
         '''
         result = self._values.get("rule_status")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#tags SecurityhubAutomationRuleV2#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#tags SecurityhubAutomationRuleV2#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1255,7 +1255,7 @@ class SecurityhubAutomationRuleV2Config(_cdktn_78ede62e.TerraformMetaArguments):
 class SecurityhubAutomationRuleV2Criteria:
     def __init__(self, *, ocsf_finding_criteria_json: builtins.str) -> None:
         '''
-        :param ocsf_finding_criteria_json: JSON-encoded OCSF finding criteria for the rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#ocsf_finding_criteria_json SecurityhubAutomationRuleV2#ocsf_finding_criteria_json}
+        :param ocsf_finding_criteria_json: JSON-encoded OCSF finding criteria for the rule. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#ocsf_finding_criteria_json SecurityhubAutomationRuleV2#ocsf_finding_criteria_json}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ec6a09f168b8ef80fbe856ec5fb24891474e6ea28a352d3fd2f49a864d468c24)
@@ -1268,7 +1268,7 @@ class SecurityhubAutomationRuleV2Criteria:
     def ocsf_finding_criteria_json(self) -> builtins.str:
         '''JSON-encoded OCSF finding criteria for the rule.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_automation_rule_v2#ocsf_finding_criteria_json SecurityhubAutomationRuleV2#ocsf_finding_criteria_json}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_automation_rule_v2#ocsf_finding_criteria_json SecurityhubAutomationRuleV2#ocsf_finding_criteria_json}
         '''
         result = self._values.get("ocsf_finding_criteria_json")
         assert result is not None, "Required property 'ocsf_finding_criteria_json' is missing"

@@ -1,6 +1,12 @@
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    TypeVar,
+    Union,
+    cast,
+)
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -10,6 +16,7 @@ from ..models.sandbox_state import SandboxState
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.sandbox_lifecycle import SandboxLifecycle
     from ..models.sandbox_volume_mount import SandboxVolumeMount
 
 
@@ -31,6 +38,8 @@ class ListedSandbox:
         state (SandboxState): State of the sandbox
         template_id (str): Identifier of the template from which is the sandbox created
         alias (Union[Unset, str]): Alias of the template
+        last_active_at (Union[None, Unset, datetime.datetime]): Time when the sandbox was last active
+        lifecycle (Union[Unset, SandboxLifecycle]): Sandbox lifecycle policy returned by sandbox info.
         metadata (Union[Unset, Any]):
         volume_mounts (Union[Unset, list['SandboxVolumeMount']]):
     """
@@ -46,6 +55,8 @@ class ListedSandbox:
     state: SandboxState
     template_id: str
     alias: Union[Unset, str] = UNSET
+    last_active_at: Union[None, Unset, datetime.datetime] = UNSET
+    lifecycle: Union[Unset, "SandboxLifecycle"] = UNSET
     metadata: Union[Unset, Any] = UNSET
     volume_mounts: Union[Unset, list["SandboxVolumeMount"]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -72,6 +83,18 @@ class ListedSandbox:
         template_id = self.template_id
 
         alias = self.alias
+
+        last_active_at: Union[None, Unset, str]
+        if isinstance(self.last_active_at, Unset):
+            last_active_at = UNSET
+        elif isinstance(self.last_active_at, datetime.datetime):
+            last_active_at = self.last_active_at.isoformat()
+        else:
+            last_active_at = self.last_active_at
+
+        lifecycle: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.lifecycle, Unset):
+            lifecycle = self.lifecycle.to_dict()
 
         metadata = self.metadata
 
@@ -100,6 +123,10 @@ class ListedSandbox:
         )
         if alias is not UNSET:
             field_dict["alias"] = alias
+        if last_active_at is not UNSET:
+            field_dict["lastActiveAt"] = last_active_at
+        if lifecycle is not UNSET:
+            field_dict["lifecycle"] = lifecycle
         if metadata is not UNSET:
             field_dict["metadata"] = metadata
         if volume_mounts is not UNSET:
@@ -109,6 +136,7 @@ class ListedSandbox:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.sandbox_lifecycle import SandboxLifecycle
         from ..models.sandbox_volume_mount import SandboxVolumeMount
 
         d = dict(src_dict)
@@ -134,6 +162,32 @@ class ListedSandbox:
 
         alias = d.pop("alias", UNSET)
 
+        def _parse_last_active_at(
+            data: object,
+        ) -> Union[None, Unset, datetime.datetime]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_active_at_type_0 = isoparse(data)
+
+                return last_active_at_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, datetime.datetime], data)
+
+        last_active_at = _parse_last_active_at(d.pop("lastActiveAt", UNSET))
+
+        _lifecycle = d.pop("lifecycle", UNSET)
+        lifecycle: Union[Unset, SandboxLifecycle]
+        if isinstance(_lifecycle, Unset):
+            lifecycle = UNSET
+        else:
+            lifecycle = SandboxLifecycle.from_dict(_lifecycle)
+
         metadata = d.pop("metadata", UNSET)
 
         volume_mounts = []
@@ -155,6 +209,8 @@ class ListedSandbox:
             state=state,
             template_id=template_id,
             alias=alias,
+            last_active_at=last_active_at,
+            lifecycle=lifecycle,
             metadata=metadata,
             volume_mounts=volume_mounts,
         )

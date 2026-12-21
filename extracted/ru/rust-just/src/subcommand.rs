@@ -12,7 +12,7 @@ static BACKTICK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("(`.*?`)|(`[^`
 const CHOOSER_CANCELLED_EXIT_STATUS: i32 = 130;
 
 #[derive(PartialEq, Clone, Debug, IntoStaticStr)]
-#[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
+#[strum(serialize_all = "kebab-case")]
 pub(crate) enum Subcommand {
   Changelog,
   Choose {
@@ -37,6 +37,9 @@ pub(crate) enum Subcommand {
     path: Modulepath,
   },
   Format,
+  FormatFiles {
+    files: Vec<Utf8PathBuf>,
+  },
   Groups,
   Init,
   List {
@@ -68,12 +71,13 @@ impl Default for Subcommand {
 }
 
 impl Subcommand {
-  pub(crate) fn execute<'src>(&self, config: &Config, loader: &'src Loader) -> RunResult<'src> {
+  pub(crate) fn execute(&self, config: &Config) -> RunResult {
     use Subcommand::*;
 
     match self {
       Changelog => return Self::changelog(),
       Completions { shell } => return Self::completions(*shell),
+      FormatFiles { files } => return Self::format_files(config, files),
       Init => return Self::init(config),
       Man => return Self::man(),
       Request { request } => return Self::request(request),
@@ -87,10 +91,10 @@ impl Subcommand {
     }
 
     if matches!(self, Format) {
-      return Self::format(config, loader, &search);
+      return Self::format_file(config, &search.justfile, search.tempdir.is_some());
     }
 
-    let compilation = Self::compile(config, loader, &search)?;
+    let compilation = Self::compile(config, &search)?;
     let justfile = &compilation.justfile;
 
     match self {
@@ -108,20 +112,27 @@ impl Subcommand {
       Dump { format } => Self::dump(config, compilation, *format),
       Groups => Self::groups(config, justfile),
       List { path } => Self::list(config, justfile, path),
-      Run { arguments } => Self::run(config, loader, search, compilation, arguments),
+      Run { arguments } => Self::run(config, search, compilation, arguments),
       Show { path } => Self::show(config, justfile, path),
       Summary => Self::summary(config, justfile),
       Usage { path } => Self::usage(config, justfile, path),
       Variables => Self::variables(justfile),
-      Changelog | Completions { .. } | Edit | Format | Init | Man | Request { .. } => {
+      Changelog
+      | Completions { .. }
+      | Edit
+      | Format
+      | FormatFiles { .. }
+      | Init
+      | Man
+      | Request { .. } => {
         unreachable!()
       }
     }
   }
 
-  fn groups(config: &Config, justfile: &Justfile) -> RunResult<'static> {
+  fn groups(config: &Config, justfile: &Justfile) -> RunResult {
     println!("Recipe groups:");
-    for group in justfile.public_groups(config) {
+    for group in justfile.visible_groups(config) {
       println!("{}{group}", config.list_prefix);
     }
     Ok(())
@@ -129,6 +140,27 @@ impl Subcommand {
 
   pub(crate) fn name(&self) -> &'static str {
     self.into()
+  }
+
+  fn help_module(justfile: &Justfile, arguments: &[String]) -> Option<Modulepath> {
+    let (last, path) = arguments.split_last()?;
+
+    if last != "--help" && last != "-h" {
+      return None;
+    }
+
+    let path = Modulepath::try_from(
+      path
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<&str>>()
+        .as_slice(),
+    )
+    .ok()?;
+
+    justfile.submodule(&path)?;
+
+    Some(path)
   }
 
   fn default_list_module(
@@ -160,13 +192,12 @@ impl Subcommand {
     (config.default_list || submodule.settings.default_list).then_some(path)
   }
 
-  fn run<'src>(
+  fn run(
     config: &Config,
-    loader: &'src Loader,
     mut search: Search,
-    mut compilation: Compilation<'src>,
+    mut compilation: Compilation,
     arguments: &[String],
-  ) -> RunResult<'src> {
+  ) -> RunResult {
     let starting_parent = search.justfile.parent().as_ref().unwrap().clean();
 
     loop {
@@ -176,6 +207,10 @@ impl Subcommand {
           config.search_config,
           SearchConfig::FromInvocationDirectory | SearchConfig::FromSearchDirectory { .. }
         );
+
+      if let Some(path) = Self::help_module(justfile, arguments) {
+        return Self::usage(config, justfile, &path);
+      }
 
       if let Some(path) = Self::default_list_module(config, justfile, arguments) {
         return Self::list(config, justfile, &path);
@@ -193,8 +228,9 @@ impl Subcommand {
         };
 
         if config.verbosity.loquacious() {
-          eprintln!(
-            "Trying {}",
+          let path = if search.global_fallback_used {
+            search.justfile.clone()
+          } else {
             starting_parent
               .strip_prefix(search.justfile_parent())
               .unwrap()
@@ -202,10 +238,11 @@ impl Subcommand {
               .map(|_| Utf8Component::ParentDir)
               .collect::<Utf8PathBuf>()
               .join(search.justfile.file_name().unwrap())
-          );
+          };
+          eprintln!("Trying {path}");
         }
 
-        compilation = Self::compile(config, loader, &search)?;
+        compilation = Self::compile(config, &search)?;
 
         continue;
       }
@@ -227,12 +264,8 @@ impl Subcommand {
     }
   }
 
-  fn compile<'src>(
-    config: &Config,
-    loader: &'src Loader,
-    search: &Search,
-  ) -> RunResult<'src, Compilation<'src>> {
-    let compilation = Compiler::compile(config, loader, &search.justfile)?;
+  fn compile(config: &Config, search: &Search) -> RunResult<Compilation> {
+    let compilation = Compiler::compile(config, &search.justfile)?;
 
     compilation.justfile.check_unstable(config)?;
 
@@ -245,27 +278,27 @@ impl Subcommand {
     Ok(compilation)
   }
 
-  fn changelog() -> RunResult<'static> {
+  fn changelog() -> RunResult {
     print!("{}", include_str!("../CHANGELOG.md"));
     Ok(())
   }
 
-  fn choose<'src>(
+  fn choose(
     chooser: Option<&Utf8Path>,
     config: &Config,
-    justfile: &Justfile<'src>,
+    justfile: &Justfile,
     overrides: &HashMap<Number, String>,
     search: &Search,
-  ) -> RunResult<'src> {
+  ) -> RunResult {
     let groups = config.groups.iter().cloned().collect::<BTreeSet<String>>();
     let mut recipes = Vec::<&Recipe>::new();
     let mut stack = vec![justfile];
     while let Some(module) = stack.pop() {
-      recipes.extend(module.public_recipes(config).iter().filter(|recipe| {
+      recipes.extend(module.visible_recipes(config).iter().filter(|recipe| {
         recipe.min_arguments() == 0
           && (groups.is_empty() || groups.intersection(&recipe.groups()).next().is_some())
       }));
-      stack.extend(module.public_modules(config).into_iter().rev());
+      stack.extend(module.visible_modules(config).into_iter().rev());
     }
 
     if recipes.is_empty() {
@@ -286,17 +319,17 @@ impl Subcommand {
       .current_dir(&search.working_directory)
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
-      .spawn();
+      .spawn_ext();
 
     let mut child = match result {
       Ok(child) => child,
-      Err(io_error) => {
+      Err(spawn_error) => {
         let (shell_binary, shell_arguments) = justfile.settings.shell(config);
         return Err(Error::ChooserInvoke {
           shell_binary: shell_binary.to_owned(),
           shell_arguments: shell_arguments.join(" "),
           chooser,
-          io_error,
+          spawn_error,
         });
       }
     };
@@ -342,7 +375,7 @@ impl Subcommand {
     Ok(())
   }
 
-  fn clean(config: &Config, search: &Search, prefix: Option<&Modulepath>) -> RunResult<'static> {
+  fn clean(config: &Config, search: &Search, prefix: Option<&Modulepath>) -> RunResult {
     let entry_re = Regex::new(r"^[0-9a-f]{64}\.json$").unwrap();
 
     let path = Cache::dir(search);
@@ -352,14 +385,11 @@ impl Subcommand {
       path: path.clone(),
     };
 
-    let dir = match fs::read_dir(&path) {
-      Err(err) if err.kind() == io::ErrorKind::NotFound => {
-        if config.verbosity.loud() {
-          eprintln!("recipe cache not found");
-        }
-        return Ok(());
+    let Some(dir) = filesystem::read_dir_opt(&path)? else {
+      if config.verbosity.loud() {
+        eprintln!("recipe cache not found");
       }
-      result => result.map_err(context)?,
+      return Ok(());
     };
 
     let mut removed = 0;
@@ -376,28 +406,16 @@ impl Subcommand {
       }
 
       if let Some(prefix) = prefix {
-        let json = fs::read_to_string(&path).map_err(|source| Error::FilesystemIo {
-          source,
-          path: path.clone(),
-        })?;
+        let file = filesystem::open(&path)?;
 
-        if !json.is_empty() {
-          let entry =
-            serde_json::from_str::<CacheEntry>(&json).map_err(|source| Error::CacheEntryRead {
-              source,
-              path: path.clone(),
-            })?;
-
-          if !entry.recipe.starts_with(prefix) {
-            continue;
-          }
+        if let Some(entry) = CacheEntry::load(&file, &path)?
+          && !entry.recipe.starts_with(prefix)
+        {
+          continue;
         }
       }
 
-      fs::remove_file(&path).map_err(|source| Error::FilesystemIo {
-        source,
-        path: path.clone(),
-      })?;
+      filesystem::remove_file(&path)?;
 
       removed += 1;
     }
@@ -418,12 +436,12 @@ impl Subcommand {
     Ok(())
   }
 
-  fn completions(shell: Shell) -> RunResult<'static> {
+  fn completions(shell: Shell) -> RunResult {
     print!("{}", shell.completion_script());
     Ok(())
   }
 
-  fn dump(config: &Config, compilation: Compilation, format: DumpFormat) -> RunResult<'static> {
+  fn dump(config: &Config, compilation: Compilation, format: DumpFormat) -> RunResult {
     match format {
       DumpFormat::Json => {
         let json = serde_json::to_string(&compilation.justfile)
@@ -450,7 +468,7 @@ impl Subcommand {
     Ok(())
   }
 
-  fn edit(search: &Search) -> RunResult<'static> {
+  fn edit(search: &Search) -> RunResult {
     let editor = if let Some(visual) = env_var("VISUAL")? {
       visual
     } else if let Some(editor) = env_var("EDITOR")? {
@@ -459,15 +477,14 @@ impl Subcommand {
       "vim".into()
     };
 
-    let error = Command::resolve(&editor)
+    let status = Command::resolve(&editor)
       .current_dir(&search.working_directory)
       .arg(&search.justfile)
-      .status();
-
-    let status = match error {
-      Err(io_error) => return Err(Error::EditorInvoke { editor, io_error }),
-      Ok(status) => status,
-    };
+      .status_ext()
+      .map_err(|spawn_error| Error::EditorInvoke {
+        editor: editor.clone(),
+        spawn_error,
+      })?;
 
     if !status.success() {
       return Err(Error::EditorStatus { editor, status });
@@ -476,17 +493,42 @@ impl Subcommand {
     Ok(())
   }
 
-  fn format<'src>(config: &Config, loader: &'src Loader, search: &Search) -> RunResult<'src> {
-    let root = search.justfile_parent();
+  fn format_files(config: &Config, files: &[Utf8PathBuf]) -> RunResult {
+    let mut count = 0;
 
-    let (path, src) = loader.load(root, &search.justfile)?;
+    for file in files {
+      if let Err(error) = Self::format_file(config, file, false) {
+        if files.len() == 1 {
+          return Err(error);
+        }
 
-    let ast = Parser::parse_source(
-      &mut Numerator::new(),
-      path,
-      &Source::root(&search.justfile),
-      src,
-    )?;
+        if !config.verbosity.quiet() {
+          eprintln!("{}", error.color_display(config.color.stderr()));
+        }
+
+        count += 1;
+      }
+    }
+
+    if count > 0 {
+      return Err(Error::FormatFiles { count });
+    }
+
+    Ok(())
+  }
+
+  fn format_file(config: &Config, file: &Utf8Path, tempdir: bool) -> RunResult {
+    let source = Source::load(file, file)?;
+
+    let text = source.text.as_str();
+
+    let ast = Parser::parse_source(&mut Numerator::new(), &Origin::root(file), &source)?;
+
+    if let Some(token) = &ast.dropped_comment {
+      return Err(Error::FormatDroppedComment {
+        token: token.clone(),
+      });
+    }
 
     let formatted = ast
       .color_display(
@@ -498,7 +540,7 @@ impl Subcommand {
       .to_string();
 
     if config.check {
-      if formatted == src {
+      if formatted == text {
         return Ok(());
       }
 
@@ -507,7 +549,7 @@ impl Subcommand {
 
         let diff = TextDiff::configure()
           .algorithm(similar::Algorithm::Patience)
-          .diff_lines(src, &formatted);
+          .diff_lines(text, &formatted);
 
         for op in diff.ops() {
           for change in diff.iter_changes(op) {
@@ -522,27 +564,26 @@ impl Subcommand {
         }
       }
 
-      Err(Error::FormatCheckFoundDiff)
-    } else if search.tempdir.is_some() {
+      return Err(Error::FormatDiff {
+        file: if tempdir { None } else { Some(file.into()) },
+      });
+    } else if tempdir {
       print!("{formatted}");
-      Ok(())
-    } else {
-      if formatted != src {
-        fs::write(&search.justfile, formatted).map_err(|io_error| Error::WriteJustfile {
-          justfile: search.justfile.clone(),
-          io_error,
-        })?;
+    } else if formatted != text {
+      fs::write(file, formatted).map_err(|io_error| Error::WriteJustfile {
+        justfile: file.to_owned(),
+        io_error,
+      })?;
 
-        if config.verbosity.loud() {
-          eprintln!("wrote justfile to `{}`", search.justfile);
-        }
+      if config.verbosity.loud() {
+        eprintln!("wrote justfile to `{file}`");
       }
-
-      Ok(())
     }
+
+    Ok(())
   }
 
-  fn init(config: &Config) -> RunResult<'static> {
+  fn init(config: &Config) -> RunResult {
     let search = Search::init(config)?;
 
     if filesystem::is_file(&search.justfile)? {
@@ -565,7 +606,7 @@ impl Subcommand {
     Ok(())
   }
 
-  fn man() -> RunResult<'static> {
+  fn man() -> RunResult {
     let mut buffer = Vec::<u8>::new();
 
     Man::new(Arguments::command().mut_arg("list_heading", |arg| {
@@ -583,7 +624,7 @@ impl Subcommand {
     Ok(())
   }
 
-  fn request(request: &Request) -> RunResult<'static> {
+  fn request(request: &Request) -> RunResult {
     let response = match request {
       Request::EnvironmentVariable(key) => Response::EnvironmentVariable(env::var_os(key)),
       #[cfg(not(windows))]
@@ -603,18 +644,13 @@ impl Subcommand {
     Ok(())
   }
 
-  fn list<'src>(config: &Config, root: &Justfile<'src>, path: &Modulepath) -> RunResult<'src> {
+  fn list(config: &Config, root: &Justfile, path: &Modulepath) -> RunResult {
     let module = Self::resolve_module(root, path, &path.components)?;
     Self::list_module(config, 0, &config.groups, module)?;
     Ok(())
   }
 
-  fn list_module(
-    config: &Config,
-    depth: usize,
-    groups: &[String],
-    module: &Justfile,
-  ) -> RunResult<'static> {
+  fn list_module(config: &Config, depth: usize, groups: &[String], module: &Justfile) -> RunResult {
     const MAX_WIDTH: usize = 50;
 
     fn print_doc_and_aliases(
@@ -624,7 +660,7 @@ impl Subcommand {
       aliases: &[&str],
       max_signature_width: usize,
       signature_widths: &BTreeMap<&str, usize>,
-    ) -> RunResult<'static> {
+    ) -> RunResult {
       let color = config.color.stdout();
 
       let inline_aliases = config.alias_style != AliasStyle::Separate && !aliases.is_empty();
@@ -638,7 +674,7 @@ impl Subcommand {
         );
       }
 
-      let print_aliases = || -> RunResult<'static> {
+      let print_aliases = || -> RunResult {
         print!(
           " {}",
           color.alias().paint(&format!(
@@ -689,7 +725,7 @@ impl Subcommand {
       for alias in module
         .recipe_aliases
         .values()
-        .filter(|alias| alias.is_public())
+        .filter(|alias| alias.is_visible(config))
       {
         if alias.target.module_path() == &module.module_path {
           aliases
@@ -707,11 +743,12 @@ impl Subcommand {
       let mut signature_widths: BTreeMap<&str, usize> = BTreeMap::new();
 
       for (name, recipe) in &module.recipes {
-        if !recipe.is_public() {
+        if !recipe.is_visible(config) {
           continue;
         }
 
-        for name in iter::once(name).chain(aliases.get(name).unwrap_or(&Vec::new())) {
+        let name = name.as_str();
+        for name in iter::once(&name).chain(aliases.get(name).unwrap_or(&Vec::new())) {
           signature_widths.insert(
             name,
             UnicodeWidthStr::width(
@@ -739,7 +776,7 @@ impl Subcommand {
       }
 
       if !config.list_submodules {
-        for submodule in module.public_modules(config) {
+        for submodule in module.visible_modules(config) {
           let name = submodule.name();
           signature_widths.insert(name, UnicodeWidthStr::width(format!("{name} ...").as_str()));
         }
@@ -758,9 +795,9 @@ impl Subcommand {
     let list_prefix = config.list_prefix.repeat(depth + 1);
 
     if !groups.is_empty() {
-      let public_groups = module.public_groups(config);
+      let visible_groups = module.visible_groups(config);
       for group in groups {
-        if !public_groups.contains(group) {
+        if !visible_groups.contains(group) {
           return Err(Error::UnknownGroup {
             group: group.clone(),
           });
@@ -775,7 +812,7 @@ impl Subcommand {
     let entry_groups = {
       let mut entry_groups = BTreeMap::<Option<String>, Vec<ListEntry>>::new();
 
-      for recipe in module.public_recipes(config) {
+      for recipe in module.visible_recipes(config) {
         let recipe_aliases = aliases
           .get(recipe.name())
           .map(Vec::as_slice)
@@ -826,7 +863,7 @@ impl Subcommand {
 
     let submodule_groups = {
       let mut submodule_groups = BTreeMap::<Option<String>, Vec<&Justfile>>::new();
-      for submodule in module.public_modules(config) {
+      for submodule in module.visible_modules(config) {
         let submodule_groups_list = submodule.groups();
         if submodule_groups_list.is_empty() {
           submodule_groups.entry(None).or_default().push(submodule);
@@ -844,7 +881,7 @@ impl Subcommand {
 
     let mut ordered_groups = if groups.is_empty() {
       module
-        .public_groups(config)
+        .visible_groups(config)
         .into_iter()
         .map(Some)
         .collect::<Vec<Option<String>>>()
@@ -946,7 +983,7 @@ impl Subcommand {
     Ok(())
   }
 
-  fn show<'src>(config: &Config, module: &Justfile<'src>, path: &Modulepath) -> RunResult<'src> {
+  fn show(config: &Config, module: &Justfile, path: &Modulepath) -> RunResult {
     let (alias, recipe) = Self::resolve_path(module, path, "show")?;
 
     if let Some(alias) = alias {
@@ -968,8 +1005,8 @@ impl Subcommand {
     Ok(())
   }
 
-  fn summary(config: &Config, justfile: &Justfile) -> RunResult<'static> {
-    let recipes = justfile.public_recipes_recursive(config);
+  fn summary(config: &Config, justfile: &Justfile) -> RunResult {
+    let recipes = justfile.visible_recipes_recursive(config);
 
     for (i, recipe) in recipes.iter().enumerate() {
       if i > 0 {
@@ -989,30 +1026,53 @@ impl Subcommand {
   pub(crate) fn takes_arguments(&self) -> bool {
     match self {
       Self::Changelog
+      | Self::Choose { .. }
+      | Self::Command { .. }
       | Self::Completions { .. }
       | Self::Dump { .. }
       | Self::Edit
       | Self::Format
+      | Self::FormatFiles { .. }
       | Self::Groups
       | Self::Init
       | Self::Man
+      | Self::Request { .. }
       | Self::Summary
       | Self::Variables => false,
-      Self::Choose { .. }
-      | Self::Clean { .. }
-      | Self::Command { .. }
+      Self::Clean { .. }
       | Self::Evaluate { .. }
       | Self::List { .. }
-      | Self::Request { .. }
       | Self::Run { .. }
       | Self::Show { .. }
       | Self::Usage { .. } => true,
     }
   }
 
-  fn usage<'src>(config: &Config, root: &Justfile<'src>, path: &Modulepath) -> RunResult<'src> {
+  pub(crate) fn takes_overrides(&self) -> bool {
+    match self {
+      Self::Changelog
+      | Self::Clean { .. }
+      | Self::Completions { .. }
+      | Self::Dump { .. }
+      | Self::Edit
+      | Self::Format
+      | Self::FormatFiles { .. }
+      | Self::Groups
+      | Self::Init
+      | Self::List { .. }
+      | Self::Man
+      | Self::Request { .. }
+      | Self::Show { .. }
+      | Self::Summary
+      | Self::Usage { .. }
+      | Self::Variables => false,
+      Self::Choose { .. } | Self::Command { .. } | Self::Evaluate { .. } | Self::Run { .. } => true,
+    }
+  }
+
+  fn usage(config: &Config, root: &Justfile, path: &Modulepath) -> RunResult {
     if let Some(module) = root.submodule(path) {
-      let recipes = module.public_recipes(config);
+      let recipes = module.visible_recipes(config);
 
       if recipes.is_empty() {
         if config.verbosity.loud() {
@@ -1062,11 +1122,11 @@ impl Subcommand {
     Ok(())
   }
 
-  fn resolve_module<'src, 'run>(
-    root: &'run Justfile<'src>,
+  fn resolve_module<'a>(
+    root: &'a Justfile,
     path: &Modulepath,
     components: &[String],
-  ) -> RunResult<'src, &'run Justfile<'src>> {
+  ) -> RunResult<&'a Justfile> {
     let mut module = root;
 
     for name in components {
@@ -1089,11 +1149,11 @@ impl Subcommand {
     Ok(module)
   }
 
-  fn resolve_path<'src, 'run>(
-    root: &'run Justfile<'src>,
+  fn resolve_path<'a>(
+    root: &'a Justfile,
     path: &Modulepath,
     subcommand: &'static str,
-  ) -> RunResult<'src, (Option<&'run RecipeAlias<'src>>, &'run Recipe<'src>)> {
+  ) -> RunResult<(Option<&'a RecipeAlias>, &'a Recipe)> {
     let Some((name, ancestors)) = path.components.split_last() else {
       return Err(Error::RecipeRequired { subcommand });
     };
@@ -1126,7 +1186,7 @@ impl Subcommand {
     }
   }
 
-  fn variables(justfile: &Justfile) -> RunResult<'static> {
+  fn variables(justfile: &Justfile) -> RunResult {
     for (i, (_, assignment)) in justfile
       .assignments
       .iter()

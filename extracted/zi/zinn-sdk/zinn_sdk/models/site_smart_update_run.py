@@ -11,6 +11,9 @@ from ..models.site_smart_update_run_reason_type_1 import SiteSmartUpdateRunReaso
 from ..models.site_smart_update_run_reason_type_2_type_1 import SiteSmartUpdateRunReasonType2Type1
 from ..models.site_smart_update_run_reason_type_3_type_1 import SiteSmartUpdateRunReasonType3Type1
 from ..models.site_smart_update_run_status import SiteSmartUpdateRunStatus
+from ..models.site_smart_update_run_step_type_1 import SiteSmartUpdateRunStepType1
+from ..models.site_smart_update_run_step_type_2_type_1 import SiteSmartUpdateRunStepType2Type1
+from ..models.site_smart_update_run_step_type_3_type_1 import SiteSmartUpdateRunStepType3Type1
 from ..models.site_smart_update_run_undo_status_type_1 import SiteSmartUpdateRunUndoStatusType1
 from ..models.site_smart_update_run_undo_status_type_2_type_1 import SiteSmartUpdateRunUndoStatusType2Type1
 from ..models.site_smart_update_run_undo_status_type_3_type_1 import SiteSmartUpdateRunUndoStatusType3Type1
@@ -44,6 +47,11 @@ class SiteSmartUpdateRun:
         reason (None | SiteSmartUpdateRunReasonType1 | SiteSmartUpdateRunReasonType2Type1 |
             SiteSmartUpdateRunReasonType3Type1): Why the run was held or did not finish, as a code the client words in the
             customer's language; null when applied or still running.
+        step (None | SiteSmartUpdateRunStepType1 | SiteSmartUpdateRunStepType2Type1 | SiteSmartUpdateRunStepType3Type1):
+            The step a running run is on, in this order: wait (for a free staging slot on the site's server), copy (making
+            the staging copy), before (picture and page survey), update (updating the copy), check (picture, health and page
+            checks), apply (the same updates reach live). Once the run ends it is the last step reached; null before the
+            first step and on runs from before steps were recorded.
         before_url (str): Presigned picture of the copy before, or empty.
         after_url (str): Presigned picture of the copy after, or empty.
         restore_point (None | str): The backup an applied run reached live on, while it can still be restored, so the
@@ -70,6 +78,7 @@ class SiteSmartUpdateRun:
     reason: (
         None | SiteSmartUpdateRunReasonType1 | SiteSmartUpdateRunReasonType2Type1 | SiteSmartUpdateRunReasonType3Type1
     )
+    step: None | SiteSmartUpdateRunStepType1 | SiteSmartUpdateRunStepType2Type1 | SiteSmartUpdateRunStepType3Type1
     before_url: str
     after_url: str
     restore_point: None | str
@@ -117,6 +126,16 @@ class SiteSmartUpdateRun:
             reason = self.reason.value
         else:
             reason = self.reason
+
+        step: None | str
+        if isinstance(self.step, SiteSmartUpdateRunStepType1):
+            step = self.step.value
+        elif isinstance(self.step, SiteSmartUpdateRunStepType2Type1):
+            step = self.step.value
+        elif isinstance(self.step, SiteSmartUpdateRunStepType3Type1):
+            step = self.step.value
+        else:
+            step = self.step
 
         before_url = self.before_url
 
@@ -168,6 +187,7 @@ class SiteSmartUpdateRun:
                 "diff_permille": diff_permille,
                 "hold_at_permille": hold_at_permille,
                 "reason": reason,
+                "step": step,
                 "before_url": before_url,
                 "after_url": after_url,
                 "restore_point": restore_point,
@@ -261,6 +281,45 @@ class SiteSmartUpdateRun:
             )
 
         reason = _parse_reason(d.pop("reason"))
+
+        def _parse_step(
+            data: object,
+        ) -> None | SiteSmartUpdateRunStepType1 | SiteSmartUpdateRunStepType2Type1 | SiteSmartUpdateRunStepType3Type1:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                step_type_1 = SiteSmartUpdateRunStepType1(data)
+
+                return step_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                step_type_2_type_1 = SiteSmartUpdateRunStepType2Type1(data)
+
+                return step_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                step_type_3_type_1 = SiteSmartUpdateRunStepType3Type1(data)
+
+                return step_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                None
+                | SiteSmartUpdateRunStepType1
+                | SiteSmartUpdateRunStepType2Type1
+                | SiteSmartUpdateRunStepType3Type1,
+                data,
+            )
+
+        step = _parse_step(d.pop("step"))
 
         before_url = d.pop("before_url")
 
@@ -374,6 +433,7 @@ class SiteSmartUpdateRun:
             diff_permille=diff_permille,
             hold_at_permille=hold_at_permille,
             reason=reason,
+            step=step,
             before_url=before_url,
             after_url=after_url,
             restore_point=restore_point,

@@ -89,6 +89,7 @@ if typing.TYPE_CHECKING:
     from .dictate_vocabulary import DictateVocabularyParams
     from .dictate_vocabulary_entry import DictateVocabularyEntryParams
     from .doc_ai_batch_document import DocAiBatchDocumentParams
+    from .doc_ai_billing_error_details import DocAiBillingErrorDetailsParams
     from .doc_ai_capabilities_response import DocAiCapabilitiesResponseParams
     from .doc_ai_capability_limits import DocAiCapabilityLimitsParams
     from .doc_ai_classify_category import DocAiClassifyCategoryParams
@@ -98,14 +99,17 @@ if typing.TYPE_CHECKING:
     from .doc_ai_classify_output import DocAiClassifyOutputParams
     from .doc_ai_classify_result import DocAiClassifyResultParams
     from .doc_ai_classify_results import DocAiClassifyResultsParams
+    from .doc_ai_classify_review_policy import DocAiClassifyReviewPolicyParams
     from .doc_ai_download_url_response import DocAiDownloadUrlResponseParams
     from .doc_ai_error_detail import DocAiErrorDetailParams
     from .doc_ai_error_model import DocAiErrorModelParams
+    from .doc_ai_error_model_error import DocAiErrorModelErrorParams
     from .doc_ai_evidence import DocAiEvidenceParams
     from .doc_ai_example import DocAiExampleParams
     from .doc_ai_extract_results import DocAiExtractResultsParams
     from .doc_ai_job_accepted_response import DocAiJobAcceptedResponseParams
     from .doc_ai_job_error import DocAiJobErrorParams
+    from .doc_ai_job_failure import DocAiJobFailureParams
     from .doc_ai_job_status_response import DocAiJobStatusResponseParams
     from .doc_ai_job_usage import DocAiJobUsageParams
     from .doc_ai_page_range import DocAiPageRangeParams
@@ -131,6 +135,7 @@ if typing.TYPE_CHECKING:
     from .doc_ai_split_results import DocAiSplitResultsParams
     from .doc_ai_split_segment import DocAiSplitSegmentParams
     from .doc_ai_start_job_response import DocAiStartJobResponseParams
+    from .doc_ai_status_document import DocAiStatusDocumentParams
     from .doc_ai_suggested_type import DocAiSuggestedTypeParams
     from .doc_ai_usage import DocAiUsageParams
     from .doc_digitization_create_job_response import DocDigitizationCreateJobResponseParams
@@ -386,6 +391,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DictateVocabularyEntryParams": ".dictate_vocabulary_entry",
     "DictateVocabularyParams": ".dictate_vocabulary",
     "DocAiBatchDocumentParams": ".doc_ai_batch_document",
+    "DocAiBillingErrorDetailsParams": ".doc_ai_billing_error_details",
     "DocAiCapabilitiesResponseParams": ".doc_ai_capabilities_response",
     "DocAiCapabilityLimitsParams": ".doc_ai_capability_limits",
     "DocAiClassifyCategoryParams": ".doc_ai_classify_category",
@@ -395,14 +401,17 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DocAiClassifyOutputParams": ".doc_ai_classify_output",
     "DocAiClassifyResultParams": ".doc_ai_classify_result",
     "DocAiClassifyResultsParams": ".doc_ai_classify_results",
+    "DocAiClassifyReviewPolicyParams": ".doc_ai_classify_review_policy",
     "DocAiDownloadUrlResponseParams": ".doc_ai_download_url_response",
     "DocAiErrorDetailParams": ".doc_ai_error_detail",
+    "DocAiErrorModelErrorParams": ".doc_ai_error_model_error",
     "DocAiErrorModelParams": ".doc_ai_error_model",
     "DocAiEvidenceParams": ".doc_ai_evidence",
     "DocAiExampleParams": ".doc_ai_example",
     "DocAiExtractResultsParams": ".doc_ai_extract_results",
     "DocAiJobAcceptedResponseParams": ".doc_ai_job_accepted_response",
     "DocAiJobErrorParams": ".doc_ai_job_error",
+    "DocAiJobFailureParams": ".doc_ai_job_failure",
     "DocAiJobStatusResponseParams": ".doc_ai_job_status_response",
     "DocAiJobUsageParams": ".doc_ai_job_usage",
     "DocAiPageRangeParams": ".doc_ai_page_range",
@@ -424,6 +433,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DocAiSplitResultsParams": ".doc_ai_split_results",
     "DocAiSplitSegmentParams": ".doc_ai_split_segment",
     "DocAiStartJobResponseParams": ".doc_ai_start_job_response",
+    "DocAiStatusDocumentParams": ".doc_ai_status_document",
     "DocAiSuggestedTypeParams": ".doc_ai_suggested_type",
     "DocAiUsageParams": ".doc_ai_usage",
     "DocDigitizationCreateJobResponseParams": ".doc_digitization_create_job_response",
@@ -697,6 +707,7 @@ __all__ = [
     "DictateVocabularyEntryParams",
     "DictateVocabularyParams",
     "DocAiBatchDocumentParams",
+    "DocAiBillingErrorDetailsParams",
     "DocAiCapabilitiesResponseParams",
     "DocAiCapabilityLimitsParams",
     "DocAiClassifyCategoryParams",
@@ -706,14 +717,17 @@ __all__ = [
     "DocAiClassifyOutputParams",
     "DocAiClassifyResultParams",
     "DocAiClassifyResultsParams",
+    "DocAiClassifyReviewPolicyParams",
     "DocAiDownloadUrlResponseParams",
     "DocAiErrorDetailParams",
+    "DocAiErrorModelErrorParams",
     "DocAiErrorModelParams",
     "DocAiEvidenceParams",
     "DocAiExampleParams",
     "DocAiExtractResultsParams",
     "DocAiJobAcceptedResponseParams",
     "DocAiJobErrorParams",
+    "DocAiJobFailureParams",
     "DocAiJobStatusResponseParams",
     "DocAiJobUsageParams",
     "DocAiPageRangeParams",
@@ -735,6 +749,7 @@ __all__ = [
     "DocAiSplitResultsParams",
     "DocAiSplitSegmentParams",
     "DocAiStartJobResponseParams",
+    "DocAiStatusDocumentParams",
     "DocAiSuggestedTypeParams",
     "DocAiUsageParams",
     "DocDigitizationCreateJobResponseParams",

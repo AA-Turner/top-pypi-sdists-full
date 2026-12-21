@@ -1,6 +1,6 @@
 import datetime
 import re
-import sys
+import uuid
 
 import requests
 
@@ -21,6 +21,7 @@ OBJECT_NAMES = {
     "BankTransfers": "BankTransfer",
     "BrandingThemes": "BrandingTheme",
     "BatchPayments": "BatchPayment",
+    "Budgets": "Budget",
     "ContactGroups": "ContactGroup",
     "ContactPersons": "ContactPerson",
     "Contacts": "Contact",
@@ -36,9 +37,12 @@ OBJECT_NAMES = {
     "LeaveAccrualLines": "LeaveAccrualLine",
     "LeaveBalances": "LeaveBalance",
     "LeaveLines": "LeaveLine",
+    "LinkedTransactions": "LinkedTransaction",
     "ManualJournals": "ManualJournal",
     "Organisation": "Organisation",
+    "Organisations": "Organisation",
     "Overpayments": "Overpayment",
+    "PaymentServices": "PaymentService",
     "Payments": "Payment",
     "PayrollCalendars": "PayrollCalendar",
     "PayRuns": "PayRun",
@@ -55,6 +59,9 @@ OBJECT_NAMES = {
     "TaxComponents": "TaxComponent",
     "TaxLines": "TaxLine",
     "TaxRates": "TaxRate",
+    "Timesheets": "Timesheet",
+    "TimesheetLines": "TimesheetLine",
+    "NumberOfUnits": "NumberOfUnit",
     "TimesheetEarningsLines": "TimesheetEarningsLine",
     "TrackingCategories": "TrackingCategory",
     "Tracking": "TrackingCategory",
@@ -71,7 +78,7 @@ OBJECT_NAMES = {
 
 
 def isplural(word):
-    return word in OBJECT_NAMES.keys()
+    return word in OBJECT_NAMES
 
 
 def singular(word):
@@ -91,20 +98,11 @@ def parse_date(string, force_datetime=False):
     }
 
     if "timestamp" in values:
-        if sys.version_info < (3, 11):
-            value = datetime.datetime.utcfromtimestamp(0) + datetime.timedelta(
-                hours=int(values.get("offset_h", 0)),
-                minutes=int(values.get("offset_m", 0)),
-                seconds=int(values["timestamp"]) / 1000.0,
-            )
-        else:
-            value = datetime.datetime.fromtimestamp(
-                0, datetime.UTC
-            ) + datetime.timedelta(
-                hours=int(values.get("offset_h", 0)),
-                minutes=int(values.get("offset_m", 0)),
-                seconds=int(values["timestamp"]) / 1000.0,
-            )
+        value = datetime.datetime.fromtimestamp(0, datetime.UTC) + datetime.timedelta(
+            hours=int(values.get("offset_h", 0)),
+            minutes=int(values.get("offset_m", 0)),
+            seconds=int(values["timestamp"]) / 1000.0,
+        )
         return value
 
     # I've made an assumption here, that a DateTime value will not
@@ -139,5 +137,21 @@ def resolve_user_agent(user_agent, default_override=None):
     return (
         user_agent
         or default_override
-        or "pyxero/%s " % VERSION + requests.utils.default_user_agent()
+        or f"pyxero/{VERSION} " + requests.utils.default_user_agent()
     )
+
+
+def generate_idempotency_key() -> str:
+    """Utility function to generate request idempotency keys according to Xero's
+    recommendation of generating 4 UUIDs and concatenating them.
+
+    https://developer.xero.com/documentation/guides/idempotent-requests/idempotency/#getting-started
+
+    Use of this function is optional, providing an idempotency key to Xero
+    is not required, and the key can take any format, this just
+    follow's Xero's specific recommendation.
+
+    Returns:
+        str: A 128 character string made up of 4 concatenated UUIDs
+    """
+    return "".join([str(uuid.uuid4()) for _ in range(4)]).replace("-", "")

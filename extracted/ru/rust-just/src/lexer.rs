@@ -8,56 +8,59 @@ static DEDENT_RE: LazyLock<Regex> =
 /// The lexer proceeds character-by-character, as opposed to using regular
 /// expressions to lex tokens or semi-tokens at a time. As a result, it is
 /// verbose and straightforward. Just used to have a regex-based lexer, which
-/// was slower and generally godawful.  However, this should not be taken as a
+/// was slower and generally godawful. However, this should not be taken as a
 /// slight against regular expressions, the lexer was just idiosyncratically
 /// bad.
-pub(crate) struct Lexer<'src> {
+pub(crate) struct Lexer<'a> {
   /// Char iterator
-  chars: Chars<'src>,
+  chars: Chars<'a>,
+  /// Dropped comment
+  dropped_comment: Option<Token>,
   /// Indentation stack
-  indentation: Vec<&'src str>,
+  indentation: Vec<&'a str>,
   /// Interpolation token start stack
-  interpolation_stack: Vec<Token<'src>>,
+  interpolation_stack: Vec<Token>,
   /// Source text line count
   lines: usize,
   /// Next character to be lexed
   next: Option<char>,
   /// Current open delimiters
   open_delimiters: Vec<(Delimiter, usize)>,
-  /// Path to source file
-  path: &'src Utf8Path,
   /// Inside recipe body
   recipe_body: bool,
   /// Next indent will start a recipe body
   recipe_body_pending: bool,
+  /// Source file
+  source: &'a Arc<Source>,
   /// Source text
-  src: &'src str,
+  text: &'a str,
   /// Current token end
   token_end: Position,
   /// Current token start
   token_start: Position,
   /// Tokens
-  tokens: Vec<Token<'src>>,
+  tokens: Vec<Token>,
 }
 
-impl<'src> Lexer<'src> {
+impl<'a> Lexer<'a> {
   pub(crate) const INTERPOLATION_END: &'static str = "}}";
   pub(crate) const INTERPOLATION_ESCAPE: &'static str = "{{{{";
   pub(crate) const INTERPOLATION_START: &'static str = "{{";
 
   /// Lex `src`
-  pub(crate) fn lex(path: &'src Utf8Path, src: &'src str) -> CompileResult<'src, Vec<Token<'src>>> {
-    Self::new(path, src).tokenize()
+  pub(crate) fn lex(source: &'a Arc<Source>) -> CompileResult<Lex> {
+    Self::new(source).tokenize()
   }
 
   #[cfg(test)]
-  pub(crate) fn test_lex(src: &'src str) -> CompileResult<'src, Vec<Token<'src>>> {
-    Self::new("justfile".as_ref(), src).tokenize()
+  pub(crate) fn test_lex(text: &str) -> CompileResult<Lex> {
+    Lexer::new(&Source::test(text)).tokenize()
   }
 
   /// Create a new Lexer to lex `src`
-  fn new(path: &'src Utf8Path, src: &'src str) -> Self {
-    let mut chars = src.chars();
+  fn new(source: &'a Arc<Source>) -> Self {
+    let text = source.text.as_str();
+    let mut chars = text.chars();
     let next = chars.next();
 
     let start = Position {
@@ -68,15 +71,16 @@ impl<'src> Lexer<'src> {
 
     Self {
       chars,
+      dropped_comment: None,
       indentation: vec![""],
       interpolation_stack: Vec::new(),
-      lines: src.lines().count(),
+      lines: text.lines().count(),
       next,
       open_delimiters: Vec::new(),
-      path,
       recipe_body: false,
       recipe_body_pending: false,
-      src,
+      source,
+      text,
       token_end: start,
       token_start: start,
       tokens: Vec::new(),
@@ -85,7 +89,7 @@ impl<'src> Lexer<'src> {
 
   /// Advance over the character in `self.next`, updating `self.token_end`
   /// accordingly.
-  fn advance(&mut self) -> CompileResult<'src> {
+  fn advance(&mut self) -> CompileResult {
     match self.next {
       Some(c) => {
         let len_utf8 = c.len_utf8();
@@ -107,8 +111,8 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lexeme of in-progress token
-  fn lexeme(&self) -> &'src str {
-    &self.src[self.token_start.offset..self.token_end.offset]
+  fn lexeme(&self) -> &'a str {
+    &self.text[self.token_start.offset..self.token_end.offset]
   }
 
   /// Length of current token
@@ -116,7 +120,7 @@ impl<'src> Lexer<'src> {
     self.token_end.offset - self.token_start.offset
   }
 
-  fn accepted(&mut self, c: char) -> CompileResult<'src, bool> {
+  fn accepted(&mut self, c: char) -> CompileResult<bool> {
     if self.next_is(c) {
       self.advance()?;
       Ok(true)
@@ -125,7 +129,7 @@ impl<'src> Lexer<'src> {
     }
   }
 
-  fn presume(&mut self, c: char) -> CompileResult<'src> {
+  fn presume(&mut self, c: char) -> CompileResult {
     if !self.next_is(c) {
       return Err(self.internal_error(format!("Lexer presumed character `{c}`")));
     }
@@ -135,7 +139,7 @@ impl<'src> Lexer<'src> {
     Ok(())
   }
 
-  fn presume_str(&mut self, s: &str) -> CompileResult<'src> {
+  fn presume_str(&mut self, s: &str) -> CompileResult {
     for c in s.chars() {
       self.presume(c)?;
     }
@@ -154,8 +158,8 @@ impl<'src> Lexer<'src> {
   }
 
   /// Un-lexed text
-  fn rest(&self) -> &'src str {
-    &self.src[self.token_end.offset..]
+  fn rest(&self) -> &'a str {
+    &self.text[self.token_end.offset..]
   }
 
   /// Check if unlexed text begins with prefix
@@ -179,7 +183,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Get current indentation
-  fn indentation(&self) -> &'src str {
+  fn indentation(&self) -> &'a str {
     self.indentation.last().unwrap()
   }
 
@@ -197,25 +201,27 @@ impl<'src> Lexer<'src> {
       length: self.token_end.offset - self.token_start.offset,
       line: self.token_start.line,
       offset: self.token_start.offset,
-      path: self.path,
-      src: self.src,
+      source: self.source.clone(),
     });
 
     // Set `token_start` to point after the lexed token
     self.token_start = self.token_end;
   }
 
+  fn last_token(&self) -> Token {
+    self.tokens.last().unwrap().clone()
+  }
+
   /// Create an internal error with `message`
-  fn internal_error(&self, message: impl Into<String>) -> CompileError<'src> {
+  fn internal_error(&self, message: impl Into<String>) -> CompileError {
     // Use `self.token_end` as the location of the error
     let token = Token {
-      src: self.src,
+      source: self.source.clone(),
       offset: self.token_end.offset,
       line: self.token_end.line,
       column: self.token_end.column,
       length: 0,
       kind: Unspecified,
-      path: self.path,
     };
     CompileError::new(
       token,
@@ -226,7 +232,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Create a compilation error with `kind`
-  fn error(&self, kind: CompileErrorKind<'src>) -> CompileError<'src> {
+  fn error(&self, kind: CompileErrorKind) -> CompileError {
     // Use the in-progress token span as the location of the error.
 
     // The width of the error site to highlight depends on the kind of error:
@@ -247,19 +253,18 @@ impl<'src> Lexer<'src> {
 
     let token = Token {
       kind: Unspecified,
-      src: self.src,
+      source: self.source.clone(),
       offset: self.token_start.offset,
       line: self.token_start.line,
       column: self.token_start.column,
       length,
-      path: self.path,
     };
 
     CompileError::new(token, kind)
   }
 
-  fn unterminated_interpolation_error(interpolation_start: Token<'src>) -> CompileError<'src> {
-    CompileError::new(interpolation_start, UnterminatedInterpolation)
+  fn unterminated_interpolation_error(interpolation_start: &Token) -> CompileError {
+    CompileError::new(interpolation_start.clone(), UnterminatedInterpolation)
   }
 
   /// True if `c` can be the first character of an identifier
@@ -273,7 +278,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Consume the text and produce a series of tokens
-  fn tokenize(mut self) -> CompileResult<'src, Vec<Token<'src>>> {
+  fn tokenize(mut self) -> CompileResult<Lex> {
     loop {
       if self.token_start.column == 0 {
         self.lex_line_start()?;
@@ -281,8 +286,8 @@ impl<'src> Lexer<'src> {
 
       match self.next {
         Some(first) => {
-          if let Some(&interpolation_start) = self.interpolation_stack.last() {
-            self.lex_interpolation(interpolation_start, first)?;
+          if !self.interpolation_stack.is_empty() {
+            self.lex_interpolation(first)?;
           } else if self.recipe_body {
             self.lex_body()?;
           } else {
@@ -293,7 +298,7 @@ impl<'src> Lexer<'src> {
       }
     }
 
-    if let Some(&interpolation_start) = self.interpolation_stack.last() {
+    if let Some(interpolation_start) = self.interpolation_stack.last() {
       return Err(Self::unterminated_interpolation_error(interpolation_start));
     }
 
@@ -304,15 +309,18 @@ impl<'src> Lexer<'src> {
     self.token(Eof);
 
     assert_eq!(self.token_start.offset, self.token_end.offset);
-    assert_eq!(self.token_start.offset, self.src.len());
+    assert_eq!(self.token_start.offset, self.text.len());
     assert_eq!(self.indentation.len(), 1);
 
-    Ok(self.tokens)
+    Ok(Lex {
+      dropped_comment: self.dropped_comment,
+      tokens: self.tokens,
+    })
   }
 
   /// Handle blank lines and indentation
-  fn lex_line_start(&mut self) -> CompileResult<'src> {
-    enum Indentation<'src> {
+  fn lex_line_start(&mut self) -> CompileResult {
+    enum Indentation<'a> {
       // Line only contains whitespace
       Blank,
       // Indentation continues
@@ -324,7 +332,7 @@ impl<'src> Lexer<'src> {
       // Indentation increases
       Increase,
       // Indentation mixes spaces and tabs
-      Mixed { whitespace: &'src str },
+      Mixed { whitespace: &'a str },
     }
 
     use Indentation::*;
@@ -442,7 +450,9 @@ impl<'src> Lexer<'src> {
           self.advance()?;
         }
 
-        Err(self.error(MixedLeadingWhitespace { whitespace }))
+        Err(self.error(MixedLeadingWhitespace {
+          whitespace: whitespace.into(),
+        }))
       }
       Inconsistent => {
         for _ in whitespace.chars() {
@@ -450,8 +460,8 @@ impl<'src> Lexer<'src> {
         }
 
         Err(self.error(InconsistentLeadingWhitespace {
-          expected: self.indentation(),
-          found: whitespace,
+          expected: self.indentation().into(),
+          found: whitespace.into(),
         }))
       }
       Increase => {
@@ -472,7 +482,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex token beginning with `start` outside of a recipe body
-  fn lex_normal(&mut self, start: char) -> CompileResult<'src> {
+  fn lex_normal(&mut self, start: char) -> CompileResult {
     match start {
       ' ' | '\t' => self.lex_whitespace(),
       '!' => self.lex_choices('!', &[('=', BangEquals), ('~', BangTilde)], Bang),
@@ -523,11 +533,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex token beginning with `start` inside an interpolation
-  fn lex_interpolation(
-    &mut self,
-    interpolation_start: Token<'src>,
-    start: char,
-  ) -> CompileResult<'src> {
+  fn lex_interpolation(&mut self, start: char) -> CompileResult {
     if self.rest_starts_with(Self::INTERPOLATION_END) && self.open_delimiters.is_empty() {
       // end current interpolation
       if self.interpolation_stack.pop().is_none() {
@@ -538,10 +544,6 @@ impl<'src> Lexer<'src> {
       }
       // Emit interpolation end token
       self.lex_double(InterpolationEnd)
-    } else if self.at_eof() && self.open_delimiters.is_empty() {
-      // Return unterminated interpolation error that highlights the opening
-      // {{
-      Err(Self::unterminated_interpolation_error(interpolation_start))
     } else {
       // Otherwise lex as per normal
       self.lex_normal(start)
@@ -549,7 +551,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex token while in recipe body
-  fn lex_body(&mut self) -> CompileResult<'src> {
+  fn lex_body(&mut self) -> CompileResult {
     enum Terminator {
       EndOfFile,
       Interpolation,
@@ -594,9 +596,7 @@ impl<'src> Lexer<'src> {
       NewlineCarriageReturn => self.lex_double(Eol),
       Interpolation => {
         self.lex_double(InterpolationStart)?;
-        self
-          .interpolation_stack
-          .push(self.tokens[self.tokens.len() - 1]);
+        self.interpolation_stack.push(self.last_token());
         Ok(())
       }
       EndOfFile => Ok(()),
@@ -612,14 +612,14 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex a single-character token
-  fn lex_single(&mut self, kind: TokenKind) -> CompileResult<'src> {
+  fn lex_single(&mut self, kind: TokenKind) -> CompileResult {
     self.advance()?;
     self.token(kind);
     Ok(())
   }
 
   /// Lex a double-character token
-  fn lex_double(&mut self, kind: TokenKind) -> CompileResult<'src> {
+  fn lex_double(&mut self, kind: TokenKind) -> CompileResult {
     self.advance()?;
     self.advance()?;
     self.token(kind);
@@ -634,7 +634,7 @@ impl<'src> Lexer<'src> {
     first: char,
     choices: &[(char, TokenKind)],
     otherwise: TokenKind,
-  ) -> CompileResult<'src> {
+  ) -> CompileResult {
     self.presume(first)?;
 
     for (second, then) in choices {
@@ -650,7 +650,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex an opening or closing delimiter
-  fn lex_delimiter(&mut self, kind: TokenKind) -> CompileResult<'src> {
+  fn lex_delimiter(&mut self, kind: TokenKind) -> CompileResult {
     match kind {
       BraceL => self.open_delimiter(Delimiter::Brace),
       BraceR => self.close_delimiter(Delimiter::Brace)?,
@@ -679,7 +679,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Pop a delimiter from the open delimiter stack and error if incorrect type
-  fn close_delimiter(&mut self, close: Delimiter) -> CompileResult<'src> {
+  fn close_delimiter(&mut self, close: Delimiter) -> CompileResult {
     match self.open_delimiters.pop() {
       Some((open, _)) if open == close => Ok(()),
       Some((open, open_line)) => Err(self.error(MismatchedClosingDelimiter {
@@ -697,7 +697,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex a two-character digraph
-  fn lex_digraph(&mut self, left: char, right: char, token: TokenKind) -> CompileResult<'src> {
+  fn lex_digraph(&mut self, left: char, right: char, token: TokenKind) -> CompileResult {
     self.presume(left)?;
 
     if self.accepted(right)? {
@@ -724,7 +724,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex a token starting with ':'
-  fn lex_colon(&mut self) -> CompileResult<'src> {
+  fn lex_colon(&mut self) -> CompileResult {
     self.presume(':')?;
 
     if self.accepted('=')? {
@@ -740,7 +740,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex an token starting with '\' escape
-  fn lex_escape(&mut self) -> CompileResult<'src> {
+  fn lex_escape(&mut self) -> CompileResult {
     self.presume('\\')?;
 
     // Treat newline escaped with \ as whitespace
@@ -767,7 +767,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex a carriage return and line feed
-  fn lex_eol(&mut self) -> CompileResult<'src> {
+  fn lex_eol(&mut self) -> CompileResult {
     if self.accepted('\r')? {
       if !self.accepted('\n')? {
         return Err(self.error(UnpairedCarriageReturn));
@@ -787,7 +787,7 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex name: [a-zA-Z_][a-zA-Z0-9_]*
-  fn lex_identifier(&mut self) -> CompileResult<'src> {
+  fn lex_identifier(&mut self) -> CompileResult {
     self.advance()?;
 
     while let Some(c) = self.next {
@@ -804,20 +804,25 @@ impl<'src> Lexer<'src> {
   }
 
   /// Lex comment: #[^\r\n]
-  fn lex_comment(&mut self) -> CompileResult<'src> {
+  fn lex_comment(&mut self) -> CompileResult {
     self.presume('#')?;
 
     while !self.at_eol_or_eof() {
       self.advance()?;
     }
 
-    self.token(Comment);
+    if self.open_delimiters_or_interpolation() {
+      self.token(Whitespace);
+      self.dropped_comment.get_or_insert(self.last_token());
+    } else {
+      self.token(Comment);
+    }
 
     Ok(())
   }
 
   /// Lex whitespace: [ \t]+
-  fn lex_whitespace(&mut self) -> CompileResult<'src> {
+  fn lex_whitespace(&mut self) -> CompileResult {
     while self.next_is_whitespace() {
       self.advance()?;
     }
@@ -832,7 +837,7 @@ impl<'src> Lexer<'src> {
   /// Backtick:      ``[^`]*``
   /// Cooked string: "[^"]*" # also processes escape sequences
   /// Raw string:    '[^']*'
-  fn lex_string(&mut self, format_string_kind: Option<StringKind>) -> CompileResult<'src> {
+  fn lex_string(&mut self, format_string_kind: Option<StringKind>) -> CompileResult {
     let kind = if let Some(kind) = format_string_kind {
       self.presume_str(Self::INTERPOLATION_END)?;
       kind
@@ -959,7 +964,7 @@ mod tests {
       text.to_owned()
     };
 
-    let have = Lexer::test_lex(&text).unwrap();
+    let have = Lexer::test_lex(&text).unwrap().tokens;
 
     let have_kinds = have
       .iter()
@@ -1069,25 +1074,24 @@ mod tests {
 
   #[track_caller]
   fn error(
-    src: &str,
+    text: &str,
     offset: usize,
     line: usize,
     column: usize,
     length: usize,
     kind: CompileErrorKind,
   ) {
-    match Lexer::test_lex(src) {
+    match Lexer::test_lex(text) {
       Ok(_) => panic!("Lexing succeeded but expected"),
       Err(have) => {
         let want = CompileError {
           token: Token {
             kind: have.token.kind,
-            src,
+            source: Source::test(text),
             offset,
             line,
             column,
             length,
-            path: "justfile".as_ref(),
           },
           kind: kind.into(),
         };
@@ -2288,7 +2292,7 @@ mod tests {
     line:   3,
     column: 0,
     width:  1,
-    kind:   InconsistentLeadingWhitespace{expected: " ", found: "\t"},
+    kind:   InconsistentLeadingWhitespace{expected: " ".into(), found: "\t".into()},
   }
 
   error! {
@@ -2302,7 +2306,7 @@ mod tests {
     line:   3,
     column: 0,
     width:  2,
-    kind:   MixedLeadingWhitespace{whitespace: "\t "},
+    kind:   MixedLeadingWhitespace{whitespace: "\t ".into()},
   }
 
   error! {
@@ -2403,7 +2407,7 @@ mod tests {
     line:   1,
     column: 0,
     width:  2,
-    kind:   MixedLeadingWhitespace{whitespace: "\t "},
+    kind:   MixedLeadingWhitespace{whitespace: "\t ".into()},
   }
 
   error! {
@@ -2413,7 +2417,7 @@ mod tests {
     line:   1,
     column: 0,
     width:  2,
-    kind:   MixedLeadingWhitespace{whitespace: "\t "},
+    kind:   MixedLeadingWhitespace{whitespace: "\t ".into()},
   }
 
   error! {
@@ -2423,7 +2427,7 @@ mod tests {
     line:   2,
     column: 0,
     width:  2,
-    kind:   MixedLeadingWhitespace{whitespace: " \t"},
+    kind:   MixedLeadingWhitespace{whitespace: " \t".into()},
   }
 
   error! {
@@ -2433,7 +2437,7 @@ mod tests {
     line:   3,
     column: 0,
     width:  2,
-    kind:   InconsistentLeadingWhitespace{expected: "   ", found: "  "},
+    kind:   InconsistentLeadingWhitespace{expected: "   ".into(), found: "  ".into()},
   }
 
   error! {
@@ -2510,19 +2514,16 @@ mod tests {
 
   #[test]
   fn presume_error() {
-    let compile_error = Lexer::new("justfile".as_ref(), "!")
-      .presume('-')
-      .unwrap_err();
-    assert_matches!(
+    let compile_error = Lexer::new(&Source::test("!")).presume('-').unwrap_err();
+    assert_eq!(
       compile_error.token,
       Token {
         offset: 0,
         line: 0,
         column: 0,
         length: 0,
-        src: "!",
+        source: Source::test("!"),
         kind: Unspecified,
-        path: _,
       }
     );
     assert_matches!(&*compile_error.kind,

@@ -897,7 +897,7 @@ class ClientMethods(ABC):
         request_spec: config_transfer_t.ConfigTransferExportRequest,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> export_config_transfer_package_t.Data:
-        """Starts an asynchronous export of a config transfer package and returns the async job entity. The export starts at the selected entities and collects their related configuration. When the job completes, download the zip package from the unc_async_listing_export_file field of the async job with files/download_file. The call fails when an entity key does not resolve, or when the caller cannot read an excluded entity. The async job fails when the caller cannot read a starting entity, when an entity type is not supported, or when the export name is not valid.
+        """Starts an asynchronous export of a config transfer package and returns the async job entity. The export starts at the selected entities and collects their related configuration. When the job completes, download the zip package from the unc_async_listing_export_file field of the async job with files/download_file. The call fails before it creates a job when an entity key does not resolve, when the caller cannot read a selected or excluded entity, or when a root entity type or output is not supported. The async job fails when the export name is not valid.
 
         :param request_spec: The entities and options for the config transfer package.
         """

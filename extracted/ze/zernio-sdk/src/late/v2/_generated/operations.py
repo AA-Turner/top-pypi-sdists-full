@@ -1552,6 +1552,9 @@ OPERATIONS: dict[str, OperationSpec] = {
         idempotency_required=True,
         job=True,
     ),
+    "createAdChangeDiscards": OperationSpec(
+        method="POST", path="/ads/changes/discards"
+    ),
     "getAdChange": OperationSpec(method="GET", path="/ads/changes/{changeId}"),
     "updateAdChange": OperationSpec(method="PATCH", path="/ads/changes/{changeId}"),
     "deleteAdChange": OperationSpec(method="DELETE", path="/ads/changes/{changeId}"),
@@ -1560,6 +1563,18 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "restageAdChange": OperationSpec(
         method="POST", path="/ads/changes/{changeId}/restage"
+    ),
+    "requestAdChangeApproval": OperationSpec(
+        method="POST", path="/ads/changes/{changeId}/request-approval"
+    ),
+    "approveAdChange": OperationSpec(
+        method="POST", path="/ads/changes/{changeId}/approve"
+    ),
+    "rejectAdChange": OperationSpec(
+        method="POST", path="/ads/changes/{changeId}/reject"
+    ),
+    "resolveAdChange": OperationSpec(
+        method="POST", path="/ads/changes/{changeId}/resolution"
     ),
     "getCampaign": OperationSpec(method="GET", path="/campaigns/{campaignId}"),
     "updateCampaign": OperationSpec(method="PATCH", path="/campaigns/{campaignId}"),
@@ -3516,6 +3531,12 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "updateWorkspaceInboxSync": OperationSpec(
         method="PATCH", path="/workspaces/{workspaceId}/inbox-sync"
+    ),
+    "getWorkspaceAdChangeApproval": OperationSpec(
+        method="GET", path="/workspaces/{workspaceId}/ad-change-approval"
+    ),
+    "updateWorkspaceAdChangeApproval": OperationSpec(
+        method="PATCH", path="/workspaces/{workspaceId}/ad-change-approval"
     ),
     "listPosts": OperationSpec(method="GET", path="/posts", cursor="query"),
     "createPost": OperationSpec(

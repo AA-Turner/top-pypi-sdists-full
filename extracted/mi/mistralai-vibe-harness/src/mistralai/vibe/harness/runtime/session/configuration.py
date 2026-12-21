@@ -198,6 +198,7 @@ WRITABLE_COMPLETION_KEYS = frozenset(
         "context_window",
         "max_output_tokens",
         "input_modalities",
+        "max_images",
         "thinking",
         "think",
     }

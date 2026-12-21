@@ -1,7 +1,7 @@
 r'''
 # `aws_glue_catalog`
 
-Refer to the Terraform Registry for docs: [`aws_glue_catalog`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog).
+Refer to the Terraform Registry for docs: [`aws_glue_catalog`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class GlueCatalog(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.glueCatalog.GlueCatalog",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog aws_glue_catalog}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog aws_glue_catalog}.'''
 
     def __init__(
         self,
@@ -76,23 +76,23 @@ class GlueCatalog(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog aws_glue_catalog} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog aws_glue_catalog} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#name GlueCatalog#name}.
-        :param allow_full_table_external_data_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#allow_full_table_external_data_access GlueCatalog#allow_full_table_external_data_access}.
-        :param catalog_properties: catalog_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#catalog_properties GlueCatalog#catalog_properties}
-        :param create_database_default_permissions: create_database_default_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#create_database_default_permissions GlueCatalog#create_database_default_permissions}
-        :param create_table_default_permissions: create_table_default_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#create_table_default_permissions GlueCatalog#create_table_default_permissions}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#description GlueCatalog#description}.
-        :param federated_catalog: federated_catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#federated_catalog GlueCatalog#federated_catalog}
-        :param overwrite_child_resource_permissions_with_default: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#overwrite_child_resource_permissions_with_default GlueCatalog#overwrite_child_resource_permissions_with_default}.
-        :param parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#parameters GlueCatalog#parameters}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#region GlueCatalog#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#tags GlueCatalog#tags}.
-        :param target_redshift_catalog: target_redshift_catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#target_redshift_catalog GlueCatalog#target_redshift_catalog}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#timeouts GlueCatalog#timeouts}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#name GlueCatalog#name}.
+        :param allow_full_table_external_data_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#allow_full_table_external_data_access GlueCatalog#allow_full_table_external_data_access}.
+        :param catalog_properties: catalog_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#catalog_properties GlueCatalog#catalog_properties}
+        :param create_database_default_permissions: create_database_default_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#create_database_default_permissions GlueCatalog#create_database_default_permissions}
+        :param create_table_default_permissions: create_table_default_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#create_table_default_permissions GlueCatalog#create_table_default_permissions}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#description GlueCatalog#description}.
+        :param federated_catalog: federated_catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#federated_catalog GlueCatalog#federated_catalog}
+        :param overwrite_child_resource_permissions_with_default: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#overwrite_child_resource_permissions_with_default GlueCatalog#overwrite_child_resource_permissions_with_default}.
+        :param parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#parameters GlueCatalog#parameters}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#region GlueCatalog#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#tags GlueCatalog#tags}.
+        :param target_redshift_catalog: target_redshift_catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#target_redshift_catalog GlueCatalog#target_redshift_catalog}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#timeouts GlueCatalog#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -143,7 +143,7 @@ class GlueCatalog(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the GlueCatalog to import.
-        :param import_from_id: The id of the existing GlueCatalog that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing GlueCatalog that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the GlueCatalog to import is found.
         '''
         if __debug__:
@@ -228,9 +228,9 @@ class GlueCatalog(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#create GlueCatalog#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#delete GlueCatalog#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#update GlueCatalog#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#create GlueCatalog#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#delete GlueCatalog#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#update GlueCatalog#update}
         '''
         value = GlueCatalogTimeouts(create=create, delete=delete, update=update)
 
@@ -317,8 +317,8 @@ class GlueCatalog(
     @jsii.member(jsii_name="createDatabaseDefaultPermissions")
     def create_database_default_permissions(
         self,
-    ) -> "GlueCatalogCreateDatabaseDefaultPermissionsList":
-        return typing.cast("GlueCatalogCreateDatabaseDefaultPermissionsList", jsii.get(self, "createDatabaseDefaultPermissions"))
+    ) -> "GlueCatalogCreateTableDefaultPermissionsList":
+        return typing.cast("GlueCatalogCreateTableDefaultPermissionsList", jsii.get(self, "createDatabaseDefaultPermissions"))
 
     @builtins.property
     @jsii.member(jsii_name="createTableDefaultPermissions")
@@ -546,9 +546,9 @@ class GlueCatalogCatalogProperties:
         iceberg_optimization_properties: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["GlueCatalogCatalogPropertiesIcebergOptimizationProperties", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param custom_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#custom_properties GlueCatalog#custom_properties}.
-        :param data_lake_access_properties: data_lake_access_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_lake_access_properties GlueCatalog#data_lake_access_properties}
-        :param iceberg_optimization_properties: iceberg_optimization_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#iceberg_optimization_properties GlueCatalog#iceberg_optimization_properties}
+        :param custom_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#custom_properties GlueCatalog#custom_properties}.
+        :param data_lake_access_properties: data_lake_access_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_lake_access_properties GlueCatalog#data_lake_access_properties}
+        :param iceberg_optimization_properties: iceberg_optimization_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#iceberg_optimization_properties GlueCatalog#iceberg_optimization_properties}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5ebc7c2173ab42cb23337cfa6d2d38445d086774b90d118fb22876b5421f2ff6)
@@ -567,7 +567,7 @@ class GlueCatalogCatalogProperties:
     def custom_properties(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#custom_properties GlueCatalog#custom_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#custom_properties GlueCatalog#custom_properties}.'''
         result = self._values.get("custom_properties")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -577,7 +577,7 @@ class GlueCatalogCatalogProperties:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCatalogPropertiesDataLakeAccessProperties"]]]:
         '''data_lake_access_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_lake_access_properties GlueCatalog#data_lake_access_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_lake_access_properties GlueCatalog#data_lake_access_properties}
         '''
         result = self._values.get("data_lake_access_properties")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCatalogPropertiesDataLakeAccessProperties"]]], result)
@@ -588,7 +588,7 @@ class GlueCatalogCatalogProperties:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCatalogPropertiesIcebergOptimizationProperties"]]]:
         '''iceberg_optimization_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#iceberg_optimization_properties GlueCatalog#iceberg_optimization_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#iceberg_optimization_properties GlueCatalog#iceberg_optimization_properties}
         '''
         result = self._values.get("iceberg_optimization_properties")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCatalogPropertiesIcebergOptimizationProperties"]]], result)
@@ -625,10 +625,10 @@ class GlueCatalogCatalogPropertiesDataLakeAccessProperties:
         kms_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param catalog_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#catalog_type GlueCatalog#catalog_type}.
-        :param data_lake_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_lake_access GlueCatalog#data_lake_access}.
-        :param data_transfer_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_transfer_role GlueCatalog#data_transfer_role}.
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#kms_key GlueCatalog#kms_key}.
+        :param catalog_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#catalog_type GlueCatalog#catalog_type}.
+        :param data_lake_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_lake_access GlueCatalog#data_lake_access}.
+        :param data_transfer_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_transfer_role GlueCatalog#data_transfer_role}.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#kms_key GlueCatalog#kms_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__039f5e78532419274f5ce6d5b4cb7154a3a7ae7ce56c7a8506088579d4a44f1d)
@@ -648,7 +648,7 @@ class GlueCatalogCatalogPropertiesDataLakeAccessProperties:
 
     @builtins.property
     def catalog_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#catalog_type GlueCatalog#catalog_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#catalog_type GlueCatalog#catalog_type}.'''
         result = self._values.get("catalog_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -656,19 +656,19 @@ class GlueCatalogCatalogPropertiesDataLakeAccessProperties:
     def data_lake_access(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_lake_access GlueCatalog#data_lake_access}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_lake_access GlueCatalog#data_lake_access}.'''
         result = self._values.get("data_lake_access")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def data_transfer_role(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_transfer_role GlueCatalog#data_transfer_role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_transfer_role GlueCatalog#data_transfer_role}.'''
         result = self._values.get("data_transfer_role")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def kms_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#kms_key GlueCatalog#kms_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#kms_key GlueCatalog#kms_key}.'''
         result = self._values.get("kms_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -913,10 +913,10 @@ class GlueCatalogCatalogPropertiesIcebergOptimizationProperties:
         role_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param compaction: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#compaction GlueCatalog#compaction}.
-        :param orphan_file_deletion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#orphan_file_deletion GlueCatalog#orphan_file_deletion}.
-        :param retention: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#retention GlueCatalog#retention}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#role_arn GlueCatalog#role_arn}.
+        :param compaction: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#compaction GlueCatalog#compaction}.
+        :param orphan_file_deletion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#orphan_file_deletion GlueCatalog#orphan_file_deletion}.
+        :param retention: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#retention GlueCatalog#retention}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#role_arn GlueCatalog#role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9c15ca8b17510690630543d12e03cd64c3d2a5e4b30c853b516d3d877ffb32a3)
@@ -936,7 +936,7 @@ class GlueCatalogCatalogPropertiesIcebergOptimizationProperties:
 
     @builtins.property
     def compaction(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#compaction GlueCatalog#compaction}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#compaction GlueCatalog#compaction}.'''
         result = self._values.get("compaction")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -944,19 +944,19 @@ class GlueCatalogCatalogPropertiesIcebergOptimizationProperties:
     def orphan_file_deletion(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#orphan_file_deletion GlueCatalog#orphan_file_deletion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#orphan_file_deletion GlueCatalog#orphan_file_deletion}.'''
         result = self._values.get("orphan_file_deletion")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def retention(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#retention GlueCatalog#retention}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#retention GlueCatalog#retention}.'''
         result = self._values.get("retention")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#role_arn GlueCatalog#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#role_arn GlueCatalog#role_arn}.'''
         result = self._values.get("role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1405,19 +1405,19 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#name GlueCatalog#name}.
-        :param allow_full_table_external_data_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#allow_full_table_external_data_access GlueCatalog#allow_full_table_external_data_access}.
-        :param catalog_properties: catalog_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#catalog_properties GlueCatalog#catalog_properties}
-        :param create_database_default_permissions: create_database_default_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#create_database_default_permissions GlueCatalog#create_database_default_permissions}
-        :param create_table_default_permissions: create_table_default_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#create_table_default_permissions GlueCatalog#create_table_default_permissions}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#description GlueCatalog#description}.
-        :param federated_catalog: federated_catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#federated_catalog GlueCatalog#federated_catalog}
-        :param overwrite_child_resource_permissions_with_default: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#overwrite_child_resource_permissions_with_default GlueCatalog#overwrite_child_resource_permissions_with_default}.
-        :param parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#parameters GlueCatalog#parameters}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#region GlueCatalog#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#tags GlueCatalog#tags}.
-        :param target_redshift_catalog: target_redshift_catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#target_redshift_catalog GlueCatalog#target_redshift_catalog}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#timeouts GlueCatalog#timeouts}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#name GlueCatalog#name}.
+        :param allow_full_table_external_data_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#allow_full_table_external_data_access GlueCatalog#allow_full_table_external_data_access}.
+        :param catalog_properties: catalog_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#catalog_properties GlueCatalog#catalog_properties}
+        :param create_database_default_permissions: create_database_default_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#create_database_default_permissions GlueCatalog#create_database_default_permissions}
+        :param create_table_default_permissions: create_table_default_permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#create_table_default_permissions GlueCatalog#create_table_default_permissions}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#description GlueCatalog#description}.
+        :param federated_catalog: federated_catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#federated_catalog GlueCatalog#federated_catalog}
+        :param overwrite_child_resource_permissions_with_default: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#overwrite_child_resource_permissions_with_default GlueCatalog#overwrite_child_resource_permissions_with_default}.
+        :param parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#parameters GlueCatalog#parameters}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#region GlueCatalog#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#tags GlueCatalog#tags}.
+        :param target_redshift_catalog: target_redshift_catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#target_redshift_catalog GlueCatalog#target_redshift_catalog}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#timeouts GlueCatalog#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1555,14 +1555,14 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#name GlueCatalog#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#name GlueCatalog#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def allow_full_table_external_data_access(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#allow_full_table_external_data_access GlueCatalog#allow_full_table_external_data_access}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#allow_full_table_external_data_access GlueCatalog#allow_full_table_external_data_access}.'''
         result = self._values.get("allow_full_table_external_data_access")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1572,7 +1572,7 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCatalogProperties"]]]:
         '''catalog_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#catalog_properties GlueCatalog#catalog_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#catalog_properties GlueCatalog#catalog_properties}
         '''
         result = self._values.get("catalog_properties")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCatalogProperties"]]], result)
@@ -1583,7 +1583,7 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissions"]]]:
         '''create_database_default_permissions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#create_database_default_permissions GlueCatalog#create_database_default_permissions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#create_database_default_permissions GlueCatalog#create_database_default_permissions}
         '''
         result = self._values.get("create_database_default_permissions")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissions"]]], result)
@@ -1594,14 +1594,14 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateTableDefaultPermissions"]]]:
         '''create_table_default_permissions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#create_table_default_permissions GlueCatalog#create_table_default_permissions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#create_table_default_permissions GlueCatalog#create_table_default_permissions}
         '''
         result = self._values.get("create_table_default_permissions")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateTableDefaultPermissions"]]], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#description GlueCatalog#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#description GlueCatalog#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1611,7 +1611,7 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogFederatedCatalog"]]]:
         '''federated_catalog block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#federated_catalog GlueCatalog#federated_catalog}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#federated_catalog GlueCatalog#federated_catalog}
         '''
         result = self._values.get("federated_catalog")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogFederatedCatalog"]]], result)
@@ -1620,13 +1620,13 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def overwrite_child_resource_permissions_with_default(
         self,
     ) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#overwrite_child_resource_permissions_with_default GlueCatalog#overwrite_child_resource_permissions_with_default}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#overwrite_child_resource_permissions_with_default GlueCatalog#overwrite_child_resource_permissions_with_default}.'''
         result = self._values.get("overwrite_child_resource_permissions_with_default")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def parameters(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#parameters GlueCatalog#parameters}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#parameters GlueCatalog#parameters}.'''
         result = self._values.get("parameters")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1634,14 +1634,14 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#region GlueCatalog#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#region GlueCatalog#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#tags GlueCatalog#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#tags GlueCatalog#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1651,7 +1651,7 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogTargetRedshiftCatalog"]]]:
         '''target_redshift_catalog block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#target_redshift_catalog GlueCatalog#target_redshift_catalog}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#target_redshift_catalog GlueCatalog#target_redshift_catalog}
         '''
         result = self._values.get("target_redshift_catalog")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogTargetRedshiftCatalog"]]], result)
@@ -1660,7 +1660,7 @@ class GlueCatalogConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["GlueCatalogTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#timeouts GlueCatalog#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#timeouts GlueCatalog#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["GlueCatalogTimeouts"], result)
@@ -1690,8 +1690,8 @@ class GlueCatalogCreateDatabaseDefaultPermissions:
         principal: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["GlueCatalogCreateDatabaseDefaultPermissionsPrincipal", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param permissions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#permissions GlueCatalog#permissions}.
-        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#principal GlueCatalog#principal}
+        :param permissions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#permissions GlueCatalog#permissions}.
+        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#principal GlueCatalog#principal}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__50cb2e3c6c5b092203876219f2d0fdcab80bc7bf97c32ec1e2d14de96e4e02c3)
@@ -1705,7 +1705,7 @@ class GlueCatalogCreateDatabaseDefaultPermissions:
 
     @builtins.property
     def permissions(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#permissions GlueCatalog#permissions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#permissions GlueCatalog#permissions}.'''
         result = self._values.get("permissions")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1715,7 +1715,7 @@ class GlueCatalogCreateDatabaseDefaultPermissions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]]]:
         '''principal block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#principal GlueCatalog#principal}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#principal GlueCatalog#principal}
         '''
         result = self._values.get("principal")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]]], result)
@@ -1732,154 +1732,6 @@ class GlueCatalogCreateDatabaseDefaultPermissions:
         )
 
 
-class GlueCatalogCreateDatabaseDefaultPermissionsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.glueCatalog.GlueCatalogCreateDatabaseDefaultPermissionsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__63f77704141a80cd55e98af6ce3e56f3d1999a8c1bc63f2926577d24e3ede354)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "GlueCatalogCreateDatabaseDefaultPermissionsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9f0c46c9cdfd2978f35e685ed5085a0786da89d4e19afe16966b3fcac88df6e5)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("GlueCatalogCreateDatabaseDefaultPermissionsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissions"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissions"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissions"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ba1d9d41e5b12deceba2bee170866bcd40768c7fca001700fc6c14aa2b9b5f57)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class GlueCatalogCreateDatabaseDefaultPermissionsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.glueCatalog.GlueCatalogCreateDatabaseDefaultPermissionsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7982348dbcf04bec0ed4f91ea6ed1757cbbd499e49a664ba4271e872bb1e0200)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putPrincipal")
-    def put_principal(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["GlueCatalogCreateDatabaseDefaultPermissionsPrincipal", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a61c1a07527d9e7e0481a7a2f23fc72c0699368bfceb9da138c41219548901ac)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putPrincipal", [value]))
-
-    @jsii.member(jsii_name="resetPermissions")
-    def reset_permissions(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPermissions", []))
-
-    @jsii.member(jsii_name="resetPrincipal")
-    def reset_principal(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPrincipal", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="principal")
-    def principal(self) -> "GlueCatalogCreateDatabaseDefaultPermissionsPrincipalList":
-        return typing.cast("GlueCatalogCreateDatabaseDefaultPermissionsPrincipalList", jsii.get(self, "principal"))
-
-    @builtins.property
-    @jsii.member(jsii_name="permissionsInput")
-    def permissions_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "permissionsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="principalInput")
-    def principal_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]]], jsii.get(self, "principalInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="permissions")
-    def permissions(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "permissions"))
-
-    @permissions.setter
-    def permissions(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__71d2dfb95c0983d9158d362cdc74908c4e6a6bc5772cd3cae38c75ea8976d0a0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "permissions", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "GlueCatalogCreateDatabaseDefaultPermissions"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "GlueCatalogCreateDatabaseDefaultPermissions"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "GlueCatalogCreateDatabaseDefaultPermissions"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fa9766c2b0d42ecdb5b5aeb82efbe3d17a5a56c1a27dc54b7f200e2db477c0fc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.glueCatalog.GlueCatalogCreateDatabaseDefaultPermissionsPrincipal",
     jsii_struct_bases=[],
@@ -1892,7 +1744,7 @@ class GlueCatalogCreateDatabaseDefaultPermissionsPrincipal:
         data_lake_principal_identifier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param data_lake_principal_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_lake_principal_identifier GlueCatalog#data_lake_principal_identifier}.
+        :param data_lake_principal_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_lake_principal_identifier GlueCatalog#data_lake_principal_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__132aa384faadad3ca7aa0b5d0999a235b1609e992c994aaa30d80cc7b536928b)
@@ -1903,7 +1755,7 @@ class GlueCatalogCreateDatabaseDefaultPermissionsPrincipal:
 
     @builtins.property
     def data_lake_principal_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_lake_principal_identifier GlueCatalog#data_lake_principal_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_lake_principal_identifier GlueCatalog#data_lake_principal_identifier}.'''
         result = self._values.get("data_lake_principal_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1919,125 +1771,6 @@ class GlueCatalogCreateDatabaseDefaultPermissionsPrincipal:
         )
 
 
-class GlueCatalogCreateDatabaseDefaultPermissionsPrincipalList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.glueCatalog.GlueCatalogCreateDatabaseDefaultPermissionsPrincipalList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b9a27973e28341544452e905b476efbba57862b9005053019e3d985696b6001)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "GlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ecdfa79363ceb19a15e76cd75394eae394f5128533bb7f78a799437fa171d91)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("GlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f7bfacf29b3e1a8ef869fb9d89812880bd1961ab97815b589e6e883c12fa533c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class GlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.glueCatalog.GlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__edc64af9952a9575174666cd87b23d721b5e8bd8f7cb957c10abadd3417b2489)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetDataLakePrincipalIdentifier")
-    def reset_data_lake_principal_identifier(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDataLakePrincipalIdentifier", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataLakePrincipalIdentifierInput")
-    def data_lake_principal_identifier_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "dataLakePrincipalIdentifierInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataLakePrincipalIdentifier")
-    def data_lake_principal_identifier(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "dataLakePrincipalIdentifier"))
-
-    @data_lake_principal_identifier.setter
-    def data_lake_principal_identifier(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a8ccc48aa25c8b01d2fc93f3998a13a1a9ab8b5096979c7f1b281f43725ee0d4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "dataLakePrincipalIdentifier", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "GlueCatalogCreateDatabaseDefaultPermissionsPrincipal"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4a2f314ac699d118d4476bb3e7cc90168296c303bdb458213ba482ad31778133)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.glueCatalog.GlueCatalogCreateTableDefaultPermissions",
     jsii_struct_bases=[],
@@ -2051,8 +1784,8 @@ class GlueCatalogCreateTableDefaultPermissions:
         principal: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["GlueCatalogCreateTableDefaultPermissionsPrincipal", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param permissions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#permissions GlueCatalog#permissions}.
-        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#principal GlueCatalog#principal}
+        :param permissions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#permissions GlueCatalog#permissions}.
+        :param principal: principal block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#principal GlueCatalog#principal}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c4abf1573ac8af6197dca8116d67f33625e800baafb7570876f24dc40481dcae)
@@ -2066,7 +1799,7 @@ class GlueCatalogCreateTableDefaultPermissions:
 
     @builtins.property
     def permissions(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#permissions GlueCatalog#permissions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#permissions GlueCatalog#permissions}.'''
         result = self._values.get("permissions")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2076,7 +1809,7 @@ class GlueCatalogCreateTableDefaultPermissions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateTableDefaultPermissionsPrincipal"]]]:
         '''principal block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#principal GlueCatalog#principal}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#principal GlueCatalog#principal}
         '''
         result = self._values.get("principal")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCatalogCreateTableDefaultPermissionsPrincipal"]]], result)
@@ -2253,7 +1986,7 @@ class GlueCatalogCreateTableDefaultPermissionsPrincipal:
         data_lake_principal_identifier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param data_lake_principal_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_lake_principal_identifier GlueCatalog#data_lake_principal_identifier}.
+        :param data_lake_principal_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_lake_principal_identifier GlueCatalog#data_lake_principal_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8b2c55d40313e560fde23c16bacba5cb50ae9e8c625a47fcac93780711875e1a)
@@ -2264,7 +1997,7 @@ class GlueCatalogCreateTableDefaultPermissionsPrincipal:
 
     @builtins.property
     def data_lake_principal_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#data_lake_principal_identifier GlueCatalog#data_lake_principal_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#data_lake_principal_identifier GlueCatalog#data_lake_principal_identifier}.'''
         result = self._values.get("data_lake_principal_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2417,9 +2150,9 @@ class GlueCatalogFederatedCatalog:
         identifier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#connection_name GlueCatalog#connection_name}.
-        :param connection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#connection_type GlueCatalog#connection_type}.
-        :param identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#identifier GlueCatalog#identifier}.
+        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#connection_name GlueCatalog#connection_name}.
+        :param connection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#connection_type GlueCatalog#connection_type}.
+        :param identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#identifier GlueCatalog#identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fa214c6167f56ff689e4471d38c0fe40ca3320dacec42a9cab96edd64571a338)
@@ -2436,19 +2169,19 @@ class GlueCatalogFederatedCatalog:
 
     @builtins.property
     def connection_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#connection_name GlueCatalog#connection_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#connection_name GlueCatalog#connection_name}.'''
         result = self._values.get("connection_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def connection_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#connection_type GlueCatalog#connection_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#connection_type GlueCatalog#connection_type}.'''
         result = self._values.get("connection_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#identifier GlueCatalog#identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#identifier GlueCatalog#identifier}.'''
         result = self._values.get("identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2630,7 +2363,7 @@ class GlueCatalogFederatedCatalogOutputReference(
 class GlueCatalogTargetRedshiftCatalog:
     def __init__(self, *, catalog_arn: builtins.str) -> None:
         '''
-        :param catalog_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#catalog_arn GlueCatalog#catalog_arn}.
+        :param catalog_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#catalog_arn GlueCatalog#catalog_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7bda0e9070aca311e4b7809d0c9f53da1517a1350db93786fbfb77ae21993df1)
@@ -2641,7 +2374,7 @@ class GlueCatalogTargetRedshiftCatalog:
 
     @builtins.property
     def catalog_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#catalog_arn GlueCatalog#catalog_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#catalog_arn GlueCatalog#catalog_arn}.'''
         result = self._values.get("catalog_arn")
         assert result is not None, "Required property 'catalog_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -2787,9 +2520,9 @@ class GlueCatalogTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#create GlueCatalog#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#delete GlueCatalog#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#update GlueCatalog#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#create GlueCatalog#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#delete GlueCatalog#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#update GlueCatalog#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5daff378fae547ba67953e2c5b6c7fb399f99bba4071d33126ed3a194db1ad5f)
@@ -2808,7 +2541,7 @@ class GlueCatalogTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#create GlueCatalog#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#create GlueCatalog#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2817,7 +2550,7 @@ class GlueCatalogTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#delete GlueCatalog#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#delete GlueCatalog#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2826,7 +2559,7 @@ class GlueCatalogTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_catalog#update GlueCatalog#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_catalog#update GlueCatalog#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2957,11 +2690,7 @@ __all__ = [
     "GlueCatalogCatalogPropertiesOutputReference",
     "GlueCatalogConfig",
     "GlueCatalogCreateDatabaseDefaultPermissions",
-    "GlueCatalogCreateDatabaseDefaultPermissionsList",
-    "GlueCatalogCreateDatabaseDefaultPermissionsOutputReference",
     "GlueCatalogCreateDatabaseDefaultPermissionsPrincipal",
-    "GlueCatalogCreateDatabaseDefaultPermissionsPrincipalList",
-    "GlueCatalogCreateDatabaseDefaultPermissionsPrincipalOutputReference",
     "GlueCatalogCreateTableDefaultPermissions",
     "GlueCatalogCreateTableDefaultPermissionsList",
     "GlueCatalogCreateTableDefaultPermissionsOutputReference",
@@ -3323,97 +3052,9 @@ def _typecheckingstub__50cb2e3c6c5b092203876219f2d0fdcab80bc7bf97c32ec1e2d14de96
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__63f77704141a80cd55e98af6ce3e56f3d1999a8c1bc63f2926577d24e3ede354(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9f0c46c9cdfd2978f35e685ed5085a0786da89d4e19afe16966b3fcac88df6e5(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ba1d9d41e5b12deceba2bee170866bcd40768c7fca001700fc6c14aa2b9b5f57(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[GlueCatalogCreateDatabaseDefaultPermissions]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7982348dbcf04bec0ed4f91ea6ed1757cbbd499e49a664ba4271e872bb1e0200(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a61c1a07527d9e7e0481a7a2f23fc72c0699368bfceb9da138c41219548901ac(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[GlueCatalogCreateDatabaseDefaultPermissionsPrincipal, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__71d2dfb95c0983d9158d362cdc74908c4e6a6bc5772cd3cae38c75ea8976d0a0(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fa9766c2b0d42ecdb5b5aeb82efbe3d17a5a56c1a27dc54b7f200e2db477c0fc(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, GlueCatalogCreateDatabaseDefaultPermissions]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__132aa384faadad3ca7aa0b5d0999a235b1609e992c994aaa30d80cc7b536928b(
     *,
     data_lake_principal_identifier: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b9a27973e28341544452e905b476efbba57862b9005053019e3d985696b6001(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ecdfa79363ceb19a15e76cd75394eae394f5128533bb7f78a799437fa171d91(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f7bfacf29b3e1a8ef869fb9d89812880bd1961ab97815b589e6e883c12fa533c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[GlueCatalogCreateDatabaseDefaultPermissionsPrincipal]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__edc64af9952a9575174666cd87b23d721b5e8bd8f7cb957c10abadd3417b2489(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a8ccc48aa25c8b01d2fc93f3998a13a1a9ab8b5096979c7f1b281f43725ee0d4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4a2f314ac699d118d4476bb3e7cc90168296c303bdb458213ba482ad31778133(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, GlueCatalogCreateDatabaseDefaultPermissionsPrincipal]],
 ) -> None:
     """Type checking stubs"""
     pass

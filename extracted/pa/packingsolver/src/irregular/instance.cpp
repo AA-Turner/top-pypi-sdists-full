@@ -898,6 +898,18 @@ void Instance::write(
             json["bin_types"][bin_type_id]["defects"][defect_id]["defect_type"] = defect.type;
             json["bin_types"][bin_type_id]["defects"][defect_id]["item_defect_minimum_spacing"] = defect.item_defect_minimum_spacing;
         }
+        // Bin fixed items.
+        for (Counter fixed_item_pos = 0;
+                fixed_item_pos < (Counter)bin_type.fixed_items.size();
+                ++fixed_item_pos) {
+            const FixedItem& fixed_item = bin_type.fixed_items[fixed_item_pos];
+            nlohmann::json& json_fixed_item = json["bin_types"][bin_type_id]["fixed_items"][fixed_item_pos];
+            json_fixed_item["item_type_id"] = fixed_item.item_type_id;
+            json_fixed_item["bl_corner"]["x"] = fixed_item.bl_corner.x;
+            json_fixed_item["bl_corner"]["y"] = fixed_item.bl_corner.y;
+            json_fixed_item["angle"] = fixed_item.angle;
+            json_fixed_item["mirror"] = fixed_item.mirror;
+        }
         // Bin resources.
         for (ResourceId resource_id = 0;
                 resource_id < bin_type.number_of_resources();
@@ -947,6 +959,8 @@ void Instance::write(
                 ++item_shape_pos) {
             const ItemShape& item_shape = item_type.shapes[item_shape_pos];
             json["item_types"][item_type_id]["shapes"][item_shape_pos] = item_shape.shape_orig.to_json();
+            if (item_shape.quality_rule != -1)
+                json["item_types"][item_type_id]["shapes"][item_shape_pos]["quality_rule"] = item_shape.quality_rule;
         }
     }
 
@@ -960,6 +974,12 @@ void Instance::write(
     leftover_value_type_ss << parameters().leftover_value_type;
     json["parameters"]["leftover_value_type"] = leftover_value_type_ss.str();
     json["parameters"]["leftover_all_bins"] = parameters().leftover_all_bins;
+    for (const std::vector<uint8_t>& quality_rule: parameters().quality_rules) {
+        nlohmann::json json_quality_rule = nlohmann::json::array();
+        for (uint8_t value: quality_rule)
+            json_quality_rule.push_back((bool)value);
+        json["parameters"]["quality_rules"].push_back(json_quality_rule);
+    }
 
     file << std::setw(4) << json << std::endl;
 }

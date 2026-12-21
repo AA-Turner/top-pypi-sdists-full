@@ -2,12 +2,12 @@
 
 use crate::planner_resolution::constants::BOUNDED_BACKFILL;
 use crate::planner_resolution::main::cursor::config_str::config_str;
-use crate::planner_resolution::main::cursor::model_cursor_overrides::model_cursor_overrides;
 use crate::planner_resolution::main::cursor::plan_cursor_bounds::plan_cursor_bounds;
 use crate::planner_resolution::main::cursor::resolve_effective_timestamp_grain::resolve_effective_timestamp_grain;
 use crate::planner_resolution::models::CursorWindowInputs;
 use sqlbuild_host::entries::models::ExecutorHost;
 use sqlbuild_python_base::records::main::construct::new_plain_error::new_plain_error;
+use sqlbuild_python_project::compiled_views::main::compiled_models::name_object::name_object;
 
 use crate::plan_output::main::resolve_bounded_cursor_override::resolve_bounded_cursor_override;
 use crate::planner_resolution::_helpers::cursor::cursor_bounds::compute_cursor_bounds;
@@ -20,7 +20,8 @@ use crate::planner_resolution::_helpers::references::values::string;
 use crate::planner_resolution::_helpers::safety::future_safety::resolve_future_cursor_safety;
 use crate::planner_strategy::main::model_entries::resolve_microbatch_lookback::resolve_microbatch_lookback;
 use dagnet_cursor::algebra::main::compare::compare;
-use dagnet_cursor::algebra::models::{Scalar, ScalarValue, Timestamp, ZoneOffset};
+use dagnet_cursor::algebra::main::parse_duration::parse_duration;
+use dagnet_cursor::algebra::models::{DurationSpan, Scalar, ScalarValue, Timestamp, ZoneOffset};
 use dagnet_cursor::planner::main::cursor_end_clamp::cursor_end_clamp;
 use dagnet_cursor::planner::main::exclusive_end_override::exclusive_end_override;
 use dagnet_cursor::planner::main::rolling_window::rolling_window;
@@ -47,7 +48,6 @@ use sqlbuild_python_front::cursor::main::values::replaced::replaced;
 use sqlbuild_python_front::cursor::models::CursorSession;
 use sqlbuild_python_front::model_config::main::config::config_cursor_bound::config_cursor_bound as typed_cursor_bound;
 use sqlbuild_python_front::model_config::main::config::model_values::model_values;
-use sqlbuild_python_project::compiled_views::main::compiled_models::name_object::name_object;
 use sqlbuild_python_project::planner_phases::main::object::object;
 use std::cmp::Ordering;
 
@@ -181,6 +181,11 @@ fn timestamp_value<'py>(clock: &Bound<'py, PyAny>, scalar: &Scalar) -> PyResult<
     )
 }
 
+/// Whether `value` is an all-zero duration such as `0d`, which `parse_duration` rejects.
+fn is_zero_duration(value: &str) -> bool {
+    parse_duration(value).is_none() && parse_duration(&value.replace('0', "1")).is_some()
+}
+
 /// The invocation-anchored rolling microbatch window, or `None` without a grain or lookback.
 fn rolling_window_bounds<'py>(
     model: &Bound<'py, PyAny>,
@@ -197,7 +202,16 @@ fn rolling_window_bounds<'py>(
     } else {
         string(py, "")
     };
-    let span = duration(&lookback)?;
+    let span = match duration(&lookback)? {
+        None if is_zero_duration(&lookback.extract::<String>()?) => Some(DurationSpan {
+            months: 0,
+            days: 0,
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+        }),
+        span => span,
+    };
     let (Some(span), false) = (span, grain.is_none()) else {
         return Ok(py.None().into_bound(py));
     };
@@ -377,7 +391,17 @@ pub(crate) fn microbatch_range<'py>(
     let strategy = config_str(model, "microbatch_strategy")?;
     if strategy.eq(ROLLING_WINDOW)? {
         let rolling = rolling_window_bounds(model, &inputs.invocation_time)?;
-        if (inputs.full_refresh || inputs.replaces_relation) && !rolling.is_none() {
+        if rolling.is_none() {
+            return Err(compile_input_error(
+                py,
+                format!(
+                    "model '{}': cannot resolve the rolling_window range: set cursor_grain and a \
+                     lookback such as 0d or 2d, or pass both --start-cursor and --end-cursor",
+                    name_object(model)?.str()?
+                ),
+            ));
+        }
+        if inputs.full_refresh || inputs.replaces_relation {
             let cursor_start = config_bound(model, "cursor_start")?;
             if !cursor_start.is_none() {
                 return replace(&rolling, &[("start", cursor_start)]);
@@ -484,21 +508,4 @@ pub(crate) fn compute_microbatch_range<'py>(
         (&WINDOW_REQUIRED, &WINDOW_OPTIONAL),
     )?;
     microbatch_range(&args.value("model")?, &window_inputs(&args)?)
-}
-
-/// Resolve typed cursor overrides to generic start/end for one model.
-#[pyfunction]
-#[pyo3(signature = (*, model, cursor_overrides, start_cursor_override, end_cursor_override))]
-pub(crate) fn resolve_cursor_overrides<'py>(
-    model: &Bound<'py, PyAny>,
-    cursor_overrides: &Bound<'py, PyAny>,
-    start_cursor_override: Bound<'py, PyAny>,
-    end_cursor_override: Bound<'py, PyAny>,
-) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-    let (window, _) = model_cursor_overrides(
-        model,
-        cursor_overrides,
-        (start_cursor_override, end_cursor_override),
-    )?;
-    Ok(window)
 }

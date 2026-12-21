@@ -315,6 +315,16 @@ pub struct FootnoteRef {
     pub byte_offset: usize,
 }
 
+/// A wiki separator cuts through a link or image. Keep the resolved
+/// reference and any image path for validation, without an editable label.
+pub(crate) struct ClippedLabel<'a> {
+    pub line: usize,
+    pub start_col: usize,
+    pub span: Range<usize>,
+    pub image_url: Option<Cow<'a, str>>,
+    pub reference_id: Option<String>,
+}
+
 /// Parsed image information
 #[derive(Debug, Clone)]
 pub struct ParsedImage<'a> {
@@ -594,7 +604,13 @@ impl<'a> ParsedHeading<'a> {
     /// on its last, across the line breaks and container prefixes between them.
     #[must_use]
     pub fn text_byte_range(&self, source: &str) -> Range<usize> {
-        text_byte_range(self.heading, self.text_line_infos, source)
+        self.text_byte_range_with_flavor(source, crate::config::MarkdownFlavor::Standard)
+    }
+
+    /// Byte range of the heading text, recognizing flavor-specific marker forms.
+    #[must_use]
+    pub fn text_byte_range_with_flavor(&self, source: &str, flavor: crate::config::MarkdownFlavor) -> Range<usize> {
+        text_byte_range(self.heading, self.text_line_infos, source, flavor)
     }
 
     /// Position of the heading text as `(line, column, end_line, end_column)`,
@@ -604,7 +620,7 @@ impl<'a> ParsedHeading<'a> {
     /// of a setext heading whose paragraph spans more than one.
     #[must_use]
     pub fn text_position_range(&self, ctx: &super::LintContext) -> (usize, usize, usize, usize) {
-        let range = self.text_byte_range(ctx.content);
+        let range = self.text_byte_range_with_flavor(ctx.content, ctx.flavor);
         let (line, column) = ctx.offset_to_line_col(range.start);
         let (end_line, end_column) = ctx.offset_to_line_col(range.end);
         (line, column, end_line, end_column)
@@ -612,10 +628,23 @@ impl<'a> ParsedHeading<'a> {
 }
 
 /// See [`ParsedHeading::text_byte_range`].
-fn text_byte_range(heading: &HeadingInfo, text_lines: &[LineInfo], source: &str) -> Range<usize> {
+fn text_byte_range(
+    heading: &HeadingInfo,
+    text_lines: &[LineInfo],
+    source: &str,
+    flavor: crate::config::MarkdownFlavor,
+) -> Range<usize> {
     let first_line = &text_lines[0];
     let first = first_line.content(source);
     let content_start = heading.content_column.min(first.len());
+    // The parser removes closing hashes and joins Setext lines before
+    // recognizing one ID. A second pass over a shorter suffix can mistake
+    // visible text for another ID.
+    let mdx_boundary = if flavor == crate::config::MarkdownFlavor::MDX {
+        crate::utils::header_id_utils::mdx_heading_id_source_start(&heading.raw_text)
+    } else {
+        None
+    };
     // An ATX heading's text is written on its line after the marker and ends
     // before its closing sequence, the attribute list a custom ID sits in and
     // an anchor element, each of which the source is walked back over. The
@@ -624,12 +653,17 @@ fn text_byte_range(heading: &HeadingInfo, text_lines: &[LineInfo], source: &str)
     // boundary whatever that markup holds.
     if matches!(heading.style, HeadingStyle::ATX) {
         let region = &first[content_start..];
-        let mut end = crate::utils::header_id_utils::heading_text_end(region);
-        if heading.has_closing_sequence
-            && let Some(text) = region[..end].trim_end().strip_suffix(heading.closing_sequence.as_str())
-        {
-            end = crate::utils::header_id_utils::heading_text_end(text);
-        }
+        let end = if let Some(end) = mdx_boundary.filter(|&end| region.starts_with(&heading.raw_text[..end])) {
+            end
+        } else {
+            let mut end = crate::utils::header_id_utils::heading_text_end(region);
+            if heading.has_closing_sequence
+                && let Some(text) = region[..end].trim_end().strip_suffix(heading.closing_sequence.as_str())
+            {
+                end = crate::utils::header_id_utils::heading_text_end(text);
+            }
+            end
+        };
         let start = region[..end].find(&heading.text).unwrap_or(0);
         let offset = first_line.byte_offset + content_start;
         return offset + start..offset + end;
@@ -640,6 +674,36 @@ fn text_byte_range(heading: &HeadingInfo, text_lines: &[LineInfo], source: &str)
     // only those is not text, so the end moves up past it, never above the
     // first line.
     let start = first_line.byte_offset + content_start;
+    if let Some(boundary) = mdx_boundary {
+        let mut visible = &heading.raw_text[..boundary];
+        for (index, line) in text_lines.iter().enumerate() {
+            let content = line.content(source);
+            let prefix = if index == 0 {
+                content_start
+            } else if line.is_setext_heading_text {
+                // In an unquoted paragraph an indented '>' is literal text.
+                line.indent
+            } else {
+                line.blockquote.as_ref().map_or(line.indent, |quote| quote.prefix.len())
+            };
+            let body = &content[prefix.min(content.len())..];
+            let text = body.trim_matches([' ', '\t']);
+            if text.starts_with(visible) {
+                let indent = body.len() - body.trim_start_matches([' ', '\t']).len();
+                return start..line.byte_offset + prefix + indent + visible.len();
+            }
+            // A line break contributes one space to the paragraph. A hard
+            // break consumes its final backslash as well.
+            let Some(rest) = visible
+                .strip_prefix(text)
+                .or_else(|| visible.strip_prefix(text.strip_suffix('\\')?))
+                .and_then(|rest| rest.strip_prefix(' '))
+            else {
+                break;
+            };
+            visible = rest;
+        }
+    }
     let end = text_lines
         .iter()
         .rev()
@@ -649,7 +713,11 @@ fn text_byte_range(heading: &HeadingInfo, text_lines: &[LineInfo], source: &str)
                 Some(quote) => (quote.prefix.len().min(content.len()), quote.content.as_str()),
                 None => (line.indent, &content[line.indent..]),
             };
-            let text_end = crate::utils::header_id_utils::heading_text_end(text);
+            let text_end = if mdx_boundary.is_some() {
+                crate::utils::header_id_utils::heading_text_end_with_flavor(text, flavor)
+            } else {
+                crate::utils::header_id_utils::heading_text_end(text)
+            };
             (text_end > 0).then(|| line.byte_offset + text_start + text_end)
         })
         .unwrap_or(start);

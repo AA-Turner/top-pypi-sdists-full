@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-lcms2
-Version: 0.8.2
+Version: 0.10.1
 Summary: Color management for NumPy: LittleCMS2 bindings, color spaces, ICC profile authoring and colormaps
 Author-email: Josue N Rivera <josuevaldez1.com@gmail.com>
 License-Expression: MIT
@@ -80,17 +80,19 @@ all backed by [LittleCMS 2](https://github.com/mm2/Little-CMS).
 | Feature | What you get |
 |---|---|
 | One-call conversion | `lcms2.convert(img, "sRGB", "Display P3")`: pixel formats come from the array's dtype and shape. |
-| Profiles | 26 built-ins (sRGB, Display P3, Adobe RGB, ProPhoto, Rec.2020, Lab, XYZ, …), ICC files, bytes; read and edit header, text and tags. |
-| Transforms | Rendering intents, black-point compensation, soft proofing with gamut check, multi-profile chains, device links. |
+| Profiles | 26 built-ins (sRGB, Display P3, Adobe RGB, ProPhoto, Rec.2020, Lab, XYZ, …), ICC files, bytes; read and edit header, text (several languages), tags and a metadata dictionary; fast gamut boundary tests. |
+| Transforms | Rendering intents, black-point compensation, soft proofing with gamut check, multi-profile chains, device links, `.cube` 3D LUTs (load and write). |
 | Fast and safe | The GIL is released during transforms; any contiguity or stride; alpha channels carried through. |
 | Color spaces | OKLab, OKLCh, CIE LCh, HSV, HWB, Display P3, Rec.2100 PQ/HLG, … as NumPy functions, mixed freely with ICC profiles. |
 | ICC authoring | `lcms2.Profile(my_space)` traces your NumPy `to_xyz`/`from_xyz` into an exact ICC v4/v5 profile. |
 | Colorimetry | ΔE 76/94/2000/CMC/BFD, CIECAM02, white point ⇄ color temperature, chromatic adaptation. |
-| Tone curves | Gamma, parametric and tabulated curves; evaluate, invert, join, estimate gamma. |
+| Tone curves | Gamma, parametric and tabulated curves; segmented curves; evaluate, invert, join; estimate the gamma of RGB profiles. |
 | Colormaps | Perceptually uniform colormaps in OKLab, gamut-mapped, color-vision-deficiency simulation, matplotlib export. |
 | Measurement data | Read and write CGATS / IT8 files. |
 
-Wheels for Windows, Linux and macOS (x86-64 and ARM64) on Python 3.10 and later, including free-threaded 3.14t and 3.15t, and PyPy 3.11; Pyodide 314+ wheels on PyPI. NumPy is the only dependency.
+Wheels on PyPI for Windows (x86-64, ARM64, 32-bit), Linux (glibc and musl, x86-64 and ARM64) and macOS (Intel and Apple
+silicon): CPython 3.10 and later, including free-threaded 3.14t and 3.15t, PyPy 3.11, and Pyodide 314+ in the browser.
+NumPy 2.0+ is the only dependency; LittleCMS is compiled in.
 
 ## Install
 
@@ -180,7 +182,7 @@ lcms2.delta_e(lab1, lab2, method="cmc", l=2, c=1)
 import matplotlib.pyplot as plt
 
 cm = lcms2.Colormap.from_colors(["#0b1a3a", "#f08a24", "#fff6d5"])   # interpolated in OKLab
-cm = lcms2.Colormap.get("sunrise")            # built-ins: lcms2.colormap.list()
+cm = lcms2.Colormap.get("sunrise")            # Colormap.names() lists the built-ins
 
 rgb = cm(np.linspace(0, 1, 256))              # (256, 3) floats; bytes=True for uint8
 cm.is_lightness_monotonic(), cm.uniformity()

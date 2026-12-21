@@ -29,7 +29,8 @@ from ...app_server.session.models.history import (
     HistoryEntry,
     InputContextMessageHistoryEntry,
     MessageHistoryEntry,
-    NoticeHistoryEntry,
+    ToolCallHistoryEntry,
+    ToolResultHistoryEntry,
 )
 from ...app_server.session.models.state import (
     CancelledTermination,
@@ -40,6 +41,7 @@ from ...app_server.session.models.state import (
 from ...app_server.session.transport import SessionRewindRejectedCode
 from ...core import protocol as core_protocol
 from ..content import to_session_content
+from ..processes import background_process_id
 from .preview import first_prompt_preview
 
 
@@ -76,6 +78,19 @@ class RewindPlan:
     # The Session's preview once rewound: its first prompt that the rewind keeps, or empty when
     # it keeps none.
     kept_preview: str
+    # Background processes whose `process.start` tool result lies in the removed history.
+    removed_process_ids: frozenset[str] = frozenset()
+    # `(action_id, call_id)` pairs from removed `process.start` entries, so starts abandoned before
+    # returning a `processId` still resolve to their deterministic process IDs.
+    removed_process_start_calls: tuple[tuple[str, str], ...] = ()
+
+    def removed_process_ids_for(self, session_id: str) -> frozenset[str]:
+        if not self.removed_process_start_calls:
+            return self.removed_process_ids
+        return self.removed_process_ids | frozenset(
+            background_process_id(session_id, action_id, call_id)
+            for action_id, call_id in self.removed_process_start_calls
+        )
 
 
 @dataclass(frozen=True)
@@ -147,11 +162,7 @@ def plan_rewind(
     ):
         anchor_turn_ids = set(anchor_turn.history_entry_ids)
         cut_position = min(
-            (
-                idx
-                for idx, entry in enumerate(entries[:position])
-                if isinstance(entry, NoticeHistoryEntry) and entry.id in anchor_turn_ids
-            ),
+            (idx for idx, entry in enumerate(entries[:position]) if entry.id in anchor_turn_ids),
             default=position,
         )
     removed = entries[cut_position:]
@@ -169,6 +180,7 @@ def plan_rewind(
     unfinished_turn_ids = {turn.id for turn in turns if _ended_early(turn)}
     compactions = [index for index, entry in enumerate(entries) if _is_compaction(entry)]
     since = compactions[-1] + 1 if compactions else 0
+    removed_process_ids, removed_process_start_calls = _removed_process_starts(entries, removed)
     return RewindPlan(
         anchor=anchor,
         from_index=entries[cut_position].index,
@@ -191,7 +203,51 @@ def plan_rewind(
         rewrites_possible=rewrites_possible,
         removed_capability_sources=_kept_capability_texts(entries[:cut_position], removed),
         kept_preview=first_prompt_preview(entries[:cut_position]),
+        removed_process_ids=removed_process_ids,
+        removed_process_start_calls=removed_process_start_calls,
     )
+
+
+def _tool_entry_action_id(entry_id: str, suffix: str) -> str | None:
+    if not entry_id.startswith("history:") or not entry_id.endswith(suffix):
+        return None
+    action_id = entry_id[len("history:") : -len(suffix)]
+    if not action_id or ":tool:" in action_id or action_id.endswith(":settled"):
+        return None
+    return action_id
+
+
+def _removed_process_starts(
+    entries: Sequence[HistoryEntry], removed: Sequence[HistoryEntry]
+) -> tuple[frozenset[str], tuple[tuple[str, str], ...]]:
+    start_call_ids = {
+        entry.tool_call_id
+        for entry in entries
+        if isinstance(entry, ToolCallHistoryEntry) and entry.name == "process.start"
+    }
+    process_ids: set[str] = set()
+    start_calls: set[tuple[str, str]] = set()
+    for entry in removed:
+        if isinstance(entry, ToolCallHistoryEntry) and entry.name == "process.start":
+            action_id = _tool_entry_action_id(entry.id, ":call")
+            if action_id is not None:
+                start_calls.add((action_id, entry.tool_call_id))
+            continue
+        if not isinstance(entry, ToolResultHistoryEntry):
+            continue
+        is_start = entry.name == "process.start" or (
+            entry.name is None and entry.tool_call_id in start_call_ids
+        )
+        if not is_start:
+            continue
+        if isinstance(entry.result, dict):
+            process_id = entry.result.get("processId")
+            if isinstance(process_id, str) and process_id:
+                process_ids.add(process_id)
+        action_id = _tool_entry_action_id(entry.id, ":result")
+        if action_id is not None:
+            start_calls.add((action_id, entry.tool_call_id))
+    return frozenset(process_ids), tuple(sorted(start_calls))
 
 
 def locate_cut(seed: core_protocol.ConversationSeed, plan: RewindPlan) -> ConversationCut:

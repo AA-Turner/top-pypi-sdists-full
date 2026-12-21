@@ -64,6 +64,7 @@ from cayu._application_task_types import ApplicationTaskTypes
 from cayu._application_workflow_entrances import WorkflowEntrances
 from cayu._event_schema import private_event_linkage_value
 from cayu._store_notices import resolve_notice_store
+from cayu._store_task_steps import resolve_task_step_store
 from cayu._task_wait import collect_failures, combine_drain_results, wait_until_idle
 from cayu._validation import (
     canonical_bounded_durable_json_bytes,
@@ -148,20 +149,6 @@ from cayu.collaboration._clarification_deliveries import (
     ClarificationDeliveryIntent,
     ClarificationDeliveryReceipt,
 )
-from cayu.collaboration._clarification_recovery_types import (
-    ClarificationDeliveryRecovery,
-    ClarificationDueQuestionPage,
-    ClarificationExpiryReceipt,
-    ClarificationExpiryRequest,
-    ClarificationPendingDeliveryPage,
-    ClarificationPendingServicePage,
-    ClarificationServiceInspectionPage,
-    ClarificationServiceRecovery,
-)
-from cayu.collaboration._clarification_reply_api import (
-    ClarificationReplyAcceptance,
-    ClarificationReplyRequest,
-)
 from cayu.collaboration._clarification_service_api import (
     ClarificationServiceReceipt,
     ClarificationServiceRequest,
@@ -186,19 +173,9 @@ from cayu.collaboration._permits import (
     PermitSettlementReader,
     ReceivingSettlementReceipt,
 )
-from cayu.collaboration._planning_records import (
-    RequestPlanningCursor,
-    RequestPlanningPage,
-    RequestPlanningRecord,
-)
 from cayu.collaboration._request_coordinator import RequestCoordinator
 from cayu.collaboration._session_export_coordinator import SessionExportCoordinator
 from cayu.collaboration._wait_coordinator import WaitCoordinator
-from cayu.collaboration._wait_discovery import (
-    WaitDiscoveryCursor,
-    WaitDiscoveryPage,
-    WaitRecovery,
-)
 from cayu.collaboration.access import (
     CollaborationAccessContext,
     CollaborationRegistration,
@@ -600,10 +577,6 @@ from cayu.runtime.session_closure import (
     SessionClosureStore,
     TaskSessionClosureStore,
 )
-from cayu.runtime.session_steering import (
-    SessionSteeringReceipt,
-    StopAfterCurrentToolRoundRequest,
-)
 from cayu.runtime.tool_effects import (
     ToolEffectConflict,
     ToolEffectReceipt,
@@ -779,6 +752,7 @@ from cayu.tasks.scheduling import (
     TaskScheduleEvent,
     TaskScheduleReceipt,
 )
+from cayu.tasks.steps import TaskStepStore
 from cayu.tasks.store import TaskStore
 from cayu.tasks.types import TaskTypeSpec
 from cayu.tasks.worker import abandoned_task_lease_operations
@@ -840,11 +814,32 @@ RegisteredEnvironment = runtime_records.RegisteredEnvironment
 _WorkerStepResult = TypeVar("_WorkerStepResult")
 
 if TYPE_CHECKING:
+    from fastapi import APIRouter
+
     from cayu.approvals.authorization_grant_hosting import ToolAuthorizationGrantHosting
     from cayu.approvals.tool_call_preauthorization_hosting import (
         ToolCallPreauthorizationHosting,
     )
+    from cayu.collaboration._clarification_recovery_types import (
+        ClarificationDeliveryRecovery,
+        ClarificationDueQuestionPage,
+        ClarificationExpiryReceipt,
+        ClarificationExpiryRequest,
+        ClarificationPendingDeliveryPage,
+        ClarificationPendingServicePage,
+        ClarificationServiceInspectionPage,
+        ClarificationServiceRecovery,
+    )
+    from cayu.collaboration._clarification_reply_api import (
+        ClarificationReplyAcceptance,
+        ClarificationReplyRequest,
+    )
     from cayu.collaboration._contracts import OperationRef
+    from cayu.collaboration._planning_records import (
+        RequestPlanningCursor,
+        RequestPlanningPage,
+        RequestPlanningRecord,
+    )
     from cayu.collaboration._producer_cleanup_finalization import ProducerCleanupFinalized
     from cayu.collaboration._producer_contracts import (
         ProducerCompletionRecord,
@@ -863,6 +858,11 @@ if TYPE_CHECKING:
     from cayu.collaboration._producer_inspection import ProducerOutputInspection
     from cayu.collaboration._producer_progress_contracts import ProducerProgressOccurrence
     from cayu.collaboration._producer_recovery import ProducerOutputRecovery, ProducerPendingPage
+    from cayu.collaboration._wait_discovery import (
+        WaitDiscoveryCursor,
+        WaitDiscoveryPage,
+        WaitRecovery,
+    )
     from cayu.evals.runtime_replay import RuntimeReplayReport, RuntimeReplayRequest
     from cayu.external_wait_hosting import ExternalWaitHosting
     from cayu.runtime import CostAccountingSnapshot
@@ -872,6 +872,11 @@ if TYPE_CHECKING:
     )
     from cayu.runtime._producer_retirement import ProducerCleanupReclamation
     from cayu.runtime._session_continuation_resume import _ResumeAdmissionHandoff
+    from cayu.runtime.session_steering import (
+        SessionSteeringReceipt,
+        StopAfterCurrentToolRoundRequest,
+    )
+    from cayu.server.cloud_webhooks import CloudWebhookDelivery, CloudWebhookReceiver
     from cayu.sessions._participant_discovery import (
         ParticipantSessionCursor,
         ParticipantSessionReference,
@@ -992,6 +997,7 @@ class CayuApp(
         resource_access_policy: ResourceAccessPolicy | None = None,
         task_store: TaskStore | None = None,
         task_progress_store: TaskProgressStore | None = None,
+        task_step_store: TaskStepStore | None = None,
         notice_store: NoticeStore | None = None,
         show_knowledge_flags: bool = True,
         knowledge_checks: KnowledgeChecks | None = None,
@@ -1120,6 +1126,9 @@ class CayuApp(
             task_progress_store, TaskProgressStore
         ):
             raise TypeError("task_progress_store must be a TaskProgressStore.")
+        # Without its own, an app on a task store from ``open_application_stores``
+        # keeps saved steps in the store built beside it (``cayu._store_task_steps``).
+        task_step_store = resolve_task_step_store(task_step_store, task_store)
         if notice_store is not None and not isinstance(notice_store, NoticeStore):
             raise TypeError("notice_store must be a NoticeStore.")
         # Without its own, an app on a session store from ``open_application_stores``
@@ -1329,12 +1338,15 @@ class CayuApp(
         )
         self._task_store = task_store
         self._task_progress_store = task_progress_store
+        self._task_step_store = task_step_store
         self._notice_store = notice_store
         # Set when an agent registers a wake tool; task workers then reconcile wakes.
         self._uses_session_wakes = False
         # And when one may wake a call early (``may_wake_early``): its notices and sweep.
         self._early_wakes: Any = None
         self._external_wait_hosting: ExternalWaitHosting | None = None
+        self._cloud_webhook_receiver: CloudWebhookReceiver | None = None
+        self._cloud_webhooks_closed = False
         self._tool_authorization_grant_hosting: ToolAuthorizationGrantHosting | None = None
         self._tool_call_preauthorization_hosting: ToolCallPreauthorizationHosting | None = None
         self._recovery_task_store = task_store
@@ -6155,6 +6167,61 @@ class CayuApp(
     host_tool_call_preauthorizations = _host_tool_call_preauthorizations
     tool_call_preauthorization_hosting = property(_tool_call_preauthorization_hosting)
 
+    def on_webhook_endpoint(
+        self, name: str, *, task: TaskCreate | Callable[[CloudWebhookDelivery], TaskCreate]
+    ) -> None:
+        """Make each delivery Cayu Cloud sends from webhook endpoint ``name`` one task.
+
+        ``task`` is a ``TaskCreate`` template without ``task_id`` or ``input``, whose input
+        each delivery fills, or a function building one from the
+        :class:`~cayu.server.cloud_webhooks.CloudWebhookDelivery`. ``name`` is the
+        endpoint's name on Cayu Cloud. ``cayu serve`` and ``create_agent_service`` (not a
+        bare ``create_server``) serve ``POST /.cayu/webhooks/...`` outside their auth, as
+        Cloud's signed token authenticates each delivery. Call it before
+        ``create_agent_service``.
+        """
+
+        self._cloud_webhooks().add_endpoint(name, task=task)
+
+    def on_connection_event(
+        self,
+        slot: str,
+        *,
+        events: Iterable[str],
+        task: TaskCreate | Callable[[CloudWebhookDelivery], TaskCreate],
+    ) -> None:
+        """Make each of ``events`` Cayu Cloud sends through connection slot ``slot`` one task.
+
+        ``events`` are the sender's: ``app_mention`` for a Slack mention, or an event and
+        action such as ``pull_request.opened``, where ``pull_request`` takes every action.
+        The slot must be declared (``require_connection`` or an agent's connector tools) by
+        the time the service is built. ``task`` and the route are as
+        :meth:`on_webhook_endpoint`'s; one slot may send different events to different tasks.
+        """
+
+        self._cloud_webhooks().add_connection_event(slot, events=events, task=task)
+
+    def _cloud_webhooks(self) -> CloudWebhookReceiver:
+        from cayu.server.cloud_webhooks import CloudWebhookReceiver
+
+        if self._cloud_webhooks_closed:
+            raise ValueError(
+                "Subscribe to Cayu Cloud webhooks before create_agent_service(...) or "
+                "cayu serve builds the service."
+            )
+        if self._cloud_webhook_receiver is None:
+            self._cloud_webhook_receiver = CloudWebhookReceiver(self)
+        return self._cloud_webhook_receiver
+
+    def _cloud_webhook_router(self, *, allow_insecure_loopback: bool) -> APIRouter | None:
+        """Close webhook subscriptions, subscribed or not, and build their route, if any."""
+
+        self._cloud_webhooks_closed = True
+        receiver = self._cloud_webhook_receiver
+        if receiver is None:
+            return None
+        return receiver.router(allow_insecure_loopback=allow_insecure_loopback)
+
     def register_task_type(self, spec: TaskTypeSpec) -> TaskTypeSpec:
         """Declare a public task type without starting or scheduling work."""
         return self._task_types.register(spec)
@@ -6443,6 +6510,16 @@ class CayuApp(
         """Where the app's tasks report progress (``cayu.tasks.progress``), or ``None``."""
 
         return self._task_progress_store
+
+    @property
+    def task_step_store(self) -> TaskStepStore | None:
+        """Where the app's task handlers save finished steps (``cayu.tasks.steps``), or ``None``.
+
+        Pass it to ``task_steps(app.task_step_store, task)``. An app on the stores of
+        ``open_application_stores`` has the one built beside its task store.
+        """
+
+        return self._task_step_store
 
     @property
     def knowledge_store(self) -> KnowledgeStore | None:

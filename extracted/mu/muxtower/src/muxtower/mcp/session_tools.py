@@ -26,7 +26,7 @@ from muxtower.sessions.launch import agent_may_ask
 from muxtower.sessions.launcher import Launcher
 from muxtower.sessions.models import CreateSession, Session, UpdateSession
 from muxtower.sessions.name_rules import SessionName
-from muxtower.sessions.shell_prefix import refuse, refuse_slash, runtime_prefixes, runtime_slash_commands
+from muxtower.sessions.shell_prefix import refuse, refuse_slash, runtime_prefixes
 from muxtower.teams.service import NOTE_CHARS, ROLE_CHARS, TeamService, fit_role, joined_role
 from muxtower.teams.tasks import TaskService
 
@@ -223,8 +223,9 @@ class SessionTools:
                 self.audit.record(actor, "start_session", session_id, detail)
 
     def _refuse_shell(self, args: StartArgs) -> None:
-        """A first prompt from anyone but the owner, none of whose lines would run as a shell command or a slash
-        command agents may not send (`sessions/shell_prefix.py`); by the runtime as this machine has it."""
+        """A first prompt from anyone but the owner: none of its lines would run as a shell command, and it does
+        not start with a slash command agents may not send (`sessions/shell_prefix.py`); by the runtime as this
+        machine has it."""
         if not args.prompt:
             return
         try:
@@ -233,7 +234,7 @@ class SessionTools:
             return  # not one known here (a node's own): its start says so, or its node runs it
         where = f"a new {runtime.config.display_label} session"
         refuse(args.prompt, runtime_prefixes(runtime), where)
-        refuse_slash(args.prompt, runtime_slash_commands(runtime), where)
+        refuse_slash(args.prompt, runtime, where)
 
     def _archived(self, session_id: str) -> bool:
         try:

@@ -1,7 +1,7 @@
 r'''
 # `aws_organizations_aws_service_access`
 
-Refer to the Terraform Registry for docs: [`aws_organizations_aws_service_access`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/organizations_aws_service_access).
+Refer to the Terraform Registry for docs: [`aws_organizations_aws_service_access`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/organizations_aws_service_access).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class OrganizationsAwsServiceAccess(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.organizationsAwsServiceAccess.OrganizationsAwsServiceAccess",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/organizations_aws_service_access aws_organizations_aws_service_access}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/organizations_aws_service_access aws_organizations_aws_service_access}.'''
 
     def __init__(
         self,
@@ -64,11 +64,11 @@ class OrganizationsAwsServiceAccess(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/organizations_aws_service_access aws_organizations_aws_service_access} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/organizations_aws_service_access aws_organizations_aws_service_access} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param service_principal: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/organizations_aws_service_access#service_principal OrganizationsAwsServiceAccess#service_principal}.
+        :param service_principal: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/organizations_aws_service_access#service_principal OrganizationsAwsServiceAccess#service_principal}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -107,7 +107,7 @@ class OrganizationsAwsServiceAccess(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the OrganizationsAwsServiceAccess to import.
-        :param import_from_id: The id of the existing OrganizationsAwsServiceAccess that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/organizations_aws_service_access#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing OrganizationsAwsServiceAccess that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/organizations_aws_service_access#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the OrganizationsAwsServiceAccess to import is found.
         '''
         if __debug__:
@@ -190,7 +190,7 @@ class OrganizationsAwsServiceAccessConfig(_cdktn_78ede62e.TerraformMetaArguments
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param service_principal: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/organizations_aws_service_access#service_principal OrganizationsAwsServiceAccess#service_principal}.
+        :param service_principal: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/organizations_aws_service_access#service_principal OrganizationsAwsServiceAccess#service_principal}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -290,7 +290,7 @@ class OrganizationsAwsServiceAccessConfig(_cdktn_78ede62e.TerraformMetaArguments
 
     @builtins.property
     def service_principal(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/organizations_aws_service_access#service_principal OrganizationsAwsServiceAccess#service_principal}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/organizations_aws_service_access#service_principal OrganizationsAwsServiceAccess#service_principal}.'''
         result = self._values.get("service_principal")
         assert result is not None, "Required property 'service_principal' is missing"
         return typing.cast(builtins.str, result)

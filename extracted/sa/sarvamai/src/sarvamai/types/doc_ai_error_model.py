@@ -5,6 +5,7 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .doc_ai_error_detail import DocAiErrorDetail
+from .doc_ai_error_model_error import DocAiErrorModelError
 
 
 class DocAiErrorModel(UniversalBaseModel):
@@ -36,6 +37,36 @@ class DocAiErrorModel(UniversalBaseModel):
     errors: typing.Optional[typing.List[DocAiErrorDetail]] = pydantic.Field(default=None)
     """
     Optional list of individual error details.
+    """
+
+    code: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Machine-readable error code, for example `RESULTS_NOT_READY` or `MODEL_INVALID`.
+    """
+
+    message: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The error message without the code prefix.
+    """
+
+    error: typing.Optional[DocAiErrorModelError] = pydantic.Field(default=None)
+    """
+    Present on some errors only, so check the HTTP status and `code` instead. When present, it is `true`, or on a billing error (`402`, and some `403` responses) an object that repeats `code`, `message` and `request_id`.
+    """
+
+    request_id: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The request's ID. Quote it when you contact support.
+    """
+
+    retryable: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    Whether the same request may succeed if you retry it later.
+    """
+
+    job_status: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    On a `409` from the results endpoint: the job's current status.
     """
 
     if IS_PYDANTIC_V2:

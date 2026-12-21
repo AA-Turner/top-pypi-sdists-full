@@ -1,7 +1,7 @@
 r'''
 # `aws_quicksight_data_set`
 
-Refer to the Terraform Registry for docs: [`aws_quicksight_data_set`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set).
+Refer to the Terraform Registry for docs: [`aws_quicksight_data_set`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class QuicksightDataSet(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.quicksightDataSet.QuicksightDataSet",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set aws_quicksight_data_set}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set aws_quicksight_data_set}.'''
 
     def __init__(
         self,
@@ -82,29 +82,29 @@ class QuicksightDataSet(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set aws_quicksight_data_set} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set aws_quicksight_data_set} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param data_set_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_set_id QuicksightDataSet#data_set_id}.
-        :param import_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#import_mode QuicksightDataSet#import_mode}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
-        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#aws_account_id QuicksightDataSet#aws_account_id}.
-        :param column_groups: column_groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_groups QuicksightDataSet#column_groups}
-        :param column_level_permission_rules: column_level_permission_rules block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_level_permission_rules QuicksightDataSet#column_level_permission_rules}
-        :param data_set_usage_configuration: data_set_usage_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_set_usage_configuration QuicksightDataSet#data_set_usage_configuration}
-        :param field_folders: field_folders block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#field_folders QuicksightDataSet#field_folders}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#id QuicksightDataSet#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param logical_table_map: logical_table_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#logical_table_map QuicksightDataSet#logical_table_map}
-        :param permissions: permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#permissions QuicksightDataSet#permissions}
-        :param physical_table_map: physical_table_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#physical_table_map QuicksightDataSet#physical_table_map}
-        :param refresh_properties: refresh_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#refresh_properties QuicksightDataSet#refresh_properties}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#region QuicksightDataSet#region}
-        :param row_level_permission_data_set: row_level_permission_data_set block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#row_level_permission_data_set QuicksightDataSet#row_level_permission_data_set}
-        :param row_level_permission_tag_configuration: row_level_permission_tag_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#row_level_permission_tag_configuration QuicksightDataSet#row_level_permission_tag_configuration}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tags_all QuicksightDataSet#tags_all}.
-        :param use_as: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#use_as QuicksightDataSet#use_as}.
+        :param data_set_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_set_id QuicksightDataSet#data_set_id}.
+        :param import_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#import_mode QuicksightDataSet#import_mode}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#aws_account_id QuicksightDataSet#aws_account_id}.
+        :param column_groups: column_groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_groups QuicksightDataSet#column_groups}
+        :param column_level_permission_rules: column_level_permission_rules block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_level_permission_rules QuicksightDataSet#column_level_permission_rules}
+        :param data_set_usage_configuration: data_set_usage_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_set_usage_configuration QuicksightDataSet#data_set_usage_configuration}
+        :param field_folders: field_folders block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#field_folders QuicksightDataSet#field_folders}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#id QuicksightDataSet#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param logical_table_map: logical_table_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#logical_table_map QuicksightDataSet#logical_table_map}
+        :param permissions: permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#permissions QuicksightDataSet#permissions}
+        :param physical_table_map: physical_table_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#physical_table_map QuicksightDataSet#physical_table_map}
+        :param refresh_properties: refresh_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#refresh_properties QuicksightDataSet#refresh_properties}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#region QuicksightDataSet#region}
+        :param row_level_permission_data_set: row_level_permission_data_set block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#row_level_permission_data_set QuicksightDataSet#row_level_permission_data_set}
+        :param row_level_permission_tag_configuration: row_level_permission_tag_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#row_level_permission_tag_configuration QuicksightDataSet#row_level_permission_tag_configuration}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tags_all QuicksightDataSet#tags_all}.
+        :param use_as: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#use_as QuicksightDataSet#use_as}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -161,7 +161,7 @@ class QuicksightDataSet(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the QuicksightDataSet to import.
-        :param import_from_id: The id of the existing QuicksightDataSet that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing QuicksightDataSet that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the QuicksightDataSet to import is found.
         '''
         if __debug__:
@@ -206,8 +206,8 @@ class QuicksightDataSet(
         disable_use_as_imported_source: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param disable_use_as_direct_query_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#disable_use_as_direct_query_source QuicksightDataSet#disable_use_as_direct_query_source}.
-        :param disable_use_as_imported_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#disable_use_as_imported_source QuicksightDataSet#disable_use_as_imported_source}.
+        :param disable_use_as_direct_query_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#disable_use_as_direct_query_source QuicksightDataSet#disable_use_as_direct_query_source}.
+        :param disable_use_as_imported_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#disable_use_as_imported_source QuicksightDataSet#disable_use_as_imported_source}.
         '''
         value = QuicksightDataSetDataSetUsageConfiguration(
             disable_use_as_direct_query_source=disable_use_as_direct_query_source,
@@ -275,7 +275,7 @@ class QuicksightDataSet(
         refresh_configuration: typing.Union["QuicksightDataSetRefreshPropertiesRefreshConfiguration", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param refresh_configuration: refresh_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#refresh_configuration QuicksightDataSet#refresh_configuration}
+        :param refresh_configuration: refresh_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#refresh_configuration QuicksightDataSet#refresh_configuration}
         '''
         value = QuicksightDataSetRefreshProperties(
             refresh_configuration=refresh_configuration
@@ -294,11 +294,11 @@ class QuicksightDataSet(
         status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#arn QuicksightDataSet#arn}.
-        :param permission_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#permission_policy QuicksightDataSet#permission_policy}.
-        :param format_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#format_version QuicksightDataSet#format_version}.
-        :param namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#namespace QuicksightDataSet#namespace}.
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#arn QuicksightDataSet#arn}.
+        :param permission_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#permission_policy QuicksightDataSet#permission_policy}.
+        :param format_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#format_version QuicksightDataSet#format_version}.
+        :param namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#namespace QuicksightDataSet#namespace}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.
         '''
         value = QuicksightDataSetRowLevelPermissionDataSet(
             arn=arn,
@@ -318,8 +318,8 @@ class QuicksightDataSet(
         status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param tag_rules: tag_rules block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_rules QuicksightDataSet#tag_rules}
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.
+        :param tag_rules: tag_rules block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_rules QuicksightDataSet#tag_rules}
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.
         '''
         value = QuicksightDataSetRowLevelPermissionTagConfiguration(
             tag_rules=tag_rules, status=status
@@ -711,7 +711,7 @@ class QuicksightDataSetColumnGroups:
         geo_spatial_column_group: typing.Optional[typing.Union["QuicksightDataSetColumnGroupsGeoSpatialColumnGroup", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param geo_spatial_column_group: geo_spatial_column_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#geo_spatial_column_group QuicksightDataSet#geo_spatial_column_group}
+        :param geo_spatial_column_group: geo_spatial_column_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#geo_spatial_column_group QuicksightDataSet#geo_spatial_column_group}
         '''
         if isinstance(geo_spatial_column_group, dict):
             geo_spatial_column_group = QuicksightDataSetColumnGroupsGeoSpatialColumnGroup(**geo_spatial_column_group)
@@ -728,7 +728,7 @@ class QuicksightDataSetColumnGroups:
     ) -> typing.Optional["QuicksightDataSetColumnGroupsGeoSpatialColumnGroup"]:
         '''geo_spatial_column_group block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#geo_spatial_column_group QuicksightDataSet#geo_spatial_column_group}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#geo_spatial_column_group QuicksightDataSet#geo_spatial_column_group}
         '''
         result = self._values.get("geo_spatial_column_group")
         return typing.cast(typing.Optional["QuicksightDataSetColumnGroupsGeoSpatialColumnGroup"], result)
@@ -759,9 +759,9 @@ class QuicksightDataSetColumnGroupsGeoSpatialColumnGroup:
         name: builtins.str,
     ) -> None:
         '''
-        :param columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.
-        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#country_code QuicksightDataSet#country_code}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.
+        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#country_code QuicksightDataSet#country_code}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e4fe43687acb7c8c3b548a814d98dcf89f56c4091ece9accf9bb3a5e01ae0c44)
@@ -776,21 +776,21 @@ class QuicksightDataSetColumnGroupsGeoSpatialColumnGroup:
 
     @builtins.property
     def columns(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.'''
         result = self._values.get("columns")
         assert result is not None, "Required property 'columns' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def country_code(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#country_code QuicksightDataSet#country_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#country_code QuicksightDataSet#country_code}.'''
         result = self._values.get("country_code")
         assert result is not None, "Required property 'country_code' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -982,9 +982,9 @@ class QuicksightDataSetColumnGroupsOutputReference(
         name: builtins.str,
     ) -> None:
         '''
-        :param columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.
-        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#country_code QuicksightDataSet#country_code}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.
+        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#country_code QuicksightDataSet#country_code}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
         '''
         value = QuicksightDataSetColumnGroupsGeoSpatialColumnGroup(
             columns=columns, country_code=country_code, name=name
@@ -1041,8 +1041,8 @@ class QuicksightDataSetColumnLevelPermissionRules:
         principals: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param column_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_names QuicksightDataSet#column_names}.
-        :param principals: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#principals QuicksightDataSet#principals}.
+        :param column_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_names QuicksightDataSet#column_names}.
+        :param principals: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#principals QuicksightDataSet#principals}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cb96463707093275e17a0e8e245db98c3e814e8fd70605115e1822dc9d15c94d)
@@ -1056,13 +1056,13 @@ class QuicksightDataSetColumnLevelPermissionRules:
 
     @builtins.property
     def column_names(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_names QuicksightDataSet#column_names}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_names QuicksightDataSet#column_names}.'''
         result = self._values.get("column_names")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def principals(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#principals QuicksightDataSet#principals}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#principals QuicksightDataSet#principals}.'''
         result = self._values.get("principals")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1289,25 +1289,25 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param data_set_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_set_id QuicksightDataSet#data_set_id}.
-        :param import_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#import_mode QuicksightDataSet#import_mode}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
-        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#aws_account_id QuicksightDataSet#aws_account_id}.
-        :param column_groups: column_groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_groups QuicksightDataSet#column_groups}
-        :param column_level_permission_rules: column_level_permission_rules block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_level_permission_rules QuicksightDataSet#column_level_permission_rules}
-        :param data_set_usage_configuration: data_set_usage_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_set_usage_configuration QuicksightDataSet#data_set_usage_configuration}
-        :param field_folders: field_folders block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#field_folders QuicksightDataSet#field_folders}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#id QuicksightDataSet#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param logical_table_map: logical_table_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#logical_table_map QuicksightDataSet#logical_table_map}
-        :param permissions: permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#permissions QuicksightDataSet#permissions}
-        :param physical_table_map: physical_table_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#physical_table_map QuicksightDataSet#physical_table_map}
-        :param refresh_properties: refresh_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#refresh_properties QuicksightDataSet#refresh_properties}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#region QuicksightDataSet#region}
-        :param row_level_permission_data_set: row_level_permission_data_set block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#row_level_permission_data_set QuicksightDataSet#row_level_permission_data_set}
-        :param row_level_permission_tag_configuration: row_level_permission_tag_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#row_level_permission_tag_configuration QuicksightDataSet#row_level_permission_tag_configuration}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tags_all QuicksightDataSet#tags_all}.
-        :param use_as: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#use_as QuicksightDataSet#use_as}.
+        :param data_set_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_set_id QuicksightDataSet#data_set_id}.
+        :param import_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#import_mode QuicksightDataSet#import_mode}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#aws_account_id QuicksightDataSet#aws_account_id}.
+        :param column_groups: column_groups block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_groups QuicksightDataSet#column_groups}
+        :param column_level_permission_rules: column_level_permission_rules block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_level_permission_rules QuicksightDataSet#column_level_permission_rules}
+        :param data_set_usage_configuration: data_set_usage_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_set_usage_configuration QuicksightDataSet#data_set_usage_configuration}
+        :param field_folders: field_folders block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#field_folders QuicksightDataSet#field_folders}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#id QuicksightDataSet#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param logical_table_map: logical_table_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#logical_table_map QuicksightDataSet#logical_table_map}
+        :param permissions: permissions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#permissions QuicksightDataSet#permissions}
+        :param physical_table_map: physical_table_map block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#physical_table_map QuicksightDataSet#physical_table_map}
+        :param refresh_properties: refresh_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#refresh_properties QuicksightDataSet#refresh_properties}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#region QuicksightDataSet#region}
+        :param row_level_permission_data_set: row_level_permission_data_set block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#row_level_permission_data_set QuicksightDataSet#row_level_permission_data_set}
+        :param row_level_permission_tag_configuration: row_level_permission_tag_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#row_level_permission_tag_configuration QuicksightDataSet#row_level_permission_tag_configuration}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tags_all QuicksightDataSet#tags_all}.
+        :param use_as: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#use_as QuicksightDataSet#use_as}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1467,28 +1467,28 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def data_set_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_set_id QuicksightDataSet#data_set_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_set_id QuicksightDataSet#data_set_id}.'''
         result = self._values.get("data_set_id")
         assert result is not None, "Required property 'data_set_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def import_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#import_mode QuicksightDataSet#import_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#import_mode QuicksightDataSet#import_mode}.'''
         result = self._values.get("import_mode")
         assert result is not None, "Required property 'import_mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def aws_account_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#aws_account_id QuicksightDataSet#aws_account_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#aws_account_id QuicksightDataSet#aws_account_id}.'''
         result = self._values.get("aws_account_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1498,7 +1498,7 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetColumnGroups"]]]:
         '''column_groups block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_groups QuicksightDataSet#column_groups}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_groups QuicksightDataSet#column_groups}
         '''
         result = self._values.get("column_groups")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetColumnGroups"]]], result)
@@ -1509,7 +1509,7 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetColumnLevelPermissionRules"]]]:
         '''column_level_permission_rules block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_level_permission_rules QuicksightDataSet#column_level_permission_rules}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_level_permission_rules QuicksightDataSet#column_level_permission_rules}
         '''
         result = self._values.get("column_level_permission_rules")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetColumnLevelPermissionRules"]]], result)
@@ -1520,7 +1520,7 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["QuicksightDataSetDataSetUsageConfiguration"]:
         '''data_set_usage_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_set_usage_configuration QuicksightDataSet#data_set_usage_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_set_usage_configuration QuicksightDataSet#data_set_usage_configuration}
         '''
         result = self._values.get("data_set_usage_configuration")
         return typing.cast(typing.Optional["QuicksightDataSetDataSetUsageConfiguration"], result)
@@ -1531,14 +1531,14 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetFieldFolders"]]]:
         '''field_folders block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#field_folders QuicksightDataSet#field_folders}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#field_folders QuicksightDataSet#field_folders}
         '''
         result = self._values.get("field_folders")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetFieldFolders"]]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#id QuicksightDataSet#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#id QuicksightDataSet#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1552,7 +1552,7 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetLogicalTableMap"]]]:
         '''logical_table_map block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#logical_table_map QuicksightDataSet#logical_table_map}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#logical_table_map QuicksightDataSet#logical_table_map}
         '''
         result = self._values.get("logical_table_map")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetLogicalTableMap"]]], result)
@@ -1563,7 +1563,7 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPermissions"]]]:
         '''permissions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#permissions QuicksightDataSet#permissions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#permissions QuicksightDataSet#permissions}
         '''
         result = self._values.get("permissions")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPermissions"]]], result)
@@ -1574,7 +1574,7 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMap"]]]:
         '''physical_table_map block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#physical_table_map QuicksightDataSet#physical_table_map}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#physical_table_map QuicksightDataSet#physical_table_map}
         '''
         result = self._values.get("physical_table_map")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMap"]]], result)
@@ -1585,7 +1585,7 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["QuicksightDataSetRefreshProperties"]:
         '''refresh_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#refresh_properties QuicksightDataSet#refresh_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#refresh_properties QuicksightDataSet#refresh_properties}
         '''
         result = self._values.get("refresh_properties")
         return typing.cast(typing.Optional["QuicksightDataSetRefreshProperties"], result)
@@ -1594,7 +1594,7 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#region QuicksightDataSet#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#region QuicksightDataSet#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1605,7 +1605,7 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["QuicksightDataSetRowLevelPermissionDataSet"]:
         '''row_level_permission_data_set block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#row_level_permission_data_set QuicksightDataSet#row_level_permission_data_set}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#row_level_permission_data_set QuicksightDataSet#row_level_permission_data_set}
         '''
         result = self._values.get("row_level_permission_data_set")
         return typing.cast(typing.Optional["QuicksightDataSetRowLevelPermissionDataSet"], result)
@@ -1616,26 +1616,26 @@ class QuicksightDataSetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["QuicksightDataSetRowLevelPermissionTagConfiguration"]:
         '''row_level_permission_tag_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#row_level_permission_tag_configuration QuicksightDataSet#row_level_permission_tag_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#row_level_permission_tag_configuration QuicksightDataSet#row_level_permission_tag_configuration}
         '''
         result = self._values.get("row_level_permission_tag_configuration")
         return typing.cast(typing.Optional["QuicksightDataSetRowLevelPermissionTagConfiguration"], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tags_all QuicksightDataSet#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tags_all QuicksightDataSet#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def use_as(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#use_as QuicksightDataSet#use_as}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#use_as QuicksightDataSet#use_as}.'''
         result = self._values.get("use_as")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1667,8 +1667,8 @@ class QuicksightDataSetDataSetUsageConfiguration:
         disable_use_as_imported_source: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param disable_use_as_direct_query_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#disable_use_as_direct_query_source QuicksightDataSet#disable_use_as_direct_query_source}.
-        :param disable_use_as_imported_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#disable_use_as_imported_source QuicksightDataSet#disable_use_as_imported_source}.
+        :param disable_use_as_direct_query_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#disable_use_as_direct_query_source QuicksightDataSet#disable_use_as_direct_query_source}.
+        :param disable_use_as_imported_source: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#disable_use_as_imported_source QuicksightDataSet#disable_use_as_imported_source}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b6967abe9adbf226f0b84cd7c2982e74d1ebaa383970831f162d801ca3933c82)
@@ -1684,7 +1684,7 @@ class QuicksightDataSetDataSetUsageConfiguration:
     def disable_use_as_direct_query_source(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#disable_use_as_direct_query_source QuicksightDataSet#disable_use_as_direct_query_source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#disable_use_as_direct_query_source QuicksightDataSet#disable_use_as_direct_query_source}.'''
         result = self._values.get("disable_use_as_direct_query_source")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1692,7 +1692,7 @@ class QuicksightDataSetDataSetUsageConfiguration:
     def disable_use_as_imported_source(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#disable_use_as_imported_source QuicksightDataSet#disable_use_as_imported_source}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#disable_use_as_imported_source QuicksightDataSet#disable_use_as_imported_source}.'''
         result = self._values.get("disable_use_as_imported_source")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1820,9 +1820,9 @@ class QuicksightDataSetFieldFolders:
         description: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param field_folders_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#field_folders_id QuicksightDataSet#field_folders_id}.
-        :param columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#description QuicksightDataSet#description}.
+        :param field_folders_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#field_folders_id QuicksightDataSet#field_folders_id}.
+        :param columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#description QuicksightDataSet#description}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cd2a4cbcb9e260c89d2ac2c4d61b293dc21d4f5ec18283c40e19566ae7a14b51)
@@ -1839,20 +1839,20 @@ class QuicksightDataSetFieldFolders:
 
     @builtins.property
     def field_folders_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#field_folders_id QuicksightDataSet#field_folders_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#field_folders_id QuicksightDataSet#field_folders_id}.'''
         result = self._values.get("field_folders_id")
         assert result is not None, "Required property 'field_folders_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def columns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}.'''
         result = self._values.get("columns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#description QuicksightDataSet#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#description QuicksightDataSet#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2042,10 +2042,10 @@ class QuicksightDataSetLogicalTableMap:
         data_transforms: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDataSetLogicalTableMapDataTransforms", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#alias QuicksightDataSet#alias}.
-        :param logical_table_map_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#logical_table_map_id QuicksightDataSet#logical_table_map_id}.
-        :param source: source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#source QuicksightDataSet#source}
-        :param data_transforms: data_transforms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_transforms QuicksightDataSet#data_transforms}
+        :param alias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#alias QuicksightDataSet#alias}.
+        :param logical_table_map_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#logical_table_map_id QuicksightDataSet#logical_table_map_id}.
+        :param source: source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#source QuicksightDataSet#source}
+        :param data_transforms: data_transforms block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_transforms QuicksightDataSet#data_transforms}
         '''
         if isinstance(source, dict):
             source = QuicksightDataSetLogicalTableMapSource(**source)
@@ -2065,14 +2065,14 @@ class QuicksightDataSetLogicalTableMap:
 
     @builtins.property
     def alias(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#alias QuicksightDataSet#alias}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#alias QuicksightDataSet#alias}.'''
         result = self._values.get("alias")
         assert result is not None, "Required property 'alias' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def logical_table_map_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#logical_table_map_id QuicksightDataSet#logical_table_map_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#logical_table_map_id QuicksightDataSet#logical_table_map_id}.'''
         result = self._values.get("logical_table_map_id")
         assert result is not None, "Required property 'logical_table_map_id' is missing"
         return typing.cast(builtins.str, result)
@@ -2081,7 +2081,7 @@ class QuicksightDataSetLogicalTableMap:
     def source(self) -> "QuicksightDataSetLogicalTableMapSource":
         '''source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#source QuicksightDataSet#source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#source QuicksightDataSet#source}
         '''
         result = self._values.get("source")
         assert result is not None, "Required property 'source' is missing"
@@ -2093,7 +2093,7 @@ class QuicksightDataSetLogicalTableMap:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetLogicalTableMapDataTransforms"]]]:
         '''data_transforms block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_transforms QuicksightDataSet#data_transforms}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_transforms QuicksightDataSet#data_transforms}
         '''
         result = self._values.get("data_transforms")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetLogicalTableMapDataTransforms"]]], result)
@@ -2136,13 +2136,13 @@ class QuicksightDataSetLogicalTableMapDataTransforms:
         untag_column_operation: typing.Optional[typing.Union["QuicksightDataSetLogicalTableMapDataTransformsUntagColumnOperation", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cast_column_type_operation: cast_column_type_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#cast_column_type_operation QuicksightDataSet#cast_column_type_operation}
-        :param create_columns_operation: create_columns_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#create_columns_operation QuicksightDataSet#create_columns_operation}
-        :param filter_operation: filter_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#filter_operation QuicksightDataSet#filter_operation}
-        :param project_operation: project_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#project_operation QuicksightDataSet#project_operation}
-        :param rename_column_operation: rename_column_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#rename_column_operation QuicksightDataSet#rename_column_operation}
-        :param tag_column_operation: tag_column_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_column_operation QuicksightDataSet#tag_column_operation}
-        :param untag_column_operation: untag_column_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#untag_column_operation QuicksightDataSet#untag_column_operation}
+        :param cast_column_type_operation: cast_column_type_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#cast_column_type_operation QuicksightDataSet#cast_column_type_operation}
+        :param create_columns_operation: create_columns_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#create_columns_operation QuicksightDataSet#create_columns_operation}
+        :param filter_operation: filter_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#filter_operation QuicksightDataSet#filter_operation}
+        :param project_operation: project_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#project_operation QuicksightDataSet#project_operation}
+        :param rename_column_operation: rename_column_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#rename_column_operation QuicksightDataSet#rename_column_operation}
+        :param tag_column_operation: tag_column_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_column_operation QuicksightDataSet#tag_column_operation}
+        :param untag_column_operation: untag_column_operation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#untag_column_operation QuicksightDataSet#untag_column_operation}
         '''
         if isinstance(cast_column_type_operation, dict):
             cast_column_type_operation = QuicksightDataSetLogicalTableMapDataTransformsCastColumnTypeOperation(**cast_column_type_operation)
@@ -2189,7 +2189,7 @@ class QuicksightDataSetLogicalTableMapDataTransforms:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsCastColumnTypeOperation"]:
         '''cast_column_type_operation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#cast_column_type_operation QuicksightDataSet#cast_column_type_operation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#cast_column_type_operation QuicksightDataSet#cast_column_type_operation}
         '''
         result = self._values.get("cast_column_type_operation")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsCastColumnTypeOperation"], result)
@@ -2200,7 +2200,7 @@ class QuicksightDataSetLogicalTableMapDataTransforms:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperation"]:
         '''create_columns_operation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#create_columns_operation QuicksightDataSet#create_columns_operation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#create_columns_operation QuicksightDataSet#create_columns_operation}
         '''
         result = self._values.get("create_columns_operation")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperation"], result)
@@ -2211,7 +2211,7 @@ class QuicksightDataSetLogicalTableMapDataTransforms:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsFilterOperation"]:
         '''filter_operation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#filter_operation QuicksightDataSet#filter_operation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#filter_operation QuicksightDataSet#filter_operation}
         '''
         result = self._values.get("filter_operation")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsFilterOperation"], result)
@@ -2222,7 +2222,7 @@ class QuicksightDataSetLogicalTableMapDataTransforms:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsProjectOperation"]:
         '''project_operation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#project_operation QuicksightDataSet#project_operation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#project_operation QuicksightDataSet#project_operation}
         '''
         result = self._values.get("project_operation")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsProjectOperation"], result)
@@ -2233,7 +2233,7 @@ class QuicksightDataSetLogicalTableMapDataTransforms:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsRenameColumnOperation"]:
         '''rename_column_operation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#rename_column_operation QuicksightDataSet#rename_column_operation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#rename_column_operation QuicksightDataSet#rename_column_operation}
         '''
         result = self._values.get("rename_column_operation")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsRenameColumnOperation"], result)
@@ -2244,7 +2244,7 @@ class QuicksightDataSetLogicalTableMapDataTransforms:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperation"]:
         '''tag_column_operation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_column_operation QuicksightDataSet#tag_column_operation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_column_operation QuicksightDataSet#tag_column_operation}
         '''
         result = self._values.get("tag_column_operation")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperation"], result)
@@ -2255,7 +2255,7 @@ class QuicksightDataSetLogicalTableMapDataTransforms:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsUntagColumnOperation"]:
         '''untag_column_operation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#untag_column_operation QuicksightDataSet#untag_column_operation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#untag_column_operation QuicksightDataSet#untag_column_operation}
         '''
         result = self._values.get("untag_column_operation")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsUntagColumnOperation"], result)
@@ -2290,9 +2290,9 @@ class QuicksightDataSetLogicalTableMapDataTransformsCastColumnTypeOperation:
         format: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param new_column_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#new_column_type QuicksightDataSet#new_column_type}.
-        :param format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param new_column_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#new_column_type QuicksightDataSet#new_column_type}.
+        :param format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3dff61c751823f90ac2d56f8cf3b84eb80fa7461ce90bb76f0615113a62906d8)
@@ -2308,21 +2308,21 @@ class QuicksightDataSetLogicalTableMapDataTransformsCastColumnTypeOperation:
 
     @builtins.property
     def column_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
         result = self._values.get("column_name")
         assert result is not None, "Required property 'column_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def new_column_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#new_column_type QuicksightDataSet#new_column_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#new_column_type QuicksightDataSet#new_column_type}.'''
         result = self._values.get("new_column_type")
         assert result is not None, "Required property 'new_column_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def format(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.'''
         result = self._values.get("format")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2443,7 +2443,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperation:
         columns: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperationColumns", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param columns: columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
+        :param columns: columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fbd966ec7186fd449c02932e4d85cd6db005db55cdaebd80c582227de8e4d473)
@@ -2458,7 +2458,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperation:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperationColumns"]]:
         '''columns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
         '''
         result = self._values.get("columns")
         assert result is not None, "Required property 'columns' is missing"
@@ -2494,9 +2494,9 @@ class QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperationColumn
         expression: builtins.str,
     ) -> None:
         '''
-        :param column_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_id QuicksightDataSet#column_id}.
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param expression: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#expression QuicksightDataSet#expression}.
+        :param column_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_id QuicksightDataSet#column_id}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param expression: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#expression QuicksightDataSet#expression}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ba5f0d3475415e138c014adb0b77b12c86aab22dd68e7a5964b7a0e06e340df7)
@@ -2511,21 +2511,21 @@ class QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperationColumn
 
     @builtins.property
     def column_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_id QuicksightDataSet#column_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_id QuicksightDataSet#column_id}.'''
         result = self._values.get("column_id")
         assert result is not None, "Required property 'column_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def column_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
         result = self._values.get("column_name")
         assert result is not None, "Required property 'column_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def expression(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#expression QuicksightDataSet#expression}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#expression QuicksightDataSet#expression}.'''
         result = self._values.get("expression")
         assert result is not None, "Required property 'expression' is missing"
         return typing.cast(builtins.str, result)
@@ -2764,7 +2764,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperationOutput
 class QuicksightDataSetLogicalTableMapDataTransformsFilterOperation:
     def __init__(self, *, condition_expression: builtins.str) -> None:
         '''
-        :param condition_expression: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#condition_expression QuicksightDataSet#condition_expression}.
+        :param condition_expression: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#condition_expression QuicksightDataSet#condition_expression}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__846a7f09be22680efc23b4b509c60e179e8b2f21a7a94505fb254a05c4fbad28)
@@ -2775,7 +2775,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsFilterOperation:
 
     @builtins.property
     def condition_expression(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#condition_expression QuicksightDataSet#condition_expression}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#condition_expression QuicksightDataSet#condition_expression}.'''
         result = self._values.get("condition_expression")
         assert result is not None, "Required property 'condition_expression' is missing"
         return typing.cast(builtins.str, result)
@@ -2936,9 +2936,9 @@ class QuicksightDataSetLogicalTableMapDataTransformsOutputReference(
         format: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param new_column_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#new_column_type QuicksightDataSet#new_column_type}.
-        :param format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param new_column_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#new_column_type QuicksightDataSet#new_column_type}.
+        :param format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.
         '''
         value = QuicksightDataSetLogicalTableMapDataTransformsCastColumnTypeOperation(
             column_name=column_name, new_column_type=new_column_type, format=format
@@ -2953,7 +2953,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsOutputReference(
         columns: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperationColumns", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param columns: columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
+        :param columns: columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
         '''
         value = QuicksightDataSetLogicalTableMapDataTransformsCreateColumnsOperation(
             columns=columns
@@ -2964,7 +2964,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsOutputReference(
     @jsii.member(jsii_name="putFilterOperation")
     def put_filter_operation(self, *, condition_expression: builtins.str) -> None:
         '''
-        :param condition_expression: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#condition_expression QuicksightDataSet#condition_expression}.
+        :param condition_expression: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#condition_expression QuicksightDataSet#condition_expression}.
         '''
         value = QuicksightDataSetLogicalTableMapDataTransformsFilterOperation(
             condition_expression=condition_expression
@@ -2979,7 +2979,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsOutputReference(
         projected_columns: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param projected_columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#projected_columns QuicksightDataSet#projected_columns}.
+        :param projected_columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#projected_columns QuicksightDataSet#projected_columns}.
         '''
         value = QuicksightDataSetLogicalTableMapDataTransformsProjectOperation(
             projected_columns=projected_columns
@@ -2995,8 +2995,8 @@ class QuicksightDataSetLogicalTableMapDataTransformsOutputReference(
         new_column_name: builtins.str,
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param new_column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#new_column_name QuicksightDataSet#new_column_name}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param new_column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#new_column_name QuicksightDataSet#new_column_name}.
         '''
         value = QuicksightDataSetLogicalTableMapDataTransformsRenameColumnOperation(
             column_name=column_name, new_column_name=new_column_name
@@ -3012,8 +3012,8 @@ class QuicksightDataSetLogicalTableMapDataTransformsOutputReference(
         tags: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTags", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}
         '''
         value = QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperation(
             column_name=column_name, tags=tags
@@ -3029,8 +3029,8 @@ class QuicksightDataSetLogicalTableMapDataTransformsOutputReference(
         tag_names: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param tag_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_names QuicksightDataSet#tag_names}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param tag_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_names QuicksightDataSet#tag_names}.
         '''
         value = QuicksightDataSetLogicalTableMapDataTransformsUntagColumnOperation(
             column_name=column_name, tag_names=tag_names
@@ -3190,7 +3190,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsOutputReference(
 class QuicksightDataSetLogicalTableMapDataTransformsProjectOperation:
     def __init__(self, *, projected_columns: typing.Sequence[builtins.str]) -> None:
         '''
-        :param projected_columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#projected_columns QuicksightDataSet#projected_columns}.
+        :param projected_columns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#projected_columns QuicksightDataSet#projected_columns}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fc12d7ec78867d14b64a4300d003c58fa3baa27ec2e2dec7a083f1aa142068cd)
@@ -3201,7 +3201,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsProjectOperation:
 
     @builtins.property
     def projected_columns(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#projected_columns QuicksightDataSet#projected_columns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#projected_columns QuicksightDataSet#projected_columns}.'''
         result = self._values.get("projected_columns")
         assert result is not None, "Required property 'projected_columns' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -3286,8 +3286,8 @@ class QuicksightDataSetLogicalTableMapDataTransformsRenameColumnOperation:
         new_column_name: builtins.str,
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param new_column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#new_column_name QuicksightDataSet#new_column_name}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param new_column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#new_column_name QuicksightDataSet#new_column_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__375f79853a8be9579cc4059c7c19a6e59d00284709a2aeaffdf0c1ea6b5cc2ae)
@@ -3300,14 +3300,14 @@ class QuicksightDataSetLogicalTableMapDataTransformsRenameColumnOperation:
 
     @builtins.property
     def column_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
         result = self._values.get("column_name")
         assert result is not None, "Required property 'column_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def new_column_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#new_column_name QuicksightDataSet#new_column_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#new_column_name QuicksightDataSet#new_column_name}.'''
         result = self._values.get("new_column_name")
         assert result is not None, "Required property 'new_column_name' is missing"
         return typing.cast(builtins.str, result)
@@ -3409,8 +3409,8 @@ class QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperation:
         tags: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTags", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param tags: tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9d831f19201cb9b981d4da2b7d4ed750843738513687042b962f38d92a11bee5)
@@ -3423,7 +3423,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperation:
 
     @builtins.property
     def column_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
         result = self._values.get("column_name")
         assert result is not None, "Required property 'column_name' is missing"
         return typing.cast(builtins.str, result)
@@ -3434,7 +3434,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperation:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTags"]]:
         '''tags block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tags QuicksightDataSet#tags}
         '''
         result = self._values.get("tags")
         assert result is not None, "Required property 'tags' is missing"
@@ -3550,8 +3550,8 @@ class QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTags:
         column_geographic_role: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param column_description: column_description block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_description QuicksightDataSet#column_description}
-        :param column_geographic_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_geographic_role QuicksightDataSet#column_geographic_role}.
+        :param column_description: column_description block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_description QuicksightDataSet#column_description}
+        :param column_geographic_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_geographic_role QuicksightDataSet#column_geographic_role}.
         '''
         if isinstance(column_description, dict):
             column_description = QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTagsColumnDescription(**column_description)
@@ -3571,14 +3571,14 @@ class QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTags:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTagsColumnDescription"]:
         '''column_description block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_description QuicksightDataSet#column_description}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_description QuicksightDataSet#column_description}
         '''
         result = self._values.get("column_description")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTagsColumnDescription"], result)
 
     @builtins.property
     def column_geographic_role(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_geographic_role QuicksightDataSet#column_geographic_role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_geographic_role QuicksightDataSet#column_geographic_role}.'''
         result = self._values.get("column_geographic_role")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3602,7 +3602,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTags:
 class QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTagsColumnDescription:
     def __init__(self, *, text: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#text QuicksightDataSet#text}.
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#text QuicksightDataSet#text}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a0d2945ada057afe460af94cd7b35d97ddb760a3928e96f74588dda5286a789d)
@@ -3613,7 +3613,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTagsColumn
 
     @builtins.property
     def text(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#text QuicksightDataSet#text}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#text QuicksightDataSet#text}.'''
         result = self._values.get("text")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3775,7 +3775,7 @@ class QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTagsOutput
         text: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#text QuicksightDataSet#text}.
+        :param text: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#text QuicksightDataSet#text}.
         '''
         value = QuicksightDataSetLogicalTableMapDataTransformsTagColumnOperationTagsColumnDescription(
             text=text
@@ -3853,8 +3853,8 @@ class QuicksightDataSetLogicalTableMapDataTransformsUntagColumnOperation:
         tag_names: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param tag_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_names QuicksightDataSet#tag_names}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param tag_names: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_names QuicksightDataSet#tag_names}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0ee11deb8904f5528e6a3a1040fe71cc90e0296e6a46b3062bd809993ac596d5)
@@ -3867,14 +3867,14 @@ class QuicksightDataSetLogicalTableMapDataTransformsUntagColumnOperation:
 
     @builtins.property
     def column_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
         result = self._values.get("column_name")
         assert result is not None, "Required property 'column_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def tag_names(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_names QuicksightDataSet#tag_names}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_names QuicksightDataSet#tag_names}.'''
         result = self._values.get("tag_names")
         assert result is not None, "Required property 'tag_names' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -4065,9 +4065,9 @@ class QuicksightDataSetLogicalTableMapOutputReference(
         physical_table_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param data_set_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_set_arn QuicksightDataSet#data_set_arn}.
-        :param join_instruction: join_instruction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#join_instruction QuicksightDataSet#join_instruction}
-        :param physical_table_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#physical_table_id QuicksightDataSet#physical_table_id}.
+        :param data_set_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_set_arn QuicksightDataSet#data_set_arn}.
+        :param join_instruction: join_instruction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#join_instruction QuicksightDataSet#join_instruction}
+        :param physical_table_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#physical_table_id QuicksightDataSet#physical_table_id}.
         '''
         value = QuicksightDataSetLogicalTableMapSource(
             data_set_arn=data_set_arn,
@@ -4173,9 +4173,9 @@ class QuicksightDataSetLogicalTableMapSource:
         physical_table_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param data_set_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_set_arn QuicksightDataSet#data_set_arn}.
-        :param join_instruction: join_instruction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#join_instruction QuicksightDataSet#join_instruction}
-        :param physical_table_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#physical_table_id QuicksightDataSet#physical_table_id}.
+        :param data_set_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_set_arn QuicksightDataSet#data_set_arn}.
+        :param join_instruction: join_instruction block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#join_instruction QuicksightDataSet#join_instruction}
+        :param physical_table_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#physical_table_id QuicksightDataSet#physical_table_id}.
         '''
         if isinstance(join_instruction, dict):
             join_instruction = QuicksightDataSetLogicalTableMapSourceJoinInstruction(**join_instruction)
@@ -4194,7 +4194,7 @@ class QuicksightDataSetLogicalTableMapSource:
 
     @builtins.property
     def data_set_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_set_arn QuicksightDataSet#data_set_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_set_arn QuicksightDataSet#data_set_arn}.'''
         result = self._values.get("data_set_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4204,14 +4204,14 @@ class QuicksightDataSetLogicalTableMapSource:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapSourceJoinInstruction"]:
         '''join_instruction block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#join_instruction QuicksightDataSet#join_instruction}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#join_instruction QuicksightDataSet#join_instruction}
         '''
         result = self._values.get("join_instruction")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapSourceJoinInstruction"], result)
 
     @builtins.property
     def physical_table_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#physical_table_id QuicksightDataSet#physical_table_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#physical_table_id QuicksightDataSet#physical_table_id}.'''
         result = self._values.get("physical_table_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4251,12 +4251,12 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstruction:
         right_join_key_properties: typing.Optional[typing.Union["QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param left_operand: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#left_operand QuicksightDataSet#left_operand}.
-        :param on_clause: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#on_clause QuicksightDataSet#on_clause}.
-        :param right_operand: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#right_operand QuicksightDataSet#right_operand}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
-        :param left_join_key_properties: left_join_key_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#left_join_key_properties QuicksightDataSet#left_join_key_properties}
-        :param right_join_key_properties: right_join_key_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#right_join_key_properties QuicksightDataSet#right_join_key_properties}
+        :param left_operand: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#left_operand QuicksightDataSet#left_operand}.
+        :param on_clause: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#on_clause QuicksightDataSet#on_clause}.
+        :param right_operand: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#right_operand QuicksightDataSet#right_operand}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
+        :param left_join_key_properties: left_join_key_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#left_join_key_properties QuicksightDataSet#left_join_key_properties}
+        :param right_join_key_properties: right_join_key_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#right_join_key_properties QuicksightDataSet#right_join_key_properties}
         '''
         if isinstance(left_join_key_properties, dict):
             left_join_key_properties = QuicksightDataSetLogicalTableMapSourceJoinInstructionLeftJoinKeyProperties(**left_join_key_properties)
@@ -4283,28 +4283,28 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstruction:
 
     @builtins.property
     def left_operand(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#left_operand QuicksightDataSet#left_operand}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#left_operand QuicksightDataSet#left_operand}.'''
         result = self._values.get("left_operand")
         assert result is not None, "Required property 'left_operand' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def on_clause(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#on_clause QuicksightDataSet#on_clause}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#on_clause QuicksightDataSet#on_clause}.'''
         result = self._values.get("on_clause")
         assert result is not None, "Required property 'on_clause' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def right_operand(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#right_operand QuicksightDataSet#right_operand}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#right_operand QuicksightDataSet#right_operand}.'''
         result = self._values.get("right_operand")
         assert result is not None, "Required property 'right_operand' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -4315,7 +4315,7 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstruction:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapSourceJoinInstructionLeftJoinKeyProperties"]:
         '''left_join_key_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#left_join_key_properties QuicksightDataSet#left_join_key_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#left_join_key_properties QuicksightDataSet#left_join_key_properties}
         '''
         result = self._values.get("left_join_key_properties")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapSourceJoinInstructionLeftJoinKeyProperties"], result)
@@ -4326,7 +4326,7 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstruction:
     ) -> typing.Optional["QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties"]:
         '''right_join_key_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#right_join_key_properties QuicksightDataSet#right_join_key_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#right_join_key_properties QuicksightDataSet#right_join_key_properties}
         '''
         result = self._values.get("right_join_key_properties")
         return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties"], result)
@@ -4355,7 +4355,7 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstructionLeftJoinKeyProperties
         unique_key: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param unique_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.
+        :param unique_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3b8e5bead492084f09d06c4a298fe36c8af9952f645ddf925e31e5875d9eaad4)
@@ -4368,7 +4368,7 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstructionLeftJoinKeyProperties
     def unique_key(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.'''
         result = self._values.get("unique_key")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4475,7 +4475,7 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstructionOutputReference(
         unique_key: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param unique_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.
+        :param unique_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.
         '''
         value = QuicksightDataSetLogicalTableMapSourceJoinInstructionLeftJoinKeyProperties(
             unique_key=unique_key
@@ -4490,7 +4490,7 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstructionOutputReference(
         unique_key: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param unique_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.
+        :param unique_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.
         '''
         value = QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties(
             unique_key=unique_key
@@ -4517,8 +4517,8 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstructionOutputReference(
     @jsii.member(jsii_name="rightJoinKeyProperties")
     def right_join_key_properties(
         self,
-    ) -> "QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyPropertiesOutputReference":
-        return typing.cast("QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyPropertiesOutputReference", jsii.get(self, "rightJoinKeyProperties"))
+    ) -> "QuicksightDataSetLogicalTableMapSourceJoinInstructionLeftJoinKeyPropertiesOutputReference":
+        return typing.cast("QuicksightDataSetLogicalTableMapSourceJoinInstructionLeftJoinKeyPropertiesOutputReference", jsii.get(self, "rightJoinKeyProperties"))
 
     @builtins.property
     @jsii.member(jsii_name="leftJoinKeyPropertiesInput")
@@ -4632,7 +4632,7 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyPropertie
         unique_key: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param unique_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.
+        :param unique_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b8495b0347fb7d9a318d3792adff55144a55e8c59b6dd6f357db94d43ea53c67)
@@ -4645,7 +4645,7 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyPropertie
     def unique_key(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#unique_key QuicksightDataSet#unique_key}.'''
         result = self._values.get("unique_key")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4659,70 +4659,6 @@ class QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyPropertie
         return "QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyPropertiesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDataSet.QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyPropertiesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8327c8b32ddd1b182bbef06cbf3983e8f06935a2f31a8e0c5566129207df493d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetUniqueKey")
-    def reset_unique_key(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetUniqueKey", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="uniqueKeyInput")
-    def unique_key_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "uniqueKeyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="uniqueKey")
-    def unique_key(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "uniqueKey"))
-
-    @unique_key.setter
-    def unique_key(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d76a69ac1f739e853cf3deb4c90d8d865986db75c9648eea7ae0b987aa06e9d2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "uniqueKey", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties"]:
-        return typing.cast(typing.Optional["QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d62a4ace8023071741a18ae04f4c001c5927f997ec26c4c45bdef718f4a6ab46)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class QuicksightDataSetLogicalTableMapSourceOutputReference(
@@ -4757,12 +4693,12 @@ class QuicksightDataSetLogicalTableMapSourceOutputReference(
         right_join_key_properties: typing.Optional[typing.Union["QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param left_operand: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#left_operand QuicksightDataSet#left_operand}.
-        :param on_clause: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#on_clause QuicksightDataSet#on_clause}.
-        :param right_operand: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#right_operand QuicksightDataSet#right_operand}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
-        :param left_join_key_properties: left_join_key_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#left_join_key_properties QuicksightDataSet#left_join_key_properties}
-        :param right_join_key_properties: right_join_key_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#right_join_key_properties QuicksightDataSet#right_join_key_properties}
+        :param left_operand: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#left_operand QuicksightDataSet#left_operand}.
+        :param on_clause: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#on_clause QuicksightDataSet#on_clause}.
+        :param right_operand: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#right_operand QuicksightDataSet#right_operand}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
+        :param left_join_key_properties: left_join_key_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#left_join_key_properties QuicksightDataSet#left_join_key_properties}
+        :param right_join_key_properties: right_join_key_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#right_join_key_properties QuicksightDataSet#right_join_key_properties}
         '''
         value = QuicksightDataSetLogicalTableMapSourceJoinInstruction(
             left_operand=left_operand,
@@ -4981,8 +4917,8 @@ class QuicksightDataSetPermissions:
         principal: builtins.str,
     ) -> None:
         '''
-        :param actions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#actions QuicksightDataSet#actions}.
-        :param principal: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#principal QuicksightDataSet#principal}.
+        :param actions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#actions QuicksightDataSet#actions}.
+        :param principal: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#principal QuicksightDataSet#principal}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__96886cac2b7f3037b8b6f687ea0e19fed7cbef9447f99af4e4342e2a25271ca3)
@@ -4995,14 +4931,14 @@ class QuicksightDataSetPermissions:
 
     @builtins.property
     def actions(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#actions QuicksightDataSet#actions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#actions QuicksightDataSet#actions}.'''
         result = self._values.get("actions")
         assert result is not None, "Required property 'actions' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def principal(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#principal QuicksightDataSet#principal}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#principal QuicksightDataSet#principal}.'''
         result = self._values.get("principal")
         assert result is not None, "Required property 'principal' is missing"
         return typing.cast(builtins.str, result)
@@ -5168,10 +5104,10 @@ class QuicksightDataSetPhysicalTableMap:
         s3_source: typing.Optional[typing.Union["QuicksightDataSetPhysicalTableMapS3Source", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param physical_table_map_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#physical_table_map_id QuicksightDataSet#physical_table_map_id}.
-        :param custom_sql: custom_sql block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#custom_sql QuicksightDataSet#custom_sql}
-        :param relational_table: relational_table block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#relational_table QuicksightDataSet#relational_table}
-        :param s3_source: s3_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#s3_source QuicksightDataSet#s3_source}
+        :param physical_table_map_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#physical_table_map_id QuicksightDataSet#physical_table_map_id}.
+        :param custom_sql: custom_sql block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#custom_sql QuicksightDataSet#custom_sql}
+        :param relational_table: relational_table block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#relational_table QuicksightDataSet#relational_table}
+        :param s3_source: s3_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#s3_source QuicksightDataSet#s3_source}
         '''
         if isinstance(custom_sql, dict):
             custom_sql = QuicksightDataSetPhysicalTableMapCustomSql(**custom_sql)
@@ -5197,7 +5133,7 @@ class QuicksightDataSetPhysicalTableMap:
 
     @builtins.property
     def physical_table_map_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#physical_table_map_id QuicksightDataSet#physical_table_map_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#physical_table_map_id QuicksightDataSet#physical_table_map_id}.'''
         result = self._values.get("physical_table_map_id")
         assert result is not None, "Required property 'physical_table_map_id' is missing"
         return typing.cast(builtins.str, result)
@@ -5208,7 +5144,7 @@ class QuicksightDataSetPhysicalTableMap:
     ) -> typing.Optional["QuicksightDataSetPhysicalTableMapCustomSql"]:
         '''custom_sql block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#custom_sql QuicksightDataSet#custom_sql}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#custom_sql QuicksightDataSet#custom_sql}
         '''
         result = self._values.get("custom_sql")
         return typing.cast(typing.Optional["QuicksightDataSetPhysicalTableMapCustomSql"], result)
@@ -5219,7 +5155,7 @@ class QuicksightDataSetPhysicalTableMap:
     ) -> typing.Optional["QuicksightDataSetPhysicalTableMapRelationalTable"]:
         '''relational_table block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#relational_table QuicksightDataSet#relational_table}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#relational_table QuicksightDataSet#relational_table}
         '''
         result = self._values.get("relational_table")
         return typing.cast(typing.Optional["QuicksightDataSetPhysicalTableMapRelationalTable"], result)
@@ -5228,7 +5164,7 @@ class QuicksightDataSetPhysicalTableMap:
     def s3_source(self) -> typing.Optional["QuicksightDataSetPhysicalTableMapS3Source"]:
         '''s3_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#s3_source QuicksightDataSet#s3_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#s3_source QuicksightDataSet#s3_source}
         '''
         result = self._values.get("s3_source")
         return typing.cast(typing.Optional["QuicksightDataSetPhysicalTableMapS3Source"], result)
@@ -5265,10 +5201,10 @@ class QuicksightDataSetPhysicalTableMapCustomSql:
         columns: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDataSetPhysicalTableMapCustomSqlColumns", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
-        :param sql_query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#sql_query QuicksightDataSet#sql_query}.
-        :param columns: columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
+        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param sql_query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#sql_query QuicksightDataSet#sql_query}.
+        :param columns: columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a4b417045fc02fb477b93aa3ee5b9765b8193e9c568435670186ad964cdcb7bb)
@@ -5286,21 +5222,21 @@ class QuicksightDataSetPhysicalTableMapCustomSql:
 
     @builtins.property
     def data_source_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.'''
         result = self._values.get("data_source_arn")
         assert result is not None, "Required property 'data_source_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def sql_query(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#sql_query QuicksightDataSet#sql_query}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#sql_query QuicksightDataSet#sql_query}.'''
         result = self._values.get("sql_query")
         assert result is not None, "Required property 'sql_query' is missing"
         return typing.cast(builtins.str, result)
@@ -5311,7 +5247,7 @@ class QuicksightDataSetPhysicalTableMapCustomSql:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapCustomSqlColumns"]]]:
         '''columns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
         '''
         result = self._values.get("columns")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapCustomSqlColumns"]]], result)
@@ -5336,8 +5272,8 @@ class QuicksightDataSetPhysicalTableMapCustomSql:
 class QuicksightDataSetPhysicalTableMapCustomSqlColumns:
     def __init__(self, *, name: builtins.str, type: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b358352c8d62e617a74428b7d027d11d59f56e7fd81cea20a0e72b9cd075aeba)
@@ -5350,14 +5286,14 @@ class QuicksightDataSetPhysicalTableMapCustomSqlColumns:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -5714,10 +5650,10 @@ class QuicksightDataSetPhysicalTableMapOutputReference(
         columns: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["QuicksightDataSetPhysicalTableMapCustomSqlColumns", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
-        :param sql_query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#sql_query QuicksightDataSet#sql_query}.
-        :param columns: columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
+        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param sql_query: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#sql_query QuicksightDataSet#sql_query}.
+        :param columns: columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#columns QuicksightDataSet#columns}
         '''
         value = QuicksightDataSetPhysicalTableMapCustomSql(
             data_source_arn=data_source_arn,
@@ -5739,11 +5675,11 @@ class QuicksightDataSetPhysicalTableMapOutputReference(
         schema: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
-        :param input_columns: input_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
-        :param catalog: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#catalog QuicksightDataSet#catalog}.
-        :param schema: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#schema QuicksightDataSet#schema}.
+        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
+        :param input_columns: input_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param catalog: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#catalog QuicksightDataSet#catalog}.
+        :param schema: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#schema QuicksightDataSet#schema}.
         '''
         value = QuicksightDataSetPhysicalTableMapRelationalTable(
             data_source_arn=data_source_arn,
@@ -5764,9 +5700,9 @@ class QuicksightDataSetPhysicalTableMapOutputReference(
         upload_settings: typing.Union["QuicksightDataSetPhysicalTableMapS3SourceUploadSettings", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
-        :param input_columns: input_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
-        :param upload_settings: upload_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#upload_settings QuicksightDataSet#upload_settings}
+        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
+        :param input_columns: input_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
+        :param upload_settings: upload_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#upload_settings QuicksightDataSet#upload_settings}
         '''
         value = QuicksightDataSetPhysicalTableMapS3Source(
             data_source_arn=data_source_arn,
@@ -5883,11 +5819,11 @@ class QuicksightDataSetPhysicalTableMapRelationalTable:
         schema: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
-        :param input_columns: input_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
-        :param catalog: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#catalog QuicksightDataSet#catalog}.
-        :param schema: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#schema QuicksightDataSet#schema}.
+        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
+        :param input_columns: input_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param catalog: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#catalog QuicksightDataSet#catalog}.
+        :param schema: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#schema QuicksightDataSet#schema}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a27d39e9e29def4d3aa69a0c4935de6193fb19e24e8e2e8b9a95c20db96cc375)
@@ -5908,7 +5844,7 @@ class QuicksightDataSetPhysicalTableMapRelationalTable:
 
     @builtins.property
     def data_source_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.'''
         result = self._values.get("data_source_arn")
         assert result is not None, "Required property 'data_source_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -5919,7 +5855,7 @@ class QuicksightDataSetPhysicalTableMapRelationalTable:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapRelationalTableInputColumns"]]:
         '''input_columns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
         '''
         result = self._values.get("input_columns")
         assert result is not None, "Required property 'input_columns' is missing"
@@ -5927,20 +5863,20 @@ class QuicksightDataSetPhysicalTableMapRelationalTable:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def catalog(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#catalog QuicksightDataSet#catalog}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#catalog QuicksightDataSet#catalog}.'''
         result = self._values.get("catalog")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def schema(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#schema QuicksightDataSet#schema}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#schema QuicksightDataSet#schema}.'''
         result = self._values.get("schema")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5964,8 +5900,8 @@ class QuicksightDataSetPhysicalTableMapRelationalTable:
 class QuicksightDataSetPhysicalTableMapRelationalTableInputColumns:
     def __init__(self, *, name: builtins.str, type: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d811d13228990f86e0d27c79f2791706d522f8914745055f46021e57c9c2548f)
@@ -5978,14 +5914,14 @@ class QuicksightDataSetPhysicalTableMapRelationalTableInputColumns:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -6000,138 +5936,6 @@ class QuicksightDataSetPhysicalTableMapRelationalTableInputColumns:
         return "QuicksightDataSetPhysicalTableMapRelationalTableInputColumns(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDataSet.QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be33c4dbb177f2a3b3dc0bcbd7408b3c05a84de844b6e371870394fb3fd6b86b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4dbcc3f80d4b45a1132ef8124911aac488afedf4bc303bca8c87d7c2e76223cb)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapRelationalTableInputColumns"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapRelationalTableInputColumns"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapRelationalTableInputColumns"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5bf18f2820c5e4d8067d97ae8e9217728a1a6cbd29bb3dbda0b29ed99e81d832)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDataSet.QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5d59ea5cab72c5c5572c12f2571088a33f1f430cdfd4763fed0872b7d6513651)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__95f20c2a444f5eebc7c8b5be23e70c55d7a2211ec6e4149d33a573dbd4aba7ee)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2515be6dfd7e0d3bfc8a99f1f42bbd2e202fdfca48fc57bf1979184f91101b85)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDataSetPhysicalTableMapRelationalTableInputColumns"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDataSetPhysicalTableMapRelationalTableInputColumns"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDataSetPhysicalTableMapRelationalTableInputColumns"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fe8ee1154c4d43a1f6e5ca410a68a440ca92033ec9a1800c2222ecea1dd9a996)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class QuicksightDataSetPhysicalTableMapRelationalTableOutputReference(
@@ -6177,10 +5981,8 @@ class QuicksightDataSetPhysicalTableMapRelationalTableOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="inputColumns")
-    def input_columns(
-        self,
-    ) -> "QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsList":
-        return typing.cast("QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsList", jsii.get(self, "inputColumns"))
+    def input_columns(self) -> "QuicksightDataSetPhysicalTableMapCustomSqlColumnsList":
+        return typing.cast("QuicksightDataSetPhysicalTableMapCustomSqlColumnsList", jsii.get(self, "inputColumns"))
 
     @builtins.property
     @jsii.member(jsii_name="catalogInput")
@@ -6293,9 +6095,9 @@ class QuicksightDataSetPhysicalTableMapS3Source:
         upload_settings: typing.Union["QuicksightDataSetPhysicalTableMapS3SourceUploadSettings", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
-        :param input_columns: input_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
-        :param upload_settings: upload_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#upload_settings QuicksightDataSet#upload_settings}
+        :param data_source_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.
+        :param input_columns: input_columns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
+        :param upload_settings: upload_settings block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#upload_settings QuicksightDataSet#upload_settings}
         '''
         if isinstance(upload_settings, dict):
             upload_settings = QuicksightDataSetPhysicalTableMapS3SourceUploadSettings(**upload_settings)
@@ -6312,7 +6114,7 @@ class QuicksightDataSetPhysicalTableMapS3Source:
 
     @builtins.property
     def data_source_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#data_source_arn QuicksightDataSet#data_source_arn}.'''
         result = self._values.get("data_source_arn")
         assert result is not None, "Required property 'data_source_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -6323,7 +6125,7 @@ class QuicksightDataSetPhysicalTableMapS3Source:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapS3SourceInputColumns"]]:
         '''input_columns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#input_columns QuicksightDataSet#input_columns}
         '''
         result = self._values.get("input_columns")
         assert result is not None, "Required property 'input_columns' is missing"
@@ -6335,7 +6137,7 @@ class QuicksightDataSetPhysicalTableMapS3Source:
     ) -> "QuicksightDataSetPhysicalTableMapS3SourceUploadSettings":
         '''upload_settings block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#upload_settings QuicksightDataSet#upload_settings}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#upload_settings QuicksightDataSet#upload_settings}
         '''
         result = self._values.get("upload_settings")
         assert result is not None, "Required property 'upload_settings' is missing"
@@ -6361,8 +6163,8 @@ class QuicksightDataSetPhysicalTableMapS3Source:
 class QuicksightDataSetPhysicalTableMapS3SourceInputColumns:
     def __init__(self, *, name: builtins.str, type: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e60ded08ad3275731c113fff1b819d7d42d64aea969c1f819e5d27ed26034e3d)
@@ -6375,14 +6177,14 @@ class QuicksightDataSetPhysicalTableMapS3SourceInputColumns:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#name QuicksightDataSet#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#type QuicksightDataSet#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -6397,138 +6199,6 @@ class QuicksightDataSetPhysicalTableMapS3SourceInputColumns:
         return "QuicksightDataSetPhysicalTableMapS3SourceInputColumns(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class QuicksightDataSetPhysicalTableMapS3SourceInputColumnsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDataSet.QuicksightDataSetPhysicalTableMapS3SourceInputColumnsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f00568564f7e6b9e6b45dd6545519d4513637eea3a638541db708627aefa9af)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "QuicksightDataSetPhysicalTableMapS3SourceInputColumnsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3b7c557f0942f501e64ad3a30a3fa68c5f670d3faeae3146d6e44b3cd636911b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("QuicksightDataSetPhysicalTableMapS3SourceInputColumnsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapS3SourceInputColumns"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapS3SourceInputColumns"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetPhysicalTableMapS3SourceInputColumns"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__65fd91560aeed433c8a0cc560613fd0c71d8e21a1962d713bcf885d61f7068a0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class QuicksightDataSetPhysicalTableMapS3SourceInputColumnsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.quicksightDataSet.QuicksightDataSetPhysicalTableMapS3SourceInputColumnsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0f615a9c33ab0796544d04b1a3d842dd2bbe2f9143e4e72eb1a2095bafbcd929)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c2c62aaa5a3fb6523ba7d362e7015d47aec7b66d2d4247cb02a68c2e76b706f2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94777eff3eb4e17034124a868e6bbbc13f6360791e7451b1e6de72a6ba6dbc7f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDataSetPhysicalTableMapS3SourceInputColumns"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDataSetPhysicalTableMapS3SourceInputColumns"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "QuicksightDataSetPhysicalTableMapS3SourceInputColumns"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d21fb3bab8c840b033183547ee69d9d1a12a26ef708840d8d7c11de6526c7b4c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class QuicksightDataSetPhysicalTableMapS3SourceOutputReference(
@@ -6575,11 +6245,11 @@ class QuicksightDataSetPhysicalTableMapS3SourceOutputReference(
         text_qualifier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param contains_header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#contains_header QuicksightDataSet#contains_header}.
-        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#delimiter QuicksightDataSet#delimiter}.
-        :param format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.
-        :param start_from_row: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#start_from_row QuicksightDataSet#start_from_row}.
-        :param text_qualifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#text_qualifier QuicksightDataSet#text_qualifier}.
+        :param contains_header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#contains_header QuicksightDataSet#contains_header}.
+        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#delimiter QuicksightDataSet#delimiter}.
+        :param format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.
+        :param start_from_row: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#start_from_row QuicksightDataSet#start_from_row}.
+        :param text_qualifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#text_qualifier QuicksightDataSet#text_qualifier}.
         '''
         value = QuicksightDataSetPhysicalTableMapS3SourceUploadSettings(
             contains_header=contains_header,
@@ -6593,10 +6263,8 @@ class QuicksightDataSetPhysicalTableMapS3SourceOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="inputColumns")
-    def input_columns(
-        self,
-    ) -> "QuicksightDataSetPhysicalTableMapS3SourceInputColumnsList":
-        return typing.cast("QuicksightDataSetPhysicalTableMapS3SourceInputColumnsList", jsii.get(self, "inputColumns"))
+    def input_columns(self) -> "QuicksightDataSetPhysicalTableMapCustomSqlColumnsList":
+        return typing.cast("QuicksightDataSetPhysicalTableMapCustomSqlColumnsList", jsii.get(self, "inputColumns"))
 
     @builtins.property
     @jsii.member(jsii_name="uploadSettings")
@@ -6676,11 +6344,11 @@ class QuicksightDataSetPhysicalTableMapS3SourceUploadSettings:
         text_qualifier: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param contains_header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#contains_header QuicksightDataSet#contains_header}.
-        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#delimiter QuicksightDataSet#delimiter}.
-        :param format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.
-        :param start_from_row: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#start_from_row QuicksightDataSet#start_from_row}.
-        :param text_qualifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#text_qualifier QuicksightDataSet#text_qualifier}.
+        :param contains_header: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#contains_header QuicksightDataSet#contains_header}.
+        :param delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#delimiter QuicksightDataSet#delimiter}.
+        :param format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.
+        :param start_from_row: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#start_from_row QuicksightDataSet#start_from_row}.
+        :param text_qualifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#text_qualifier QuicksightDataSet#text_qualifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e90f713f0cedde691720474f19e32a426d19e79e6ea43de86b55778ad15af210)
@@ -6705,31 +6373,31 @@ class QuicksightDataSetPhysicalTableMapS3SourceUploadSettings:
     def contains_header(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#contains_header QuicksightDataSet#contains_header}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#contains_header QuicksightDataSet#contains_header}.'''
         result = self._values.get("contains_header")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def delimiter(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#delimiter QuicksightDataSet#delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#delimiter QuicksightDataSet#delimiter}.'''
         result = self._values.get("delimiter")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def format(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#format QuicksightDataSet#format}.'''
         result = self._values.get("format")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def start_from_row(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#start_from_row QuicksightDataSet#start_from_row}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#start_from_row QuicksightDataSet#start_from_row}.'''
         result = self._values.get("start_from_row")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def text_qualifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#text_qualifier QuicksightDataSet#text_qualifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#text_qualifier QuicksightDataSet#text_qualifier}.'''
         result = self._values.get("text_qualifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6907,7 +6575,7 @@ class QuicksightDataSetRefreshProperties:
         refresh_configuration: typing.Union["QuicksightDataSetRefreshPropertiesRefreshConfiguration", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param refresh_configuration: refresh_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#refresh_configuration QuicksightDataSet#refresh_configuration}
+        :param refresh_configuration: refresh_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#refresh_configuration QuicksightDataSet#refresh_configuration}
         '''
         if isinstance(refresh_configuration, dict):
             refresh_configuration = QuicksightDataSetRefreshPropertiesRefreshConfiguration(**refresh_configuration)
@@ -6924,7 +6592,7 @@ class QuicksightDataSetRefreshProperties:
     ) -> "QuicksightDataSetRefreshPropertiesRefreshConfiguration":
         '''refresh_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#refresh_configuration QuicksightDataSet#refresh_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#refresh_configuration QuicksightDataSet#refresh_configuration}
         '''
         result = self._values.get("refresh_configuration")
         assert result is not None, "Required property 'refresh_configuration' is missing"
@@ -6969,7 +6637,7 @@ class QuicksightDataSetRefreshPropertiesOutputReference(
         incremental_refresh: typing.Union["QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefresh", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param incremental_refresh: incremental_refresh block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#incremental_refresh QuicksightDataSet#incremental_refresh}
+        :param incremental_refresh: incremental_refresh block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#incremental_refresh QuicksightDataSet#incremental_refresh}
         '''
         value = QuicksightDataSetRefreshPropertiesRefreshConfiguration(
             incremental_refresh=incremental_refresh
@@ -7019,7 +6687,7 @@ class QuicksightDataSetRefreshPropertiesRefreshConfiguration:
         incremental_refresh: typing.Union["QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefresh", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param incremental_refresh: incremental_refresh block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#incremental_refresh QuicksightDataSet#incremental_refresh}
+        :param incremental_refresh: incremental_refresh block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#incremental_refresh QuicksightDataSet#incremental_refresh}
         '''
         if isinstance(incremental_refresh, dict):
             incremental_refresh = QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefresh(**incremental_refresh)
@@ -7036,7 +6704,7 @@ class QuicksightDataSetRefreshPropertiesRefreshConfiguration:
     ) -> "QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefresh":
         '''incremental_refresh block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#incremental_refresh QuicksightDataSet#incremental_refresh}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#incremental_refresh QuicksightDataSet#incremental_refresh}
         '''
         result = self._values.get("incremental_refresh")
         assert result is not None, "Required property 'incremental_refresh' is missing"
@@ -7066,7 +6734,7 @@ class QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefresh:
         lookback_window: typing.Union["QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefreshLookbackWindow", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param lookback_window: lookback_window block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#lookback_window QuicksightDataSet#lookback_window}
+        :param lookback_window: lookback_window block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#lookback_window QuicksightDataSet#lookback_window}
         '''
         if isinstance(lookback_window, dict):
             lookback_window = QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefreshLookbackWindow(**lookback_window)
@@ -7083,7 +6751,7 @@ class QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefresh:
     ) -> "QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefreshLookbackWindow":
         '''lookback_window block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#lookback_window QuicksightDataSet#lookback_window}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#lookback_window QuicksightDataSet#lookback_window}
         '''
         result = self._values.get("lookback_window")
         assert result is not None, "Required property 'lookback_window' is missing"
@@ -7119,9 +6787,9 @@ class QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefreshLo
         size_unit: builtins.str,
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#size QuicksightDataSet#size}.
-        :param size_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#size_unit QuicksightDataSet#size_unit}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#size QuicksightDataSet#size}.
+        :param size_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#size_unit QuicksightDataSet#size_unit}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b6afa72fd3e4f38b4bcceec376887e476f47af9c634d621e4dddd4be5f33dc51)
@@ -7136,21 +6804,21 @@ class QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefreshLo
 
     @builtins.property
     def column_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
         result = self._values.get("column_name")
         assert result is not None, "Required property 'column_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def size(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#size QuicksightDataSet#size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#size QuicksightDataSet#size}.'''
         result = self._values.get("size")
         assert result is not None, "Required property 'size' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def size_unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#size_unit QuicksightDataSet#size_unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#size_unit QuicksightDataSet#size_unit}.'''
         result = self._values.get("size_unit")
         assert result is not None, "Required property 'size_unit' is missing"
         return typing.cast(builtins.str, result)
@@ -7285,9 +6953,9 @@ class QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefreshOu
         size_unit: builtins.str,
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#size QuicksightDataSet#size}.
-        :param size_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#size_unit QuicksightDataSet#size_unit}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#size QuicksightDataSet#size}.
+        :param size_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#size_unit QuicksightDataSet#size_unit}.
         '''
         value = QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefreshLookbackWindow(
             column_name=column_name, size=size, size_unit=size_unit
@@ -7354,7 +7022,7 @@ class QuicksightDataSetRefreshPropertiesRefreshConfigurationOutputReference(
         lookback_window: typing.Union["QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefreshLookbackWindow", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param lookback_window: lookback_window block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#lookback_window QuicksightDataSet#lookback_window}
+        :param lookback_window: lookback_window block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#lookback_window QuicksightDataSet#lookback_window}
         '''
         value = QuicksightDataSetRefreshPropertiesRefreshConfigurationIncrementalRefresh(
             lookback_window=lookback_window
@@ -7416,11 +7084,11 @@ class QuicksightDataSetRowLevelPermissionDataSet:
         status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#arn QuicksightDataSet#arn}.
-        :param permission_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#permission_policy QuicksightDataSet#permission_policy}.
-        :param format_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#format_version QuicksightDataSet#format_version}.
-        :param namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#namespace QuicksightDataSet#namespace}.
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.
+        :param arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#arn QuicksightDataSet#arn}.
+        :param permission_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#permission_policy QuicksightDataSet#permission_policy}.
+        :param format_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#format_version QuicksightDataSet#format_version}.
+        :param namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#namespace QuicksightDataSet#namespace}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c4a76ce65afd36b8266cf3856c84acbe7b2eae1377ef1eee1f2dedaf67a260c8)
@@ -7442,33 +7110,33 @@ class QuicksightDataSetRowLevelPermissionDataSet:
 
     @builtins.property
     def arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#arn QuicksightDataSet#arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#arn QuicksightDataSet#arn}.'''
         result = self._values.get("arn")
         assert result is not None, "Required property 'arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def permission_policy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#permission_policy QuicksightDataSet#permission_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#permission_policy QuicksightDataSet#permission_policy}.'''
         result = self._values.get("permission_policy")
         assert result is not None, "Required property 'permission_policy' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def format_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#format_version QuicksightDataSet#format_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#format_version QuicksightDataSet#format_version}.'''
         result = self._values.get("format_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def namespace(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#namespace QuicksightDataSet#namespace}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#namespace QuicksightDataSet#namespace}.'''
         result = self._values.get("namespace")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.'''
         result = self._values.get("status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7632,8 +7300,8 @@ class QuicksightDataSetRowLevelPermissionTagConfiguration:
         status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param tag_rules: tag_rules block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_rules QuicksightDataSet#tag_rules}
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.
+        :param tag_rules: tag_rules block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_rules QuicksightDataSet#tag_rules}
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__332f0a253d8eb0809bff1117fad61c4c811219c051686a25e60ec0c1dd06b76f)
@@ -7651,7 +7319,7 @@ class QuicksightDataSetRowLevelPermissionTagConfiguration:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["QuicksightDataSetRowLevelPermissionTagConfigurationTagRules"]]:
         '''tag_rules block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_rules QuicksightDataSet#tag_rules}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_rules QuicksightDataSet#tag_rules}
         '''
         result = self._values.get("tag_rules")
         assert result is not None, "Required property 'tag_rules' is missing"
@@ -7659,7 +7327,7 @@ class QuicksightDataSetRowLevelPermissionTagConfiguration:
 
     @builtins.property
     def status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#status QuicksightDataSet#status}.'''
         result = self._values.get("status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7781,10 +7449,10 @@ class QuicksightDataSetRowLevelPermissionTagConfigurationTagRules:
         tag_multi_value_delimiter: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
-        :param tag_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_key QuicksightDataSet#tag_key}.
-        :param match_all_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#match_all_value QuicksightDataSet#match_all_value}.
-        :param tag_multi_value_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_multi_value_delimiter QuicksightDataSet#tag_multi_value_delimiter}.
+        :param column_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.
+        :param tag_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_key QuicksightDataSet#tag_key}.
+        :param match_all_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#match_all_value QuicksightDataSet#match_all_value}.
+        :param tag_multi_value_delimiter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_multi_value_delimiter QuicksightDataSet#tag_multi_value_delimiter}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__50743f4f00ed09932897e0717887c10614d87f21823cfa3a4e334392b6b536d8)
@@ -7803,27 +7471,27 @@ class QuicksightDataSetRowLevelPermissionTagConfigurationTagRules:
 
     @builtins.property
     def column_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#column_name QuicksightDataSet#column_name}.'''
         result = self._values.get("column_name")
         assert result is not None, "Required property 'column_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def tag_key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_key QuicksightDataSet#tag_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_key QuicksightDataSet#tag_key}.'''
         result = self._values.get("tag_key")
         assert result is not None, "Required property 'tag_key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def match_all_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#match_all_value QuicksightDataSet#match_all_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#match_all_value QuicksightDataSet#match_all_value}.'''
         result = self._values.get("match_all_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tag_multi_value_delimiter(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_data_set#tag_multi_value_delimiter QuicksightDataSet#tag_multi_value_delimiter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_data_set#tag_multi_value_delimiter QuicksightDataSet#tag_multi_value_delimiter}.'''
         result = self._values.get("tag_multi_value_delimiter")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -8063,7 +7731,6 @@ __all__ = [
     "QuicksightDataSetLogicalTableMapSourceJoinInstructionLeftJoinKeyPropertiesOutputReference",
     "QuicksightDataSetLogicalTableMapSourceJoinInstructionOutputReference",
     "QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties",
-    "QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyPropertiesOutputReference",
     "QuicksightDataSetLogicalTableMapSourceOutputReference",
     "QuicksightDataSetOutputColumns",
     "QuicksightDataSetOutputColumnsList",
@@ -8081,13 +7748,9 @@ __all__ = [
     "QuicksightDataSetPhysicalTableMapOutputReference",
     "QuicksightDataSetPhysicalTableMapRelationalTable",
     "QuicksightDataSetPhysicalTableMapRelationalTableInputColumns",
-    "QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsList",
-    "QuicksightDataSetPhysicalTableMapRelationalTableInputColumnsOutputReference",
     "QuicksightDataSetPhysicalTableMapRelationalTableOutputReference",
     "QuicksightDataSetPhysicalTableMapS3Source",
     "QuicksightDataSetPhysicalTableMapS3SourceInputColumns",
-    "QuicksightDataSetPhysicalTableMapS3SourceInputColumnsList",
-    "QuicksightDataSetPhysicalTableMapS3SourceInputColumnsOutputReference",
     "QuicksightDataSetPhysicalTableMapS3SourceOutputReference",
     "QuicksightDataSetPhysicalTableMapS3SourceUploadSettings",
     "QuicksightDataSetPhysicalTableMapS3SourceUploadSettingsOutputReference",
@@ -9063,25 +8726,6 @@ def _typecheckingstub__b8495b0347fb7d9a318d3792adff55144a55e8c59b6dd6f357db94d43
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__8327c8b32ddd1b182bbef06cbf3983e8f06935a2f31a8e0c5566129207df493d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d76a69ac1f739e853cf3deb4c90d8d865986db75c9648eea7ae0b987aa06e9d2(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d62a4ace8023071741a18ae04f4c001c5927f997ec26c4c45bdef718f4a6ab46(
-    value: typing.Optional[QuicksightDataSetLogicalTableMapSourceJoinInstructionRightJoinKeyProperties],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__a43d19aacba117ced9088ff34bb58287d620645465a84e75dfe924d3b753587b(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -9363,53 +9007,6 @@ def _typecheckingstub__d811d13228990f86e0d27c79f2791706d522f8914745055f46021e57c
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__be33c4dbb177f2a3b3dc0bcbd7408b3c05a84de844b6e371870394fb3fd6b86b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4dbcc3f80d4b45a1132ef8124911aac488afedf4bc303bca8c87d7c2e76223cb(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5bf18f2820c5e4d8067d97ae8e9217728a1a6cbd29bb3dbda0b29ed99e81d832(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[QuicksightDataSetPhysicalTableMapRelationalTableInputColumns]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5d59ea5cab72c5c5572c12f2571088a33f1f430cdfd4763fed0872b7d6513651(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__95f20c2a444f5eebc7c8b5be23e70c55d7a2211ec6e4149d33a573dbd4aba7ee(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2515be6dfd7e0d3bfc8a99f1f42bbd2e202fdfca48fc57bf1979184f91101b85(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fe8ee1154c4d43a1f6e5ca410a68a440ca92033ec9a1800c2222ecea1dd9a996(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, QuicksightDataSetPhysicalTableMapRelationalTableInputColumns]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3a295cea4a7d7386be180ee264c6d9e3720dedd9f95d885fb440b5a2fc924c03(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -9466,53 +9063,6 @@ def _typecheckingstub__e60ded08ad3275731c113fff1b819d7d42d64aea969c1f819e5d27ed2
     *,
     name: builtins.str,
     type: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3f00568564f7e6b9e6b45dd6545519d4513637eea3a638541db708627aefa9af(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3b7c557f0942f501e64ad3a30a3fa68c5f670d3faeae3146d6e44b3cd636911b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__65fd91560aeed433c8a0cc560613fd0c71d8e21a1962d713bcf885d61f7068a0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[QuicksightDataSetPhysicalTableMapS3SourceInputColumns]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0f615a9c33ab0796544d04b1a3d842dd2bbe2f9143e4e72eb1a2095bafbcd929(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c2c62aaa5a3fb6523ba7d362e7015d47aec7b66d2d4247cb02a68c2e76b706f2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94777eff3eb4e17034124a868e6bbbc13f6360791e7451b1e6de72a6ba6dbc7f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d21fb3bab8c840b033183547ee69d9d1a12a26ef708840d8d7c11de6526c7b4c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, QuicksightDataSetPhysicalTableMapS3SourceInputColumns]],
 ) -> None:
     """Type checking stubs"""
     pass

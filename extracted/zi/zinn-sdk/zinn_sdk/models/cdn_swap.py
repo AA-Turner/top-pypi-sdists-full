@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 
 from ..models.cdn_swap_status import CdnSwapStatus
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.cdn_settings_carry_plan import CdnSettingsCarryPlan
@@ -90,6 +91,10 @@ class CdnSwap:
             move, `source` after a move back). `applied` took, `cannot_move` the new network cannot hold (the setting or
             that value), `failed` the network refused; `skipped` names why nothing was written (`nothing_read`,
             `shared_zone`, `no_account`). Empty before the move reads the source.
+        detail_key (str | Unset): Set when `detail` is a classified sentence rather than one written for this move
+            (`cdn.swap.detail.connectionUnusable`: an account you connected could not be used, fix it on Connections;
+            `cdn.swap.detail.notCompleted`: the move could not be completed). A client renders the key in the reader's
+            language and falls back to `detail`. Empty otherwise.
     """
 
     id: UUID
@@ -121,6 +126,7 @@ class CdnSwap:
     moved_back_at: datetime.datetime | None
     settings_plan: CdnSettingsCarryPlan | None
     settings_carry: CdnSettingsCarryReport
+    detail_key: str | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.cdn_settings_carry_plan import CdnSettingsCarryPlan  # noqa: PLC0415
@@ -216,6 +222,8 @@ class CdnSwap:
 
         settings_carry = self.settings_carry.to_dict()
 
+        detail_key = self.detail_key
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -251,6 +259,8 @@ class CdnSwap:
                 "settings_carry": settings_carry,
             }
         )
+        if detail_key is not UNSET:
+            field_dict["detail_key"] = detail_key
 
         return field_dict
 
@@ -424,6 +434,8 @@ class CdnSwap:
 
         settings_carry = CdnSettingsCarryReport.from_dict(d.pop("settings_carry"))
 
+        detail_key = d.pop("detail_key", UNSET)
+
         cdn_swap = cls(
             id=id,
             site_id=site_id,
@@ -454,6 +466,7 @@ class CdnSwap:
             moved_back_at=moved_back_at,
             settings_plan=settings_plan,
             settings_carry=settings_carry,
+            detail_key=detail_key,
         )
 
         return cdn_swap

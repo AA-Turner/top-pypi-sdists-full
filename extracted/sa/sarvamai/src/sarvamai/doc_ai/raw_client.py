@@ -35,6 +35,7 @@ from .types.doc_ai_get_results_response import DocAiGetResultsResponse
 from .types.doc_ai_parse_request_content_type import DocAiParseRequestContentType
 from .types.doc_ai_parse_request_output_format import DocAiParseRequestOutputFormat
 from .types.format import Format
+from .types.include import Include
 
 # this is used as the default value for optional parameters
 OMIT = typing.cast(typing.Any, ...)
@@ -45,7 +46,11 @@ class RawDocAiClient:
         self._client_wrapper = client_wrapper
 
     def create_upload_url(
-        self, *, content_type: typing.Optional[str] = OMIT, request_options: typing.Optional[RequestOptions] = None
+        self,
+        *,
+        content_type: typing.Optional[str] = OMIT,
+        filename: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DocAiPresignUploadResponse]:
         """
         Creates an upload slot for a file you want to process later.
@@ -62,6 +67,9 @@ class RawDocAiClient:
         content_type : typing.Optional[str]
             Optional MIME type you expect to upload, for example `application/pdf`. When set, it is returned in `headers` as the `Content-Type` to send with the upload. The file type is detected from the file contents, not from this value.
 
+        filename : typing.Optional[str]
+            The file's name, up to 255 characters, without control characters. Split and Classify show it as the document's name when you pass this upload in `upload_ids`.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -76,6 +84,7 @@ class RawDocAiClient:
             method="POST",
             json={
                 "content_type": content_type,
+                "filename": filename,
             },
             headers={
                 "content-type": "application/json",
@@ -174,6 +183,14 @@ class RawDocAiClient:
         output_format: typing.Optional[DocAiParseRequestOutputFormat] = OMIT,
         content_type: typing.Optional[DocAiParseRequestContentType] = OMIT,
         model: typing.Optional[str] = OMIT,
+        source_url: typing.Optional[str] = OMIT,
+        config_id: typing.Optional[str] = OMIT,
+        digital_text: typing.Optional[bool] = OMIT,
+        text_layout: typing.Optional[bool] = OMIT,
+        anchoring: typing.Optional[bool] = OMIT,
+        auto_orient: typing.Optional[bool] = OMIT,
+        webhook_url: typing.Optional[str] = OMIT,
+        webhook_secret: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DocAiStartJobResponse]:
         """
@@ -196,7 +213,7 @@ class RawDocAiClient:
             See core.File for more documentation
 
         upload_ids : typing.Optional[str]
-            Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`. Exactly one of `file` and `upload_ids` must be provided.
+            Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`. Send exactly one of `file`, `upload_ids` and `source_url`.
 
         language : typing.Optional[str]
             Language of the document in BCP-47 format (e.g. `hi-IN`, `en-IN`). Defaults to `indic` (Indic OCR). For English documents, send `en-IN`. Always pass the document's language for best accuracy. Sarvam Vision supports 22 Indian languages plus English; see the [Sarvam Vision model page](/api/api-guides-tutorials/models/sarvam-vision) for the full list.
@@ -210,6 +227,30 @@ class RawDocAiClient:
         model : typing.Optional[str]
             Model to use. Leave it out to use the default, `sarvam-vision-v1`. Other values, including `sarvam-vision`, return `400 MODEL_INVALID`.
 
+        source_url : typing.Optional[str]
+            An `https` URL to fetch the document from, instead of `file` or `upload_ids`. Over HTTP, repeat the field for several documents (up to 10 per job); the SDKs send one URL. The file is downloaded once while the request is handled, so the URL only needs to work until the request returns. Errors: `400 SOURCE_URL_INVALID`, `400 SOURCE_URL_FORBIDDEN` (not a public address), `413 FILE_TOO_LARGE`, `502 SOURCE_URL_UNREACHABLE`.
+
+        config_id : typing.Optional[str]
+            ID of a Parse configuration saved in the app. Its settings fill any option you don't send; an option you send takes priority. An ID that doesn't name a saved Parse configuration is ignored.
+
+        digital_text : typing.Optional[bool]
+            Read born-digital PDF pages from the PDF's own text layer instead of OCR. A page whose text layer fails the quality check is read with OCR.
+
+        text_layout : typing.Optional[bool]
+            Also take the page layout from the PDF's text layer, so pages are parsed without a model call. Needs `digital_text=true` (otherwise `400 TEXT_LAYOUT_REQUIRES_DIGITAL_TEXT`). Pages that fail the quality check are left out rather than OCR'd, figures are not detected, and no page image is kept, so the results can't be edited in the app.
+
+        anchoring : typing.Optional[bool]
+            Give the OCR model the page's digital text as a hint alongside the image. Works with or without `digital_text`.
+
+        auto_orient : typing.Optional[bool]
+            Rotate pages upright before reading them.
+
+        webhook_url : typing.Optional[str]
+            An `https` URL on a public host (up to 2048 bytes) that receives a POST when the job completes, fails or is revised. The body has the job ID, status and `results_url`, never the document content. Delivery is at least once, retried for 72 hours; deduplicate on the `Akshar-Event-Id` header. Returns `422 WEBHOOK_URL_INVALID` for an invalid URL.
+
+        webhook_secret : typing.Optional[str]
+            A secret of 32–512 bytes used to sign webhook deliveries with HMAC-SHA256, sent as `Akshar-Signature: v1=<hex>`. Needs `webhook_url`. Without a secret, deliveries are unsigned.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -222,7 +263,15 @@ class RawDocAiClient:
             "doc-ai/v1/job/parse",
             base_url=self._client_wrapper.get_environment().base,
             method="POST",
-            data={},
+            data={
+                "config_id": config_id,
+                "digital_text": digital_text,
+                "text_layout": text_layout,
+                "anchoring": anchoring,
+                "auto_orient": auto_orient,
+                "webhook_url": webhook_url,
+                "webhook_secret": webhook_secret,
+            },
             files={
                 **({"file": file} if file is not None else {}),
                 **(
@@ -240,6 +289,9 @@ class RawDocAiClient:
                     else {}
                 ),
                 **({"model": (None, jsonable_encoder(model), "text/plain")} if model is not OMIT else {}),
+                **(
+                    {"source_url": (None, jsonable_encoder(source_url), "text/plain")} if source_url is not OMIT else {}
+                ),
             },
             headers={
                 "Idempotency-Key": str(idempotency_key) if idempotency_key is not None else None,
@@ -375,6 +427,8 @@ class RawDocAiClient:
         classification: typing.Optional[str] = OMIT,
         model: typing.Optional[str] = OMIT,
         mode: typing.Optional[DocAiExtractRequestMode] = OMIT,
+        instructions: typing.Optional[str] = OMIT,
+        auto_orient: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DocAiStartJobResponse]:
         """
@@ -400,10 +454,10 @@ class RawDocAiClient:
             Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`. Exactly one of `file` and `upload_ids` must be provided.
 
         schema : typing.Optional[str]
-            Inline extraction schema as a JSON string. The root must be `type: "object"` with non-empty `properties`; every field needs a `type`, and a `description` is recommended. Supported types: `string`, `number`, `integer`, `boolean`, `object`, `array` (objects need `properties`, arrays need `items`); optional `enum`; maximum nesting depth 4. Exactly one of `schema` and `config_id` is required.
+            Inline extraction schema as a JSON string. The root must be `type: "object"` with non-empty `properties`; every field needs a `type`, and a `description` is recommended. Supported types: `string`, `number`, `integer`, `boolean`, `object`, `array` (objects need `properties`, arrays need `items`); optional `enum`; maximum nesting depth 12; at most 1 MiB. Send `schema` or `config_id`, not both. Without either, send `instructions` and a schema is generated from them.
 
         config_id : typing.Optional[str]
-            Saved extraction configuration ID. Exactly one of `schema` and `config_id` is required. To get your config_id, see [Reuse a schema](/api/api-guides-tutorials/document-intelligence/how-to/extract#reuse-a-schema).
+            Saved extraction configuration ID. Send `schema` or `config_id`, not both. To get your config_id, see [Reuse a schema](/api/api-guides-tutorials/document-intelligence/how-to/extract#reuse-a-schema).
 
         language : typing.Optional[str]
             Language code of the document (BCP-47), e.g. `en-IN`, `hi-IN`. Defaults to `indic` (Indic OCR). For English documents, send `en-IN`. Always pass the document's language for best accuracy.
@@ -420,6 +474,12 @@ class RawDocAiClient:
         mode : typing.Optional[DocAiExtractRequestMode]
             Extraction mode. `basic` reads each field on the page where it is printed; best for forms, IDs, and invoices at volume. `advanced` adds a second reading of the whole document to resolve context such as quarterly vs annual values and to check that line items add up to the total; best for financial statements, filings, slide decks, and long records. `advanced` takes longer and costs more per page. Both modes take the same schema and return the same response format.
 
+        instructions : typing.Optional[str]
+            Plain-language rules for the extraction, up to 8000 characters, such as how to format dates or which rows to include. With `schema` or `config_id`, they add guidance on top of it; with `config_id`, they are added after the configuration's own instructions. Sent without `schema` or `config_id`, a schema is generated from them and returned as `generated_schema` in the results. Longer text returns `400 INSTRUCTIONS_TOO_LONG`.
+
+        auto_orient : typing.Optional[bool]
+            Rotate pages upright before reading them.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -432,7 +492,9 @@ class RawDocAiClient:
             "doc-ai/v1/job/extract",
             base_url=self._client_wrapper.get_environment().base,
             method="POST",
-            data={},
+            data={
+                "auto_orient": auto_orient,
+            },
             files={
                 **({"file": file} if file is not None else {}),
                 **(
@@ -453,6 +515,11 @@ class RawDocAiClient:
                 ),
                 **({"model": (None, jsonable_encoder(model), "text/plain")} if model is not OMIT else {}),
                 **({"mode": (None, jsonable_encoder(mode), "text/plain")} if mode is not OMIT else {}),
+                **(
+                    {"instructions": (None, jsonable_encoder(instructions), "text/plain")}
+                    if instructions is not OMIT
+                    else {}
+                ),
             },
             headers={
                 "Idempotency-Key": str(idempotency_key) if idempotency_key is not None else None,
@@ -582,6 +649,7 @@ class RawDocAiClient:
         idempotency_key: typing.Optional[str] = None,
         file: typing.Optional[typing.List[core.File]] = OMIT,
         upload_ids: typing.Optional[str] = OMIT,
+        language: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DocAiJobAcceptedResponse]:
         """
@@ -598,13 +666,16 @@ class RawDocAiClient:
         request : DocAiClassifyJobRequest
 
         idempotency_key : typing.Optional[str]
-            Retry the same submission without creating another job. The same key with the same request returns the original job (`idempotency_replayed: true`); the same key with a changed request returns `409 IDEMPOTENCY_CONFLICT`.
+            Retry the same submission without creating another job. The same key with the same request returns the original job (`idempotency_replayed: true`); the same key with a changed request returns `409 IDEMPOTENCY_CONFLICT`. Up to 200 characters.
 
         file : typing.Optional[typing.List[core.File]]
             See core.File for more documentation
 
         upload_ids : typing.Optional[str]
             Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`, with or instead of `file`.
+
+        language : typing.Optional[str]
+            The document's language. Same as `language` in `request`; if both are sent and differ, the request returns `400`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -618,7 +689,9 @@ class RawDocAiClient:
             "doc-ai/v1/job/classify",
             base_url=self._client_wrapper.get_environment().base,
             method="POST",
-            data={},
+            data={
+                "language": language,
+            },
             files={
                 **({"file": file} if file is not None else {}),
                 **(
@@ -656,6 +729,17 @@ class RawDocAiClient:
                 )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,
@@ -710,6 +794,7 @@ class RawDocAiClient:
         idempotency_key: typing.Optional[str] = None,
         file: typing.Optional[typing.List[core.File]] = OMIT,
         upload_ids: typing.Optional[str] = OMIT,
+        language: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DocAiJobAcceptedResponse]:
         """
@@ -726,13 +811,16 @@ class RawDocAiClient:
         request : DocAiSplitJobRequest
 
         idempotency_key : typing.Optional[str]
-            Retry the same submission without creating another job. The same key with the same request returns the original job (`idempotency_replayed: true`); the same key with a changed request returns `409 IDEMPOTENCY_CONFLICT`.
+            Retry the same submission without creating another job. The same key with the same request returns the original job (`idempotency_replayed: true`); the same key with a changed request returns `409 IDEMPOTENCY_CONFLICT`. Up to 200 characters.
 
         file : typing.Optional[typing.List[core.File]]
             See core.File for more documentation
 
         upload_ids : typing.Optional[str]
             Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`, with or instead of `file`.
+
+        language : typing.Optional[str]
+            The document's language. Same as `language` in `request`; if both are sent and differ, the request returns `400`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -746,7 +834,9 @@ class RawDocAiClient:
             "doc-ai/v1/job/split",
             base_url=self._client_wrapper.get_environment().base,
             method="POST",
-            data={},
+            data={
+                "language": language,
+            },
             files={
                 **({"file": file} if file is not None else {}),
                 **(
@@ -784,6 +874,17 @@ class RawDocAiClient:
                 )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,
@@ -832,7 +933,11 @@ class RawDocAiClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     def get_status(
-        self, job_id: str, *, request_options: typing.Optional[RequestOptions] = None
+        self,
+        job_id: str,
+        *,
+        run_id: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DocAiJobStatusResponse]:
         """
         Returns a job's status and page-level usage. Use it to poll a job started with Parse, Extract, Split or Classify.
@@ -846,6 +951,9 @@ class RawDocAiClient:
         job_id : str
             The unique identifier of the job
 
+        run_id : typing.Optional[str]
+            Split and Classify only. The rerun to report on; omit it for the latest.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -858,6 +966,9 @@ class RawDocAiClient:
             f"doc-ai/v1/job/{jsonable_encoder(job_id)}/status",
             base_url=self._client_wrapper.get_environment().base,
             method="GET",
+            params={
+                "run_id": run_id,
+            },
             request_options=request_options,
         )
         try:
@@ -913,7 +1024,11 @@ class RawDocAiClient:
         job_id: str,
         *,
         format: typing.Optional[Format] = None,
-        include: typing.Optional[typing.Literal["details"]] = None,
+        include: typing.Optional[Include] = None,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        result_revision: typing.Optional[int] = None,
+        run_id: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DocAiGetResultsResponse]:
         """
@@ -933,10 +1048,22 @@ class RawDocAiClient:
             The unique identifier of the job.
 
         format : typing.Optional[Format]
-            Output format of the results. If you omit `format`, the results are returned as structured `json`: for Parse, the text blocks with layout and bounding boxes; for Extract, the extracted fields with confidence and sources. Use `md`, `html`, or `zip` on a Parse job to get the output ZIP (`md` and `html` must match the job's `output_format`). Use `csv` or `xlsx` on an Extract job submitted with that `output_format` to get the file itself. Split and Classify results are JSON only.
+            Output format of the results. If you omit `format`, the results are returned as structured `json`: for Parse, the text blocks with layout and bounding boxes; for Extract, the extracted fields with confidence and sources. Use `md`, `html`, or `zip` on a Parse job to get the output ZIP (`md` and `html` must match the job's `output_format`). Use `csv` or `xlsx` on an Extract job submitted with that `output_format` to get the file itself, or `zip` on an Extract job whose `output_format` is `json`. Split and Classify results are JSON only. In the Python and TypeScript SDKs, this method reads JSON only; to get a file, use the download URL method instead.
 
-        include : typing.Optional[typing.Literal["details"]]
-            Set to `details` for Classify and Split jobs to add inspected pages, provenance and boundary details; other job types ignore it, and any other value returns `422`. Supporting evidence on a Classify job does not need `include=details`; send `output.include_evidence` as `true` in the request instead (Split does not accept `output`).
+        include : typing.Optional[Include]
+            Extra detail to add to the JSON results. `details` adds inspected pages, provenance and boundary details to Split and Classify results; Parse and Extract ignore it. `words` adds each word's box to Parse results: every word on pages read from the PDF's own text layer (`digital_text=true`), and on scanned pages only where word boxes are enabled for your organization. `boxes` is accepted on Extract jobs, whose results already include each value's box. `sources` adds how each block was read to Parse results, and returns `403` unless it is enabled for your organization. A value that doesn't apply to the job returns `400`; an unknown value returns `422`. Supporting evidence on a Classify job does not need `include=details`; send `output.include_evidence` as `true` in the request instead (Split does not accept `output`).
+
+        limit : typing.Optional[int]
+            Split and Classify only. How many segments (or page decisions) to return, 1–500. Default `100`. Use with `cursor` to fetch the rest.
+
+        cursor : typing.Optional[str]
+            Split and Classify only. The `pagination.next_cursor` value from the previous page. Fetch the next page while `pagination.has_more` is `true`.
+
+        result_revision : typing.Optional[int]
+            Split and Classify only. A specific result revision; omit it for the latest.
+
+        run_id : typing.Optional[str]
+            Split and Classify only. The rerun to return results for; omit it for the latest. Keep it the same while you follow `cursor`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -953,6 +1080,10 @@ class RawDocAiClient:
             params={
                 "format": format,
                 "include": include,
+                "limit": limit,
+                "cursor": cursor,
+                "result_revision": result_revision,
+                "run_id": run_id,
             },
             request_options=request_options,
         )
@@ -979,6 +1110,17 @@ class RawDocAiClient:
                 )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,
@@ -1169,7 +1311,11 @@ class AsyncRawDocAiClient:
         self._client_wrapper = client_wrapper
 
     async def create_upload_url(
-        self, *, content_type: typing.Optional[str] = OMIT, request_options: typing.Optional[RequestOptions] = None
+        self,
+        *,
+        content_type: typing.Optional[str] = OMIT,
+        filename: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DocAiPresignUploadResponse]:
         """
         Creates an upload slot for a file you want to process later.
@@ -1186,6 +1332,9 @@ class AsyncRawDocAiClient:
         content_type : typing.Optional[str]
             Optional MIME type you expect to upload, for example `application/pdf`. When set, it is returned in `headers` as the `Content-Type` to send with the upload. The file type is detected from the file contents, not from this value.
 
+        filename : typing.Optional[str]
+            The file's name, up to 255 characters, without control characters. Split and Classify show it as the document's name when you pass this upload in `upload_ids`.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -1200,6 +1349,7 @@ class AsyncRawDocAiClient:
             method="POST",
             json={
                 "content_type": content_type,
+                "filename": filename,
             },
             headers={
                 "content-type": "application/json",
@@ -1298,6 +1448,14 @@ class AsyncRawDocAiClient:
         output_format: typing.Optional[DocAiParseRequestOutputFormat] = OMIT,
         content_type: typing.Optional[DocAiParseRequestContentType] = OMIT,
         model: typing.Optional[str] = OMIT,
+        source_url: typing.Optional[str] = OMIT,
+        config_id: typing.Optional[str] = OMIT,
+        digital_text: typing.Optional[bool] = OMIT,
+        text_layout: typing.Optional[bool] = OMIT,
+        anchoring: typing.Optional[bool] = OMIT,
+        auto_orient: typing.Optional[bool] = OMIT,
+        webhook_url: typing.Optional[str] = OMIT,
+        webhook_secret: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DocAiStartJobResponse]:
         """
@@ -1320,7 +1478,7 @@ class AsyncRawDocAiClient:
             See core.File for more documentation
 
         upload_ids : typing.Optional[str]
-            Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`. Exactly one of `file` and `upload_ids` must be provided.
+            Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`. Send exactly one of `file`, `upload_ids` and `source_url`.
 
         language : typing.Optional[str]
             Language of the document in BCP-47 format (e.g. `hi-IN`, `en-IN`). Defaults to `indic` (Indic OCR). For English documents, send `en-IN`. Always pass the document's language for best accuracy. Sarvam Vision supports 22 Indian languages plus English; see the [Sarvam Vision model page](/api/api-guides-tutorials/models/sarvam-vision) for the full list.
@@ -1334,6 +1492,30 @@ class AsyncRawDocAiClient:
         model : typing.Optional[str]
             Model to use. Leave it out to use the default, `sarvam-vision-v1`. Other values, including `sarvam-vision`, return `400 MODEL_INVALID`.
 
+        source_url : typing.Optional[str]
+            An `https` URL to fetch the document from, instead of `file` or `upload_ids`. Over HTTP, repeat the field for several documents (up to 10 per job); the SDKs send one URL. The file is downloaded once while the request is handled, so the URL only needs to work until the request returns. Errors: `400 SOURCE_URL_INVALID`, `400 SOURCE_URL_FORBIDDEN` (not a public address), `413 FILE_TOO_LARGE`, `502 SOURCE_URL_UNREACHABLE`.
+
+        config_id : typing.Optional[str]
+            ID of a Parse configuration saved in the app. Its settings fill any option you don't send; an option you send takes priority. An ID that doesn't name a saved Parse configuration is ignored.
+
+        digital_text : typing.Optional[bool]
+            Read born-digital PDF pages from the PDF's own text layer instead of OCR. A page whose text layer fails the quality check is read with OCR.
+
+        text_layout : typing.Optional[bool]
+            Also take the page layout from the PDF's text layer, so pages are parsed without a model call. Needs `digital_text=true` (otherwise `400 TEXT_LAYOUT_REQUIRES_DIGITAL_TEXT`). Pages that fail the quality check are left out rather than OCR'd, figures are not detected, and no page image is kept, so the results can't be edited in the app.
+
+        anchoring : typing.Optional[bool]
+            Give the OCR model the page's digital text as a hint alongside the image. Works with or without `digital_text`.
+
+        auto_orient : typing.Optional[bool]
+            Rotate pages upright before reading them.
+
+        webhook_url : typing.Optional[str]
+            An `https` URL on a public host (up to 2048 bytes) that receives a POST when the job completes, fails or is revised. The body has the job ID, status and `results_url`, never the document content. Delivery is at least once, retried for 72 hours; deduplicate on the `Akshar-Event-Id` header. Returns `422 WEBHOOK_URL_INVALID` for an invalid URL.
+
+        webhook_secret : typing.Optional[str]
+            A secret of 32–512 bytes used to sign webhook deliveries with HMAC-SHA256, sent as `Akshar-Signature: v1=<hex>`. Needs `webhook_url`. Without a secret, deliveries are unsigned.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -1346,7 +1528,15 @@ class AsyncRawDocAiClient:
             "doc-ai/v1/job/parse",
             base_url=self._client_wrapper.get_environment().base,
             method="POST",
-            data={},
+            data={
+                "config_id": config_id,
+                "digital_text": digital_text,
+                "text_layout": text_layout,
+                "anchoring": anchoring,
+                "auto_orient": auto_orient,
+                "webhook_url": webhook_url,
+                "webhook_secret": webhook_secret,
+            },
             files={
                 **({"file": file} if file is not None else {}),
                 **(
@@ -1364,6 +1554,9 @@ class AsyncRawDocAiClient:
                     else {}
                 ),
                 **({"model": (None, jsonable_encoder(model), "text/plain")} if model is not OMIT else {}),
+                **(
+                    {"source_url": (None, jsonable_encoder(source_url), "text/plain")} if source_url is not OMIT else {}
+                ),
             },
             headers={
                 "Idempotency-Key": str(idempotency_key) if idempotency_key is not None else None,
@@ -1499,6 +1692,8 @@ class AsyncRawDocAiClient:
         classification: typing.Optional[str] = OMIT,
         model: typing.Optional[str] = OMIT,
         mode: typing.Optional[DocAiExtractRequestMode] = OMIT,
+        instructions: typing.Optional[str] = OMIT,
+        auto_orient: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DocAiStartJobResponse]:
         """
@@ -1524,10 +1719,10 @@ class AsyncRawDocAiClient:
             Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`. Exactly one of `file` and `upload_ids` must be provided.
 
         schema : typing.Optional[str]
-            Inline extraction schema as a JSON string. The root must be `type: "object"` with non-empty `properties`; every field needs a `type`, and a `description` is recommended. Supported types: `string`, `number`, `integer`, `boolean`, `object`, `array` (objects need `properties`, arrays need `items`); optional `enum`; maximum nesting depth 4. Exactly one of `schema` and `config_id` is required.
+            Inline extraction schema as a JSON string. The root must be `type: "object"` with non-empty `properties`; every field needs a `type`, and a `description` is recommended. Supported types: `string`, `number`, `integer`, `boolean`, `object`, `array` (objects need `properties`, arrays need `items`); optional `enum`; maximum nesting depth 12; at most 1 MiB. Send `schema` or `config_id`, not both. Without either, send `instructions` and a schema is generated from them.
 
         config_id : typing.Optional[str]
-            Saved extraction configuration ID. Exactly one of `schema` and `config_id` is required. To get your config_id, see [Reuse a schema](/api/api-guides-tutorials/document-intelligence/how-to/extract#reuse-a-schema).
+            Saved extraction configuration ID. Send `schema` or `config_id`, not both. To get your config_id, see [Reuse a schema](/api/api-guides-tutorials/document-intelligence/how-to/extract#reuse-a-schema).
 
         language : typing.Optional[str]
             Language code of the document (BCP-47), e.g. `en-IN`, `hi-IN`. Defaults to `indic` (Indic OCR). For English documents, send `en-IN`. Always pass the document's language for best accuracy.
@@ -1544,6 +1739,12 @@ class AsyncRawDocAiClient:
         mode : typing.Optional[DocAiExtractRequestMode]
             Extraction mode. `basic` reads each field on the page where it is printed; best for forms, IDs, and invoices at volume. `advanced` adds a second reading of the whole document to resolve context such as quarterly vs annual values and to check that line items add up to the total; best for financial statements, filings, slide decks, and long records. `advanced` takes longer and costs more per page. Both modes take the same schema and return the same response format.
 
+        instructions : typing.Optional[str]
+            Plain-language rules for the extraction, up to 8000 characters, such as how to format dates or which rows to include. With `schema` or `config_id`, they add guidance on top of it; with `config_id`, they are added after the configuration's own instructions. Sent without `schema` or `config_id`, a schema is generated from them and returned as `generated_schema` in the results. Longer text returns `400 INSTRUCTIONS_TOO_LONG`.
+
+        auto_orient : typing.Optional[bool]
+            Rotate pages upright before reading them.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -1556,7 +1757,9 @@ class AsyncRawDocAiClient:
             "doc-ai/v1/job/extract",
             base_url=self._client_wrapper.get_environment().base,
             method="POST",
-            data={},
+            data={
+                "auto_orient": auto_orient,
+            },
             files={
                 **({"file": file} if file is not None else {}),
                 **(
@@ -1577,6 +1780,11 @@ class AsyncRawDocAiClient:
                 ),
                 **({"model": (None, jsonable_encoder(model), "text/plain")} if model is not OMIT else {}),
                 **({"mode": (None, jsonable_encoder(mode), "text/plain")} if mode is not OMIT else {}),
+                **(
+                    {"instructions": (None, jsonable_encoder(instructions), "text/plain")}
+                    if instructions is not OMIT
+                    else {}
+                ),
             },
             headers={
                 "Idempotency-Key": str(idempotency_key) if idempotency_key is not None else None,
@@ -1706,6 +1914,7 @@ class AsyncRawDocAiClient:
         idempotency_key: typing.Optional[str] = None,
         file: typing.Optional[typing.List[core.File]] = OMIT,
         upload_ids: typing.Optional[str] = OMIT,
+        language: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DocAiJobAcceptedResponse]:
         """
@@ -1722,13 +1931,16 @@ class AsyncRawDocAiClient:
         request : DocAiClassifyJobRequest
 
         idempotency_key : typing.Optional[str]
-            Retry the same submission without creating another job. The same key with the same request returns the original job (`idempotency_replayed: true`); the same key with a changed request returns `409 IDEMPOTENCY_CONFLICT`.
+            Retry the same submission without creating another job. The same key with the same request returns the original job (`idempotency_replayed: true`); the same key with a changed request returns `409 IDEMPOTENCY_CONFLICT`. Up to 200 characters.
 
         file : typing.Optional[typing.List[core.File]]
             See core.File for more documentation
 
         upload_ids : typing.Optional[str]
             Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`, with or instead of `file`.
+
+        language : typing.Optional[str]
+            The document's language. Same as `language` in `request`; if both are sent and differ, the request returns `400`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1742,7 +1954,9 @@ class AsyncRawDocAiClient:
             "doc-ai/v1/job/classify",
             base_url=self._client_wrapper.get_environment().base,
             method="POST",
-            data={},
+            data={
+                "language": language,
+            },
             files={
                 **({"file": file} if file is not None else {}),
                 **(
@@ -1780,6 +1994,17 @@ class AsyncRawDocAiClient:
                 )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,
@@ -1834,6 +2059,7 @@ class AsyncRawDocAiClient:
         idempotency_key: typing.Optional[str] = None,
         file: typing.Optional[typing.List[core.File]] = OMIT,
         upload_ids: typing.Optional[str] = OMIT,
+        language: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DocAiJobAcceptedResponse]:
         """
@@ -1850,13 +2076,16 @@ class AsyncRawDocAiClient:
         request : DocAiSplitJobRequest
 
         idempotency_key : typing.Optional[str]
-            Retry the same submission without creating another job. The same key with the same request returns the original job (`idempotency_replayed: true`); the same key with a changed request returns `409 IDEMPOTENCY_CONFLICT`.
+            Retry the same submission without creating another job. The same key with the same request returns the original job (`idempotency_replayed: true`); the same key with a changed request returns `409 IDEMPOTENCY_CONFLICT`. Up to 200 characters.
 
         file : typing.Optional[typing.List[core.File]]
             See core.File for more documentation
 
         upload_ids : typing.Optional[str]
             Comma-separated upload IDs returned by `POST /doc-ai/v1/job/upload`, with or instead of `file`.
+
+        language : typing.Optional[str]
+            The document's language. Same as `language` in `request`; if both are sent and differ, the request returns `400`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1870,7 +2099,9 @@ class AsyncRawDocAiClient:
             "doc-ai/v1/job/split",
             base_url=self._client_wrapper.get_environment().base,
             method="POST",
-            data={},
+            data={
+                "language": language,
+            },
             files={
                 **({"file": file} if file is not None else {}),
                 **(
@@ -1908,6 +2139,17 @@ class AsyncRawDocAiClient:
                 )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,
@@ -1956,7 +2198,11 @@ class AsyncRawDocAiClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     async def get_status(
-        self, job_id: str, *, request_options: typing.Optional[RequestOptions] = None
+        self,
+        job_id: str,
+        *,
+        run_id: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DocAiJobStatusResponse]:
         """
         Returns a job's status and page-level usage. Use it to poll a job started with Parse, Extract, Split or Classify.
@@ -1970,6 +2216,9 @@ class AsyncRawDocAiClient:
         job_id : str
             The unique identifier of the job
 
+        run_id : typing.Optional[str]
+            Split and Classify only. The rerun to report on; omit it for the latest.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -1982,6 +2231,9 @@ class AsyncRawDocAiClient:
             f"doc-ai/v1/job/{jsonable_encoder(job_id)}/status",
             base_url=self._client_wrapper.get_environment().base,
             method="GET",
+            params={
+                "run_id": run_id,
+            },
             request_options=request_options,
         )
         try:
@@ -2037,7 +2289,11 @@ class AsyncRawDocAiClient:
         job_id: str,
         *,
         format: typing.Optional[Format] = None,
-        include: typing.Optional[typing.Literal["details"]] = None,
+        include: typing.Optional[Include] = None,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        result_revision: typing.Optional[int] = None,
+        run_id: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DocAiGetResultsResponse]:
         """
@@ -2057,10 +2313,22 @@ class AsyncRawDocAiClient:
             The unique identifier of the job.
 
         format : typing.Optional[Format]
-            Output format of the results. If you omit `format`, the results are returned as structured `json`: for Parse, the text blocks with layout and bounding boxes; for Extract, the extracted fields with confidence and sources. Use `md`, `html`, or `zip` on a Parse job to get the output ZIP (`md` and `html` must match the job's `output_format`). Use `csv` or `xlsx` on an Extract job submitted with that `output_format` to get the file itself. Split and Classify results are JSON only.
+            Output format of the results. If you omit `format`, the results are returned as structured `json`: for Parse, the text blocks with layout and bounding boxes; for Extract, the extracted fields with confidence and sources. Use `md`, `html`, or `zip` on a Parse job to get the output ZIP (`md` and `html` must match the job's `output_format`). Use `csv` or `xlsx` on an Extract job submitted with that `output_format` to get the file itself, or `zip` on an Extract job whose `output_format` is `json`. Split and Classify results are JSON only. In the Python and TypeScript SDKs, this method reads JSON only; to get a file, use the download URL method instead.
 
-        include : typing.Optional[typing.Literal["details"]]
-            Set to `details` for Classify and Split jobs to add inspected pages, provenance and boundary details; other job types ignore it, and any other value returns `422`. Supporting evidence on a Classify job does not need `include=details`; send `output.include_evidence` as `true` in the request instead (Split does not accept `output`).
+        include : typing.Optional[Include]
+            Extra detail to add to the JSON results. `details` adds inspected pages, provenance and boundary details to Split and Classify results; Parse and Extract ignore it. `words` adds each word's box to Parse results: every word on pages read from the PDF's own text layer (`digital_text=true`), and on scanned pages only where word boxes are enabled for your organization. `boxes` is accepted on Extract jobs, whose results already include each value's box. `sources` adds how each block was read to Parse results, and returns `403` unless it is enabled for your organization. A value that doesn't apply to the job returns `400`; an unknown value returns `422`. Supporting evidence on a Classify job does not need `include=details`; send `output.include_evidence` as `true` in the request instead (Split does not accept `output`).
+
+        limit : typing.Optional[int]
+            Split and Classify only. How many segments (or page decisions) to return, 1–500. Default `100`. Use with `cursor` to fetch the rest.
+
+        cursor : typing.Optional[str]
+            Split and Classify only. The `pagination.next_cursor` value from the previous page. Fetch the next page while `pagination.has_more` is `true`.
+
+        result_revision : typing.Optional[int]
+            Split and Classify only. A specific result revision; omit it for the latest.
+
+        run_id : typing.Optional[str]
+            Split and Classify only. The rerun to return results for; omit it for the latest. Keep it the same while you follow `cursor`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2077,6 +2345,10 @@ class AsyncRawDocAiClient:
             params={
                 "format": format,
                 "include": include,
+                "limit": limit,
+                "cursor": cursor,
+                "result_revision": result_revision,
+                "run_id": run_id,
             },
             request_options=request_options,
         )
@@ -2103,6 +2375,17 @@ class AsyncRawDocAiClient:
                 )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,

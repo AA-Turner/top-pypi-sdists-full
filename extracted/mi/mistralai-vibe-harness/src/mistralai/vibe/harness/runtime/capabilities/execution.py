@@ -41,6 +41,7 @@ from ..session.actions.interrupted import (
 )
 from ..session.actions.models import ActionAbandonmentResult, ActionExecutionResult, SignInRefusals
 from ..session.state import PendingAction, PendingHostAction
+from ..task_ownership import wait_or_cancel
 from ..tools.execution import execute_builtin_tool, tool_execution_result_to_core_event
 from ..tools.models import build_tool_execution_failure
 from .annotations import is_mocked_tool_result, tool_result_annotations
@@ -50,7 +51,7 @@ from .handlers import (
     CapabilityAbandonmentHandler,
     ResumableCapabilityHandler,
 )
-from .hooks import execute_hook_action
+from .hooks import execute_hook_action, hook_tool_call_id
 from .manager import PreparedCapabilities
 from .mcp_annotations import mcp_integration_connector_id
 from .models import (
@@ -388,6 +389,7 @@ class CapabilityActionExecutor(ActionExecutor):
             action,
             core_protocol.PreAgentTurnHookAction
             | core_protocol.PreLlmCallHookAction
+            | core_protocol.PostCompactionHookAction
             | core_protocol.PostLlmCallHookAction
             | core_protocol.PostAgentTurnHookAction
             | core_protocol.PreToolCallHookAction
@@ -414,6 +416,7 @@ class CapabilityActionExecutor(ActionExecutor):
                         if pending.tool_call_revision is None
                         else pending.tool_call_revision,
                     ),
+                    clock=self._time_unix_ms,
                 )
         if not isinstance(action, core_protocol.ProvidedToolCallAction):
             return await self._delegate.execute(pending, live_output)
@@ -469,23 +472,18 @@ class CapabilityActionExecutor(ActionExecutor):
                 if budget_ms is None:
                     result = await invocation
                 else:
-                    # Waited as its own task rather than cancelled in place: in a Workflow, a
-                    # cancelled activity raises ActivityError, which asyncio.timeout does not
-                    # turn into TimeoutError.
                     call = asyncio.ensure_future(invocation)
-                    try:
-                        done, _ = await asyncio.wait({call}, timeout=budget_ms / 1_000)
-                    finally:
-                        if not call.done():
-                            # Known limit: this stops only an async tool running on this loop. A
-                            # synchronous tool's thread, an activity that does not heartbeat, and
-                            # a remote MCP server keep running after the call fails, despite the
-                            # "was cancelled" message.
-                            call.cancel()
-                            # Ends before the result is reported, as a call cancelled in
-                            # place would.
-                            await asyncio.wait({call})
-                    if not done:
+                    # Known limit: the cancel stops only an async tool running on this loop. A
+                    # synchronous tool's thread, an activity that does not heartbeat, and a remote
+                    # MCP server keep running after the call fails, despite the "was cancelled"
+                    # message.
+                    # Waits with no bound for the cancelled call to end, unlike an app's call
+                    # past its limit: the tool reports through `reporter`, which this block
+                    # closes, and Core must get this Action's result only once the tool has
+                    # ended, as for a call cancelled in place. A Turn's own cancel still ends
+                    # this wait.
+                    ended = await wait_or_cancel(call, timeout=budget_ms / 1_000)
+                    if not ended:
                         # Core gets a result for this Action and never abandons it, so release
                         # what the call holds open, such as a client callback, as `abandon` does.
                         # A handler does not do this on cancellation itself: a Session that stops
@@ -741,6 +739,7 @@ class CapabilityActionExecutor(ActionExecutor):
             action,
             core_protocol.PreAgentTurnHookAction
             | core_protocol.PreLlmCallHookAction
+            | core_protocol.PostCompactionHookAction
             | core_protocol.PostLlmCallHookAction
             | core_protocol.PostAgentTurnHookAction
             | core_protocol.PreToolCallHookAction
@@ -792,13 +791,7 @@ def _build_hook_operation_finished(
         turn_id=action.turn_id,
         hook=action.hook,
         hook_ids=list(action.hook_binding_ids),
-        tool_call_id=(
-            action.input.tool_call.call_id
-            if isinstance(
-                action, core_protocol.PreToolCallHookAction | core_protocol.PostToolCallHookAction
-            )
-            else None
-        ),
+        tool_call_id=hook_tool_call_id(action),
         outcome=outcome,
         error=error,
         duration_seconds=duration_seconds,

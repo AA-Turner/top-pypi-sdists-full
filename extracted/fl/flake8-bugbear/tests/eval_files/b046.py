@@ -36,7 +36,17 @@ col.OrderedDict.fromkeys(keys, [])  # B046: 31
 OD.fromkeys(keys, value=set())  # B046: 24
 OD().fromkeys(iterable=keys, value=[])  # B046: 35
 
+# Repeating or concatenating lists still creates just one list for all keys.
+dict.fromkeys(keys, [0] * width)  # B046: 20
+dict.fromkeys(keys, 0 * [None])  # B046: 20
+dict.fromkeys(keys, [0] * width + [1])  # B046: 20
+OrderedDict.fromkeys(keys, value=[x for x in xs] + [0])  # B046: 33
+
 # good
+dict.fromkeys(keys, (0,) * width)
+dict.fromkeys(keys, prefix + [0])
+dict.fromkeys(keys, [0] + suffix)
+other.fromkeys(keys, [0] * width)
 dict.fromkeys(keys)
 dict.fromkeys(keys, None)
 dict.fromkeys(keys, 0)
@@ -65,3 +75,20 @@ def custom_mapping(dict, D, OrderedDict):
     dict.fromkeys(keys, [])
     D.fromkeys(keys, [])
     OrderedDict.fromkeys(keys, [])
+
+
+# Import aliases still construct the same mutable default.
+dict.fromkeys(keys, D())  # B046: 20
+dict.fromkeys(keys, bi.list())  # B046: 20
+dict.fromkeys(keys, col.deque())  # B046: 20
+dict.fromkeys(keys, OD())  # B046: 20
+dict.fromkeys(keys, bi.tuple())
+dict.fromkeys(keys, other.list())
+
+
+def immutable_factory(list):
+    return dict.fromkeys(keys, list())
+
+
+def shadowed_collections_factory(OD):
+    return dict.fromkeys(keys, OD())

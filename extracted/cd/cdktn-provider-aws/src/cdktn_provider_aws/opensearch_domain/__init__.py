@@ -1,7 +1,7 @@
 r'''
 # `aws_opensearch_domain`
 
-Refer to the Terraform Registry for docs: [`aws_opensearch_domain`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain).
+Refer to the Terraform Registry for docs: [`aws_opensearch_domain`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class OpensearchDomain(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.opensearchDomain.OpensearchDomain",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain aws_opensearch_domain}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain aws_opensearch_domain}.'''
 
     def __init__(
         self,
@@ -89,36 +89,36 @@ class OpensearchDomain(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain aws_opensearch_domain} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain aws_opensearch_domain} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param domain_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#domain_name OpensearchDomain#domain_name}.
-        :param access_policies: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#access_policies OpensearchDomain#access_policies}.
-        :param advanced_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#advanced_options OpensearchDomain#advanced_options}.
-        :param advanced_security_options: advanced_security_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#advanced_security_options OpensearchDomain#advanced_security_options}
-        :param aiml_options: aiml_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#aiml_options OpensearchDomain#aiml_options}
-        :param auto_tune_options: auto_tune_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#auto_tune_options OpensearchDomain#auto_tune_options}
-        :param cluster_config: cluster_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cluster_config OpensearchDomain#cluster_config}
-        :param cognito_options: cognito_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cognito_options OpensearchDomain#cognito_options}
-        :param deployment_strategy_options: deployment_strategy_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#deployment_strategy_options OpensearchDomain#deployment_strategy_options}
-        :param domain_endpoint_options: domain_endpoint_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#domain_endpoint_options OpensearchDomain#domain_endpoint_options}
-        :param ebs_options: ebs_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#ebs_options OpensearchDomain#ebs_options}
-        :param encrypt_at_rest: encrypt_at_rest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#encrypt_at_rest OpensearchDomain#encrypt_at_rest}
-        :param engine_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#engine_version OpensearchDomain#engine_version}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#id OpensearchDomain#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param identity_center_options: identity_center_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#identity_center_options OpensearchDomain#identity_center_options}
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#ip_address_type OpensearchDomain#ip_address_type}.
-        :param log_publishing_options: log_publishing_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#log_publishing_options OpensearchDomain#log_publishing_options}
-        :param node_to_node_encryption: node_to_node_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_to_node_encryption OpensearchDomain#node_to_node_encryption}
-        :param off_peak_window_options: off_peak_window_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#off_peak_window_options OpensearchDomain#off_peak_window_options}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#region OpensearchDomain#region}
-        :param snapshot_options: snapshot_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#snapshot_options OpensearchDomain#snapshot_options}
-        :param software_update_options: software_update_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#software_update_options OpensearchDomain#software_update_options}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#tags OpensearchDomain#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#tags_all OpensearchDomain#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#timeouts OpensearchDomain#timeouts}
-        :param vpc_options: vpc_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#vpc_options OpensearchDomain#vpc_options}
+        :param domain_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#domain_name OpensearchDomain#domain_name}.
+        :param access_policies: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#access_policies OpensearchDomain#access_policies}.
+        :param advanced_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#advanced_options OpensearchDomain#advanced_options}.
+        :param advanced_security_options: advanced_security_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#advanced_security_options OpensearchDomain#advanced_security_options}
+        :param aiml_options: aiml_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#aiml_options OpensearchDomain#aiml_options}
+        :param auto_tune_options: auto_tune_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#auto_tune_options OpensearchDomain#auto_tune_options}
+        :param cluster_config: cluster_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cluster_config OpensearchDomain#cluster_config}
+        :param cognito_options: cognito_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cognito_options OpensearchDomain#cognito_options}
+        :param deployment_strategy_options: deployment_strategy_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#deployment_strategy_options OpensearchDomain#deployment_strategy_options}
+        :param domain_endpoint_options: domain_endpoint_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#domain_endpoint_options OpensearchDomain#domain_endpoint_options}
+        :param ebs_options: ebs_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#ebs_options OpensearchDomain#ebs_options}
+        :param encrypt_at_rest: encrypt_at_rest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#encrypt_at_rest OpensearchDomain#encrypt_at_rest}
+        :param engine_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#engine_version OpensearchDomain#engine_version}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#id OpensearchDomain#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param identity_center_options: identity_center_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#identity_center_options OpensearchDomain#identity_center_options}
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#ip_address_type OpensearchDomain#ip_address_type}.
+        :param log_publishing_options: log_publishing_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#log_publishing_options OpensearchDomain#log_publishing_options}
+        :param node_to_node_encryption: node_to_node_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_to_node_encryption OpensearchDomain#node_to_node_encryption}
+        :param off_peak_window_options: off_peak_window_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#off_peak_window_options OpensearchDomain#off_peak_window_options}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#region OpensearchDomain#region}
+        :param snapshot_options: snapshot_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#snapshot_options OpensearchDomain#snapshot_options}
+        :param software_update_options: software_update_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#software_update_options OpensearchDomain#software_update_options}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#tags OpensearchDomain#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#tags_all OpensearchDomain#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#timeouts OpensearchDomain#timeouts}
+        :param vpc_options: vpc_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#vpc_options OpensearchDomain#vpc_options}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -182,7 +182,7 @@ class OpensearchDomain(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the OpensearchDomain to import.
-        :param import_from_id: The id of the existing OpensearchDomain that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing OpensearchDomain that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the OpensearchDomain to import is found.
         '''
         if __debug__:
@@ -204,11 +204,11 @@ class OpensearchDomain(
         master_user_options: typing.Optional[typing.Union["OpensearchDomainAdvancedSecurityOptionsMasterUserOptions", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param anonymous_auth_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#anonymous_auth_enabled OpensearchDomain#anonymous_auth_enabled}.
-        :param internal_user_database_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#internal_user_database_enabled OpensearchDomain#internal_user_database_enabled}.
-        :param jwt_options: jwt_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#jwt_options OpensearchDomain#jwt_options}
-        :param master_user_options: master_user_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_options OpensearchDomain#master_user_options}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param anonymous_auth_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#anonymous_auth_enabled OpensearchDomain#anonymous_auth_enabled}.
+        :param internal_user_database_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#internal_user_database_enabled OpensearchDomain#internal_user_database_enabled}.
+        :param jwt_options: jwt_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#jwt_options OpensearchDomain#jwt_options}
+        :param master_user_options: master_user_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_options OpensearchDomain#master_user_options}
         '''
         value = OpensearchDomainAdvancedSecurityOptions(
             enabled=enabled,
@@ -229,9 +229,9 @@ class OpensearchDomain(
         serverless_vector_acceleration: typing.Optional[typing.Union["OpensearchDomainAimlOptionsServerlessVectorAcceleration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param natural_language_query_generation_options: natural_language_query_generation_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#natural_language_query_generation_options OpensearchDomain#natural_language_query_generation_options}
-        :param s3_vectors_engine: s3_vectors_engine block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#s3_vectors_engine OpensearchDomain#s3_vectors_engine}
-        :param serverless_vector_acceleration: serverless_vector_acceleration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#serverless_vector_acceleration OpensearchDomain#serverless_vector_acceleration}
+        :param natural_language_query_generation_options: natural_language_query_generation_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#natural_language_query_generation_options OpensearchDomain#natural_language_query_generation_options}
+        :param s3_vectors_engine: s3_vectors_engine block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#s3_vectors_engine OpensearchDomain#s3_vectors_engine}
+        :param serverless_vector_acceleration: serverless_vector_acceleration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#serverless_vector_acceleration OpensearchDomain#serverless_vector_acceleration}
         '''
         value = OpensearchDomainAimlOptions(
             natural_language_query_generation_options=natural_language_query_generation_options,
@@ -251,10 +251,10 @@ class OpensearchDomain(
         use_off_peak_window: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param desired_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.
-        :param maintenance_schedule: maintenance_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#maintenance_schedule OpensearchDomain#maintenance_schedule}
-        :param rollback_on_disable: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#rollback_on_disable OpensearchDomain#rollback_on_disable}.
-        :param use_off_peak_window: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#use_off_peak_window OpensearchDomain#use_off_peak_window}.
+        :param desired_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.
+        :param maintenance_schedule: maintenance_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#maintenance_schedule OpensearchDomain#maintenance_schedule}
+        :param rollback_on_disable: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#rollback_on_disable OpensearchDomain#rollback_on_disable}.
+        :param use_off_peak_window: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#use_off_peak_window OpensearchDomain#use_off_peak_window}.
         '''
         value = OpensearchDomainAutoTuneOptions(
             desired_state=desired_state,
@@ -284,19 +284,19 @@ class OpensearchDomain(
         zone_awareness_enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param cold_storage_options: cold_storage_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cold_storage_options OpensearchDomain#cold_storage_options}
-        :param dedicated_master_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#dedicated_master_count OpensearchDomain#dedicated_master_count}.
-        :param dedicated_master_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#dedicated_master_enabled OpensearchDomain#dedicated_master_enabled}.
-        :param dedicated_master_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#dedicated_master_type OpensearchDomain#dedicated_master_type}.
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#instance_count OpensearchDomain#instance_count}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#instance_type OpensearchDomain#instance_type}.
-        :param multi_az_with_standby_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#multi_az_with_standby_enabled OpensearchDomain#multi_az_with_standby_enabled}.
-        :param node_options: node_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_options OpensearchDomain#node_options}
-        :param warm_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#warm_count OpensearchDomain#warm_count}.
-        :param warm_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#warm_enabled OpensearchDomain#warm_enabled}.
-        :param warm_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#warm_type OpensearchDomain#warm_type}.
-        :param zone_awareness_config: zone_awareness_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#zone_awareness_config OpensearchDomain#zone_awareness_config}
-        :param zone_awareness_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#zone_awareness_enabled OpensearchDomain#zone_awareness_enabled}.
+        :param cold_storage_options: cold_storage_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cold_storage_options OpensearchDomain#cold_storage_options}
+        :param dedicated_master_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#dedicated_master_count OpensearchDomain#dedicated_master_count}.
+        :param dedicated_master_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#dedicated_master_enabled OpensearchDomain#dedicated_master_enabled}.
+        :param dedicated_master_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#dedicated_master_type OpensearchDomain#dedicated_master_type}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#instance_count OpensearchDomain#instance_count}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#instance_type OpensearchDomain#instance_type}.
+        :param multi_az_with_standby_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#multi_az_with_standby_enabled OpensearchDomain#multi_az_with_standby_enabled}.
+        :param node_options: node_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_options OpensearchDomain#node_options}
+        :param warm_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#warm_count OpensearchDomain#warm_count}.
+        :param warm_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#warm_enabled OpensearchDomain#warm_enabled}.
+        :param warm_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#warm_type OpensearchDomain#warm_type}.
+        :param zone_awareness_config: zone_awareness_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#zone_awareness_config OpensearchDomain#zone_awareness_config}
+        :param zone_awareness_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#zone_awareness_enabled OpensearchDomain#zone_awareness_enabled}.
         '''
         value = OpensearchDomainClusterConfig(
             cold_storage_options=cold_storage_options,
@@ -326,10 +326,10 @@ class OpensearchDomain(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param identity_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#identity_pool_id OpensearchDomain#identity_pool_id}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#role_arn OpensearchDomain#role_arn}.
-        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#user_pool_id OpensearchDomain#user_pool_id}.
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param identity_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#identity_pool_id OpensearchDomain#identity_pool_id}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#role_arn OpensearchDomain#role_arn}.
+        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#user_pool_id OpensearchDomain#user_pool_id}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         value = OpensearchDomainCognitoOptions(
             identity_pool_id=identity_pool_id,
@@ -347,7 +347,7 @@ class OpensearchDomain(
         deployment_strategy: builtins.str,
     ) -> None:
         '''
-        :param deployment_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#deployment_strategy OpensearchDomain#deployment_strategy}.
+        :param deployment_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#deployment_strategy OpensearchDomain#deployment_strategy}.
         '''
         value = OpensearchDomainDeploymentStrategyOptions(
             deployment_strategy=deployment_strategy
@@ -366,11 +366,11 @@ class OpensearchDomain(
         tls_security_policy: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param custom_endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#custom_endpoint OpensearchDomain#custom_endpoint}.
-        :param custom_endpoint_certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#custom_endpoint_certificate_arn OpensearchDomain#custom_endpoint_certificate_arn}.
-        :param custom_endpoint_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#custom_endpoint_enabled OpensearchDomain#custom_endpoint_enabled}.
-        :param enforce_https: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enforce_https OpensearchDomain#enforce_https}.
-        :param tls_security_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#tls_security_policy OpensearchDomain#tls_security_policy}.
+        :param custom_endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#custom_endpoint OpensearchDomain#custom_endpoint}.
+        :param custom_endpoint_certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#custom_endpoint_certificate_arn OpensearchDomain#custom_endpoint_certificate_arn}.
+        :param custom_endpoint_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#custom_endpoint_enabled OpensearchDomain#custom_endpoint_enabled}.
+        :param enforce_https: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enforce_https OpensearchDomain#enforce_https}.
+        :param tls_security_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#tls_security_policy OpensearchDomain#tls_security_policy}.
         '''
         value = OpensearchDomainDomainEndpointOptions(
             custom_endpoint=custom_endpoint,
@@ -393,11 +393,11 @@ class OpensearchDomain(
         volume_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ebs_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#ebs_enabled OpensearchDomain#ebs_enabled}.
-        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#iops OpensearchDomain#iops}.
-        :param throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#throughput OpensearchDomain#throughput}.
-        :param volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#volume_size OpensearchDomain#volume_size}.
-        :param volume_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#volume_type OpensearchDomain#volume_type}.
+        :param ebs_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#ebs_enabled OpensearchDomain#ebs_enabled}.
+        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#iops OpensearchDomain#iops}.
+        :param throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#throughput OpensearchDomain#throughput}.
+        :param volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#volume_size OpensearchDomain#volume_size}.
+        :param volume_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#volume_type OpensearchDomain#volume_type}.
         '''
         value = OpensearchDomainEbsOptions(
             ebs_enabled=ebs_enabled,
@@ -417,8 +417,8 @@ class OpensearchDomain(
         kms_key_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#kms_key_id OpensearchDomain#kms_key_id}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#kms_key_id OpensearchDomain#kms_key_id}.
         '''
         value = OpensearchDomainEncryptAtRest(enabled=enabled, kms_key_id=kms_key_id)
 
@@ -434,10 +434,10 @@ class OpensearchDomain(
         subject_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled_api_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled_api_access OpensearchDomain#enabled_api_access}.
-        :param identity_center_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#identity_center_instance_arn OpensearchDomain#identity_center_instance_arn}.
-        :param roles_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.
-        :param subject_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.
+        :param enabled_api_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled_api_access OpensearchDomain#enabled_api_access}.
+        :param identity_center_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#identity_center_instance_arn OpensearchDomain#identity_center_instance_arn}.
+        :param roles_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.
+        :param subject_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.
         '''
         value = OpensearchDomainIdentityCenterOptions(
             enabled_api_access=enabled_api_access,
@@ -468,7 +468,7 @@ class OpensearchDomain(
         enabled: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         value = OpensearchDomainNodeToNodeEncryption(enabled=enabled)
 
@@ -482,8 +482,8 @@ class OpensearchDomain(
         off_peak_window: typing.Optional[typing.Union["OpensearchDomainOffPeakWindowOptionsOffPeakWindow", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param off_peak_window: off_peak_window block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#off_peak_window OpensearchDomain#off_peak_window}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param off_peak_window: off_peak_window block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#off_peak_window OpensearchDomain#off_peak_window}
         '''
         value = OpensearchDomainOffPeakWindowOptions(
             enabled=enabled, off_peak_window=off_peak_window
@@ -498,7 +498,7 @@ class OpensearchDomain(
         automated_snapshot_start_hour: jsii.Number,
     ) -> None:
         '''
-        :param automated_snapshot_start_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#automated_snapshot_start_hour OpensearchDomain#automated_snapshot_start_hour}.
+        :param automated_snapshot_start_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#automated_snapshot_start_hour OpensearchDomain#automated_snapshot_start_hour}.
         '''
         value = OpensearchDomainSnapshotOptions(
             automated_snapshot_start_hour=automated_snapshot_start_hour
@@ -513,7 +513,7 @@ class OpensearchDomain(
         auto_software_update_enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param auto_software_update_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#auto_software_update_enabled OpensearchDomain#auto_software_update_enabled}.
+        :param auto_software_update_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#auto_software_update_enabled OpensearchDomain#auto_software_update_enabled}.
         '''
         value = OpensearchDomainSoftwareUpdateOptions(
             auto_software_update_enabled=auto_software_update_enabled
@@ -530,9 +530,9 @@ class OpensearchDomain(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#create OpensearchDomain#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#delete OpensearchDomain#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#update OpensearchDomain#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#create OpensearchDomain#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#delete OpensearchDomain#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#update OpensearchDomain#update}.
         '''
         value = OpensearchDomainTimeouts(create=create, delete=delete, update=update)
 
@@ -546,8 +546,8 @@ class OpensearchDomain(
         subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#security_group_ids OpensearchDomain#security_group_ids}.
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#subnet_ids OpensearchDomain#subnet_ids}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#security_group_ids OpensearchDomain#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#subnet_ids OpensearchDomain#subnet_ids}.
         '''
         value = OpensearchDomainVpcOptions(
             security_group_ids=security_group_ids, subnet_ids=subnet_ids
@@ -1095,11 +1095,11 @@ class OpensearchDomainAdvancedSecurityOptions:
         master_user_options: typing.Optional[typing.Union["OpensearchDomainAdvancedSecurityOptionsMasterUserOptions", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param anonymous_auth_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#anonymous_auth_enabled OpensearchDomain#anonymous_auth_enabled}.
-        :param internal_user_database_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#internal_user_database_enabled OpensearchDomain#internal_user_database_enabled}.
-        :param jwt_options: jwt_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#jwt_options OpensearchDomain#jwt_options}
-        :param master_user_options: master_user_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_options OpensearchDomain#master_user_options}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param anonymous_auth_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#anonymous_auth_enabled OpensearchDomain#anonymous_auth_enabled}.
+        :param internal_user_database_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#internal_user_database_enabled OpensearchDomain#internal_user_database_enabled}.
+        :param jwt_options: jwt_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#jwt_options OpensearchDomain#jwt_options}
+        :param master_user_options: master_user_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_options OpensearchDomain#master_user_options}
         '''
         if isinstance(jwt_options, dict):
             jwt_options = OpensearchDomainAdvancedSecurityOptionsJwtOptions(**jwt_options)
@@ -1126,7 +1126,7 @@ class OpensearchDomainAdvancedSecurityOptions:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -1135,7 +1135,7 @@ class OpensearchDomainAdvancedSecurityOptions:
     def anonymous_auth_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#anonymous_auth_enabled OpensearchDomain#anonymous_auth_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#anonymous_auth_enabled OpensearchDomain#anonymous_auth_enabled}.'''
         result = self._values.get("anonymous_auth_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1143,7 +1143,7 @@ class OpensearchDomainAdvancedSecurityOptions:
     def internal_user_database_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#internal_user_database_enabled OpensearchDomain#internal_user_database_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#internal_user_database_enabled OpensearchDomain#internal_user_database_enabled}.'''
         result = self._values.get("internal_user_database_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1153,7 +1153,7 @@ class OpensearchDomainAdvancedSecurityOptions:
     ) -> typing.Optional["OpensearchDomainAdvancedSecurityOptionsJwtOptions"]:
         '''jwt_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#jwt_options OpensearchDomain#jwt_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#jwt_options OpensearchDomain#jwt_options}
         '''
         result = self._values.get("jwt_options")
         return typing.cast(typing.Optional["OpensearchDomainAdvancedSecurityOptionsJwtOptions"], result)
@@ -1164,7 +1164,7 @@ class OpensearchDomainAdvancedSecurityOptions:
     ) -> typing.Optional["OpensearchDomainAdvancedSecurityOptionsMasterUserOptions"]:
         '''master_user_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_options OpensearchDomain#master_user_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_options OpensearchDomain#master_user_options}
         '''
         result = self._values.get("master_user_options")
         return typing.cast(typing.Optional["OpensearchDomainAdvancedSecurityOptionsMasterUserOptions"], result)
@@ -1203,11 +1203,11 @@ class OpensearchDomainAdvancedSecurityOptionsJwtOptions:
         subject_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param jwks_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#jwks_url OpensearchDomain#jwks_url}.
-        :param public_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#public_key OpensearchDomain#public_key}.
-        :param roles_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.
-        :param subject_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param jwks_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#jwks_url OpensearchDomain#jwks_url}.
+        :param public_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#public_key OpensearchDomain#public_key}.
+        :param roles_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.
+        :param subject_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__14494d213915c2a24d1ccb1f7c6754f01755095463709e7cab69b5a0f1514a32)
@@ -1232,31 +1232,31 @@ class OpensearchDomainAdvancedSecurityOptionsJwtOptions:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def jwks_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#jwks_url OpensearchDomain#jwks_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#jwks_url OpensearchDomain#jwks_url}.'''
         result = self._values.get("jwks_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def public_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#public_key OpensearchDomain#public_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#public_key OpensearchDomain#public_key}.'''
         result = self._values.get("public_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def roles_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.'''
         result = self._values.get("roles_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def subject_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.'''
         result = self._values.get("subject_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1438,9 +1438,9 @@ class OpensearchDomainAdvancedSecurityOptionsMasterUserOptions:
         master_user_password: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param master_user_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_arn OpensearchDomain#master_user_arn}.
-        :param master_user_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_name OpensearchDomain#master_user_name}.
-        :param master_user_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_password OpensearchDomain#master_user_password}.
+        :param master_user_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_arn OpensearchDomain#master_user_arn}.
+        :param master_user_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_name OpensearchDomain#master_user_name}.
+        :param master_user_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_password OpensearchDomain#master_user_password}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d4ad8914774023f60363cd2cb2973ea4fa5e0ad9d729f96438fad6754a0265d7)
@@ -1457,19 +1457,19 @@ class OpensearchDomainAdvancedSecurityOptionsMasterUserOptions:
 
     @builtins.property
     def master_user_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_arn OpensearchDomain#master_user_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_arn OpensearchDomain#master_user_arn}.'''
         result = self._values.get("master_user_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def master_user_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_name OpensearchDomain#master_user_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_name OpensearchDomain#master_user_name}.'''
         result = self._values.get("master_user_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def master_user_password(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_password OpensearchDomain#master_user_password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_password OpensearchDomain#master_user_password}.'''
         result = self._values.get("master_user_password")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1617,11 +1617,11 @@ class OpensearchDomainAdvancedSecurityOptionsOutputReference(
         subject_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param jwks_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#jwks_url OpensearchDomain#jwks_url}.
-        :param public_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#public_key OpensearchDomain#public_key}.
-        :param roles_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.
-        :param subject_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param jwks_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#jwks_url OpensearchDomain#jwks_url}.
+        :param public_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#public_key OpensearchDomain#public_key}.
+        :param roles_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.
+        :param subject_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.
         '''
         value = OpensearchDomainAdvancedSecurityOptionsJwtOptions(
             enabled=enabled,
@@ -1642,9 +1642,9 @@ class OpensearchDomainAdvancedSecurityOptionsOutputReference(
         master_user_password: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param master_user_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_arn OpensearchDomain#master_user_arn}.
-        :param master_user_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_name OpensearchDomain#master_user_name}.
-        :param master_user_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#master_user_password OpensearchDomain#master_user_password}.
+        :param master_user_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_arn OpensearchDomain#master_user_arn}.
+        :param master_user_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_name OpensearchDomain#master_user_name}.
+        :param master_user_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#master_user_password OpensearchDomain#master_user_password}.
         '''
         value = OpensearchDomainAdvancedSecurityOptionsMasterUserOptions(
             master_user_arn=master_user_arn,
@@ -1804,9 +1804,9 @@ class OpensearchDomainAimlOptions:
         serverless_vector_acceleration: typing.Optional[typing.Union["OpensearchDomainAimlOptionsServerlessVectorAcceleration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param natural_language_query_generation_options: natural_language_query_generation_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#natural_language_query_generation_options OpensearchDomain#natural_language_query_generation_options}
-        :param s3_vectors_engine: s3_vectors_engine block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#s3_vectors_engine OpensearchDomain#s3_vectors_engine}
-        :param serverless_vector_acceleration: serverless_vector_acceleration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#serverless_vector_acceleration OpensearchDomain#serverless_vector_acceleration}
+        :param natural_language_query_generation_options: natural_language_query_generation_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#natural_language_query_generation_options OpensearchDomain#natural_language_query_generation_options}
+        :param s3_vectors_engine: s3_vectors_engine block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#s3_vectors_engine OpensearchDomain#s3_vectors_engine}
+        :param serverless_vector_acceleration: serverless_vector_acceleration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#serverless_vector_acceleration OpensearchDomain#serverless_vector_acceleration}
         '''
         if isinstance(natural_language_query_generation_options, dict):
             natural_language_query_generation_options = OpensearchDomainAimlOptionsNaturalLanguageQueryGenerationOptions(**natural_language_query_generation_options)
@@ -1833,7 +1833,7 @@ class OpensearchDomainAimlOptions:
     ) -> typing.Optional["OpensearchDomainAimlOptionsNaturalLanguageQueryGenerationOptions"]:
         '''natural_language_query_generation_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#natural_language_query_generation_options OpensearchDomain#natural_language_query_generation_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#natural_language_query_generation_options OpensearchDomain#natural_language_query_generation_options}
         '''
         result = self._values.get("natural_language_query_generation_options")
         return typing.cast(typing.Optional["OpensearchDomainAimlOptionsNaturalLanguageQueryGenerationOptions"], result)
@@ -1844,7 +1844,7 @@ class OpensearchDomainAimlOptions:
     ) -> typing.Optional["OpensearchDomainAimlOptionsS3VectorsEngine"]:
         '''s3_vectors_engine block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#s3_vectors_engine OpensearchDomain#s3_vectors_engine}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#s3_vectors_engine OpensearchDomain#s3_vectors_engine}
         '''
         result = self._values.get("s3_vectors_engine")
         return typing.cast(typing.Optional["OpensearchDomainAimlOptionsS3VectorsEngine"], result)
@@ -1855,7 +1855,7 @@ class OpensearchDomainAimlOptions:
     ) -> typing.Optional["OpensearchDomainAimlOptionsServerlessVectorAcceleration"]:
         '''serverless_vector_acceleration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#serverless_vector_acceleration OpensearchDomain#serverless_vector_acceleration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#serverless_vector_acceleration OpensearchDomain#serverless_vector_acceleration}
         '''
         result = self._values.get("serverless_vector_acceleration")
         return typing.cast(typing.Optional["OpensearchDomainAimlOptionsServerlessVectorAcceleration"], result)
@@ -1880,7 +1880,7 @@ class OpensearchDomainAimlOptions:
 class OpensearchDomainAimlOptionsNaturalLanguageQueryGenerationOptions:
     def __init__(self, *, desired_state: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param desired_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.
+        :param desired_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e2094a8906efd557c08ef181bf78b386232c466675ac1a0ab056c64519bb30ef)
@@ -1891,7 +1891,7 @@ class OpensearchDomainAimlOptionsNaturalLanguageQueryGenerationOptions:
 
     @builtins.property
     def desired_state(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.'''
         result = self._values.get("desired_state")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1993,7 +1993,7 @@ class OpensearchDomainAimlOptionsOutputReference(
         desired_state: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param desired_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.
+        :param desired_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.
         '''
         value = OpensearchDomainAimlOptionsNaturalLanguageQueryGenerationOptions(
             desired_state=desired_state
@@ -2008,7 +2008,7 @@ class OpensearchDomainAimlOptionsOutputReference(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         value = OpensearchDomainAimlOptionsS3VectorsEngine(enabled=enabled)
 
@@ -2021,7 +2021,7 @@ class OpensearchDomainAimlOptionsOutputReference(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         value = OpensearchDomainAimlOptionsServerlessVectorAcceleration(
             enabled=enabled
@@ -2059,8 +2059,8 @@ class OpensearchDomainAimlOptionsOutputReference(
     @jsii.member(jsii_name="serverlessVectorAcceleration")
     def serverless_vector_acceleration(
         self,
-    ) -> "OpensearchDomainAimlOptionsServerlessVectorAccelerationOutputReference":
-        return typing.cast("OpensearchDomainAimlOptionsServerlessVectorAccelerationOutputReference", jsii.get(self, "serverlessVectorAcceleration"))
+    ) -> "OpensearchDomainAimlOptionsS3VectorsEngineOutputReference":
+        return typing.cast("OpensearchDomainAimlOptionsS3VectorsEngineOutputReference", jsii.get(self, "serverlessVectorAcceleration"))
 
     @builtins.property
     @jsii.member(jsii_name="naturalLanguageQueryGenerationOptionsInput")
@@ -2111,7 +2111,7 @@ class OpensearchDomainAimlOptionsS3VectorsEngine:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c60959e3a7c3db79ea1eb2cfb79043d784f9b218f9e937465ba73d9552a68657)
@@ -2124,7 +2124,7 @@ class OpensearchDomainAimlOptionsS3VectorsEngine:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2216,7 +2216,7 @@ class OpensearchDomainAimlOptionsServerlessVectorAcceleration:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__67dad36227263da07850f148b0475ed676eee6a8dae8eb8afd4b5f21c0f3f219)
@@ -2229,7 +2229,7 @@ class OpensearchDomainAimlOptionsServerlessVectorAcceleration:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2243,70 +2243,6 @@ class OpensearchDomainAimlOptionsServerlessVectorAcceleration:
         return "OpensearchDomainAimlOptionsServerlessVectorAcceleration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class OpensearchDomainAimlOptionsServerlessVectorAccelerationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.opensearchDomain.OpensearchDomainAimlOptionsServerlessVectorAccelerationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aa6400d036eb00aedce684b6dbfe844feb216641f335fd511354fbd83a9151a2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetEnabled")
-    def reset_enabled(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnabled", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabledInput")
-    def enabled_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enabledInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabled")
-    def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enabled"))
-
-    @enabled.setter
-    def enabled(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7cf2063746206a8a948e0ba4d0583272e77e7c6886fde349dc9c340fcd42b02e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enabled", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["OpensearchDomainAimlOptionsServerlessVectorAcceleration"]:
-        return typing.cast(typing.Optional["OpensearchDomainAimlOptionsServerlessVectorAcceleration"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["OpensearchDomainAimlOptionsServerlessVectorAcceleration"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__63029f40c36074380ebedd9ad15d0386aefdc3fa7eef32408346a49fe590b3ba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2329,10 +2265,10 @@ class OpensearchDomainAutoTuneOptions:
         use_off_peak_window: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param desired_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.
-        :param maintenance_schedule: maintenance_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#maintenance_schedule OpensearchDomain#maintenance_schedule}
-        :param rollback_on_disable: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#rollback_on_disable OpensearchDomain#rollback_on_disable}.
-        :param use_off_peak_window: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#use_off_peak_window OpensearchDomain#use_off_peak_window}.
+        :param desired_state: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.
+        :param maintenance_schedule: maintenance_schedule block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#maintenance_schedule OpensearchDomain#maintenance_schedule}
+        :param rollback_on_disable: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#rollback_on_disable OpensearchDomain#rollback_on_disable}.
+        :param use_off_peak_window: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#use_off_peak_window OpensearchDomain#use_off_peak_window}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2b0b6458dad6da26755be323c3f7b1164ff4d84cdf3cf4ab381c5cda13370551)
@@ -2352,7 +2288,7 @@ class OpensearchDomainAutoTuneOptions:
 
     @builtins.property
     def desired_state(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#desired_state OpensearchDomain#desired_state}.'''
         result = self._values.get("desired_state")
         assert result is not None, "Required property 'desired_state' is missing"
         return typing.cast(builtins.str, result)
@@ -2363,14 +2299,14 @@ class OpensearchDomainAutoTuneOptions:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OpensearchDomainAutoTuneOptionsMaintenanceSchedule"]]]:
         '''maintenance_schedule block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#maintenance_schedule OpensearchDomain#maintenance_schedule}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#maintenance_schedule OpensearchDomain#maintenance_schedule}
         '''
         result = self._values.get("maintenance_schedule")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OpensearchDomainAutoTuneOptionsMaintenanceSchedule"]]], result)
 
     @builtins.property
     def rollback_on_disable(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#rollback_on_disable OpensearchDomain#rollback_on_disable}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#rollback_on_disable OpensearchDomain#rollback_on_disable}.'''
         result = self._values.get("rollback_on_disable")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2378,7 +2314,7 @@ class OpensearchDomainAutoTuneOptions:
     def use_off_peak_window(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#use_off_peak_window OpensearchDomain#use_off_peak_window}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#use_off_peak_window OpensearchDomain#use_off_peak_window}.'''
         result = self._values.get("use_off_peak_window")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2412,9 +2348,9 @@ class OpensearchDomainAutoTuneOptionsMaintenanceSchedule:
         start_at: builtins.str,
     ) -> None:
         '''
-        :param cron_expression_for_recurrence: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cron_expression_for_recurrence OpensearchDomain#cron_expression_for_recurrence}.
-        :param duration: duration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#duration OpensearchDomain#duration}
-        :param start_at: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#start_at OpensearchDomain#start_at}.
+        :param cron_expression_for_recurrence: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cron_expression_for_recurrence OpensearchDomain#cron_expression_for_recurrence}.
+        :param duration: duration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#duration OpensearchDomain#duration}
+        :param start_at: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#start_at OpensearchDomain#start_at}.
         '''
         if isinstance(duration, dict):
             duration = OpensearchDomainAutoTuneOptionsMaintenanceScheduleDuration(**duration)
@@ -2431,7 +2367,7 @@ class OpensearchDomainAutoTuneOptionsMaintenanceSchedule:
 
     @builtins.property
     def cron_expression_for_recurrence(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cron_expression_for_recurrence OpensearchDomain#cron_expression_for_recurrence}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cron_expression_for_recurrence OpensearchDomain#cron_expression_for_recurrence}.'''
         result = self._values.get("cron_expression_for_recurrence")
         assert result is not None, "Required property 'cron_expression_for_recurrence' is missing"
         return typing.cast(builtins.str, result)
@@ -2440,7 +2376,7 @@ class OpensearchDomainAutoTuneOptionsMaintenanceSchedule:
     def duration(self) -> "OpensearchDomainAutoTuneOptionsMaintenanceScheduleDuration":
         '''duration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#duration OpensearchDomain#duration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#duration OpensearchDomain#duration}
         '''
         result = self._values.get("duration")
         assert result is not None, "Required property 'duration' is missing"
@@ -2448,7 +2384,7 @@ class OpensearchDomainAutoTuneOptionsMaintenanceSchedule:
 
     @builtins.property
     def start_at(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#start_at OpensearchDomain#start_at}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#start_at OpensearchDomain#start_at}.'''
         result = self._values.get("start_at")
         assert result is not None, "Required property 'start_at' is missing"
         return typing.cast(builtins.str, result)
@@ -2473,8 +2409,8 @@ class OpensearchDomainAutoTuneOptionsMaintenanceSchedule:
 class OpensearchDomainAutoTuneOptionsMaintenanceScheduleDuration:
     def __init__(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#unit OpensearchDomain#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#value OpensearchDomain#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#unit OpensearchDomain#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#value OpensearchDomain#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ef9597d2432de5441954188f705e37d3035bb20831e03ab8ef1520fc8c9efc1e)
@@ -2487,14 +2423,14 @@ class OpensearchDomainAutoTuneOptionsMaintenanceScheduleDuration:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#unit OpensearchDomain#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#unit OpensearchDomain#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#value OpensearchDomain#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#value OpensearchDomain#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(jsii.Number, result)
@@ -2666,8 +2602,8 @@ class OpensearchDomainAutoTuneOptionsMaintenanceScheduleOutputReference(
     @jsii.member(jsii_name="putDuration")
     def put_duration(self, *, unit: builtins.str, value: jsii.Number) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#unit OpensearchDomain#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#value OpensearchDomain#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#unit OpensearchDomain#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#value OpensearchDomain#value}.
         '''
         value_ = OpensearchDomainAutoTuneOptionsMaintenanceScheduleDuration(
             unit=unit, value=value
@@ -2912,19 +2848,19 @@ class OpensearchDomainClusterConfig:
         zone_awareness_enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param cold_storage_options: cold_storage_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cold_storage_options OpensearchDomain#cold_storage_options}
-        :param dedicated_master_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#dedicated_master_count OpensearchDomain#dedicated_master_count}.
-        :param dedicated_master_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#dedicated_master_enabled OpensearchDomain#dedicated_master_enabled}.
-        :param dedicated_master_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#dedicated_master_type OpensearchDomain#dedicated_master_type}.
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#instance_count OpensearchDomain#instance_count}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#instance_type OpensearchDomain#instance_type}.
-        :param multi_az_with_standby_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#multi_az_with_standby_enabled OpensearchDomain#multi_az_with_standby_enabled}.
-        :param node_options: node_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_options OpensearchDomain#node_options}
-        :param warm_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#warm_count OpensearchDomain#warm_count}.
-        :param warm_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#warm_enabled OpensearchDomain#warm_enabled}.
-        :param warm_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#warm_type OpensearchDomain#warm_type}.
-        :param zone_awareness_config: zone_awareness_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#zone_awareness_config OpensearchDomain#zone_awareness_config}
-        :param zone_awareness_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#zone_awareness_enabled OpensearchDomain#zone_awareness_enabled}.
+        :param cold_storage_options: cold_storage_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cold_storage_options OpensearchDomain#cold_storage_options}
+        :param dedicated_master_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#dedicated_master_count OpensearchDomain#dedicated_master_count}.
+        :param dedicated_master_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#dedicated_master_enabled OpensearchDomain#dedicated_master_enabled}.
+        :param dedicated_master_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#dedicated_master_type OpensearchDomain#dedicated_master_type}.
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#instance_count OpensearchDomain#instance_count}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#instance_type OpensearchDomain#instance_type}.
+        :param multi_az_with_standby_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#multi_az_with_standby_enabled OpensearchDomain#multi_az_with_standby_enabled}.
+        :param node_options: node_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_options OpensearchDomain#node_options}
+        :param warm_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#warm_count OpensearchDomain#warm_count}.
+        :param warm_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#warm_enabled OpensearchDomain#warm_enabled}.
+        :param warm_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#warm_type OpensearchDomain#warm_type}.
+        :param zone_awareness_config: zone_awareness_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#zone_awareness_config OpensearchDomain#zone_awareness_config}
+        :param zone_awareness_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#zone_awareness_enabled OpensearchDomain#zone_awareness_enabled}.
         '''
         if isinstance(cold_storage_options, dict):
             cold_storage_options = OpensearchDomainClusterConfigColdStorageOptions(**cold_storage_options)
@@ -2979,14 +2915,14 @@ class OpensearchDomainClusterConfig:
     ) -> typing.Optional["OpensearchDomainClusterConfigColdStorageOptions"]:
         '''cold_storage_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cold_storage_options OpensearchDomain#cold_storage_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cold_storage_options OpensearchDomain#cold_storage_options}
         '''
         result = self._values.get("cold_storage_options")
         return typing.cast(typing.Optional["OpensearchDomainClusterConfigColdStorageOptions"], result)
 
     @builtins.property
     def dedicated_master_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#dedicated_master_count OpensearchDomain#dedicated_master_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#dedicated_master_count OpensearchDomain#dedicated_master_count}.'''
         result = self._values.get("dedicated_master_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2994,25 +2930,25 @@ class OpensearchDomainClusterConfig:
     def dedicated_master_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#dedicated_master_enabled OpensearchDomain#dedicated_master_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#dedicated_master_enabled OpensearchDomain#dedicated_master_enabled}.'''
         result = self._values.get("dedicated_master_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def dedicated_master_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#dedicated_master_type OpensearchDomain#dedicated_master_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#dedicated_master_type OpensearchDomain#dedicated_master_type}.'''
         result = self._values.get("dedicated_master_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def instance_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#instance_count OpensearchDomain#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#instance_count OpensearchDomain#instance_count}.'''
         result = self._values.get("instance_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def instance_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#instance_type OpensearchDomain#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#instance_type OpensearchDomain#instance_type}.'''
         result = self._values.get("instance_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3020,7 +2956,7 @@ class OpensearchDomainClusterConfig:
     def multi_az_with_standby_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#multi_az_with_standby_enabled OpensearchDomain#multi_az_with_standby_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#multi_az_with_standby_enabled OpensearchDomain#multi_az_with_standby_enabled}.'''
         result = self._values.get("multi_az_with_standby_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3030,14 +2966,14 @@ class OpensearchDomainClusterConfig:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OpensearchDomainClusterConfigNodeOptions"]]]:
         '''node_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_options OpensearchDomain#node_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_options OpensearchDomain#node_options}
         '''
         result = self._values.get("node_options")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OpensearchDomainClusterConfigNodeOptions"]]], result)
 
     @builtins.property
     def warm_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#warm_count OpensearchDomain#warm_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#warm_count OpensearchDomain#warm_count}.'''
         result = self._values.get("warm_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3045,13 +2981,13 @@ class OpensearchDomainClusterConfig:
     def warm_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#warm_enabled OpensearchDomain#warm_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#warm_enabled OpensearchDomain#warm_enabled}.'''
         result = self._values.get("warm_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def warm_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#warm_type OpensearchDomain#warm_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#warm_type OpensearchDomain#warm_type}.'''
         result = self._values.get("warm_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3061,7 +2997,7 @@ class OpensearchDomainClusterConfig:
     ) -> typing.Optional["OpensearchDomainClusterConfigZoneAwarenessConfig"]:
         '''zone_awareness_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#zone_awareness_config OpensearchDomain#zone_awareness_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#zone_awareness_config OpensearchDomain#zone_awareness_config}
         '''
         result = self._values.get("zone_awareness_config")
         return typing.cast(typing.Optional["OpensearchDomainClusterConfigZoneAwarenessConfig"], result)
@@ -3070,7 +3006,7 @@ class OpensearchDomainClusterConfig:
     def zone_awareness_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#zone_awareness_enabled OpensearchDomain#zone_awareness_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#zone_awareness_enabled OpensearchDomain#zone_awareness_enabled}.'''
         result = self._values.get("zone_awareness_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3098,7 +3034,7 @@ class OpensearchDomainClusterConfigColdStorageOptions:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dd993c689d58884fa39edd4de4942fd67ebcbe183228eff78840d2554f4550f9)
@@ -3111,7 +3047,7 @@ class OpensearchDomainClusterConfigColdStorageOptions:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3127,70 +3063,6 @@ class OpensearchDomainClusterConfigColdStorageOptions:
         )
 
 
-class OpensearchDomainClusterConfigColdStorageOptionsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.opensearchDomain.OpensearchDomainClusterConfigColdStorageOptionsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__537154193e7e0bf048e2286537ae2378f07e19593b8903520a58a51be45e90d3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetEnabled")
-    def reset_enabled(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnabled", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabledInput")
-    def enabled_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enabledInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabled")
-    def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enabled"))
-
-    @enabled.setter
-    def enabled(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__72a0a58e2aecdb9f1d5980ef340ec503d4146d8f5991e299de5f7c7913b70819)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enabled", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["OpensearchDomainClusterConfigColdStorageOptions"]:
-        return typing.cast(typing.Optional["OpensearchDomainClusterConfigColdStorageOptions"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["OpensearchDomainClusterConfigColdStorageOptions"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__26a1dc6b36a2a7a7214bc122ee342c7fd44fe13e43f7f60139e71c82d07e8394)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.opensearchDomain.OpensearchDomainClusterConfigNodeOptions",
     jsii_struct_bases=[],
@@ -3204,8 +3076,8 @@ class OpensearchDomainClusterConfigNodeOptions:
         node_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param node_config: node_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_config OpensearchDomain#node_config}
-        :param node_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_type OpensearchDomain#node_type}.
+        :param node_config: node_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_config OpensearchDomain#node_config}
+        :param node_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_type OpensearchDomain#node_type}.
         '''
         if isinstance(node_config, dict):
             node_config = OpensearchDomainClusterConfigNodeOptionsNodeConfig(**node_config)
@@ -3225,14 +3097,14 @@ class OpensearchDomainClusterConfigNodeOptions:
     ) -> typing.Optional["OpensearchDomainClusterConfigNodeOptionsNodeConfig"]:
         '''node_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_config OpensearchDomain#node_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_config OpensearchDomain#node_config}
         '''
         result = self._values.get("node_config")
         return typing.cast(typing.Optional["OpensearchDomainClusterConfigNodeOptionsNodeConfig"], result)
 
     @builtins.property
     def node_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_type OpensearchDomain#node_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_type OpensearchDomain#node_type}.'''
         result = self._values.get("node_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3316,9 +3188,9 @@ class OpensearchDomainClusterConfigNodeOptionsNodeConfig:
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#count OpensearchDomain#count}.
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#type OpensearchDomain#type}.
+        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#count OpensearchDomain#count}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#type OpensearchDomain#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6c97a1c9383d1aaafe66addb7aa73cebbe2f1c160f1b5075554b669d221bb435)
@@ -3335,7 +3207,7 @@ class OpensearchDomainClusterConfigNodeOptionsNodeConfig:
 
     @builtins.property
     def count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#count OpensearchDomain#count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#count OpensearchDomain#count}.'''
         result = self._values.get("count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3343,13 +3215,13 @@ class OpensearchDomainClusterConfigNodeOptionsNodeConfig:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#type OpensearchDomain#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#type OpensearchDomain#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3506,9 +3378,9 @@ class OpensearchDomainClusterConfigNodeOptionsOutputReference(
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#count OpensearchDomain#count}.
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#type OpensearchDomain#type}.
+        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#count OpensearchDomain#count}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#type OpensearchDomain#type}.
         '''
         value = OpensearchDomainClusterConfigNodeOptionsNodeConfig(
             count=count, enabled=enabled, type=type
@@ -3600,7 +3472,7 @@ class OpensearchDomainClusterConfigOutputReference(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         value = OpensearchDomainClusterConfigColdStorageOptions(enabled=enabled)
 
@@ -3626,7 +3498,7 @@ class OpensearchDomainClusterConfigOutputReference(
         availability_zone_count: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param availability_zone_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#availability_zone_count OpensearchDomain#availability_zone_count}.
+        :param availability_zone_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#availability_zone_count OpensearchDomain#availability_zone_count}.
         '''
         value = OpensearchDomainClusterConfigZoneAwarenessConfig(
             availability_zone_count=availability_zone_count
@@ -3690,8 +3562,8 @@ class OpensearchDomainClusterConfigOutputReference(
     @jsii.member(jsii_name="coldStorageOptions")
     def cold_storage_options(
         self,
-    ) -> "OpensearchDomainClusterConfigColdStorageOptionsOutputReference":
-        return typing.cast("OpensearchDomainClusterConfigColdStorageOptionsOutputReference", jsii.get(self, "coldStorageOptions"))
+    ) -> "OpensearchDomainAimlOptionsS3VectorsEngineOutputReference":
+        return typing.cast("OpensearchDomainAimlOptionsS3VectorsEngineOutputReference", jsii.get(self, "coldStorageOptions"))
 
     @builtins.property
     @jsii.member(jsii_name="nodeOptions")
@@ -3952,7 +3824,7 @@ class OpensearchDomainClusterConfigZoneAwarenessConfig:
         availability_zone_count: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param availability_zone_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#availability_zone_count OpensearchDomain#availability_zone_count}.
+        :param availability_zone_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#availability_zone_count OpensearchDomain#availability_zone_count}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1c33e36588a323fe377ee3df42f0d8a1b276d3b8d2b7df433902b8f13e99fdf9)
@@ -3963,7 +3835,7 @@ class OpensearchDomainClusterConfigZoneAwarenessConfig:
 
     @builtins.property
     def availability_zone_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#availability_zone_count OpensearchDomain#availability_zone_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#availability_zone_count OpensearchDomain#availability_zone_count}.'''
         result = self._values.get("availability_zone_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4058,10 +3930,10 @@ class OpensearchDomainCognitoOptions:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param identity_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#identity_pool_id OpensearchDomain#identity_pool_id}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#role_arn OpensearchDomain#role_arn}.
-        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#user_pool_id OpensearchDomain#user_pool_id}.
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param identity_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#identity_pool_id OpensearchDomain#identity_pool_id}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#role_arn OpensearchDomain#role_arn}.
+        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#user_pool_id OpensearchDomain#user_pool_id}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__808f0aea1e8f2bc09a3ed9fc9b4a1ae0bca2640f59d020aa32061d68ff07816c)
@@ -4079,21 +3951,21 @@ class OpensearchDomainCognitoOptions:
 
     @builtins.property
     def identity_pool_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#identity_pool_id OpensearchDomain#identity_pool_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#identity_pool_id OpensearchDomain#identity_pool_id}.'''
         result = self._values.get("identity_pool_id")
         assert result is not None, "Required property 'identity_pool_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#role_arn OpensearchDomain#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#role_arn OpensearchDomain#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def user_pool_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#user_pool_id OpensearchDomain#user_pool_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#user_pool_id OpensearchDomain#user_pool_id}.'''
         result = self._values.get("user_pool_id")
         assert result is not None, "Required property 'user_pool_id' is missing"
         return typing.cast(builtins.str, result)
@@ -4102,7 +3974,7 @@ class OpensearchDomainCognitoOptions:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4316,32 +4188,32 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param domain_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#domain_name OpensearchDomain#domain_name}.
-        :param access_policies: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#access_policies OpensearchDomain#access_policies}.
-        :param advanced_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#advanced_options OpensearchDomain#advanced_options}.
-        :param advanced_security_options: advanced_security_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#advanced_security_options OpensearchDomain#advanced_security_options}
-        :param aiml_options: aiml_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#aiml_options OpensearchDomain#aiml_options}
-        :param auto_tune_options: auto_tune_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#auto_tune_options OpensearchDomain#auto_tune_options}
-        :param cluster_config: cluster_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cluster_config OpensearchDomain#cluster_config}
-        :param cognito_options: cognito_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cognito_options OpensearchDomain#cognito_options}
-        :param deployment_strategy_options: deployment_strategy_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#deployment_strategy_options OpensearchDomain#deployment_strategy_options}
-        :param domain_endpoint_options: domain_endpoint_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#domain_endpoint_options OpensearchDomain#domain_endpoint_options}
-        :param ebs_options: ebs_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#ebs_options OpensearchDomain#ebs_options}
-        :param encrypt_at_rest: encrypt_at_rest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#encrypt_at_rest OpensearchDomain#encrypt_at_rest}
-        :param engine_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#engine_version OpensearchDomain#engine_version}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#id OpensearchDomain#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param identity_center_options: identity_center_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#identity_center_options OpensearchDomain#identity_center_options}
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#ip_address_type OpensearchDomain#ip_address_type}.
-        :param log_publishing_options: log_publishing_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#log_publishing_options OpensearchDomain#log_publishing_options}
-        :param node_to_node_encryption: node_to_node_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_to_node_encryption OpensearchDomain#node_to_node_encryption}
-        :param off_peak_window_options: off_peak_window_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#off_peak_window_options OpensearchDomain#off_peak_window_options}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#region OpensearchDomain#region}
-        :param snapshot_options: snapshot_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#snapshot_options OpensearchDomain#snapshot_options}
-        :param software_update_options: software_update_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#software_update_options OpensearchDomain#software_update_options}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#tags OpensearchDomain#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#tags_all OpensearchDomain#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#timeouts OpensearchDomain#timeouts}
-        :param vpc_options: vpc_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#vpc_options OpensearchDomain#vpc_options}
+        :param domain_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#domain_name OpensearchDomain#domain_name}.
+        :param access_policies: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#access_policies OpensearchDomain#access_policies}.
+        :param advanced_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#advanced_options OpensearchDomain#advanced_options}.
+        :param advanced_security_options: advanced_security_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#advanced_security_options OpensearchDomain#advanced_security_options}
+        :param aiml_options: aiml_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#aiml_options OpensearchDomain#aiml_options}
+        :param auto_tune_options: auto_tune_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#auto_tune_options OpensearchDomain#auto_tune_options}
+        :param cluster_config: cluster_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cluster_config OpensearchDomain#cluster_config}
+        :param cognito_options: cognito_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cognito_options OpensearchDomain#cognito_options}
+        :param deployment_strategy_options: deployment_strategy_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#deployment_strategy_options OpensearchDomain#deployment_strategy_options}
+        :param domain_endpoint_options: domain_endpoint_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#domain_endpoint_options OpensearchDomain#domain_endpoint_options}
+        :param ebs_options: ebs_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#ebs_options OpensearchDomain#ebs_options}
+        :param encrypt_at_rest: encrypt_at_rest block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#encrypt_at_rest OpensearchDomain#encrypt_at_rest}
+        :param engine_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#engine_version OpensearchDomain#engine_version}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#id OpensearchDomain#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param identity_center_options: identity_center_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#identity_center_options OpensearchDomain#identity_center_options}
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#ip_address_type OpensearchDomain#ip_address_type}.
+        :param log_publishing_options: log_publishing_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#log_publishing_options OpensearchDomain#log_publishing_options}
+        :param node_to_node_encryption: node_to_node_encryption block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_to_node_encryption OpensearchDomain#node_to_node_encryption}
+        :param off_peak_window_options: off_peak_window_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#off_peak_window_options OpensearchDomain#off_peak_window_options}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#region OpensearchDomain#region}
+        :param snapshot_options: snapshot_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#snapshot_options OpensearchDomain#snapshot_options}
+        :param software_update_options: software_update_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#software_update_options OpensearchDomain#software_update_options}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#tags OpensearchDomain#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#tags_all OpensearchDomain#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#timeouts OpensearchDomain#timeouts}
+        :param vpc_options: vpc_options block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#vpc_options OpensearchDomain#vpc_options}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -4548,14 +4420,14 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def domain_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#domain_name OpensearchDomain#domain_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#domain_name OpensearchDomain#domain_name}.'''
         result = self._values.get("domain_name")
         assert result is not None, "Required property 'domain_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def access_policies(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#access_policies OpensearchDomain#access_policies}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#access_policies OpensearchDomain#access_policies}.'''
         result = self._values.get("access_policies")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4563,7 +4435,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def advanced_options(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#advanced_options OpensearchDomain#advanced_options}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#advanced_options OpensearchDomain#advanced_options}.'''
         result = self._values.get("advanced_options")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -4573,7 +4445,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["OpensearchDomainAdvancedSecurityOptions"]:
         '''advanced_security_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#advanced_security_options OpensearchDomain#advanced_security_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#advanced_security_options OpensearchDomain#advanced_security_options}
         '''
         result = self._values.get("advanced_security_options")
         return typing.cast(typing.Optional["OpensearchDomainAdvancedSecurityOptions"], result)
@@ -4582,7 +4454,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def aiml_options(self) -> typing.Optional["OpensearchDomainAimlOptions"]:
         '''aiml_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#aiml_options OpensearchDomain#aiml_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#aiml_options OpensearchDomain#aiml_options}
         '''
         result = self._values.get("aiml_options")
         return typing.cast(typing.Optional["OpensearchDomainAimlOptions"], result)
@@ -4591,7 +4463,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def auto_tune_options(self) -> typing.Optional["OpensearchDomainAutoTuneOptions"]:
         '''auto_tune_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#auto_tune_options OpensearchDomain#auto_tune_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#auto_tune_options OpensearchDomain#auto_tune_options}
         '''
         result = self._values.get("auto_tune_options")
         return typing.cast(typing.Optional["OpensearchDomainAutoTuneOptions"], result)
@@ -4600,7 +4472,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def cluster_config(self) -> typing.Optional["OpensearchDomainClusterConfig"]:
         '''cluster_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cluster_config OpensearchDomain#cluster_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cluster_config OpensearchDomain#cluster_config}
         '''
         result = self._values.get("cluster_config")
         return typing.cast(typing.Optional["OpensearchDomainClusterConfig"], result)
@@ -4609,7 +4481,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def cognito_options(self) -> typing.Optional["OpensearchDomainCognitoOptions"]:
         '''cognito_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cognito_options OpensearchDomain#cognito_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cognito_options OpensearchDomain#cognito_options}
         '''
         result = self._values.get("cognito_options")
         return typing.cast(typing.Optional["OpensearchDomainCognitoOptions"], result)
@@ -4620,7 +4492,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["OpensearchDomainDeploymentStrategyOptions"]:
         '''deployment_strategy_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#deployment_strategy_options OpensearchDomain#deployment_strategy_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#deployment_strategy_options OpensearchDomain#deployment_strategy_options}
         '''
         result = self._values.get("deployment_strategy_options")
         return typing.cast(typing.Optional["OpensearchDomainDeploymentStrategyOptions"], result)
@@ -4631,7 +4503,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["OpensearchDomainDomainEndpointOptions"]:
         '''domain_endpoint_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#domain_endpoint_options OpensearchDomain#domain_endpoint_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#domain_endpoint_options OpensearchDomain#domain_endpoint_options}
         '''
         result = self._values.get("domain_endpoint_options")
         return typing.cast(typing.Optional["OpensearchDomainDomainEndpointOptions"], result)
@@ -4640,7 +4512,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ebs_options(self) -> typing.Optional["OpensearchDomainEbsOptions"]:
         '''ebs_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#ebs_options OpensearchDomain#ebs_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#ebs_options OpensearchDomain#ebs_options}
         '''
         result = self._values.get("ebs_options")
         return typing.cast(typing.Optional["OpensearchDomainEbsOptions"], result)
@@ -4649,20 +4521,20 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def encrypt_at_rest(self) -> typing.Optional["OpensearchDomainEncryptAtRest"]:
         '''encrypt_at_rest block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#encrypt_at_rest OpensearchDomain#encrypt_at_rest}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#encrypt_at_rest OpensearchDomain#encrypt_at_rest}
         '''
         result = self._values.get("encrypt_at_rest")
         return typing.cast(typing.Optional["OpensearchDomainEncryptAtRest"], result)
 
     @builtins.property
     def engine_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#engine_version OpensearchDomain#engine_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#engine_version OpensearchDomain#engine_version}.'''
         result = self._values.get("engine_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#id OpensearchDomain#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#id OpensearchDomain#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -4676,14 +4548,14 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["OpensearchDomainIdentityCenterOptions"]:
         '''identity_center_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#identity_center_options OpensearchDomain#identity_center_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#identity_center_options OpensearchDomain#identity_center_options}
         '''
         result = self._values.get("identity_center_options")
         return typing.cast(typing.Optional["OpensearchDomainIdentityCenterOptions"], result)
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#ip_address_type OpensearchDomain#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#ip_address_type OpensearchDomain#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4693,7 +4565,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OpensearchDomainLogPublishingOptions"]]]:
         '''log_publishing_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#log_publishing_options OpensearchDomain#log_publishing_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#log_publishing_options OpensearchDomain#log_publishing_options}
         '''
         result = self._values.get("log_publishing_options")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OpensearchDomainLogPublishingOptions"]]], result)
@@ -4704,7 +4576,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["OpensearchDomainNodeToNodeEncryption"]:
         '''node_to_node_encryption block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#node_to_node_encryption OpensearchDomain#node_to_node_encryption}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#node_to_node_encryption OpensearchDomain#node_to_node_encryption}
         '''
         result = self._values.get("node_to_node_encryption")
         return typing.cast(typing.Optional["OpensearchDomainNodeToNodeEncryption"], result)
@@ -4715,7 +4587,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["OpensearchDomainOffPeakWindowOptions"]:
         '''off_peak_window_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#off_peak_window_options OpensearchDomain#off_peak_window_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#off_peak_window_options OpensearchDomain#off_peak_window_options}
         '''
         result = self._values.get("off_peak_window_options")
         return typing.cast(typing.Optional["OpensearchDomainOffPeakWindowOptions"], result)
@@ -4724,7 +4596,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#region OpensearchDomain#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#region OpensearchDomain#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4733,7 +4605,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def snapshot_options(self) -> typing.Optional["OpensearchDomainSnapshotOptions"]:
         '''snapshot_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#snapshot_options OpensearchDomain#snapshot_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#snapshot_options OpensearchDomain#snapshot_options}
         '''
         result = self._values.get("snapshot_options")
         return typing.cast(typing.Optional["OpensearchDomainSnapshotOptions"], result)
@@ -4744,20 +4616,20 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["OpensearchDomainSoftwareUpdateOptions"]:
         '''software_update_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#software_update_options OpensearchDomain#software_update_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#software_update_options OpensearchDomain#software_update_options}
         '''
         result = self._values.get("software_update_options")
         return typing.cast(typing.Optional["OpensearchDomainSoftwareUpdateOptions"], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#tags OpensearchDomain#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#tags OpensearchDomain#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#tags_all OpensearchDomain#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#tags_all OpensearchDomain#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -4765,7 +4637,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["OpensearchDomainTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#timeouts OpensearchDomain#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#timeouts OpensearchDomain#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["OpensearchDomainTimeouts"], result)
@@ -4774,7 +4646,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def vpc_options(self) -> typing.Optional["OpensearchDomainVpcOptions"]:
         '''vpc_options block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#vpc_options OpensearchDomain#vpc_options}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#vpc_options OpensearchDomain#vpc_options}
         '''
         result = self._values.get("vpc_options")
         return typing.cast(typing.Optional["OpensearchDomainVpcOptions"], result)
@@ -4799,7 +4671,7 @@ class OpensearchDomainConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class OpensearchDomainDeploymentStrategyOptions:
     def __init__(self, *, deployment_strategy: builtins.str) -> None:
         '''
-        :param deployment_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#deployment_strategy OpensearchDomain#deployment_strategy}.
+        :param deployment_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#deployment_strategy OpensearchDomain#deployment_strategy}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5699c9fc1a8ade22a0b2fee9e86b1c650ef88cbaf7670e22f970720ec2258a36)
@@ -4810,7 +4682,7 @@ class OpensearchDomainDeploymentStrategyOptions:
 
     @builtins.property
     def deployment_strategy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#deployment_strategy OpensearchDomain#deployment_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#deployment_strategy OpensearchDomain#deployment_strategy}.'''
         result = self._values.get("deployment_strategy")
         assert result is not None, "Required property 'deployment_strategy' is missing"
         return typing.cast(builtins.str, result)
@@ -4904,11 +4776,11 @@ class OpensearchDomainDomainEndpointOptions:
         tls_security_policy: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param custom_endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#custom_endpoint OpensearchDomain#custom_endpoint}.
-        :param custom_endpoint_certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#custom_endpoint_certificate_arn OpensearchDomain#custom_endpoint_certificate_arn}.
-        :param custom_endpoint_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#custom_endpoint_enabled OpensearchDomain#custom_endpoint_enabled}.
-        :param enforce_https: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enforce_https OpensearchDomain#enforce_https}.
-        :param tls_security_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#tls_security_policy OpensearchDomain#tls_security_policy}.
+        :param custom_endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#custom_endpoint OpensearchDomain#custom_endpoint}.
+        :param custom_endpoint_certificate_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#custom_endpoint_certificate_arn OpensearchDomain#custom_endpoint_certificate_arn}.
+        :param custom_endpoint_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#custom_endpoint_enabled OpensearchDomain#custom_endpoint_enabled}.
+        :param enforce_https: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enforce_https OpensearchDomain#enforce_https}.
+        :param tls_security_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#tls_security_policy OpensearchDomain#tls_security_policy}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0265b6590f37e5b7d1eaaaa5add033015497318d7acb03ccdcb94483bc8fccc2)
@@ -4931,13 +4803,13 @@ class OpensearchDomainDomainEndpointOptions:
 
     @builtins.property
     def custom_endpoint(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#custom_endpoint OpensearchDomain#custom_endpoint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#custom_endpoint OpensearchDomain#custom_endpoint}.'''
         result = self._values.get("custom_endpoint")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def custom_endpoint_certificate_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#custom_endpoint_certificate_arn OpensearchDomain#custom_endpoint_certificate_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#custom_endpoint_certificate_arn OpensearchDomain#custom_endpoint_certificate_arn}.'''
         result = self._values.get("custom_endpoint_certificate_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4945,7 +4817,7 @@ class OpensearchDomainDomainEndpointOptions:
     def custom_endpoint_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#custom_endpoint_enabled OpensearchDomain#custom_endpoint_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#custom_endpoint_enabled OpensearchDomain#custom_endpoint_enabled}.'''
         result = self._values.get("custom_endpoint_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4953,13 +4825,13 @@ class OpensearchDomainDomainEndpointOptions:
     def enforce_https(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enforce_https OpensearchDomain#enforce_https}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enforce_https OpensearchDomain#enforce_https}.'''
         result = self._values.get("enforce_https")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def tls_security_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#tls_security_policy OpensearchDomain#tls_security_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#tls_security_policy OpensearchDomain#tls_security_policy}.'''
         result = self._values.get("tls_security_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5154,11 +5026,11 @@ class OpensearchDomainEbsOptions:
         volume_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ebs_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#ebs_enabled OpensearchDomain#ebs_enabled}.
-        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#iops OpensearchDomain#iops}.
-        :param throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#throughput OpensearchDomain#throughput}.
-        :param volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#volume_size OpensearchDomain#volume_size}.
-        :param volume_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#volume_type OpensearchDomain#volume_type}.
+        :param ebs_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#ebs_enabled OpensearchDomain#ebs_enabled}.
+        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#iops OpensearchDomain#iops}.
+        :param throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#throughput OpensearchDomain#throughput}.
+        :param volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#volume_size OpensearchDomain#volume_size}.
+        :param volume_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#volume_type OpensearchDomain#volume_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6bd212c5fb0f5361fac6538512ba93203cb7813e5a362cf03e4f5beac129b4b4)
@@ -5181,32 +5053,32 @@ class OpensearchDomainEbsOptions:
 
     @builtins.property
     def ebs_enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#ebs_enabled OpensearchDomain#ebs_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#ebs_enabled OpensearchDomain#ebs_enabled}.'''
         result = self._values.get("ebs_enabled")
         assert result is not None, "Required property 'ebs_enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def iops(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#iops OpensearchDomain#iops}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#iops OpensearchDomain#iops}.'''
         result = self._values.get("iops")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def throughput(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#throughput OpensearchDomain#throughput}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#throughput OpensearchDomain#throughput}.'''
         result = self._values.get("throughput")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def volume_size(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#volume_size OpensearchDomain#volume_size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#volume_size OpensearchDomain#volume_size}.'''
         result = self._values.get("volume_size")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def volume_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#volume_type OpensearchDomain#volume_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#volume_type OpensearchDomain#volume_type}.'''
         result = self._values.get("volume_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5377,8 +5249,8 @@ class OpensearchDomainEncryptAtRest:
         kms_key_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#kms_key_id OpensearchDomain#kms_key_id}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#kms_key_id OpensearchDomain#kms_key_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d4e564aa5cc0bc5a872c5cfdc60ebc55d64f9381410c038a3e21863b50370ac4)
@@ -5392,14 +5264,14 @@ class OpensearchDomainEncryptAtRest:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#kms_key_id OpensearchDomain#kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#kms_key_id OpensearchDomain#kms_key_id}.'''
         result = self._values.get("kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5514,10 +5386,10 @@ class OpensearchDomainIdentityCenterOptions:
         subject_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled_api_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled_api_access OpensearchDomain#enabled_api_access}.
-        :param identity_center_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#identity_center_instance_arn OpensearchDomain#identity_center_instance_arn}.
-        :param roles_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.
-        :param subject_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.
+        :param enabled_api_access: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled_api_access OpensearchDomain#enabled_api_access}.
+        :param identity_center_instance_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#identity_center_instance_arn OpensearchDomain#identity_center_instance_arn}.
+        :param roles_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.
+        :param subject_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d3663e160d037f0c7d7ace46eedbebd2763bc33803c99df831e0481b6ac98084)
@@ -5539,25 +5411,25 @@ class OpensearchDomainIdentityCenterOptions:
     def enabled_api_access(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled_api_access OpensearchDomain#enabled_api_access}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled_api_access OpensearchDomain#enabled_api_access}.'''
         result = self._values.get("enabled_api_access")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def identity_center_instance_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#identity_center_instance_arn OpensearchDomain#identity_center_instance_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#identity_center_instance_arn OpensearchDomain#identity_center_instance_arn}.'''
         result = self._values.get("identity_center_instance_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def roles_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#roles_key OpensearchDomain#roles_key}.'''
         result = self._values.get("roles_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def subject_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#subject_key OpensearchDomain#subject_key}.'''
         result = self._values.get("subject_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5720,9 +5592,9 @@ class OpensearchDomainLogPublishingOptions:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param cloudwatch_log_group_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cloudwatch_log_group_arn OpensearchDomain#cloudwatch_log_group_arn}.
-        :param log_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#log_type OpensearchDomain#log_type}.
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param cloudwatch_log_group_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cloudwatch_log_group_arn OpensearchDomain#cloudwatch_log_group_arn}.
+        :param log_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#log_type OpensearchDomain#log_type}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__86fed0dc4c5db89a0fbab543e7287cbef7157721e212c520b416877d91ba144d)
@@ -5738,14 +5610,14 @@ class OpensearchDomainLogPublishingOptions:
 
     @builtins.property
     def cloudwatch_log_group_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#cloudwatch_log_group_arn OpensearchDomain#cloudwatch_log_group_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#cloudwatch_log_group_arn OpensearchDomain#cloudwatch_log_group_arn}.'''
         result = self._values.get("cloudwatch_log_group_arn")
         assert result is not None, "Required property 'cloudwatch_log_group_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def log_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#log_type OpensearchDomain#log_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#log_type OpensearchDomain#log_type}.'''
         result = self._values.get("log_type")
         assert result is not None, "Required property 'log_type' is missing"
         return typing.cast(builtins.str, result)
@@ -5754,7 +5626,7 @@ class OpensearchDomainLogPublishingOptions:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -5940,7 +5812,7 @@ class OpensearchDomainNodeToNodeEncryption:
         enabled: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5e962463df649ffcb69e9d74c834e5a8db63ab1ca370c3a7c916a6548308e21b)
@@ -5951,7 +5823,7 @@ class OpensearchDomainNodeToNodeEncryption:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -6039,8 +5911,8 @@ class OpensearchDomainOffPeakWindowOptions:
         off_peak_window: typing.Optional[typing.Union["OpensearchDomainOffPeakWindowOptionsOffPeakWindow", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
-        :param off_peak_window: off_peak_window block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#off_peak_window OpensearchDomain#off_peak_window}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.
+        :param off_peak_window: off_peak_window block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#off_peak_window OpensearchDomain#off_peak_window}
         '''
         if isinstance(off_peak_window, dict):
             off_peak_window = OpensearchDomainOffPeakWindowOptionsOffPeakWindow(**off_peak_window)
@@ -6058,7 +5930,7 @@ class OpensearchDomainOffPeakWindowOptions:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#enabled OpensearchDomain#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -6068,7 +5940,7 @@ class OpensearchDomainOffPeakWindowOptions:
     ) -> typing.Optional["OpensearchDomainOffPeakWindowOptionsOffPeakWindow"]:
         '''off_peak_window block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#off_peak_window OpensearchDomain#off_peak_window}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#off_peak_window OpensearchDomain#off_peak_window}
         '''
         result = self._values.get("off_peak_window")
         return typing.cast(typing.Optional["OpensearchDomainOffPeakWindowOptionsOffPeakWindow"], result)
@@ -6097,7 +5969,7 @@ class OpensearchDomainOffPeakWindowOptionsOffPeakWindow:
         window_start_time: typing.Optional[typing.Union["OpensearchDomainOffPeakWindowOptionsOffPeakWindowWindowStartTime", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param window_start_time: window_start_time block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#window_start_time OpensearchDomain#window_start_time}
+        :param window_start_time: window_start_time block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#window_start_time OpensearchDomain#window_start_time}
         '''
         if isinstance(window_start_time, dict):
             window_start_time = OpensearchDomainOffPeakWindowOptionsOffPeakWindowWindowStartTime(**window_start_time)
@@ -6114,7 +5986,7 @@ class OpensearchDomainOffPeakWindowOptionsOffPeakWindow:
     ) -> typing.Optional["OpensearchDomainOffPeakWindowOptionsOffPeakWindowWindowStartTime"]:
         '''window_start_time block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#window_start_time OpensearchDomain#window_start_time}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#window_start_time OpensearchDomain#window_start_time}
         '''
         result = self._values.get("window_start_time")
         return typing.cast(typing.Optional["OpensearchDomainOffPeakWindowOptionsOffPeakWindowWindowStartTime"], result)
@@ -6159,8 +6031,8 @@ class OpensearchDomainOffPeakWindowOptionsOffPeakWindowOutputReference(
         minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param hours: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#hours OpensearchDomain#hours}.
-        :param minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#minutes OpensearchDomain#minutes}.
+        :param hours: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#hours OpensearchDomain#hours}.
+        :param minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#minutes OpensearchDomain#minutes}.
         '''
         value = OpensearchDomainOffPeakWindowOptionsOffPeakWindowWindowStartTime(
             hours=hours, minutes=minutes
@@ -6217,8 +6089,8 @@ class OpensearchDomainOffPeakWindowOptionsOffPeakWindowWindowStartTime:
         minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param hours: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#hours OpensearchDomain#hours}.
-        :param minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#minutes OpensearchDomain#minutes}.
+        :param hours: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#hours OpensearchDomain#hours}.
+        :param minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#minutes OpensearchDomain#minutes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6e73855bd8d08b5db0d7a6c53c8cddc8f3ceaac33eecec9896c1fa972cbc521d)
@@ -6232,13 +6104,13 @@ class OpensearchDomainOffPeakWindowOptionsOffPeakWindowWindowStartTime:
 
     @builtins.property
     def hours(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#hours OpensearchDomain#hours}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#hours OpensearchDomain#hours}.'''
         result = self._values.get("hours")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#minutes OpensearchDomain#minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#minutes OpensearchDomain#minutes}.'''
         result = self._values.get("minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -6361,7 +6233,7 @@ class OpensearchDomainOffPeakWindowOptionsOutputReference(
         window_start_time: typing.Optional[typing.Union["OpensearchDomainOffPeakWindowOptionsOffPeakWindowWindowStartTime", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param window_start_time: window_start_time block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#window_start_time OpensearchDomain#window_start_time}
+        :param window_start_time: window_start_time block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#window_start_time OpensearchDomain#window_start_time}
         '''
         value = OpensearchDomainOffPeakWindowOptionsOffPeakWindow(
             window_start_time=window_start_time
@@ -6437,7 +6309,7 @@ class OpensearchDomainOffPeakWindowOptionsOutputReference(
 class OpensearchDomainSnapshotOptions:
     def __init__(self, *, automated_snapshot_start_hour: jsii.Number) -> None:
         '''
-        :param automated_snapshot_start_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#automated_snapshot_start_hour OpensearchDomain#automated_snapshot_start_hour}.
+        :param automated_snapshot_start_hour: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#automated_snapshot_start_hour OpensearchDomain#automated_snapshot_start_hour}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__aff3b47bee31d91a480489af37657a577d00feb284dd27f379302ff9fdf161f7)
@@ -6448,7 +6320,7 @@ class OpensearchDomainSnapshotOptions:
 
     @builtins.property
     def automated_snapshot_start_hour(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#automated_snapshot_start_hour OpensearchDomain#automated_snapshot_start_hour}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#automated_snapshot_start_hour OpensearchDomain#automated_snapshot_start_hour}.'''
         result = self._values.get("automated_snapshot_start_hour")
         assert result is not None, "Required property 'automated_snapshot_start_hour' is missing"
         return typing.cast(jsii.Number, result)
@@ -6530,7 +6402,7 @@ class OpensearchDomainSoftwareUpdateOptions:
         auto_software_update_enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param auto_software_update_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#auto_software_update_enabled OpensearchDomain#auto_software_update_enabled}.
+        :param auto_software_update_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#auto_software_update_enabled OpensearchDomain#auto_software_update_enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cdccd928a8505f3fbfa7bf84e40f5b3c82a842e4e125fe980270d7b4014d8940)
@@ -6543,7 +6415,7 @@ class OpensearchDomainSoftwareUpdateOptions:
     def auto_software_update_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#auto_software_update_enabled OpensearchDomain#auto_software_update_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#auto_software_update_enabled OpensearchDomain#auto_software_update_enabled}.'''
         result = self._values.get("auto_software_update_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -6639,9 +6511,9 @@ class OpensearchDomainTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#create OpensearchDomain#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#delete OpensearchDomain#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#update OpensearchDomain#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#create OpensearchDomain#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#delete OpensearchDomain#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#update OpensearchDomain#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b34d514ea4e040fb70337667e714d34aa449d315fdb628ec448e1866dc5ac88e)
@@ -6658,19 +6530,19 @@ class OpensearchDomainTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#create OpensearchDomain#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#create OpensearchDomain#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#delete OpensearchDomain#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#delete OpensearchDomain#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#update OpensearchDomain#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#update OpensearchDomain#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6800,8 +6672,8 @@ class OpensearchDomainVpcOptions:
         subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#security_group_ids OpensearchDomain#security_group_ids}.
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#subnet_ids OpensearchDomain#subnet_ids}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#security_group_ids OpensearchDomain#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#subnet_ids OpensearchDomain#subnet_ids}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5966f4d16f48c9f4fb4053da93f2924e71d1ca84fe314c28168032373f32a777)
@@ -6815,13 +6687,13 @@ class OpensearchDomainVpcOptions:
 
     @builtins.property
     def security_group_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#security_group_ids OpensearchDomain#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#security_group_ids OpensearchDomain#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def subnet_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/opensearch_domain#subnet_ids OpensearchDomain#subnet_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/opensearch_domain#subnet_ids OpensearchDomain#subnet_ids}.'''
         result = self._values.get("subnet_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -6940,7 +6812,6 @@ __all__ = [
     "OpensearchDomainAimlOptionsS3VectorsEngine",
     "OpensearchDomainAimlOptionsS3VectorsEngineOutputReference",
     "OpensearchDomainAimlOptionsServerlessVectorAcceleration",
-    "OpensearchDomainAimlOptionsServerlessVectorAccelerationOutputReference",
     "OpensearchDomainAutoTuneOptions",
     "OpensearchDomainAutoTuneOptionsMaintenanceSchedule",
     "OpensearchDomainAutoTuneOptionsMaintenanceScheduleDuration",
@@ -6950,7 +6821,6 @@ __all__ = [
     "OpensearchDomainAutoTuneOptionsOutputReference",
     "OpensearchDomainClusterConfig",
     "OpensearchDomainClusterConfigColdStorageOptions",
-    "OpensearchDomainClusterConfigColdStorageOptionsOutputReference",
     "OpensearchDomainClusterConfigNodeOptions",
     "OpensearchDomainClusterConfigNodeOptionsList",
     "OpensearchDomainClusterConfigNodeOptionsNodeConfig",
@@ -7322,25 +7192,6 @@ def _typecheckingstub__67dad36227263da07850f148b0475ed676eee6a8dae8eb8afd4b5f21c
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__aa6400d036eb00aedce684b6dbfe844feb216641f335fd511354fbd83a9151a2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7cf2063746206a8a948e0ba4d0583272e77e7c6886fde349dc9c340fcd42b02e(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__63029f40c36074380ebedd9ad15d0386aefdc3fa7eef32408346a49fe590b3ba(
-    value: typing.Optional[OpensearchDomainAimlOptionsServerlessVectorAcceleration],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2b0b6458dad6da26755be323c3f7b1164ff4d84cdf3cf4ab381c5cda13370551(
     *,
     desired_state: builtins.str,
@@ -7499,25 +7350,6 @@ def _typecheckingstub__c46baa6c2c6e7b7c88706bc1b03fb89f7aef40c8b8c7f0c84595f9484
 def _typecheckingstub__dd993c689d58884fa39edd4de4942fd67ebcbe183228eff78840d2554f4550f9(
     *,
     enabled: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__537154193e7e0bf048e2286537ae2378f07e19593b8903520a58a51be45e90d3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__72a0a58e2aecdb9f1d5980ef340ec503d4146d8f5991e299de5f7c7913b70819(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__26a1dc6b36a2a7a7214bc122ee342c7fd44fe13e43f7f60139e71c82d07e8394(
-    value: typing.Optional[OpensearchDomainClusterConfigColdStorageOptions],
 ) -> None:
     """Type checking stubs"""
     pass

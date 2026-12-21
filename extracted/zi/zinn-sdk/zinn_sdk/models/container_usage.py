@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import datetime
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+if TYPE_CHECKING:
+    from ..models.container_usage_meters import ContainerUsageMeters
+
+
+T = TypeVar("T", bound="ContainerUsage")
+
+
+@_attrs_define
+class ContainerUsage:
+    """
+    Attributes:
+        period (datetime.date): First day of the UTC month.
+        sampled_at (datetime.datetime | None):
+        bytes_in (int):
+        meters (ContainerUsageMeters):
+    """
+
+    period: datetime.date
+    sampled_at: datetime.datetime | None
+    bytes_in: int
+    meters: ContainerUsageMeters
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        period = self.period.isoformat()
+
+        sampled_at: None | str
+        if isinstance(self.sampled_at, datetime.datetime):
+            sampled_at = self.sampled_at.isoformat()
+        else:
+            sampled_at = self.sampled_at
+
+        bytes_in = self.bytes_in
+
+        meters = self.meters.to_dict()
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "period": period,
+                "sampled_at": sampled_at,
+                "bytes_in": bytes_in,
+                "meters": meters,
+            }
+        )
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.container_usage_meters import ContainerUsageMeters  # noqa: PLC0415
+
+        d = dict(src_dict)
+        period = datetime.date.fromisoformat(d.pop("period"))
+
+        def _parse_sampled_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                sampled_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return sampled_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        sampled_at = _parse_sampled_at(d.pop("sampled_at"))
+
+        bytes_in = d.pop("bytes_in")
+
+        meters = ContainerUsageMeters.from_dict(d.pop("meters"))
+
+        container_usage = cls(
+            period=period,
+            sampled_at=sampled_at,
+            bytes_in=bytes_in,
+            meters=meters,
+        )
+
+        container_usage.additional_properties = d
+        return container_usage
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

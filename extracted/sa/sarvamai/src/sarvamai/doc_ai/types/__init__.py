@@ -18,6 +18,7 @@ if typing.TYPE_CHECKING:
     from .doc_ai_parse_request_content_type import DocAiParseRequestContentType
     from .doc_ai_parse_request_output_format import DocAiParseRequestOutputFormat
     from .format import Format
+    from .include import Include
 _dynamic_imports: typing.Dict[str, str] = {
     "DocAiExtractRequestMode": ".doc_ai_extract_request_mode",
     "DocAiExtractRequestOutputFormat": ".doc_ai_extract_request_output_format",
@@ -29,6 +30,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DocAiParseRequestContentType": ".doc_ai_parse_request_content_type",
     "DocAiParseRequestOutputFormat": ".doc_ai_parse_request_output_format",
     "Format": ".format",
+    "Include": ".include",
 }
 
 
@@ -64,4 +66,5 @@ __all__ = [
     "DocAiParseRequestContentType",
     "DocAiParseRequestOutputFormat",
     "Format",
+    "Include",
 ]

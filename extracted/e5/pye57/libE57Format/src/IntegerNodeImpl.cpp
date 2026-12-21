@@ -33,18 +33,19 @@ namespace e57
 {
    IntegerNodeImpl::IntegerNodeImpl( ImageFileImplWeakPtr destImageFile, int64_t value,
                                      int64_t minimum, int64_t maximum ) :
-      NodeImpl( destImageFile ),
-      value_( value ), minimum_( minimum ), maximum_( maximum )
+      NodeImpl( destImageFile ), value_( value ), minimum_( minimum ), maximum_( maximum )
    {
-      // don't checkImageFileOpen, NodeImpl() will do it
+   }
 
-      // Enforce the given bounds
-      if ( value < minimum || maximum < value )
+   // Throw an exception if the value is not within bounds.
+   void IntegerNodeImpl::validateValue() const
+   {
+      if ( value_ < minimum_ || value_ > maximum_ )
       {
-         throw E57_EXCEPTION2( ErrorValueOutOfBounds, "this->pathName=" + this->pathName() +
-                                                         " value=" + toString( value ) +
-                                                         " minimum=" + toString( minimum ) +
-                                                         " maximum=" + toString( maximum ) );
+         throw E57_EXCEPTION2(
+            ErrorValueOutOfBounds,
+            "(IntegerNode) this->pathName=" + this->pathName() + " value=" + toString( value_ ) +
+               " minimum=" + toString( minimum_ ) + " maximum=" + toString( maximum_ ) );
       }
    }
 
@@ -55,7 +56,7 @@ namespace e57
       // Same node type?
       if ( ni->type() != TypeInteger )
       {
-         return ( false );
+         return false;
       }
 
       // Downcast to shared_ptr<IntegerNodeImpl>
@@ -64,19 +65,19 @@ namespace e57
       // minimum must match
       if ( minimum_ != ii->minimum_ )
       {
-         return ( false );
+         return false;
       }
 
       // maximum must match
       if ( maximum_ != ii->maximum_ )
       {
-         return ( false );
+         return false;
       }
 
       // ignore value_, doesn't have to match
 
       // Types match
-      return ( true );
+      return true;
    }
 
    bool IntegerNodeImpl::isDefined( const ustring &pathName )
@@ -90,19 +91,19 @@ namespace e57
    int64_t IntegerNodeImpl::value()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( value_ );
+      return value_;
    }
 
    int64_t IntegerNodeImpl::minimum()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( minimum_ );
+      return minimum_;
    }
 
    int64_t IntegerNodeImpl::maximum()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( maximum_ );
+      return maximum_;
    }
 
    void IntegerNodeImpl::checkLeavesInSet( const StringSet &pathNames, NodeImplSharedPtr origin )
@@ -158,8 +159,7 @@ namespace e57
    void IntegerNodeImpl::dump( int indent, std::ostream &os ) const
    {
       // don't checkImageFileOpen
-      os << space( indent ) << "type:        Integer"
-         << " (" << type() << ")" << std::endl;
+      os << space( indent ) << "type:        Integer" << " (" << type() << ")" << std::endl;
       NodeImpl::dump( indent, os );
       os << space( indent ) << "value:       " << value_ << std::endl;
       os << space( indent ) << "minimum:     " << minimum_ << std::endl;

@@ -8,7 +8,7 @@ use crate::planner_entries::_helpers::entries::declared_keys::{
 use crate::planner_entries::_helpers::entries::values::{
     MICROBATCH_CONCURRENCY_MESSAGE, error_of, native, none, planner_type, replaced, string,
 };
-use crate::planner_entries::_helpers::entries::window_turns::window_turn;
+use crate::planner_entries::_helpers::entries::window_turns::{typed_bounds, window_turn};
 use crate::planner_entries::models::WindowTally;
 use crate::planner_entries::models::{
     ModelPlanContext, PlanEntriesRequest, PlanEntryBuildInputs, PlannerRelationsContext,
@@ -28,6 +28,7 @@ use crate::planner_resolution::main::cursor::with_cursor_safety_warnings::with_c
 use crate::planner_resolution::main::references::model_hook_entries::model_hook_entries;
 use crate::planner_resolution::main::references::resolve_model_sql::resolve_model_sql;
 use crate::planner_resolution::main::references::source_contract_drift::source_contract_drift;
+use crate::planner_resolution::main::references::undeclared_source_columns::undeclared_source_columns;
 use crate::planner_resolution::models::CursorWindowInputs;
 use crate::planner_resolution::models::ModelSqlRequest as SqlRequest;
 use crate::planner_resolution::models::Resolution;
@@ -538,6 +539,7 @@ pub(crate) fn plan_entries<'py>(
     let mut entries: Vec<Bound<'py, PyAny>> = Vec::new();
     let mut warnings: Vec<Bound<'py, PyAny>> = Vec::new();
     let mut tally = WindowTally::default();
+    let cursor_overrides = typed_bounds(&cursor_overrides)?;
     for key in &scope_data.order {
         let name = &key.1;
         if !scope_data.selected.contains(key) || !models.contains(name)? {
@@ -549,10 +551,7 @@ pub(crate) fn plan_entries<'py>(
         let resolved = models.get_item(name)?;
         let turn = window_turn(
             &model,
-            (
-                &cursor_overrides,
-                (start_override.clone(), end_override.clone()),
-            ),
+            (&cursor_overrides, (&start_override, &end_override)),
             |overrides| {
                 plan_model_from_change(&ModelPlanRequest {
                     model: model.clone(),
@@ -623,6 +622,28 @@ pub(crate) fn plan_entries<'py>(
     if let Some(warning) = check_microbatch_concurrency(&project, &dialect, &entries, concurrency)?
     {
         warnings.push(warning);
+    }
+    let lookups = (
+        relations_context.source_read_map.bind(py).clone(),
+        relations_context.source_warehouse_columns.bind(py).clone(),
+    );
+    for warning in
+        undeclared_source_columns(&project, (&lookups.0, &lookups.1), &dialect, &selected_keys)?
+    {
+        warnings.push(native(
+            py,
+            RecordId::PlanWarning,
+            &[
+                ("model_name", none(py)),
+                (
+                    "severity",
+                    enum_member(py, RecordId::WarningSeverity, "WARNING")?,
+                ),
+                ("code", string(py, warning.code)),
+                ("message", string(py, &warning.message)),
+                ("help", string(py, warning.help.unwrap_or_default())),
+            ],
+        )?);
     }
     count_stage(py, PLAN_MODEL_ENTRIES, entries.len() as u64)?;
     Ok(ModelEntryResults { entries, warnings })

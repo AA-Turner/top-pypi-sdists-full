@@ -12,7 +12,9 @@ from ..widgets.input import TextAreaInput, _FileUploadArea
 class ChatAreaInput(TextAreaInput, _FileUploadArea):
     """
     The `ChatAreaInput` allows entering any multiline string using a text input
-    box, with the ability to press enter to submit the message.
+    box, with the ability to press enter to submit the message. Pressing the
+    up arrow key in an empty input recalls previously sent messages, or
+    first the `queued` messages, if any.
 
     Unlike TextAreaInput, the `ChatAreaInput` defaults to auto_grow=True and
     max_rows=10, and the value is not synced to the server until the enter key
@@ -77,7 +79,17 @@ class ChatAreaInput(TextAreaInput, _FileUploadArea):
 
     placeholder = param.String(default="Ask anything...")
 
+    queued = param.List(default=[], doc="""
+        Messages waiting to be sent, shown above the input. Each is a dict
+        with an `id` and its `text`, and optionally the number of
+        `attachments`. Set by `ChatInterface` with `when_busy="queue"`,
+        which also handles editing and removing them.""")
+
     rows = param.Integer(default=1)
+
+    send_while_loading = param.Boolean(default=False, doc="""
+        Whether messages can be sent while `loading`, with the send button
+        shown next to the stop button.""")
 
     value_uploaded = param.Dict(default={}, doc="""
         Dictionary containing raw file data keyed by filename after user sends uploads.
@@ -100,6 +112,8 @@ class ChatAreaInput(TextAreaInput, _FileUploadArea):
     def __init__(self, **params):
         super().__init__(**params)
         self._action_callbacks = {}
+        self._queue_callback = None
+        self._requeue_id = None
         self._update_actions()
         self.param.watch(self._update_actions, 'actions')
 
@@ -111,6 +125,12 @@ class ChatAreaInput(TextAreaInput, _FileUploadArea):
         for action, spec in self.actions.items():
             if 'callback' in spec:
                 self.on_action(action, spec['callback'])
+
+    def _process_property_change(self, props):
+        # _FileUploadArea comes after Syncable in the MRO, so its override
+        # is not reached through super().
+        props = {k: v for k, v in props.items() if k not in self._client_readonly}
+        return super()._process_property_change(props)
 
     def _process_param_change(self, params):
         props = super()._process_param_change(params)
@@ -157,6 +177,7 @@ class ChatAreaInput(TextAreaInput, _FileUploadArea):
 
     def _handle_msg(self, msg) -> None:
         if msg['type'] == 'input':
+            self._requeue_id = msg.get('requeue')
             try:
                 if msg["value"] == "" and msg["value"] == self.value and self.value_uploaded:
                     self.param.trigger("value")
@@ -166,9 +187,15 @@ class ChatAreaInput(TextAreaInput, _FileUploadArea):
                 self._send_msg({"status": "finished"})
             except Exception as e:
                 self._send_msg({"status": "error", "error": str(e)})
+            finally:
+                self._requeue_id = None
             with param.discard_events(self):
                 self.value = ""
                 self.views = []
+        elif msg['type'] == 'queue':
+            reply = self._queue_callback(msg['action'], msg['id']) if self._queue_callback else None
+            if reply is not None:
+                self._send_msg(reply)
         elif msg['type'] == 'action':
             for callback in self._action_callbacks.get(msg['action'], []):
                 try:

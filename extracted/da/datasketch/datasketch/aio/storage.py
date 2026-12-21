@@ -10,7 +10,14 @@ import os
 from abc import ABCMeta
 from itertools import chain
 
-from datasketch.storage import OrderedStorage, Storage, UnorderedStorage, _random_name
+from datasketch.storage import (
+    _DEFAULT_BUFFER_SIZE,
+    _RANDOM_NAME_LENGTH,
+    OrderedStorage,
+    Storage,
+    UnorderedStorage,
+    _random_name,
+)
 
 # RedisStorage is only available when redis package is installed (optional dependency)
 # Import it conditionally to avoid ImportError when redis is not installed
@@ -154,7 +161,7 @@ if motor is not None and ReturnDocument is not None:
             self._config = config
             self._mongo_param = self._parse_config(self._config["mongo"])
 
-            self._name = name if name else _random_name(11).decode("utf-8")
+            self._name = name if name else _random_name(_RANDOM_NAME_LENGTH).decode("utf-8")
             if "collection_name" in self.mongo_param:
                 self._collection_name = self.mongo_param["collection_name"]
             elif "collection_prefix" in self.mongo_param:
@@ -184,8 +191,13 @@ if motor is not None and ReturnDocument is not None:
 
         async def close(self):
             fs = (self._buffer.execute(command) for command in ("insert", "delete_by_key", "delete_by_val"))
-            await asyncio.gather(*fs)
-            self._mongo_client.close()
+            try:
+                results = await asyncio.gather(*fs, return_exceptions=True)
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
+            finally:
+                self._mongo_client.close()
 
         @property
         def batch_size(self):
@@ -226,6 +238,11 @@ if motor is not None and ReturnDocument is not None:
             self.__init__(self._config, name=self._name)
 
     class AsyncMongoListStorage(OrderedStorage, AsyncMongoStorage):
+        async def _clear(self):
+            if "collection_name" in self.mongo_param:
+                raise ValueError("Cannot isolate an index with a fixed collection_name")
+            await self._collection.delete_many({})
+
         async def keys(self):
             return [doc["key"] async for doc in self._collection.find(projection={"_id": False, "vals": False})]
 
@@ -315,6 +332,7 @@ if redis is not None and RedisStorage is not None:
     class AsyncRedisBuffer(redis.client.Pipeline):
         def __init__(self, connection_pool, response_callbacks, transaction, buffer_size, shard_hint=None):
             self._buffer_size = buffer_size
+            self._flush_lock = asyncio.Lock()
             super(AsyncRedisBuffer, self).__init__(
                 connection_pool, response_callbacks, transaction, shard_hint=shard_hint
             )
@@ -328,15 +346,18 @@ if redis is not None and RedisStorage is not None:
             self._buffer_size = value
 
         async def execute_command(self, *args, **kwargs):
-            if len(self.command_stack) >= self._buffer_size:
-                await self.execute()
-            await super(AsyncRedisBuffer, self).execute_command(*args, **kwargs)
+            # execute() clears the command stack when it finishes, so commands
+            # queued by concurrent inserts while it runs would be dropped.
+            async with self._flush_lock:
+                if len(self.command_stack) >= self._buffer_size:
+                    await self.execute()
+                await super(AsyncRedisBuffer, self).execute_command(*args, **kwargs)
 
     class AsyncRedisStorage(RedisStorage):
         def __init__(self, config, name=None):
             super(AsyncRedisStorage, self).__init__(config, name)
             self.config = config
-            self._buffer_size = 50000
+            self._buffer_size = _DEFAULT_BUFFER_SIZE
             redis_param = self._parse_config(self.config["redis"])
             self._redis = redis.Redis(**redis_param)
             redis_buffer_param = self._parse_config(self.config.get("redis_buffer", {}))
@@ -352,12 +373,35 @@ if redis is not None and RedisStorage is not None:
             await self._redis.aclose()
 
         @property
+        def batch_size(self):
+            return self._buffer_size
+
+        @batch_size.setter
+        def batch_size(self, value):
+            # Sessions set batch_size, but the Redis pipeline flushes on buffer_size.
+            self._buffer_size = value
+            self._buffer.buffer_size = value
+
+        @property
         def initialized(self):
             return self._initialized
 
     class AsyncRedisListStorage(OrderedStorage, AsyncRedisStorage):
         async def keys(self):
             return await self._redis.hkeys(self._name)  # type: ignore
+
+        async def _clear(self):
+            # Keep the directory until all child keys are gone so retries are safe.
+            if self._redis.connection_pool.connection_kwargs.get("decode_responses"):
+                raise ValueError("Clearing binary Redis keys requires decode_responses=False")
+            cursor = 0
+            while True:
+                cursor, entries = await self._redis.hscan(self._name, cursor=cursor, count=self.buffer_size)
+                if entries:
+                    await self._redis.delete(*(self.redis_key(key) for key in entries))
+                if cursor == 0:
+                    break
+            await self._redis.delete(self._name)
 
         async def redis_keys(self):
             return await self._redis.hvals(self._name)  # type: ignore
@@ -395,11 +439,11 @@ if redis is not None and RedisStorage is not None:
             buffer = kwargs.pop("buffer", False)
             redis_key = self.redis_key(key)
             if buffer:
-                await self._buffer.lrem(redis_key, val)
+                await self._buffer.eval(self._REMOVE_LIST_VALUE, 2, redis_key, self._name, val, key)
             else:
-                await self._redis.lrem(redis_key, val)
+                await self._redis.lrem(redis_key, 1, val)
                 if not await self._redis.exists(redis_key):  # type: ignore
-                    await self._redis.hdel(self._name, redis_key)  # type: ignore
+                    await self._redis.hdel(self._name, key)  # type: ignore
 
         async def insert(self, key, *vals, **kwargs):
             # Using buffer=True outside of an `insertion_session`
@@ -439,7 +483,11 @@ if redis is not None and RedisStorage is not None:
             await self._buffer.execute()
             # To avoid broken pipes, recreate the connection
             # objects upon emptying the buffer
+            await self._redis.aclose()
+            buffer_size = self._buffer_size
             self.__init__(self.config, name=self._name)
+            # __init__ resets the buffer size, so keep the session's batch size.
+            self.batch_size = buffer_size
 
     class AsyncRedisSetStorage(UnorderedStorage, AsyncRedisListStorage):
         @staticmethod

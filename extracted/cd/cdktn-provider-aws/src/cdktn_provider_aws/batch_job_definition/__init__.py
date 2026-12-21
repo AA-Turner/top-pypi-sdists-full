@@ -1,7 +1,7 @@
 r'''
 # `aws_batch_job_definition`
 
-Refer to the Terraform Registry for docs: [`aws_batch_job_definition`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition).
+Refer to the Terraform Registry for docs: [`aws_batch_job_definition`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class BatchJobDefinition(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinition",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition aws_batch_job_definition}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition aws_batch_job_definition}.'''
 
     def __init__(
         self,
@@ -80,27 +80,27 @@ class BatchJobDefinition(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition aws_batch_job_definition} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition aws_batch_job_definition} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#type BatchJobDefinition#type}.
-        :param container_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#container_properties BatchJobDefinition#container_properties}.
-        :param deregister_on_new_revision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#deregister_on_new_revision BatchJobDefinition#deregister_on_new_revision}.
-        :param ecs_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#ecs_properties BatchJobDefinition#ecs_properties}.
-        :param eks_properties: eks_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#eks_properties BatchJobDefinition#eks_properties}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#id BatchJobDefinition#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param node_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#node_properties BatchJobDefinition#node_properties}.
-        :param parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#parameters BatchJobDefinition#parameters}.
-        :param platform_capabilities: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#platform_capabilities BatchJobDefinition#platform_capabilities}.
-        :param propagate_tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#propagate_tags BatchJobDefinition#propagate_tags}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#region BatchJobDefinition#region}
-        :param retry_strategy: retry_strategy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#retry_strategy BatchJobDefinition#retry_strategy}
-        :param scheduling_priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#scheduling_priority BatchJobDefinition#scheduling_priority}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#tags BatchJobDefinition#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#tags_all BatchJobDefinition#tags_all}.
-        :param timeout: timeout block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#timeout BatchJobDefinition#timeout}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#type BatchJobDefinition#type}.
+        :param container_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#container_properties BatchJobDefinition#container_properties}.
+        :param deregister_on_new_revision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#deregister_on_new_revision BatchJobDefinition#deregister_on_new_revision}.
+        :param ecs_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#ecs_properties BatchJobDefinition#ecs_properties}.
+        :param eks_properties: eks_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#eks_properties BatchJobDefinition#eks_properties}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#id BatchJobDefinition#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param node_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#node_properties BatchJobDefinition#node_properties}.
+        :param parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#parameters BatchJobDefinition#parameters}.
+        :param platform_capabilities: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#platform_capabilities BatchJobDefinition#platform_capabilities}.
+        :param propagate_tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#propagate_tags BatchJobDefinition#propagate_tags}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#region BatchJobDefinition#region}
+        :param retry_strategy: retry_strategy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#retry_strategy BatchJobDefinition#retry_strategy}
+        :param scheduling_priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#scheduling_priority BatchJobDefinition#scheduling_priority}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#tags BatchJobDefinition#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#tags_all BatchJobDefinition#tags_all}.
+        :param timeout: timeout block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#timeout BatchJobDefinition#timeout}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -155,7 +155,7 @@ class BatchJobDefinition(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the BatchJobDefinition to import.
-        :param import_from_id: The id of the existing BatchJobDefinition that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing BatchJobDefinition that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the BatchJobDefinition to import is found.
         '''
         if __debug__:
@@ -173,7 +173,7 @@ class BatchJobDefinition(
         pod_properties: typing.Union["BatchJobDefinitionEksPropertiesPodProperties", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param pod_properties: pod_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#pod_properties BatchJobDefinition#pod_properties}
+        :param pod_properties: pod_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#pod_properties BatchJobDefinition#pod_properties}
         '''
         value = BatchJobDefinitionEksProperties(pod_properties=pod_properties)
 
@@ -187,8 +187,8 @@ class BatchJobDefinition(
         evaluate_on_exit: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BatchJobDefinitionRetryStrategyEvaluateOnExit", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#attempts BatchJobDefinition#attempts}.
-        :param evaluate_on_exit: evaluate_on_exit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#evaluate_on_exit BatchJobDefinition#evaluate_on_exit}
+        :param attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#attempts BatchJobDefinition#attempts}.
+        :param evaluate_on_exit: evaluate_on_exit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#evaluate_on_exit BatchJobDefinition#evaluate_on_exit}
         '''
         value = BatchJobDefinitionRetryStrategy(
             attempts=attempts, evaluate_on_exit=evaluate_on_exit
@@ -203,7 +203,7 @@ class BatchJobDefinition(
         attempt_duration_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param attempt_duration_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#attempt_duration_seconds BatchJobDefinition#attempt_duration_seconds}.
+        :param attempt_duration_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#attempt_duration_seconds BatchJobDefinition#attempt_duration_seconds}.
         '''
         value = BatchJobDefinitionTimeout(
             attempt_duration_seconds=attempt_duration_seconds
@@ -658,23 +658,23 @@ class BatchJobDefinitionConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#type BatchJobDefinition#type}.
-        :param container_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#container_properties BatchJobDefinition#container_properties}.
-        :param deregister_on_new_revision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#deregister_on_new_revision BatchJobDefinition#deregister_on_new_revision}.
-        :param ecs_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#ecs_properties BatchJobDefinition#ecs_properties}.
-        :param eks_properties: eks_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#eks_properties BatchJobDefinition#eks_properties}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#id BatchJobDefinition#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param node_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#node_properties BatchJobDefinition#node_properties}.
-        :param parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#parameters BatchJobDefinition#parameters}.
-        :param platform_capabilities: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#platform_capabilities BatchJobDefinition#platform_capabilities}.
-        :param propagate_tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#propagate_tags BatchJobDefinition#propagate_tags}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#region BatchJobDefinition#region}
-        :param retry_strategy: retry_strategy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#retry_strategy BatchJobDefinition#retry_strategy}
-        :param scheduling_priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#scheduling_priority BatchJobDefinition#scheduling_priority}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#tags BatchJobDefinition#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#tags_all BatchJobDefinition#tags_all}.
-        :param timeout: timeout block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#timeout BatchJobDefinition#timeout}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#type BatchJobDefinition#type}.
+        :param container_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#container_properties BatchJobDefinition#container_properties}.
+        :param deregister_on_new_revision: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#deregister_on_new_revision BatchJobDefinition#deregister_on_new_revision}.
+        :param ecs_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#ecs_properties BatchJobDefinition#ecs_properties}.
+        :param eks_properties: eks_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#eks_properties BatchJobDefinition#eks_properties}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#id BatchJobDefinition#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param node_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#node_properties BatchJobDefinition#node_properties}.
+        :param parameters: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#parameters BatchJobDefinition#parameters}.
+        :param platform_capabilities: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#platform_capabilities BatchJobDefinition#platform_capabilities}.
+        :param propagate_tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#propagate_tags BatchJobDefinition#propagate_tags}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#region BatchJobDefinition#region}
+        :param retry_strategy: retry_strategy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#retry_strategy BatchJobDefinition#retry_strategy}
+        :param scheduling_priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#scheduling_priority BatchJobDefinition#scheduling_priority}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#tags BatchJobDefinition#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#tags_all BatchJobDefinition#tags_all}.
+        :param timeout: timeout block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#timeout BatchJobDefinition#timeout}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -827,21 +827,21 @@ class BatchJobDefinitionConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#type BatchJobDefinition#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#type BatchJobDefinition#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def container_properties(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#container_properties BatchJobDefinition#container_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#container_properties BatchJobDefinition#container_properties}.'''
         result = self._values.get("container_properties")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -849,13 +849,13 @@ class BatchJobDefinitionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def deregister_on_new_revision(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#deregister_on_new_revision BatchJobDefinition#deregister_on_new_revision}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#deregister_on_new_revision BatchJobDefinition#deregister_on_new_revision}.'''
         result = self._values.get("deregister_on_new_revision")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def ecs_properties(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#ecs_properties BatchJobDefinition#ecs_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#ecs_properties BatchJobDefinition#ecs_properties}.'''
         result = self._values.get("ecs_properties")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -863,14 +863,14 @@ class BatchJobDefinitionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def eks_properties(self) -> typing.Optional["BatchJobDefinitionEksProperties"]:
         '''eks_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#eks_properties BatchJobDefinition#eks_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#eks_properties BatchJobDefinition#eks_properties}
         '''
         result = self._values.get("eks_properties")
         return typing.cast(typing.Optional["BatchJobDefinitionEksProperties"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#id BatchJobDefinition#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#id BatchJobDefinition#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -880,19 +880,19 @@ class BatchJobDefinitionConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def node_properties(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#node_properties BatchJobDefinition#node_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#node_properties BatchJobDefinition#node_properties}.'''
         result = self._values.get("node_properties")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def parameters(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#parameters BatchJobDefinition#parameters}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#parameters BatchJobDefinition#parameters}.'''
         result = self._values.get("parameters")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def platform_capabilities(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#platform_capabilities BatchJobDefinition#platform_capabilities}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#platform_capabilities BatchJobDefinition#platform_capabilities}.'''
         result = self._values.get("platform_capabilities")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -900,7 +900,7 @@ class BatchJobDefinitionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def propagate_tags(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#propagate_tags BatchJobDefinition#propagate_tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#propagate_tags BatchJobDefinition#propagate_tags}.'''
         result = self._values.get("propagate_tags")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -908,7 +908,7 @@ class BatchJobDefinitionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#region BatchJobDefinition#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#region BatchJobDefinition#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -917,26 +917,26 @@ class BatchJobDefinitionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def retry_strategy(self) -> typing.Optional["BatchJobDefinitionRetryStrategy"]:
         '''retry_strategy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#retry_strategy BatchJobDefinition#retry_strategy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#retry_strategy BatchJobDefinition#retry_strategy}
         '''
         result = self._values.get("retry_strategy")
         return typing.cast(typing.Optional["BatchJobDefinitionRetryStrategy"], result)
 
     @builtins.property
     def scheduling_priority(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#scheduling_priority BatchJobDefinition#scheduling_priority}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#scheduling_priority BatchJobDefinition#scheduling_priority}.'''
         result = self._values.get("scheduling_priority")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#tags BatchJobDefinition#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#tags BatchJobDefinition#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#tags_all BatchJobDefinition#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#tags_all BatchJobDefinition#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -944,7 +944,7 @@ class BatchJobDefinitionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeout(self) -> typing.Optional["BatchJobDefinitionTimeout"]:
         '''timeout block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#timeout BatchJobDefinition#timeout}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#timeout BatchJobDefinition#timeout}
         '''
         result = self._values.get("timeout")
         return typing.cast(typing.Optional["BatchJobDefinitionTimeout"], result)
@@ -973,7 +973,7 @@ class BatchJobDefinitionEksProperties:
         pod_properties: typing.Union["BatchJobDefinitionEksPropertiesPodProperties", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param pod_properties: pod_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#pod_properties BatchJobDefinition#pod_properties}
+        :param pod_properties: pod_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#pod_properties BatchJobDefinition#pod_properties}
         '''
         if isinstance(pod_properties, dict):
             pod_properties = BatchJobDefinitionEksPropertiesPodProperties(**pod_properties)
@@ -988,7 +988,7 @@ class BatchJobDefinitionEksProperties:
     def pod_properties(self) -> "BatchJobDefinitionEksPropertiesPodProperties":
         '''pod_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#pod_properties BatchJobDefinition#pod_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#pod_properties BatchJobDefinition#pod_properties}
         '''
         result = self._values.get("pod_properties")
         assert result is not None, "Required property 'pod_properties' is missing"
@@ -1041,15 +1041,15 @@ class BatchJobDefinitionEksPropertiesOutputReference(
         volumes: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BatchJobDefinitionEksPropertiesPodPropertiesVolumes", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param containers: containers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#containers BatchJobDefinition#containers}
-        :param dns_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#dns_policy BatchJobDefinition#dns_policy}.
-        :param host_network: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#host_network BatchJobDefinition#host_network}.
-        :param image_pull_secret: image_pull_secret block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image_pull_secret BatchJobDefinition#image_pull_secret}
-        :param init_containers: init_containers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#init_containers BatchJobDefinition#init_containers}
-        :param metadata: metadata block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#metadata BatchJobDefinition#metadata}
-        :param service_account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#service_account_name BatchJobDefinition#service_account_name}.
-        :param share_process_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#share_process_namespace BatchJobDefinition#share_process_namespace}.
-        :param volumes: volumes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#volumes BatchJobDefinition#volumes}
+        :param containers: containers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#containers BatchJobDefinition#containers}
+        :param dns_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#dns_policy BatchJobDefinition#dns_policy}.
+        :param host_network: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#host_network BatchJobDefinition#host_network}.
+        :param image_pull_secret: image_pull_secret block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image_pull_secret BatchJobDefinition#image_pull_secret}
+        :param init_containers: init_containers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#init_containers BatchJobDefinition#init_containers}
+        :param metadata: metadata block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#metadata BatchJobDefinition#metadata}
+        :param service_account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#service_account_name BatchJobDefinition#service_account_name}.
+        :param share_process_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#share_process_namespace BatchJobDefinition#share_process_namespace}.
+        :param volumes: volumes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#volumes BatchJobDefinition#volumes}
         '''
         value = BatchJobDefinitionEksPropertiesPodProperties(
             containers=containers,
@@ -1125,15 +1125,15 @@ class BatchJobDefinitionEksPropertiesPodProperties:
         volumes: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BatchJobDefinitionEksPropertiesPodPropertiesVolumes", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param containers: containers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#containers BatchJobDefinition#containers}
-        :param dns_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#dns_policy BatchJobDefinition#dns_policy}.
-        :param host_network: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#host_network BatchJobDefinition#host_network}.
-        :param image_pull_secret: image_pull_secret block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image_pull_secret BatchJobDefinition#image_pull_secret}
-        :param init_containers: init_containers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#init_containers BatchJobDefinition#init_containers}
-        :param metadata: metadata block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#metadata BatchJobDefinition#metadata}
-        :param service_account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#service_account_name BatchJobDefinition#service_account_name}.
-        :param share_process_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#share_process_namespace BatchJobDefinition#share_process_namespace}.
-        :param volumes: volumes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#volumes BatchJobDefinition#volumes}
+        :param containers: containers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#containers BatchJobDefinition#containers}
+        :param dns_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#dns_policy BatchJobDefinition#dns_policy}.
+        :param host_network: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#host_network BatchJobDefinition#host_network}.
+        :param image_pull_secret: image_pull_secret block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image_pull_secret BatchJobDefinition#image_pull_secret}
+        :param init_containers: init_containers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#init_containers BatchJobDefinition#init_containers}
+        :param metadata: metadata block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#metadata BatchJobDefinition#metadata}
+        :param service_account_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#service_account_name BatchJobDefinition#service_account_name}.
+        :param share_process_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#share_process_namespace BatchJobDefinition#share_process_namespace}.
+        :param volumes: volumes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#volumes BatchJobDefinition#volumes}
         '''
         if isinstance(metadata, dict):
             metadata = BatchJobDefinitionEksPropertiesPodPropertiesMetadata(**metadata)
@@ -1174,7 +1174,7 @@ class BatchJobDefinitionEksPropertiesPodProperties:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesContainers"]]:
         '''containers block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#containers BatchJobDefinition#containers}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#containers BatchJobDefinition#containers}
         '''
         result = self._values.get("containers")
         assert result is not None, "Required property 'containers' is missing"
@@ -1182,7 +1182,7 @@ class BatchJobDefinitionEksPropertiesPodProperties:
 
     @builtins.property
     def dns_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#dns_policy BatchJobDefinition#dns_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#dns_policy BatchJobDefinition#dns_policy}.'''
         result = self._values.get("dns_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1190,7 +1190,7 @@ class BatchJobDefinitionEksPropertiesPodProperties:
     def host_network(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#host_network BatchJobDefinition#host_network}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#host_network BatchJobDefinition#host_network}.'''
         result = self._values.get("host_network")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1200,7 +1200,7 @@ class BatchJobDefinitionEksPropertiesPodProperties:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesImagePullSecret"]]]:
         '''image_pull_secret block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image_pull_secret BatchJobDefinition#image_pull_secret}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image_pull_secret BatchJobDefinition#image_pull_secret}
         '''
         result = self._values.get("image_pull_secret")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesImagePullSecret"]]], result)
@@ -1211,7 +1211,7 @@ class BatchJobDefinitionEksPropertiesPodProperties:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainers"]]]:
         '''init_containers block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#init_containers BatchJobDefinition#init_containers}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#init_containers BatchJobDefinition#init_containers}
         '''
         result = self._values.get("init_containers")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainers"]]], result)
@@ -1222,14 +1222,14 @@ class BatchJobDefinitionEksPropertiesPodProperties:
     ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesMetadata"]:
         '''metadata block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#metadata BatchJobDefinition#metadata}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#metadata BatchJobDefinition#metadata}
         '''
         result = self._values.get("metadata")
         return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesMetadata"], result)
 
     @builtins.property
     def service_account_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#service_account_name BatchJobDefinition#service_account_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#service_account_name BatchJobDefinition#service_account_name}.'''
         result = self._values.get("service_account_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1237,7 +1237,7 @@ class BatchJobDefinitionEksPropertiesPodProperties:
     def share_process_namespace(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#share_process_namespace BatchJobDefinition#share_process_namespace}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#share_process_namespace BatchJobDefinition#share_process_namespace}.'''
         result = self._values.get("share_process_namespace")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1247,7 +1247,7 @@ class BatchJobDefinitionEksPropertiesPodProperties:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesVolumes"]]]:
         '''volumes block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#volumes BatchJobDefinition#volumes}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#volumes BatchJobDefinition#volumes}
         '''
         result = self._values.get("volumes")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesVolumes"]]], result)
@@ -1294,15 +1294,15 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainers:
         volume_mounts: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BatchJobDefinitionEksPropertiesPodPropertiesContainersVolumeMounts", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image BatchJobDefinition#image}.
-        :param args: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#args BatchJobDefinition#args}.
-        :param command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#command BatchJobDefinition#command}.
-        :param env: env block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#env BatchJobDefinition#env}
-        :param image_pull_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image_pull_policy BatchJobDefinition#image_pull_policy}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
-        :param resources: resources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#resources BatchJobDefinition#resources}
-        :param security_context: security_context block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#security_context BatchJobDefinition#security_context}
-        :param volume_mounts: volume_mounts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#volume_mounts BatchJobDefinition#volume_mounts}
+        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image BatchJobDefinition#image}.
+        :param args: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#args BatchJobDefinition#args}.
+        :param command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#command BatchJobDefinition#command}.
+        :param env: env block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#env BatchJobDefinition#env}
+        :param image_pull_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image_pull_policy BatchJobDefinition#image_pull_policy}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param resources: resources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#resources BatchJobDefinition#resources}
+        :param security_context: security_context block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#security_context BatchJobDefinition#security_context}
+        :param volume_mounts: volume_mounts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#volume_mounts BatchJobDefinition#volume_mounts}
         '''
         if isinstance(resources, dict):
             resources = BatchJobDefinitionEksPropertiesPodPropertiesContainersResources(**resources)
@@ -1341,20 +1341,20 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainers:
 
     @builtins.property
     def image(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image BatchJobDefinition#image}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image BatchJobDefinition#image}.'''
         result = self._values.get("image")
         assert result is not None, "Required property 'image' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def args(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#args BatchJobDefinition#args}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#args BatchJobDefinition#args}.'''
         result = self._values.get("args")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def command(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#command BatchJobDefinition#command}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#command BatchJobDefinition#command}.'''
         result = self._values.get("command")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1364,20 +1364,20 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainers:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesContainersEnv"]]]:
         '''env block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#env BatchJobDefinition#env}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#env BatchJobDefinition#env}
         '''
         result = self._values.get("env")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesContainersEnv"]]], result)
 
     @builtins.property
     def image_pull_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image_pull_policy BatchJobDefinition#image_pull_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image_pull_policy BatchJobDefinition#image_pull_policy}.'''
         result = self._values.get("image_pull_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1387,7 +1387,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainers:
     ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesContainersResources"]:
         '''resources block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#resources BatchJobDefinition#resources}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#resources BatchJobDefinition#resources}
         '''
         result = self._values.get("resources")
         return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesContainersResources"], result)
@@ -1398,7 +1398,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainers:
     ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesContainersSecurityContext"]:
         '''security_context block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#security_context BatchJobDefinition#security_context}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#security_context BatchJobDefinition#security_context}
         '''
         result = self._values.get("security_context")
         return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesContainersSecurityContext"], result)
@@ -1409,7 +1409,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainers:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesContainersVolumeMounts"]]]:
         '''volume_mounts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#volume_mounts BatchJobDefinition#volume_mounts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#volume_mounts BatchJobDefinition#volume_mounts}
         '''
         result = self._values.get("volume_mounts")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesContainersVolumeMounts"]]], result)
@@ -1434,8 +1434,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainers:
 class BatchJobDefinitionEksPropertiesPodPropertiesContainersEnv:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#value BatchJobDefinition#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#value BatchJobDefinition#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__92fef6bc4035267ffab264b46d8f4ff0fab546a75fb1b06a00ad977c29a75064)
@@ -1448,14 +1448,14 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersEnv:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#value BatchJobDefinition#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#value BatchJobDefinition#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -1705,8 +1705,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersOutputReference(
         requests: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param limits: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.
-        :param requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.
+        :param limits: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.
+        :param requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.
         '''
         value = BatchJobDefinitionEksPropertiesPodPropertiesContainersResources(
             limits=limits, requests=requests
@@ -1726,12 +1726,12 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersOutputReference(
         run_as_user: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param allow_privilege_escalation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.
-        :param privileged: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.
-        :param read_only_root_file_system: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.
-        :param run_as_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.
-        :param run_as_non_root: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.
-        :param run_as_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.
+        :param allow_privilege_escalation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.
+        :param privileged: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.
+        :param read_only_root_file_system: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.
+        :param run_as_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.
+        :param run_as_non_root: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.
+        :param run_as_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.
         '''
         value = BatchJobDefinitionEksPropertiesPodPropertiesContainersSecurityContext(
             allow_privilege_escalation=allow_privilege_escalation,
@@ -1959,8 +1959,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersResources:
         requests: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param limits: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.
-        :param requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.
+        :param limits: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.
+        :param requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__49d7c48c6f1eae0c1a77b4159733fb63b3157f40f777d1f91e9e631494bfb6b3)
@@ -1974,13 +1974,13 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersResources:
 
     @builtins.property
     def limits(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.'''
         result = self._values.get("limits")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def requests(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.'''
         result = self._values.get("requests")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2104,12 +2104,12 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersSecurityContext:
         run_as_user: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param allow_privilege_escalation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.
-        :param privileged: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.
-        :param read_only_root_file_system: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.
-        :param run_as_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.
-        :param run_as_non_root: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.
-        :param run_as_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.
+        :param allow_privilege_escalation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.
+        :param privileged: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.
+        :param read_only_root_file_system: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.
+        :param run_as_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.
+        :param run_as_non_root: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.
+        :param run_as_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e42a5b5b724fbd41a62134d9c40dff4bcfd3a61adc5b0227d673902ec2f28c63)
@@ -2137,7 +2137,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersSecurityContext:
     def allow_privilege_escalation(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.'''
         result = self._values.get("allow_privilege_escalation")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2145,7 +2145,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersSecurityContext:
     def privileged(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.'''
         result = self._values.get("privileged")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2153,13 +2153,13 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersSecurityContext:
     def read_only_root_file_system(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.'''
         result = self._values.get("read_only_root_file_system")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def run_as_group(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.'''
         result = self._values.get("run_as_group")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2167,13 +2167,13 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersSecurityContext:
     def run_as_non_root(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.'''
         result = self._values.get("run_as_non_root")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def run_as_user(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.'''
         result = self._values.get("run_as_user")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2393,9 +2393,9 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersVolumeMounts:
         read_only: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#mount_path BatchJobDefinition#mount_path}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
-        :param read_only: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only BatchJobDefinition#read_only}.
+        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#mount_path BatchJobDefinition#mount_path}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param read_only: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#read_only BatchJobDefinition#read_only}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f80786c8f5dbbf98e539f7f8f0b8e1d10c1fa9e1fc7b4f86b81acaa49e8690d4)
@@ -2411,14 +2411,14 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersVolumeMounts:
 
     @builtins.property
     def mount_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#mount_path BatchJobDefinition#mount_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#mount_path BatchJobDefinition#mount_path}.'''
         result = self._values.get("mount_path")
         assert result is not None, "Required property 'mount_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -2427,7 +2427,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersVolumeMounts:
     def read_only(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only BatchJobDefinition#read_only}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#read_only BatchJobDefinition#read_only}.'''
         result = self._values.get("read_only")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2609,7 +2609,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesContainersVolumeMountsOutputRe
 class BatchJobDefinitionEksPropertiesPodPropertiesImagePullSecret:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8a2fdc51d6247172054d6e115f1f1f8b10510ddfd389528c44946084bf4017b4)
@@ -2620,7 +2620,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesImagePullSecret:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -2782,15 +2782,15 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainers:
         volume_mounts: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image BatchJobDefinition#image}.
-        :param args: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#args BatchJobDefinition#args}.
-        :param command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#command BatchJobDefinition#command}.
-        :param env: env block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#env BatchJobDefinition#env}
-        :param image_pull_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image_pull_policy BatchJobDefinition#image_pull_policy}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
-        :param resources: resources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#resources BatchJobDefinition#resources}
-        :param security_context: security_context block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#security_context BatchJobDefinition#security_context}
-        :param volume_mounts: volume_mounts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#volume_mounts BatchJobDefinition#volume_mounts}
+        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image BatchJobDefinition#image}.
+        :param args: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#args BatchJobDefinition#args}.
+        :param command: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#command BatchJobDefinition#command}.
+        :param env: env block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#env BatchJobDefinition#env}
+        :param image_pull_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image_pull_policy BatchJobDefinition#image_pull_policy}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param resources: resources block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#resources BatchJobDefinition#resources}
+        :param security_context: security_context block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#security_context BatchJobDefinition#security_context}
+        :param volume_mounts: volume_mounts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#volume_mounts BatchJobDefinition#volume_mounts}
         '''
         if isinstance(resources, dict):
             resources = BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources(**resources)
@@ -2829,20 +2829,20 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainers:
 
     @builtins.property
     def image(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image BatchJobDefinition#image}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image BatchJobDefinition#image}.'''
         result = self._values.get("image")
         assert result is not None, "Required property 'image' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def args(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#args BatchJobDefinition#args}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#args BatchJobDefinition#args}.'''
         result = self._values.get("args")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def command(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#command BatchJobDefinition#command}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#command BatchJobDefinition#command}.'''
         result = self._values.get("command")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2852,20 +2852,20 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainers:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]]]:
         '''env block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#env BatchJobDefinition#env}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#env BatchJobDefinition#env}
         '''
         result = self._values.get("env")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]]], result)
 
     @builtins.property
     def image_pull_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#image_pull_policy BatchJobDefinition#image_pull_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#image_pull_policy BatchJobDefinition#image_pull_policy}.'''
         result = self._values.get("image_pull_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2875,7 +2875,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainers:
     ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources"]:
         '''resources block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#resources BatchJobDefinition#resources}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#resources BatchJobDefinition#resources}
         '''
         result = self._values.get("resources")
         return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources"], result)
@@ -2886,7 +2886,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainers:
     ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext"]:
         '''security_context block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#security_context BatchJobDefinition#security_context}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#security_context BatchJobDefinition#security_context}
         '''
         result = self._values.get("security_context")
         return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext"], result)
@@ -2897,7 +2897,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainers:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]]]:
         '''volume_mounts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#volume_mounts BatchJobDefinition#volume_mounts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#volume_mounts BatchJobDefinition#volume_mounts}
         '''
         result = self._values.get("volume_mounts")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]]], result)
@@ -2922,8 +2922,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainers:
 class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#value BatchJobDefinition#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#value BatchJobDefinition#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b385baf0d71f713ce8cbfef4b59ab8af349ad0d4381027f809a9e8efe2de27da)
@@ -2936,14 +2936,14 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#value BatchJobDefinition#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#value BatchJobDefinition#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2960,482 +2960,6 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv:
         )
 
 
-class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c61946d689840575f608b75f724a8797cdfbc41bad32dc86a104f3c95ebce8aa)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__83fe114f7214726dbd76229c0a6abff0c1dd4f95d39f928cd354c39ae4deb9fa)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__04fad8a9efb6b40b3f542fcac0b539e99f7614853b2263cc644f7588a9524b4c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e68c804361b5ac9c034eab8bace46d62c139adaac73646ab06e96e062210c953)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ec84e437d216beb448593427f8e515b244bef49d165bb18e2b5767cc3595e7f2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__397ff9e2470e3f5a88b5f807cb037b3d7df3af370c056760bebc5e453f415dd5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be14d6d234a3e17b21a3c3519e94678015c5db9f233d28b34967505ae8e4cb01)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesInitContainersList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c05195444f70e5b46c0bbf65d4fdf3f5e1213b9b8c5c3134ff6b5401282ab64)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ef9d79764dd5c77fc4797758b445eefddd742ce1f6ed70344ad3522d77f64b8c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BatchJobDefinitionEksPropertiesPodPropertiesInitContainersOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainers"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainers"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainers"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee1f77119d4bcbabb47cd042edb340deb3364a7bfa0cc74a1e8084feae743175)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesInitContainersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c3cd7c699aa29f7ef5dfc2fe6d06b5d7d11f0dfb25f25a19a27e910f2d3efafd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putEnv")
-    def put_env(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c7c5a64a898be094792bcafd4bea7051e443f81a4d83f95737dadc802f7eaa39)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putEnv", [value]))
-
-    @jsii.member(jsii_name="putResources")
-    def put_resources(
-        self,
-        *,
-        limits: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
-        requests: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
-    ) -> None:
-        '''
-        :param limits: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.
-        :param requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.
-        '''
-        value = BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources(
-            limits=limits, requests=requests
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putResources", [value]))
-
-    @jsii.member(jsii_name="putSecurityContext")
-    def put_security_context(
-        self,
-        *,
-        allow_privilege_escalation: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
-        privileged: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
-        read_only_root_file_system: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
-        run_as_group: typing.Optional[jsii.Number] = None,
-        run_as_non_root: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
-        run_as_user: typing.Optional[jsii.Number] = None,
-    ) -> None:
-        '''
-        :param allow_privilege_escalation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.
-        :param privileged: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.
-        :param read_only_root_file_system: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.
-        :param run_as_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.
-        :param run_as_non_root: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.
-        :param run_as_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.
-        '''
-        value = BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext(
-            allow_privilege_escalation=allow_privilege_escalation,
-            privileged=privileged,
-            read_only_root_file_system=read_only_root_file_system,
-            run_as_group=run_as_group,
-            run_as_non_root=run_as_non_root,
-            run_as_user=run_as_user,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putSecurityContext", [value]))
-
-    @jsii.member(jsii_name="putVolumeMounts")
-    def put_volume_mounts(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0d6323f589cbd153a4f03fd0c32a329ec756ec714363285cd8a009b94ecfac2e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putVolumeMounts", [value]))
-
-    @jsii.member(jsii_name="resetArgs")
-    def reset_args(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetArgs", []))
-
-    @jsii.member(jsii_name="resetCommand")
-    def reset_command(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCommand", []))
-
-    @jsii.member(jsii_name="resetEnv")
-    def reset_env(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnv", []))
-
-    @jsii.member(jsii_name="resetImagePullPolicy")
-    def reset_image_pull_policy(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetImagePullPolicy", []))
-
-    @jsii.member(jsii_name="resetName")
-    def reset_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetName", []))
-
-    @jsii.member(jsii_name="resetResources")
-    def reset_resources(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetResources", []))
-
-    @jsii.member(jsii_name="resetSecurityContext")
-    def reset_security_context(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSecurityContext", []))
-
-    @jsii.member(jsii_name="resetVolumeMounts")
-    def reset_volume_mounts(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVolumeMounts", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="env")
-    def env(
-        self,
-    ) -> "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvList":
-        return typing.cast("BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvList", jsii.get(self, "env"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resources")
-    def resources(
-        self,
-    ) -> "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResourcesOutputReference":
-        return typing.cast("BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResourcesOutputReference", jsii.get(self, "resources"))
-
-    @builtins.property
-    @jsii.member(jsii_name="securityContext")
-    def security_context(
-        self,
-    ) -> "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContextOutputReference":
-        return typing.cast("BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContextOutputReference", jsii.get(self, "securityContext"))
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeMounts")
-    def volume_mounts(
-        self,
-    ) -> "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsList":
-        return typing.cast("BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsList", jsii.get(self, "volumeMounts"))
-
-    @builtins.property
-    @jsii.member(jsii_name="argsInput")
-    def args_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "argsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="commandInput")
-    def command_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "commandInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="envInput")
-    def env_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv"]]], jsii.get(self, "envInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="imageInput")
-    def image_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "imageInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="imagePullPolicyInput")
-    def image_pull_policy_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "imagePullPolicyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="resourcesInput")
-    def resources_input(
-        self,
-    ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources"]:
-        return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources"], jsii.get(self, "resourcesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="securityContextInput")
-    def security_context_input(
-        self,
-    ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext"]:
-        return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext"], jsii.get(self, "securityContextInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="volumeMountsInput")
-    def volume_mounts_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]]], jsii.get(self, "volumeMountsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="args")
-    def args(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "args"))
-
-    @args.setter
-    def args(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__79d0c6d141b2eb4df023cf4315465afd0444698691f25714342a74500323917e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "args", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="command")
-    def command(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "command"))
-
-    @command.setter
-    def command(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__34ba074a59119f9a112baa2f9a89c0b8a81888c9c5ed34e07f2193635efdd1a4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "command", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="image")
-    def image(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "image"))
-
-    @image.setter
-    def image(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2db502ddcca2211326c40fd7247d829d285ea249fe2a30bee6c4677ee5400794)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "image", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="imagePullPolicy")
-    def image_pull_policy(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "imagePullPolicy"))
-
-    @image_pull_policy.setter
-    def image_pull_policy(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__49ee14401f845c49b05ffa2b791b457e3b1a593555488be32d03ab2c20f963e8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "imagePullPolicy", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c87f83459b3a3c2cbd2e959b2a3055d55fc63f14a5c4bba76be83ab7ebe9d5f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BatchJobDefinitionEksPropertiesPodPropertiesInitContainers"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BatchJobDefinitionEksPropertiesPodPropertiesInitContainers"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BatchJobDefinitionEksPropertiesPodPropertiesInitContainers"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__59d914433b07a96cdc31f68e127a0e86f0278a484caf2fb9f951773da8ef2105)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources",
     jsii_struct_bases=[],
@@ -3449,8 +2973,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources:
         requests: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param limits: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.
-        :param requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.
+        :param limits: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.
+        :param requests: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5ae952e2db9fc9d2939c0761f0b4448edb279b00cbe75673447430ee4ec70656)
@@ -3464,13 +2988,13 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources:
 
     @builtins.property
     def limits(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#limits BatchJobDefinition#limits}.'''
         result = self._values.get("limits")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def requests(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#requests BatchJobDefinition#requests}.'''
         result = self._values.get("requests")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -3484,90 +3008,6 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources:
         return "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResourcesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResourcesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6e77fee00d74ec605c23f21e86faf272a27e63f3bc406217a4cb89dcfddeeb79)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetLimits")
-    def reset_limits(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLimits", []))
-
-    @jsii.member(jsii_name="resetRequests")
-    def reset_requests(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRequests", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="limitsInput")
-    def limits_input(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "limitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="requestsInput")
-    def requests_input(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "requestsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="limits")
-    def limits(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "limits"))
-
-    @limits.setter
-    def limits(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__307ac686824b30df67443092f47901e1831a85987a1e4bca641d48901006c848)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "limits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="requests")
-    def requests(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "requests"))
-
-    @requests.setter
-    def requests(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f20659e02550c385e4c9d2f050d15af6329e92e6f1e5d2d214fc98ea49b4c17f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "requests", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources"]:
-        return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7722df497184f5a0cbd424b8ae1ccf6f35553ff54b964c2f1f27de45c72ea13f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3594,12 +3034,12 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext:
         run_as_user: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param allow_privilege_escalation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.
-        :param privileged: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.
-        :param read_only_root_file_system: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.
-        :param run_as_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.
-        :param run_as_non_root: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.
-        :param run_as_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.
+        :param allow_privilege_escalation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.
+        :param privileged: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.
+        :param read_only_root_file_system: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.
+        :param run_as_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.
+        :param run_as_non_root: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.
+        :param run_as_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__364085c93ac27fb9ac614b07b12636d8c12cafe87cd9d889c646acac724f9f23)
@@ -3627,7 +3067,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext:
     def allow_privilege_escalation(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#allow_privilege_escalation BatchJobDefinition#allow_privilege_escalation}.'''
         result = self._values.get("allow_privilege_escalation")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3635,7 +3075,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext:
     def privileged(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#privileged BatchJobDefinition#privileged}.'''
         result = self._values.get("privileged")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3643,13 +3083,13 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext:
     def read_only_root_file_system(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#read_only_root_file_system BatchJobDefinition#read_only_root_file_system}.'''
         result = self._values.get("read_only_root_file_system")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def run_as_group(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_group BatchJobDefinition#run_as_group}.'''
         result = self._values.get("run_as_group")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3657,13 +3097,13 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext:
     def run_as_non_root(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_non_root BatchJobDefinition#run_as_non_root}.'''
         result = self._values.get("run_as_non_root")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def run_as_user(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#run_as_user BatchJobDefinition#run_as_user}.'''
         result = self._values.get("run_as_user")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3677,196 +3117,6 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext:
         return "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContextOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContextOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c7b33636e779904caf687e79c0684cb590f4016fba56c1d14bc356cd36e7d2b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetAllowPrivilegeEscalation")
-    def reset_allow_privilege_escalation(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAllowPrivilegeEscalation", []))
-
-    @jsii.member(jsii_name="resetPrivileged")
-    def reset_privileged(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPrivileged", []))
-
-    @jsii.member(jsii_name="resetReadOnlyRootFileSystem")
-    def reset_read_only_root_file_system(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetReadOnlyRootFileSystem", []))
-
-    @jsii.member(jsii_name="resetRunAsGroup")
-    def reset_run_as_group(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRunAsGroup", []))
-
-    @jsii.member(jsii_name="resetRunAsNonRoot")
-    def reset_run_as_non_root(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRunAsNonRoot", []))
-
-    @jsii.member(jsii_name="resetRunAsUser")
-    def reset_run_as_user(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRunAsUser", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="allowPrivilegeEscalationInput")
-    def allow_privilege_escalation_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "allowPrivilegeEscalationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="privilegedInput")
-    def privileged_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "privilegedInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="readOnlyRootFileSystemInput")
-    def read_only_root_file_system_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "readOnlyRootFileSystemInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="runAsGroupInput")
-    def run_as_group_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "runAsGroupInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="runAsNonRootInput")
-    def run_as_non_root_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "runAsNonRootInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="runAsUserInput")
-    def run_as_user_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "runAsUserInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="allowPrivilegeEscalation")
-    def allow_privilege_escalation(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "allowPrivilegeEscalation"))
-
-    @allow_privilege_escalation.setter
-    def allow_privilege_escalation(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d07f0dec1ebb400e770b486cb6a6345a757f12928dd277122602a6452fb4ebcf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "allowPrivilegeEscalation", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="privileged")
-    def privileged(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "privileged"))
-
-    @privileged.setter
-    def privileged(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__68b9be0b9a33e49b11f6c9e427085a0c524a373d856eea7b8882430d4e51f37f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "privileged", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="readOnlyRootFileSystem")
-    def read_only_root_file_system(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "readOnlyRootFileSystem"))
-
-    @read_only_root_file_system.setter
-    def read_only_root_file_system(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__720060d9c59a549f0865baded556639d13cd9838cd22e06d3927091d12ba808f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "readOnlyRootFileSystem", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="runAsGroup")
-    def run_as_group(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "runAsGroup"))
-
-    @run_as_group.setter
-    def run_as_group(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4497829d0c747a37ba233e629df479c74389faf7786463135ed1717fa59aaefb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "runAsGroup", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="runAsNonRoot")
-    def run_as_non_root(
-        self,
-    ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "runAsNonRoot"))
-
-    @run_as_non_root.setter
-    def run_as_non_root(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9f8ca781e84da26f96bfab8ce906c376e3e3047a16f9bfab27050aa72fe96591)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "runAsNonRoot", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="runAsUser")
-    def run_as_user(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "runAsUser"))
-
-    @run_as_user.setter
-    def run_as_user(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__febdb88399de1f958dff84a49d40490793807f304c9b0e326109876144cfc5fc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "runAsUser", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext"]:
-        return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__95248707e16d18cf2974c814f7ed3b60d79be8e834edd072d8d84c3f0ed7e6b6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3883,9 +3133,9 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts:
         read_only: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#mount_path BatchJobDefinition#mount_path}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
-        :param read_only: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only BatchJobDefinition#read_only}.
+        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#mount_path BatchJobDefinition#mount_path}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param read_only: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#read_only BatchJobDefinition#read_only}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cbedcb21d112958a59b0f8d775ab3e5e051c9f743914cf397c980e5ff2b13584)
@@ -3901,14 +3151,14 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts:
 
     @builtins.property
     def mount_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#mount_path BatchJobDefinition#mount_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#mount_path BatchJobDefinition#mount_path}.'''
         result = self._values.get("mount_path")
         assert result is not None, "Required property 'mount_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -3917,7 +3167,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts:
     def read_only(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#read_only BatchJobDefinition#read_only}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#read_only BatchJobDefinition#read_only}.'''
         result = self._values.get("read_only")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3933,164 +3183,6 @@ class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts:
         )
 
 
-class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__10a0fb6ba57d93d55980a5d8787e41b162380afc7c07d07ed6c2c69bc95aa4e4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6a231659addc9c7a5226557247243277a0e348418d0504be38093e8a62f2ab01)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__79e3c2dd62929fdd524a7741383edca989fc233f3dd17a049d5adea6ca2765c0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8c6a7d30c7b973ead0f86874902ff7ab035c1277f04bf2e84fcdbe6fefeee783)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetReadOnly")
-    def reset_read_only(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetReadOnly", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="mountPathInput")
-    def mount_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "mountPathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="readOnlyInput")
-    def read_only_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "readOnlyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="mountPath")
-    def mount_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "mountPath"))
-
-    @mount_path.setter
-    def mount_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5e4a742441b40cf6157a91b5923202ce8d9f9f313910b412430e56c22dae9e77)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "mountPath", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1e0b45059167a694e7620b26b74945851694aea4dfb4fd2fe32f89e25b453f78)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="readOnly")
-    def read_only(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "readOnly"))
-
-    @read_only.setter
-    def read_only(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5458942cf092fb52697b20c3b47478f986b559ac079f918fe5e75dc25081b900)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "readOnly", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__55ad583ff8900113a5197aac898af6e18f333bfd49e5f6cc155f406fc744d081)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.batchJobDefinition.BatchJobDefinitionEksPropertiesPodPropertiesMetadata",
     jsii_struct_bases=[],
@@ -4103,7 +3195,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesMetadata:
         labels: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param labels: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#labels BatchJobDefinition#labels}.
+        :param labels: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#labels BatchJobDefinition#labels}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__35bb5ea9f72d304e0f0ddb60341cfd74cef89026a4f19b70323f5deb9cee7d7d)
@@ -4114,7 +3206,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesMetadata:
 
     @builtins.property
     def labels(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#labels BatchJobDefinition#labels}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#labels BatchJobDefinition#labels}.'''
         result = self._values.get("labels")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -4257,7 +3349,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesOutputReference(
         labels: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param labels: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#labels BatchJobDefinition#labels}.
+        :param labels: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#labels BatchJobDefinition#labels}.
         '''
         value = BatchJobDefinitionEksPropertiesPodPropertiesMetadata(labels=labels)
 
@@ -4326,8 +3418,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesOutputReference(
     @jsii.member(jsii_name="initContainers")
     def init_containers(
         self,
-    ) -> "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersList":
-        return typing.cast("BatchJobDefinitionEksPropertiesPodPropertiesInitContainersList", jsii.get(self, "initContainers"))
+    ) -> "BatchJobDefinitionEksPropertiesPodPropertiesContainersList":
+        return typing.cast("BatchJobDefinitionEksPropertiesPodPropertiesContainersList", jsii.get(self, "initContainers"))
 
     @builtins.property
     @jsii.member(jsii_name="metadata")
@@ -4496,10 +3588,10 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumes:
         secret: typing.Optional[typing.Union["BatchJobDefinitionEksPropertiesPodPropertiesVolumesSecret", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param empty_dir: empty_dir block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#empty_dir BatchJobDefinition#empty_dir}
-        :param host_path: host_path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#host_path BatchJobDefinition#host_path}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
-        :param secret: secret block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#secret BatchJobDefinition#secret}
+        :param empty_dir: empty_dir block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#empty_dir BatchJobDefinition#empty_dir}
+        :param host_path: host_path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#host_path BatchJobDefinition#host_path}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.
+        :param secret: secret block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#secret BatchJobDefinition#secret}
         '''
         if isinstance(empty_dir, dict):
             empty_dir = BatchJobDefinitionEksPropertiesPodPropertiesVolumesEmptyDir(**empty_dir)
@@ -4529,7 +3621,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumes:
     ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesVolumesEmptyDir"]:
         '''empty_dir block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#empty_dir BatchJobDefinition#empty_dir}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#empty_dir BatchJobDefinition#empty_dir}
         '''
         result = self._values.get("empty_dir")
         return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesVolumesEmptyDir"], result)
@@ -4540,14 +3632,14 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumes:
     ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesVolumesHostPath"]:
         '''host_path block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#host_path BatchJobDefinition#host_path}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#host_path BatchJobDefinition#host_path}
         '''
         result = self._values.get("host_path")
         return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesVolumesHostPath"], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#name BatchJobDefinition#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4557,7 +3649,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumes:
     ) -> typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesVolumesSecret"]:
         '''secret block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#secret BatchJobDefinition#secret}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#secret BatchJobDefinition#secret}
         '''
         result = self._values.get("secret")
         return typing.cast(typing.Optional["BatchJobDefinitionEksPropertiesPodPropertiesVolumesSecret"], result)
@@ -4587,8 +3679,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesEmptyDir:
         medium: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param size_limit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#size_limit BatchJobDefinition#size_limit}.
-        :param medium: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#medium BatchJobDefinition#medium}.
+        :param size_limit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#size_limit BatchJobDefinition#size_limit}.
+        :param medium: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#medium BatchJobDefinition#medium}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b75dc2d79a579c50fc6b541de63bb19b27399c364bc980986a88261e9e16f352)
@@ -4602,14 +3694,14 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesEmptyDir:
 
     @builtins.property
     def size_limit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#size_limit BatchJobDefinition#size_limit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#size_limit BatchJobDefinition#size_limit}.'''
         result = self._values.get("size_limit")
         assert result is not None, "Required property 'size_limit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def medium(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#medium BatchJobDefinition#medium}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#medium BatchJobDefinition#medium}.'''
         result = self._values.get("medium")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4709,7 +3801,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesEmptyDirOutputReference
 class BatchJobDefinitionEksPropertiesPodPropertiesVolumesHostPath:
     def __init__(self, *, path: builtins.str) -> None:
         '''
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#path BatchJobDefinition#path}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#path BatchJobDefinition#path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4dc2f395f9e23fd13f0fa9dda3826e8b6cfbf09d6a5cfe155f3941d9a80d1a95)
@@ -4720,7 +3812,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesHostPath:
 
     @builtins.property
     def path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#path BatchJobDefinition#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#path BatchJobDefinition#path}.'''
         result = self._values.get("path")
         assert result is not None, "Required property 'path' is missing"
         return typing.cast(builtins.str, result)
@@ -4880,8 +3972,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesOutputReference(
         medium: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param size_limit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#size_limit BatchJobDefinition#size_limit}.
-        :param medium: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#medium BatchJobDefinition#medium}.
+        :param size_limit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#size_limit BatchJobDefinition#size_limit}.
+        :param medium: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#medium BatchJobDefinition#medium}.
         '''
         value = BatchJobDefinitionEksPropertiesPodPropertiesVolumesEmptyDir(
             size_limit=size_limit, medium=medium
@@ -4892,7 +3984,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesOutputReference(
     @jsii.member(jsii_name="putHostPath")
     def put_host_path(self, *, path: builtins.str) -> None:
         '''
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#path BatchJobDefinition#path}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#path BatchJobDefinition#path}.
         '''
         value = BatchJobDefinitionEksPropertiesPodPropertiesVolumesHostPath(path=path)
 
@@ -4906,8 +3998,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesOutputReference(
         optional: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#secret_name BatchJobDefinition#secret_name}.
-        :param optional: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#optional BatchJobDefinition#optional}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#secret_name BatchJobDefinition#secret_name}.
+        :param optional: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#optional BatchJobDefinition#optional}.
         '''
         value = BatchJobDefinitionEksPropertiesPodPropertiesVolumesSecret(
             secret_name=secret_name, optional=optional
@@ -5021,8 +4113,8 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesSecret:
         optional: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#secret_name BatchJobDefinition#secret_name}.
-        :param optional: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#optional BatchJobDefinition#optional}.
+        :param secret_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#secret_name BatchJobDefinition#secret_name}.
+        :param optional: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#optional BatchJobDefinition#optional}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e6629d9eef3946853b31d13f277bd98149ccc8f361dfa76eed636331d7d3b85b)
@@ -5036,7 +4128,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesSecret:
 
     @builtins.property
     def secret_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#secret_name BatchJobDefinition#secret_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#secret_name BatchJobDefinition#secret_name}.'''
         result = self._values.get("secret_name")
         assert result is not None, "Required property 'secret_name' is missing"
         return typing.cast(builtins.str, result)
@@ -5045,7 +4137,7 @@ class BatchJobDefinitionEksPropertiesPodPropertiesVolumesSecret:
     def optional(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#optional BatchJobDefinition#optional}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#optional BatchJobDefinition#optional}.'''
         result = self._values.get("optional")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -5155,8 +4247,8 @@ class BatchJobDefinitionRetryStrategy:
         evaluate_on_exit: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["BatchJobDefinitionRetryStrategyEvaluateOnExit", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#attempts BatchJobDefinition#attempts}.
-        :param evaluate_on_exit: evaluate_on_exit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#evaluate_on_exit BatchJobDefinition#evaluate_on_exit}
+        :param attempts: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#attempts BatchJobDefinition#attempts}.
+        :param evaluate_on_exit: evaluate_on_exit block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#evaluate_on_exit BatchJobDefinition#evaluate_on_exit}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__acb0f8ce171922fb121513ddeade5988f3d2124fef8802439baefc550c373fde)
@@ -5170,7 +4262,7 @@ class BatchJobDefinitionRetryStrategy:
 
     @builtins.property
     def attempts(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#attempts BatchJobDefinition#attempts}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#attempts BatchJobDefinition#attempts}.'''
         result = self._values.get("attempts")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5180,7 +4272,7 @@ class BatchJobDefinitionRetryStrategy:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionRetryStrategyEvaluateOnExit"]]]:
         '''evaluate_on_exit block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#evaluate_on_exit BatchJobDefinition#evaluate_on_exit}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#evaluate_on_exit BatchJobDefinition#evaluate_on_exit}
         '''
         result = self._values.get("evaluate_on_exit")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["BatchJobDefinitionRetryStrategyEvaluateOnExit"]]], result)
@@ -5217,10 +4309,10 @@ class BatchJobDefinitionRetryStrategyEvaluateOnExit:
         on_status_reason: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#action BatchJobDefinition#action}.
-        :param on_exit_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#on_exit_code BatchJobDefinition#on_exit_code}.
-        :param on_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#on_reason BatchJobDefinition#on_reason}.
-        :param on_status_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#on_status_reason BatchJobDefinition#on_status_reason}.
+        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#action BatchJobDefinition#action}.
+        :param on_exit_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#on_exit_code BatchJobDefinition#on_exit_code}.
+        :param on_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#on_reason BatchJobDefinition#on_reason}.
+        :param on_status_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#on_status_reason BatchJobDefinition#on_status_reason}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__432dae66fed25e9aed6095dd88f4a5c4d4db41b4920f4a02ee91861d06fef617)
@@ -5240,26 +4332,26 @@ class BatchJobDefinitionRetryStrategyEvaluateOnExit:
 
     @builtins.property
     def action(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#action BatchJobDefinition#action}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#action BatchJobDefinition#action}.'''
         result = self._values.get("action")
         assert result is not None, "Required property 'action' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def on_exit_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#on_exit_code BatchJobDefinition#on_exit_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#on_exit_code BatchJobDefinition#on_exit_code}.'''
         result = self._values.get("on_exit_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def on_reason(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#on_reason BatchJobDefinition#on_reason}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#on_reason BatchJobDefinition#on_reason}.'''
         result = self._values.get("on_reason")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def on_status_reason(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#on_status_reason BatchJobDefinition#on_status_reason}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#on_status_reason BatchJobDefinition#on_status_reason}.'''
         result = self._values.get("on_status_reason")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5551,7 +4643,7 @@ class BatchJobDefinitionTimeout:
         attempt_duration_seconds: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param attempt_duration_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#attempt_duration_seconds BatchJobDefinition#attempt_duration_seconds}.
+        :param attempt_duration_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#attempt_duration_seconds BatchJobDefinition#attempt_duration_seconds}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dc1bfa09434a75e516c7c04256dbd78ba3277b96f0ca0b99ecee12dcf74fda80)
@@ -5562,7 +4654,7 @@ class BatchJobDefinitionTimeout:
 
     @builtins.property
     def attempt_duration_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/batch_job_definition#attempt_duration_seconds BatchJobDefinition#attempt_duration_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/batch_job_definition#attempt_duration_seconds BatchJobDefinition#attempt_duration_seconds}.'''
         result = self._values.get("attempt_duration_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5659,17 +4751,9 @@ __all__ = [
     "BatchJobDefinitionEksPropertiesPodPropertiesImagePullSecretOutputReference",
     "BatchJobDefinitionEksPropertiesPodPropertiesInitContainers",
     "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv",
-    "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvList",
-    "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnvOutputReference",
-    "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersList",
-    "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersOutputReference",
     "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources",
-    "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResourcesOutputReference",
     "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext",
-    "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContextOutputReference",
     "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts",
-    "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsList",
-    "BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMountsOutputReference",
     "BatchJobDefinitionEksPropertiesPodPropertiesMetadata",
     "BatchJobDefinitionEksPropertiesPodPropertiesMetadataOutputReference",
     "BatchJobDefinitionEksPropertiesPodPropertiesOutputReference",
@@ -6257,159 +5341,10 @@ def _typecheckingstub__b385baf0d71f713ce8cbfef4b59ab8af349ad0d4381027f809a9e8efe
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__c61946d689840575f608b75f724a8797cdfbc41bad32dc86a104f3c95ebce8aa(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__83fe114f7214726dbd76229c0a6abff0c1dd4f95d39f928cd354c39ae4deb9fa(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__04fad8a9efb6b40b3f542fcac0b539e99f7614853b2263cc644f7588a9524b4c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e68c804361b5ac9c034eab8bace46d62c139adaac73646ab06e96e062210c953(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ec84e437d216beb448593427f8e515b244bef49d165bb18e2b5767cc3595e7f2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__397ff9e2470e3f5a88b5f807cb037b3d7df3af370c056760bebc5e453f415dd5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be14d6d234a3e17b21a3c3519e94678015c5db9f233d28b34967505ae8e4cb01(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c05195444f70e5b46c0bbf65d4fdf3f5e1213b9b8c5c3134ff6b5401282ab64(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ef9d79764dd5c77fc4797758b445eefddd742ce1f6ed70344ad3522d77f64b8c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ee1f77119d4bcbabb47cd042edb340deb3364a7bfa0cc74a1e8084feae743175(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BatchJobDefinitionEksPropertiesPodPropertiesInitContainers]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c3cd7c699aa29f7ef5dfc2fe6d06b5d7d11f0dfb25f25a19a27e910f2d3efafd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c7c5a64a898be094792bcafd4bea7051e443f81a4d83f95737dadc802f7eaa39(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BatchJobDefinitionEksPropertiesPodPropertiesInitContainersEnv, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0d6323f589cbd153a4f03fd0c32a329ec756ec714363285cd8a009b94ecfac2e(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__79d0c6d141b2eb4df023cf4315465afd0444698691f25714342a74500323917e(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__34ba074a59119f9a112baa2f9a89c0b8a81888c9c5ed34e07f2193635efdd1a4(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2db502ddcca2211326c40fd7247d829d285ea249fe2a30bee6c4677ee5400794(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__49ee14401f845c49b05ffa2b791b457e3b1a593555488be32d03ab2c20f963e8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c87f83459b3a3c2cbd2e959b2a3055d55fc63f14a5c4bba76be83ab7ebe9d5f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__59d914433b07a96cdc31f68e127a0e86f0278a484caf2fb9f951773da8ef2105(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BatchJobDefinitionEksPropertiesPodPropertiesInitContainers]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__5ae952e2db9fc9d2939c0761f0b4448edb279b00cbe75673447430ee4ec70656(
     *,
     limits: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     requests: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6e77fee00d74ec605c23f21e86faf272a27e63f3bc406217a4cb89dcfddeeb79(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__307ac686824b30df67443092f47901e1831a85987a1e4bca641d48901006c848(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f20659e02550c385e4c9d2f050d15af6329e92e6f1e5d2d214fc98ea49b4c17f(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7722df497184f5a0cbd424b8ae1ccf6f35553ff54b964c2f1f27de45c72ea13f(
-    value: typing.Optional[BatchJobDefinitionEksPropertiesPodPropertiesInitContainersResources],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6426,113 +5361,11 @@ def _typecheckingstub__364085c93ac27fb9ac614b07b12636d8c12cafe87cd9d889c646acac7
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__5c7b33636e779904caf687e79c0684cb590f4016fba56c1d14bc356cd36e7d2b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d07f0dec1ebb400e770b486cb6a6345a757f12928dd277122602a6452fb4ebcf(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__68b9be0b9a33e49b11f6c9e427085a0c524a373d856eea7b8882430d4e51f37f(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__720060d9c59a549f0865baded556639d13cd9838cd22e06d3927091d12ba808f(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4497829d0c747a37ba233e629df479c74389faf7786463135ed1717fa59aaefb(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9f8ca781e84da26f96bfab8ce906c376e3e3047a16f9bfab27050aa72fe96591(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__febdb88399de1f958dff84a49d40490793807f304c9b0e326109876144cfc5fc(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__95248707e16d18cf2974c814f7ed3b60d79be8e834edd072d8d84c3f0ed7e6b6(
-    value: typing.Optional[BatchJobDefinitionEksPropertiesPodPropertiesInitContainersSecurityContext],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__cbedcb21d112958a59b0f8d775ab3e5e051c9f743914cf397c980e5ff2b13584(
     *,
     mount_path: builtins.str,
     name: builtins.str,
     read_only: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__10a0fb6ba57d93d55980a5d8787e41b162380afc7c07d07ed6c2c69bc95aa4e4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6a231659addc9c7a5226557247243277a0e348418d0504be38093e8a62f2ab01(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__79e3c2dd62929fdd524a7741383edca989fc233f3dd17a049d5adea6ca2765c0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8c6a7d30c7b973ead0f86874902ff7ab035c1277f04bf2e84fcdbe6fefeee783(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5e4a742441b40cf6157a91b5923202ce8d9f9f313910b412430e56c22dae9e77(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1e0b45059167a694e7620b26b74945851694aea4dfb4fd2fe32f89e25b453f78(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5458942cf092fb52697b20c3b47478f986b559ac079f918fe5e75dc25081b900(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__55ad583ff8900113a5197aac898af6e18f333bfd49e5f6cc155f406fc744d081(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, BatchJobDefinitionEksPropertiesPodPropertiesInitContainersVolumeMounts]],
 ) -> None:
     """Type checking stubs"""
     pass

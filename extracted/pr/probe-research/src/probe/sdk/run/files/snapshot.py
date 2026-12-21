@@ -208,9 +208,11 @@ class SnapshotMixin:
             ignore=self._ignore_rules(cwd),
             probe_remote=probe_remote and not is_fenced,
             should_use_git=not is_fenced,
+            # `.probeallow` (D14 d): held files the person said are not keys, pinned to their bytes.
+            allow_list=_load_allow_list(cwd, should_use_git=not is_fenced),
         )
         self._listed_file_count = len(manifest.get("entries") or ())  # what a slow launch's progress line names
-        _warn_credential_skips(manifest)
+        _warn_credential_skips(manifest, run_ref=self.id)
         # Identity is hashed into the execution record; provenance is NOT --
         # a venv path in `deps` would make two identical environments at
         # different paths produce different env_refs. See split_env_provenance.
@@ -437,6 +439,8 @@ class SnapshotMixin:
                 "head": git.get("head") if git else None,
                 **({"git_error": git_error} if git_error else {}),
                 "skipped": manifest.get("skipped") or None,
+                # Held files released at capture by their `.probeallow` line (D14 d); `allow-file` rows are their own.
+                **({"allowed": manifest["allowed"]} if manifest.get("allowed") else {}),
                 # `skipped` lists at most PROBEIGNORE_REPORT_LIMIT of these.
                 **({"n_probeignore": manifest["n_probeignore"]} if manifest.get("n_probeignore") else {}),
                 "env_ref": content_hash,
@@ -599,6 +603,14 @@ from probe.sdk.run.files.code_upload import CODE_STORAGE_ARCHIVE, CODE_STORAGE_A
 
 #: The code snapshot's `git_error` for a fenced caller's run: git was not run, on purpose.
 FENCED_GIT_SKIPPED = "skipped: fenced"
+
+
+def _load_allow_list(cwd: str | None, *, should_use_git: bool) -> _snapshot.AllowList | None:
+    """The capture's `.probeallow`, or None when it cannot be read: it may never cost a capture."""
+    try:
+        return _snapshot.AllowList.load(cwd, should_use_git=should_use_git)
+    except Exception:  # noqa: BLE001 -- held files stay held
+        return None
 
 
 def is_caller_fenced() -> bool:

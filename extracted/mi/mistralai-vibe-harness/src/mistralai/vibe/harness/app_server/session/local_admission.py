@@ -16,7 +16,12 @@ from ...runtime.session.commands import (
 )
 from .resource_links import message_resource_link_blocks
 from .transport import SessionMessageRejectedError
-from .upload_uris import linked_upload_ids, upload_uri
+from .upload_uris import (
+    AgentsUploadRef,
+    linked_upload_references,
+    mistral_file_uri,
+    upload_uri,
+)
 
 
 class LocalMessageFiles(Protocol):
@@ -70,12 +75,22 @@ class LocalMessageAdmission:
         accepted: Callable[[T], bool],
     ) -> T:
         """Prepare files, submit once, and retain snapshots only when the result is accepted."""
-        upload_ids = linked_upload_ids(link.uri for link in message_resource_link_blocks(content))
-        if upload_ids:
+        references = linked_upload_references(
+            link.uri for link in message_resource_link_blocks(content)
+        )
+        if references:
+            first = references[0]
+            if isinstance(first, AgentsUploadRef):
+                uri = upload_uri(first.upload_id)
+                raise SessionMessageRejectedError(
+                    f"Upload link cannot be resolved by this local host: {uri}",
+                    code="upload_not_found",
+                    upload_id=first.upload_id,
+                )
+            uri = mistral_file_uri(first.file_id)
             raise SessionMessageRejectedError(
-                f"Upload link cannot be resolved by this local host: {upload_uri(upload_ids[0])}",
+                f"Upload link cannot be resolved by this local host: {uri}",
                 code="upload_not_found",
-                upload_id=upload_ids[0],
             )
         if self._files is None:
             return await submit()

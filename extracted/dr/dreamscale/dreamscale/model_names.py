@@ -3,8 +3,8 @@
 LLM names resolve before dispatch and session admission (``resolve_llm_model``).
 
 Policy models can also be known to users by a public name (``pi0.5-bimanualyam``) while
-the platform keys them by an internal id (``pi05-yam``): the catalog's
-``model_variants.public_id``, mirrored in ``PUBLIC_NAMES``. The control plane accepts
+the platform keys them by an internal id (``pi05-yam``): the catalog's public id,
+mirrored in ``PUBLIC_NAMES``. The control plane accepts
 either name. The SDK keys its per-model contracts on the internal id it shares with the
 transport and the workers, so names convert at the edges: ``internal_model`` where a
 name comes in (``connect``, ``--model``, control-plane responses) and ``public_model``
@@ -32,10 +32,9 @@ _LATEST = {
     "opus": "claude-opus-5-5",
     "sonnet": "claude-sonnet-5-5",
     "haiku": "claude-haiku-5-5",
-    "argon": "gemini-4-argon",
     "carbon": "gemini-4-carbon",
-    "hydrogen": "gemini-4-hydrogen",
     "neon": "gemini-4-neon",
+    "helium": "gemini-helium",
     "robotics-er": "gemini-robotics-er-2-preview",
 }
 _ALIASES = {
@@ -62,7 +61,7 @@ def resolve_llm_model(model: str) -> str:
 def _public_names() -> dict[str, str]:
     """Internal id -> public name: each deployment base's, catalog model's and LLM's that
     differs (dreamscale._deployment_families, the client catalog and
-    dreamscale_core.llm; CI checks them against model_variants.public_id)."""
+    dreamscale_core.llm; verified against the server catalog)."""
     from dreamscale_core.llm import PUBLIC_NAMES as LLM_PUBLIC_NAMES
     from dreamscale_transport import _catalog_client as catalog
 
@@ -94,8 +93,8 @@ def public_model(name: str) -> str:
     return PUBLIC_NAMES.get(name) or _LISTED_NAMES.get(name, name)
 
 
-# Names only the control plane knows: a catalog model whose user-facing name lives in Neon's
-# model_variants.public_id alone (not in this package), listed with its internal id to the
+# Names only the control plane knows: a catalog model whose user-facing name lives in the
+# server catalog alone (not in this package), listed with its internal id to the
 # organizations that can run it. Filled by ``resolve_model``.
 _LISTED_NAMES: dict[str, str] = {}
 

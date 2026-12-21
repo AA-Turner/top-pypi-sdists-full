@@ -7,27 +7,27 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import assert_never
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import unquote, urlparse
 
-from pydantic import HttpUrl, JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, ValidationError
 
 from ..app_server.session.models import content as session_content
 from ..core import protocol as core_protocol
 from ..session_values import EMBEDDED_RESOURCE_URI_PREFIX
 from .image_sources import (
     check_image_reference,
+    check_web_image_url,
     core_source_image,
+    has_web_scheme,
     image_source_uri,
     is_image_reference_uri,
+    web_image_uri,
 )
 from .meta_keys import RUNTIME_META_KEY_PREFIX, RUNTIME_META_KEY_PREFIXES
 
 INLINE_IMAGE_ALT_TEXT_META_KEY = f"{RUNTIME_META_KEY_PREFIX}inline-image-alt-text"
-# The media type of a web image link given without one.
+# The media type of a web image given without one.
 _ANY_IMAGE_MEDIA_TYPE = "image/*"
-_HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
-_HTTP_URL_SAFE_CHARACTERS = ":/?#[]@!$&'()*+,;=%"
-_INVALID_PERCENT_ESCAPE_PATTERN = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _MIME_ATOM_PATTERN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
 _SURROGATE_PATTERN = re.compile("[\ud800-\udfff]")
 _IMAGE_MEDIA_TYPE_PATTERN = re.compile(
@@ -137,10 +137,10 @@ def to_session_content(
 ) -> list[session_content.ContentBlock]:
     """Translate Runtime content into the Session content blocks that history shows.
 
-    Inverts ``to_core_content`` except that an unnamed resource link is named after its URI,
-    a data URI image takes its media type from the URI, any HTTP(S) resource link with an
-    image media type reads back as the web image it stands for, and a source image reads back
-    as the image its URI names. Runtime-owned ``_meta`` keys stay private.
+    Inverts ``to_core_content`` except that an unnamed resource link is named after its URI and
+    a data URI image takes its media type from the URI. A source image reads back as the image
+    its URI names, a web image included, and a resource link always reads back as a link.
+    Runtime-owned ``_meta`` keys stay private.
 
     With ``keep_origin``, each block keeps the Runtime block it was read from, and
     ``to_core_content`` gives that block back, as it was, while the Session block is unchanged:
@@ -158,7 +158,9 @@ def to_session_content(
                 alt_text = (block.meta or {}).get(INLINE_IMAGE_ALT_TEXT_META_KEY)
                 converted = session_content.ImageContentBlock(
                     uri=image_source_uri(block) or _data_uri(block.mime_type, block.data),
-                    media_type=block.mime_type,
+                    media_type=None
+                    if block.mime_type == _ANY_IMAGE_MEDIA_TYPE
+                    else block.mime_type,
                     alt_text=alt_text if isinstance(alt_text, str) else None,
                 )
             case core_protocol.AudioContentBlock():
@@ -212,15 +214,18 @@ def to_core_image_content(
     media_type: str | None = None,
     alt_text: str | None = None,
     image_reference_schemes: Collection[str] = (),
-) -> core_protocol.ImageContentBlock | core_protocol.ResourceLinkContentBlock:
+) -> core_protocol.ImageContentBlock:
     """Translate a Session image into Runtime content.
 
-    A base64 data URI is an image block. An HTTP(S) URL is a standard resource link with an
-    image media type: it reaches every model as a link, never as an image. An image reference
-    with one of ``image_reference_schemes``, which only a trusted caller passes, such as
-    ``upload://agents/<id>`` with ``{"upload"}``, is a source image; it needs a ``media_type`` in
-    ``MODEL_IMAGE_MEDIA_TYPES``, and the Runtime puts its bytes in before each completion. Any
-    other URI, an image reference the caller passes no scheme for included, is refused.
+    A base64 data URI is an image block. An HTTP(S) URL is a web image: a source image whose URI
+    is that URL, with the given media type or ``image/*``, so history keeps it an image and never
+    confuses it with a resource link. No resolver reads its bytes: a model that reads images
+    gets the link ``web_image_link`` gives (ADR 0030), until web images are fetched when they
+    enter history (ADR 0045). An image reference with one of ``image_reference_schemes``, which
+    only a trusted caller passes, such as ``upload://agents/<id>`` with ``{"upload"}``, is a
+    source image; it needs a ``media_type`` in ``MODEL_IMAGE_MEDIA_TYPES``, and the Runtime puts
+    its bytes in before each completion. Any other URI, an image reference the caller passes no
+    scheme for included, is refused.
     """
     if is_image_reference_uri(uri, image_reference_schemes):
         resolved_media_type = check_image_reference(uri, media_type)
@@ -229,32 +234,18 @@ def to_core_image_content(
             resolved_media_type,
             meta={INLINE_IMAGE_ALT_TEXT_META_KEY: alt_text} if alt_text is not None else None,
         )
+    if has_web_scheme(uri):
+        return core_source_image(
+            check_web_image_url(uri),
+            media_type or _ANY_IMAGE_MEDIA_TYPE,
+            meta={INLINE_IMAGE_ALT_TEXT_META_KEY: alt_text} if alt_text is not None else None,
+        )
+
     try:
         parsed = urlparse(uri)
     except ValueError as error:
         # ``urlparse`` quotes a malformed bracketed host, so map it to a fixed refusal text.
-        scheme, separator, _ = uri.partition(":")
-        if separator and scheme.strip().lower() in {"http", "https"}:
-            raise ValueError("images must use a valid HTTP URL") from error
         raise ValueError("images must use an HTTP(S) URL or a base64 image data URI") from error
-    if parsed.scheme in {"http", "https"}:
-        uri = uri.strip()
-        if quote(
-            uri, safe=_HTTP_URL_SAFE_CHARACTERS
-        ) != uri or _INVALID_PERCENT_ESCAPE_PATTERN.search(uri):
-            raise ValueError("image URLs must not require escaping")
-        try:
-            _HTTP_URL_ADAPTER.validate_python(uri)
-        except ValidationError as error:
-            raise ValueError("images must use a valid HTTP URL") from error
-
-        return core_protocol.ResourceLinkContentBlock(
-            uri=uri,
-            name=PurePosixPath(parsed.path).name or "image",
-            title=alt_text,
-            mime_type=media_type or _ANY_IMAGE_MEDIA_TYPE,
-        )
-
     prefix, separator, data = uri.partition(";base64,")
     parsed_media_type = prefix.removeprefix("data:")
     if (
@@ -407,15 +398,52 @@ def _data_uri(mime_type: str, data: str) -> str:
     return f"data:{mime_type};base64,{data}"
 
 
+def web_image_link(
+    image: core_protocol.ImageContentBlock,
+) -> core_protocol.ResourceLinkContentBlock | None:
+    """The link a model reads in place of ``image`` if it is a web image, else ``None``.
+
+    A web image is a source image whose URI is an HTTP(S) URL (``to_core_image_content``). The
+    link names it by the last segment of its path, titles it with its alt text, and keeps its
+    media type, annotations and client ``_meta``: the link a web image was stored as before it
+    was stored as an image.
+    """
+    uri = web_image_uri(image)
+    if uri is None:
+        return None
+    path = urlparse(uri).path
+    alt_text = (image.meta or {}).get(INLINE_IMAGE_ALT_TEXT_META_KEY)
+    return core_protocol.ResourceLinkContentBlock(
+        uri=uri,
+        name=PurePosixPath(path).name or "image",
+        title=alt_text if isinstance(alt_text, str) else None,
+        mime_type=image.mime_type,
+        annotations=image.annotations,
+        _meta=_without_runtime_keys(image.meta) or None,
+    )
+
+
+def web_images_as_links[BlockT](
+    content: Sequence[BlockT],
+) -> list[BlockT | core_protocol.ResourceLinkContentBlock]:
+    """``content`` with each web image replaced by the link a model reads in its place.
+
+    For assistant content: Core refuses a source image there, since a model never names bytes the
+    platform holds. An assistant's web image is stored as its link, as before web images were
+    source images, and reads back as that link.
+    """
+    return [
+        link
+        if isinstance(block, core_protocol.ImageContentBlock)
+        and (link := web_image_link(block)) is not None
+        else block
+        for block in content
+    ]
+
+
 def _to_session_resource_link(
     block: core_protocol.ResourceLinkContentBlock,
-) -> session_content.ImageContentBlock | session_content.ResourceLinkContentBlock:
-    if _is_web_image_link(block):
-        return session_content.ImageContentBlock(
-            uri=block.uri,
-            media_type=None if block.mime_type == _ANY_IMAGE_MEDIA_TYPE else block.mime_type,
-            alt_text=block.title,
-        )
+) -> session_content.ResourceLinkContentBlock:
     return session_content.ResourceLinkContentBlock(
         uri=block.uri,
         name=block.name,
@@ -424,13 +452,6 @@ def _to_session_resource_link(
         media_type=block.mime_type,
         size=block.size,
     )
-
-
-def _is_web_image_link(block: core_protocol.ResourceLinkContentBlock) -> bool:
-    """Whether `block` is a web image link, the form `to_core_image_content` gives an image URL."""
-    # Not ``urlparse``, which raises for a malformed authority of any scheme.
-    is_web = block.uri.partition(":")[0].lower() in {"http", "https"}
-    return is_web and block.mime_type is not None and block.mime_type.startswith("image/")
 
 
 def _to_session_embedded_resource(

@@ -23,6 +23,9 @@ Rendered in two stages:
   metadata.expected_context, and names the DNA: key, or key.<variant> when metadata.variant_by gives a value.
 
 Dhruv resolves a declared DNA by that name inside the record's purpose lineage instead of guessing a variant.
+
+metadata.recurrence ({mode: sightings | thread | none, key}) says what a repeat signal means; recurrence_of() reads
+it from a rendered DNA.
 """
 import re
 from typing import Any, Dict, List
@@ -68,12 +71,60 @@ def validate_dna(block: Any, where: str = "dna") -> List[str]:
     for f in ("agent", "plan", "variant_by"):
         if f in meta and not isinstance(meta[f], str):
             errors.append(f"{where}.metadata.{f} must be a string")
+    if "recurrence" in meta:
+        errors += validate_recurrence(meta["recurrence"], f"{where}.metadata.recurrence")
     return errors
 
 
+# What a repeat signal on the same line means (docs/plans/active/mission-views-from-dna-2026-12-20.md, step 5):
+#   sightings  one mission per line; repeats are sightings, and one after a resolved run is a regression (default)
+#   thread     one mission per key (a mail thread, a post and its replies); a new message is a new turn (a run with
+#              its own result), never a regression; the run closes on its own result, not on "still happening?"
+#   none       one-off missions (a return, a DPDP file): no sightings, a repeat of the same signal is a duplicate
+RECURRENCE_MODES = ("sightings", "thread", "none")
+
+
+def validate_recurrence(block: Any, where: str = "metadata.recurrence") -> List[str]:
+    if not isinstance(block, dict):
+        return [f"{where} must be an object"]
+    errors: List[str] = []
+    unknown = sorted(set(block) - {"mode", "key"})
+    if unknown:
+        errors.append(f"{where}: unknown field(s) {', '.join(unknown)} (allowed: key, mode)")
+    mode = block.get("mode")
+    if mode not in RECURRENCE_MODES:
+        errors.append(f"{where}.mode must be one of {', '.join(RECURRENCE_MODES)}")
+    key = block.get("key")
+    if mode == "thread" and not (isinstance(key, str) and key.strip()):
+        errors.append(f"{where}.key is required for mode thread (e.g. {{{{record.thread_key}}}})")
+    elif key is not None and not isinstance(key, str):
+        errors.append(f"{where}.key must be a string")
+    return errors
+
+
+def recurrence_of(dna: Any) -> Dict[str, Any]:
+    """{mode, key} a (rendered) DNA or its metadata declares; sightings, key None when it declares none or a bad one.
+    A thread with an empty key (the record lacked it) is {mode: none}: a signal without a thread is a one-off."""
+    if hasattr(dna, "model_dump"):
+        dna = dna.model_dump()
+    meta = (dna.get("metadata") if isinstance(dna, dict) and isinstance(dna.get("metadata"), dict) else dna) or {}
+    block = meta.get("recurrence") if isinstance(meta, dict) else None
+    if not isinstance(block, dict) or block.get("mode") not in RECURRENCE_MODES:
+        return {"mode": "sightings", "key": None}
+    key = block.get("key")
+    key = key.strip() if isinstance(key, str) and key.strip() and "{{" not in key else None
+    if block["mode"] == "thread" and not key:
+        return {"mode": "none", "key": None}
+    return {"mode": block["mode"], "key": key}
+
+
 def _record_view(record: Dict[str, Any]) -> Dict[str, Any]:
+    """{{record.X}} reads the record's content_payload over its top level; a signal envelope's own keys and fields
+    (thread_key, entity, side, ...) come under both, so a spec can write {{record.thread_key}} for either shape."""
+    from guardianhub.sentinels.envelope import envelope_of
     cp = record.get("content_payload") if isinstance(record.get("content_payload"), dict) else {}
-    return {**record, **cp}
+    env = envelope_of(record) or {}
+    return {**(env.get("fields") or {}), **{k: v for k, v in env.items() if k != "fields"}, **record, **cp}
 
 
 def _value(view: Dict[str, Any], path: str) -> Any:

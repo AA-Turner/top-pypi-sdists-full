@@ -30,6 +30,8 @@ from .errors import (
     VolumeLimitExceededError,
     CapacityUnavailableError,
     RateLimitedError,
+    RegistryCredentialNotFoundError,
+    RegistryCredentialRoleUnavailableError,
     RegistryImageNotFoundError,
     ResumeFailedError,
     ResumeWaitCancelledError,
@@ -45,6 +47,12 @@ from .errors import (
     SnapshotNotFoundError,
     StreamClosedError,
     TemplateBuildFailedError,
+    ContainerImageError,
+    ContainerImageUnsupportedError,
+    ContainerImageTooLargeError,
+    ContainerImagePullFailedError,
+    ContainerImageNotReadyError,
+    ContainerImageWaitTimeoutError,
     TemplateBuildInProgressError,
     TemplateBuildNotFoundError,
     TemplateBuildWaitCancelledError,
@@ -65,6 +73,17 @@ from .errors import (
     StorageMountNotFoundError,
 )
 from .egress_policies import EgressPolicies
+from .registry_credentials import (
+    RegistryAWSAccessKeyAuth,
+    RegistryAWSRoleAuth,
+    RegistryBasicAuth,
+    RegistryCredential,
+    RegistryCredentialAuth,
+    RegistryCredentialList,
+    RegistryCredentials,
+    RegistryCredentialTest,
+    RegistryGCPServiceAccountAuth,
+)
 from .disk import DiskUsage
 from .models import (
     CIRunnerSize,
@@ -93,6 +112,7 @@ from .models import (
     ResolvedRegistryRef,
     SSHCert,
     SandboxInfo,
+    CreateContainerImage,
     TailnetAttachment,
     TailnetPort,
     TailnetAuthKey,
@@ -120,6 +140,7 @@ from .models import (
     TemplateBuildProgressEvent,
     TemplateBuildProvenance,
     TemplateBuildStepReference,
+    TemplateContextArchive,
     TunnelTermination,
     Volume,
     VolumeAttachment,
@@ -137,6 +158,7 @@ from .models import (
 )
 from .sandbox import Sandbox
 from .ssh import SSHConn
+from .template_context import LocalContext
 from .template_spec import TemplateSpec
 from .secret_files import RuntimeSecretFile, RuntimeSecretReference
 from .warning import SandboxWarning, SandboxWarningCode, SandboxWarningNotification, WarningHandler
@@ -203,12 +225,21 @@ __all__ = [
     "TemplateNotFoundError",
     "TemplateExistsError",
     "TemplateBuildFailedError",
+    "ContainerImageError",
+    "ContainerImageNotReadyError",
+    "ContainerImageWaitTimeoutError",
+    "CreateContainerImage",
+    "ContainerImageUnsupportedError",
+    "ContainerImageTooLargeError",
+    "ContainerImagePullFailedError",
     "TemplateBuildInProgressError",
     "TemplateBuildNotFoundError",
     "TemplateBuildWaitCancelledError",
     "TemplateRuntimeFailedError",
     "TemplateSpecValidationError",
     "StreamClosedError",
+    "RegistryCredentialNotFoundError",
+    "RegistryCredentialRoleUnavailableError",
     "RegistryImageNotFoundError",
     "RegistryImage",
     "RegistryImageDetail",
@@ -236,6 +267,15 @@ __all__ = [
     "EgressHttpRule",
     "EgressPolicy",
     "EgressPolicies",
+    "RegistryAWSAccessKeyAuth",
+    "RegistryAWSRoleAuth",
+    "RegistryBasicAuth",
+    "RegistryCredential",
+    "RegistryCredentialAuth",
+    "RegistryCredentialList",
+    "RegistryCredentials",
+    "RegistryCredentialTest",
+    "RegistryGCPServiceAccountAuth",
     "EgressPolicyNotFoundError",
     "StorageConnectionNotFoundError",
     "StorageMountAttachCancelledError",
@@ -265,6 +305,8 @@ __all__ = [
     "Template",
     "TemplateBuild",
     "TemplateSpec",
+    "LocalContext",
+    "TemplateContextArchive",
     "RuntimeSecretFile",
     "RuntimeSecretReference",
     "TemplateBuildEvent",

@@ -1,5 +1,6 @@
 import { ImportedStyleSheet } from "@bokehjs/core/dom";
 import { HTMLBox, HTMLBoxView } from "./layout";
+import { resource_url } from "./resources";
 export class ProgressView extends HTMLBoxView {
     progressEl;
     connect_signals() {
@@ -29,7 +30,7 @@ export class ProgressView extends HTMLBoxView {
     stylesheets() {
         const styles = super.stylesheets();
         for (const css of this.model.css) {
-            styles.push(new ImportedStyleSheet(css));
+            styles.push(new ImportedStyleSheet(resource_url(css)));
         }
         return styles;
     }

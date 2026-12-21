@@ -32,6 +32,30 @@ def _git_paths(cwd: str, *args: str, check: bool = True) -> list[str]:
     if check and proc.returncode != 0:
         raise SnapshotError(f"git {' '.join(args)}: {proc.stderr.decode('utf-8', 'replace').strip()}")
     return [os.fsdecode(chunk) for chunk in proc.stdout.split(b"\0") if chunk]
+
+
+class _OutsideFolders:
+    """Folders that now resolve out of the capture root (tracked `conf/settings.py`, then `conf -> ../out`): git
+    still lists their files, but those bytes are not this tree's. One realpath per folder, not per file."""
+
+    def __init__(self, cwd: str) -> None:
+        self.root = os.path.realpath(cwd)
+        self._is_outside: dict[str, bool] = {"": False}
+
+    def is_outside(self, rel: str) -> bool:
+        """Does the folder holding ``rel`` (a manifest path) resolve outside the capture root?"""
+        folder = rel.rpartition("/")[0]
+        is_outside = self._is_outside.get(folder)
+        if is_outside is None:
+            real = os.path.realpath(os.path.join(self.root, folder))
+            try:
+                is_outside = os.path.commonpath([self.root, real]) != self.root
+            except ValueError:  # Windows: a junction to another drive shares no path with the root
+                is_outside = True
+            self._is_outside[folder] = is_outside
+        return is_outside
+
+
 DEFAULT_MAX_LOCKFILE_BYTES = 1024 * 1024
 
 
@@ -94,8 +118,12 @@ def capture_manifest(
     ignore: _ignore.IgnoreRules | None = None,
     probe_remote: bool = True,
     should_use_git: bool = True,
+    allow_list: AllowList | None = None,
 ) -> dict[str, Any]:
     """Classify each captured file as bytes-to-upload or too-large-to-copy.
+
+    ``allow_list`` (`.probeallow`, D14 d): a held file whose bytes match its line is captured, and listed
+    in ``allowed``.
 
     ``should_use_git=False`` runs no git at all (a fenced caller's command: git runs what the
     repository's config names): the tree is walked as a plain directory.
@@ -169,6 +197,7 @@ def capture_manifest(
             scan_budget_bytes=scan_budget_bytes,
             is_uploading=is_uploading,
             ignore=ignore,
+            allow_list=allow_list,
         )
 
     if not should_use_git or not is_git_repo(cwd):
@@ -200,6 +229,7 @@ def capture_manifest(
         is_threshold_chosen=reference_over_bytes is not None,
         is_uploading=is_uploading,
         root=os.path.abspath(cwd),
+        allow_list=allow_list,
     )
     ignored = _Ignored(ignore, cwd)
     # An untracked outbox or state folder in the repo (XDG_STATE_HOME inside
@@ -214,6 +244,7 @@ def capture_manifest(
     # explicit `include=` brings one in.
     caches = TaggedCaches(cwd)
     cache_tops: set[str] = set()
+    outside_folders = _OutsideFolders(cwd)
     for path in paths:
         top = own.top(path) if own is not None else None
         top = top if top is not None else queues.find_top(path)
@@ -233,11 +264,24 @@ def capture_manifest(
             reason = _tracked_skip_reason(base_name)
         else:
             reason = _skip_reason(base_name)
+        # A `.probeallow` pin reads a name hold, unless `.probeignore` excludes it: then it stays a `secret` report.
+        if (
+            reason == "secret"
+            and gate.should_read_name_hold(path)
+            and not outside_folders.is_outside(path)
+            and os.path.isfile(full)
+            and not os.path.islink(full)
+            and not ignored.is_ignored(path)
+        ):
+            entries.append(gate.entry(full, path, tracked=is_tracked, is_name_hold=True))
+            continue
         if reason is not None:
             named.append({"path": path, "reason": reason, **({"tracked": True} if is_tracked else {})})
             continue
         if ignored.path(path):
             continue
+        if outside_folders.is_outside(path):
+            continue  # its folder became a link out of the tree: read like a file deleted from the worktree
         if os.path.islink(full):
             target = os.readlink(full)
             entries.append({
@@ -329,6 +373,7 @@ def capture_manifest(
         "n_referenced_offsite": sum(1 for e in entries if e["source"] == "reference"),
         "n_withheld": sum(1 for e in entries if e["source"] == "withheld"),
         "skipped": skipped,
+        **({"allowed": gate.allowed} if gate.allowed else {}),
         **({"n_probeignore": ignored.count} if ignored.count else {}),
     }
 from probe.sdk.capture.code.code import (  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -345,6 +390,7 @@ from probe.sdk.capture.code.code import (  # noqa: E402 -- pieces need each othe
     is_inside_tree,
     tree_digest,
 )
+from probe.sdk.capture.code.allow_list import AllowList  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.code.content_gate import _ContentGate  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.code.git import _read_only, is_git_repo  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.code.git_remote import pushed_base  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -73,6 +73,14 @@ def _get_parser():
         default=10**6,
         help='maximum size of a network transfer chunk in bytes'
     )
+    parser.add_argument(
+        '--force-read', dest='force_read', action='store_true',
+        help=(
+            'read retrieved instances even if they are not valid DICOM '
+            'files, e.g., because the 128 byte preamble and the "DICM" '
+            'prefix are missing'
+        )
+    )
 
     abstract_optional_study_parser = argparse.ArgumentParser(add_help=False)
     abstract_optional_study_parser.add_argument(
@@ -413,9 +421,34 @@ def _print_metadata(data, prettify=False, dicomize=False):
         print(json.dumps(data, sort_keys=True))
 
 
+def _get_output_path(directory: str, filename: str) -> str:
+    """Construct a file path within the selected output directory.
+
+    Parameters
+    ----------
+    directory: str
+        Selected output directory.
+    filename: str
+        Filename derived from the instance UID.
+
+    Returns
+    -------
+    str
+        Output path whose resolved parent is the selected directory.
+
+    """
+    filepath = os.path.join(directory, filename)
+    if (
+        os.path.dirname(os.path.realpath(filepath)) !=
+        os.path.realpath(directory)
+    ):
+        raise ValueError('Filename must stay within the output directory.')
+    return filepath
+
+
 def _save_instance(data, directory, sop_instance_uid):
     filename = '{}.dcm'.format(sop_instance_uid)
-    filepath = os.path.join(directory, filename)
+    filepath = _get_output_path(directory, filename)
     logger.info('save instance to file: {}'.format(filepath))
     pydicom.dcmwrite(filepath, data)
 
@@ -426,7 +459,7 @@ def _save_metadata(data, directory, sop_instance_uid, prettify=False,
         filename = '{}.dcm'.format(sop_instance_uid)
     else:
         filename = '{}.json'.format(sop_instance_uid)
-    filepath = os.path.join(directory, filename)
+    filepath = _get_output_path(directory, filename)
     logger.info('save metadata to file: {}'.format(filepath))
     if dicomize:
         dataset = pydicom.dataset.Dataset.from_json(data)
@@ -610,7 +643,7 @@ def _retrieve_instance_frames(client, args):
                     extension=extension
                 )
             )
-            filepath = os.path.join(args.output_dir, filename)
+            filepath = _get_output_path(args.output_dir, filename)
             with open(filepath, 'bw') as fp:
                 fp.write(frame)
         else:
@@ -657,7 +690,8 @@ def main(args):
         client = DICOMwebClient(
             args.url,
             session=session,
-            chunk_size=args.chunk_size
+            chunk_size=args.chunk_size,
+            force_read=args.force_read
         )
         args.func(client, args)
         sys.exit(0)

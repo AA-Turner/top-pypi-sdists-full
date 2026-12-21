@@ -204,7 +204,7 @@ fn status_error() {
   )
   .unwrap();
 
-  let output = Command::new(JUST)
+  let output = just()
     .current_dir(tmp.path())
     .arg("--choose")
     .arg("--chooser")
@@ -248,7 +248,7 @@ fn cancelled_by_user() {
 
   assert!(output.status.success());
 
-  let output = Command::new(JUST)
+  let output = just()
     .current_dir(tmp.path())
     .arg("--choose")
     .arg("--chooser")
@@ -309,21 +309,23 @@ fn default() {
   let tmp = tempdir();
   fs::write(tmp.path().join("justfile"), "foo:\n echo foo\n").unwrap();
 
-  let cat = which("cat").unwrap();
   let fzf = tmp.path().join(format!("fzf{EXE_SUFFIX}"));
 
   #[cfg(unix)]
-  std::os::unix::fs::symlink(cat, fzf).unwrap();
+  {
+    fs::write(&fzf, "#!/bin/sh\nexec cat \"$@\"\n").unwrap();
+    fs::set_permissions(&fzf, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+  }
 
   #[cfg(windows)]
-  std::os::windows::fs::symlink_file(cat, fzf).unwrap();
+  std::os::windows::fs::symlink_file(which("cat").unwrap(), fzf).unwrap();
 
   let path = env::join_paths(
     iter::once(tmp.path().to_owned()).chain(env::split_paths(&env::var_os("PATH").unwrap())),
   )
   .unwrap();
 
-  let output = Command::new(JUST)
+  let output = just()
     .arg("--choose")
     .arg("--chooser=fzf")
     .current_dir(tmp.path())
@@ -355,6 +357,34 @@ fn skip_recipes_in_private_modules() {
       ",
     )
     .stdout("bar\n")
+    .success();
+}
+
+#[test]
+fn include_private_recipes_and_modules() {
+  Test::new()
+    .args(["--choose", "--chooser", "sort", "--include-private"])
+    .justfile(
+      "
+        [private]
+        mod foo
+
+        bar:
+          @echo bar
+
+        [private]
+        qux:
+          @echo qux
+      ",
+    )
+    .write(
+      "foo.just",
+      "
+        baz:
+          @echo baz
+      ",
+    )
+    .stdout("bar\nbaz\nqux\n")
     .success();
 }
 
@@ -402,7 +432,7 @@ fn default_chooser_preview_finds_justfile() {
   )
   .unwrap();
 
-  let output = Command::new(JUST)
+  let output = just()
     .arg("--choose")
     .arg("--justfile=foo.just")
     .current_dir(tmp.path())

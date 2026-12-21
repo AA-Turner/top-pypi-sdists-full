@@ -6,8 +6,10 @@ batching as necessary.
 """
 
 import warnings
+from functools import partial
 
 import numpy as np
+from scipy.linalg import solve_triangular
 
 from arviz_stats.base.density import _DensityBase
 from arviz_stats.base.diagnostics import _DiagnosticsBase
@@ -19,7 +21,7 @@ def process_chain_none(ary, chain_axis, draw_axis):
     if chain_axis is None:
         ary = np.expand_dims(ary, axis=0)
         chain_axis = 0
-        draw_axis = draw_axis + 1 if draw_axis > 0 else draw_axis
+        draw_axis = draw_axis + 1 if draw_axis >= 0 else draw_axis
     return ary, chain_axis, draw_axis
 
 
@@ -142,9 +144,9 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         max_modes : int, default 10
         skipna : bool, default False
         **kwargs
-            Only used for multimodal methods with continuous data.
-            Passed to kde computation with a ``bw`` default of "taylor" for
-            circular data, "isj" otherwise.
+            For continuous data, multimodal methods pass keywords to KDE with a ``bw`` default
+            of "taylor" for circular data, "isj" otherwise.
+            For discrete data, ``method="multimodal"`` accepts equal-width histogram ``bins``.
         """
         if not 1 >= prob > 0:
             raise ValueError("The value of `prob` must be in the (0, 1] interval.")
@@ -205,7 +207,16 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
             result = result[..., ~np.array(mode_mask), :]
         return result
 
-    def ess(self, ary, chain_axis=-2, draw_axis=-1, method="bulk", relative=False, prob=None):
+    def ess(
+        self,
+        ary,
+        chain_axis=-2,
+        draw_axis=-1,
+        method="bulk",
+        relative=False,
+        prob=None,
+        circular=False,
+    ):
         """Compute of ess on array-like inputs.
 
         See docstring of :func:`arviz_stats.ess` for full description of computation
@@ -221,6 +232,7 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         prob : float or (float, float), default None
             When using the array interface, `prob` is a required argument for
             the "tail", "quantile" (as float) and "local" (as tuple) methods.
+        circular : bool, default False
         """
         method = method.lower()
         # fmt: off
@@ -234,13 +246,15 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
         ary, _ = process_ary_axes(ary, [chain_axis, draw_axis])
         ess_func = getattr(self, f"_ess_{method}")
+        if circular:
+            ess_func = partial(self._circular, func=ess_func)
         func_kwargs = {"relative": relative}
         if prob is not None:
             func_kwargs["prob"] = prob
         ess_array = make_ufunc(ess_func, n_output=1, n_input=1, n_dims=2, ravel=False)
         return ess_array(ary, **func_kwargs)
 
-    def rhat(self, ary, chain_axis=-2, draw_axis=-1, method="rank"):
+    def rhat(self, ary, chain_axis=-2, draw_axis=-1, method="rank", circular=False):
         """Compute of rhat on array-like inputs.
 
         See docstring of :func:`arviz_stats.rhat` for full description of computation
@@ -252,6 +266,7 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         chain_axis : int, default -2
         draw_axis : int, default -1
         method : str, default "rank"
+        circular : bool, default False
         """
         method = method.lower()
         valid_methods = {"rank", "folded", "z_scale", "split", "identity"}
@@ -260,6 +275,8 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
         ary, _ = process_ary_axes(ary, [chain_axis, draw_axis])
         rhat_func = getattr(self, f"_rhat_{method}")
+        if circular:
+            rhat_func = partial(self._circular, func=rhat_func)
         rhat_array = make_ufunc(rhat_func, n_output=1, n_input=1, n_dims=2, ravel=False)
         return rhat_array(ary)
 
@@ -320,7 +337,7 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         mcse_array = make_ufunc(mcse_func, n_output=1, n_input=1, n_dims=2, ravel=False)
         return mcse_array(ary, **func_kwargs)
 
-    def pareto_min_ss(self, ary, chain_axis=-2, draw_axis=-1):
+    def pareto_min_ss(self, ary, chain_axis=-2, draw_axis=-1, prob=None):
         """Compute minimum effective sample size.
 
         See docstring of :func:`arviz_stats.pareto_min_ss` for full description of computation
@@ -331,11 +348,14 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         ary : array-like
         chain_axis : int, default -2
         draw_axis : int, default -1
+        prob : float
+            Probability for the tail ESS used to compute the relative efficiency.
+            A float ``p`` uses the ``p`` and ``1 - p`` quantiles. Required argument.
         """
         ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
         ary, _ = process_ary_axes(ary, [chain_axis, draw_axis])
         pms_array = make_ufunc(self._pareto_min_ss, n_output=1, n_input=1, n_dims=2, ravel=False)
-        return pms_array(ary)
+        return pms_array(ary, prob=prob)
 
     def psislw(self, ary, r_eff=1, axis=-1):
         """Compute log weights for Pareto-smoothed importance sampling (PSIS) method.
@@ -365,6 +385,7 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
 
     def bfmi(self, ary, chain_axis=-2, draw_axis=-1):
         """Calculate the estimated Bayesian fraction of missing information."""
+        no_chain = chain_axis is None
         ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
         ary, _ = process_ary_axes(ary, [chain_axis, draw_axis])
         bfmi_ufunc = make_ufunc(
@@ -374,10 +395,20 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
             n_dims=2,
             ravel=False,
         )
-        return bfmi_ufunc(ary, out_shape=(ary.shape[chain_axis],))
+        bfmi_array = bfmi_ufunc(ary, out_shape=(ary.shape[-2],))
+        if no_chain:
+            bfmi_array = bfmi_array[..., 0]
+        return bfmi_array
 
     def pareto_khat(
-        self, ary, chain_axis=-2, draw_axis=-1, r_eff=None, tail="both", log_weights=False
+        self,
+        ary,
+        chain_axis=-2,
+        draw_axis=-1,
+        r_eff=None,
+        tail="both",
+        log_weights=False,
+        prob=None,
     ):
         """Compute Pareto k-hat diagnostic.
 
@@ -389,19 +420,23 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         r_eff : float
         tail : str
         log_weights : bool
+        prob : float, optional
+            Probability for the tail ESS used to compute `r_eff`.
+            A float ``p`` uses the ``p`` and ``1 - p`` quantiles.
+            Required when `r_eff` is not given.
         """
         ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
         ary, _ = process_ary_axes(ary, [chain_axis, draw_axis])
 
         def _khat_wrapper(current_slice):
             return self._pareto_khat(
-                current_slice, r_eff=r_eff, tail=tail, log_weights=log_weights
+                current_slice, prob, r_eff=r_eff, tail=tail, log_weights=log_weights
             )[1]
 
         khat_ufunc = make_ufunc(_khat_wrapper, n_output=1, n_input=1, n_dims=2, ravel=False)
         return khat_ufunc(ary, out_shape=())
 
-    def power_scale_lw(self, ary, alpha=0, axis=-1):
+    def power_scale_lw(self, ary, alpha=0, axis=-1, prob=None):
         """Compute log weights for power-scaling component by alpha.
 
         Parameters
@@ -409,16 +444,20 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         ary : array-like
         alpha : float, default 0
         axis : int, sequence of int or None, default -1
+        prob : float
+            Probability for the tail ESS used to compute the relative efficiency.
+            A float ``p`` uses the ``p`` and ``1 - p`` quantiles. Required argument.
         """
         ary, axes = process_ary_axes(ary, axis)
+        sample_shape = tuple(ary.shape[i] for i in axes)
         psl_ufunc = make_ufunc(
             self._power_scale_lw,
-            n_output=1,
+            n_output=2,
             n_input=1,
             n_dims=len(axes),
             ravel=False,
         )
-        return psl_ufunc(ary, out_shape=(ary.shape[i] for i in axes), alpha=alpha)
+        return psl_ufunc(ary, out_shape=(sample_shape, ()), alpha=alpha, prob=prob)
 
     def power_scale_sense(
         self, ary, lower_w, upper_w, lower_alpha, upper_alpha, chain_axis=-2, draw_axis=-1
@@ -433,9 +472,9 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         chain_axis : int, default -2
         draw_axis : int, default -1
         """
-        ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
-        lower_w, _, _ = process_chain_none(lower_w, chain_axis, draw_axis)
-        upper_w, _, _ = process_chain_none(upper_w, chain_axis, draw_axis)
+        ary, lower_w, upper_w, chain_axis, draw_axis = process_chain_none_multi(
+            ary, lower_w, upper_w, chain_axis=chain_axis, draw_axis=draw_axis
+        )
         ary, _ = process_ary_axes(ary, [chain_axis, draw_axis])
         lower_w, _ = process_ary_axes(lower_w, [chain_axis, draw_axis])
         upper_w, _ = process_ary_axes(upper_w, [chain_axis, draw_axis])
@@ -445,7 +484,10 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         return pss_array(ary, lower_w, upper_w, lower_alpha=lower_alpha, upper_alpha=upper_alpha)
 
     def compute_ranks(self, ary, axis=-1, relative=False):
-        """Compute ranks of MCMC samples.
+        """Compute unique ranks of MCMC samples.
+
+        Equal values are assigned randomly ordered ranks using a fixed seed,
+        so repeated calls with the same input give the same result.
 
         Parameters
         ----------
@@ -484,8 +526,23 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         mask = np.isfinite(width) & (width > 0)
 
         valid_n_bins = np.ceil((x_max[mask] - x_min[mask]) / width[mask])
-        n_bins = np.ceil(np.mean(valid_n_bins)).astype(int)
-        return np.moveaxis(np.linspace(x_min, x_max, n_bins + 1), 0, -1)
+        constant = x_min == x_max
+        is_discrete = ary.dtype.kind in "iub"
+        if is_discrete:
+            # keep each slice's integer width, narrower slices get zero width bins on the right
+            n_bins = max(1, int(np.max(valid_n_bins)))
+            last_edge = np.where(constant, np.inf, x_min + width * np.ceil((x_max - x_min) / width))
+            x_max = np.where(constant, x_max, x_min + width * n_bins)
+        else:
+            n_bins = max(1, int(np.ceil(np.mean(valid_n_bins)))) if valid_n_bins.size else 1
+        if np.any(constant):
+            warnings.warn("Your data appears to have a single value or no finite values")
+            x_min = np.where(constant, x_min - 1e-6, x_min)
+            x_max = np.where(constant, x_max + 1e-6, x_max)
+        bins = np.moveaxis(np.linspace(x_min, x_max, n_bins + 1), 0, -1)
+        if is_discrete:
+            bins = np.minimum(bins, last_edge[..., None])
+        return bins
 
     def _get_bivariate_counts(self, x, y, axis, weights=None, bounds=None):
         """Compute default in 2D.
@@ -550,16 +607,25 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
     # pylint: disable=redefined-builtin, too-many-return-statements
     # noqa: PLR0911
     def histogram(self, ary, bins=None, range=None, weights=None, axis=-1, density=True):
-        """Compute histogram over provided axis.
+        """Compute a histogram over one or more axes.
 
         Parameters
         ----------
         ary : array-like
-        bins : str, scalar or array-like, optional
+        bins : int, ndarray or "auto", optional
+            Number of equal-width bins or an array of bin edges. For ``ary`` of shape
+            ``(n_chains, n_draws)``, pass edges of shape ``(n_chains, n_edges)`` with
+            the default ``axis=-1`` or ``(n_edges,)`` with ``axis=None``.
+            By default or with ``"auto"``, estimate the edges from the data.
         range : (float, float), optional
+            Lower and upper limits when ``bins`` is an integer.
         weights : array-like, optional
+            Sample weights with the same shape as ``ary``.
         axis : int, sequence of int or None, default -1
+            Axis or axes along which to reduce. If None, reduce over all axes.
         density : bool, default True
+            If True, normalize each histogram to have unit area. If False, return
+            counts or sums of weights.
 
         Returns
         -------
@@ -568,6 +634,8 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
             plus an extra dimension of length ``nbins``, same for `bin_edges` with
             the difference the extra dimension has length ``nbins+1``.
         """
+        if axis is None:
+            axis = np.arange(ary.ndim)
         if isinstance(axis, int):
             axis = [axis]
         axes = [ax if ax >= 0 else ary.ndim + ax for ax in axis]
@@ -1066,28 +1134,21 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
             **kwargs,
         )
 
-    def bayesian_r2(self, mu_pred, scale, scale_kind="sd", circular=False):
+    def bayesian_r2(self, mu_pred, scale, scale_kind="sd", circular=False, axis=-1):
         """Compute Bayesian R² for regression models."""
-        r2_ufunc = make_ufunc(
-            self._bayesian_r2,
-            n_output=1,
-            n_input=1,
-            n_dims=2,
-            ravel=False,
-        )
-        return r2_ufunc(mu_pred, scale, scale_kind, circular, out_shape=(mu_pred.shape[0],))
+        mu_pred, axes = process_ary_axes(mu_pred, axis)
+        batch_shape = mu_pred.shape[: -len(axes)]
+        mu_pred = mu_pred.reshape(int(np.prod(batch_shape)), -1)
+        if scale is not None:
+            scale = np.broadcast_to(scale, batch_shape).ravel()
+        return self._bayesian_r2(mu_pred, scale, scale_kind, circular).reshape(batch_shape)
 
-    def residual_r2(self, y_obs, mu_pred, circular=False):
+    def residual_r2(self, y_obs, mu_pred, circular=False, axis=-1):
         """Compute residual R² for Bayesian regression models."""
-        r2_ufunc = make_ufunc(
-            self._residual_r2,
-            n_output=1,
-            n_input=1,
-            n_dims=1,
-            ravel=False,
-        )
-
-        return r2_ufunc(y_obs, mu_pred, circular, out_shape=(mu_pred.shape[0],))
+        mu_pred, axes = process_ary_axes(mu_pred, axis)
+        batch_shape = mu_pred.shape[: -len(axes)]
+        mu_pred = mu_pred.reshape(int(np.prod(batch_shape)), -1)
+        return self._residual_r2(np.ravel(y_obs), mu_pred, circular).reshape(batch_shape)
 
     def metrics(self, observed, predicted, kind):
         """Compute metrics for Bayesian regression models."""
@@ -1102,7 +1163,9 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         )
         return metrics_ufunc(observed, predicted)
 
-    def thin_factor(self, ary, target_ess=None, reduce_func="mean", chain_axis=-2, draw_axis=-1):
+    def thin_factor(
+        self, ary, target_ess=None, reduce_func="mean", chain_axis=-2, draw_axis=-1, prob=None
+    ):
         """Get thinning factor over draw dimension to preserve ESS in samples or target a given ESS.
 
         Parameters
@@ -1115,6 +1178,9 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         reduce_func : {"mean", "min"}, default "mean"
         chain_axis : int, default -2
         draw_axis : int, default -1
+        prob : float
+            Probability for the tail ESS.
+            A float ``p`` uses the ``p`` and ``1 - p`` quantiles. Required argument.
 
         Returns
         -------
@@ -1124,9 +1190,11 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
         n_samples = ary.shape[chain_axis] * ary.shape[draw_axis]
 
+        if prob is None:
+            raise TypeError("Prob not defined.")
         bulk_ess = self.ess(ary, chain_axis=chain_axis, draw_axis=draw_axis, method="bulk")
         tail_ess = self.ess(
-            ary, chain_axis=chain_axis, draw_axis=draw_axis, method="tail", prob=0.95
+            ary, chain_axis=chain_axis, draw_axis=draw_axis, method="tail", prob=prob
         )
         ess = np.minimum(bulk_ess, tail_ess)
 
@@ -1152,7 +1220,7 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
             return int(np.floor(n_samples / target_ess))
         return int(np.ceil(n_samples / target_ess))
 
-    def thin(self, ary, factor="auto", chain_axis=-2, draw_axis=-1):
+    def thin(self, ary, factor="auto", chain_axis=-2, draw_axis=-1, prob=None):
         """Perform thinning on array input.
 
         Parameters
@@ -1163,16 +1231,18 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
             effective sample size. If an integer, the thinning factor is set to that value.
         chain_axis : int, default -2
         draw_axis : int, default -1
+        prob : float, optional
+            Probability for the tail ESS.
+            A float ``p`` uses the ``p`` and ``1 - p`` quantiles.
+            Required when `factor` is "auto".
 
         Returns
         -------
         array-like
             Thinned array
         """
-        ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
-
         if factor == "auto":
-            factor = self.thin_factor(ary, chain_axis=chain_axis, draw_axis=draw_axis)
+            factor = self.thin_factor(ary, chain_axis=chain_axis, draw_axis=draw_axis, prob=prob)
 
         elif isinstance(factor, (float | int)):
             factor = int(factor)
@@ -1446,7 +1516,12 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         p_loo_i : array-like
             Pointwise effective number of parameters.
         """
-        ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
+        if log_weights is None:
+            ary, chain_axis, draw_axis = process_chain_none(ary, chain_axis, draw_axis)
+        else:
+            ary, log_weights, chain_axis, draw_axis = process_chain_none_multi(
+                ary, log_weights, chain_axis=chain_axis, draw_axis=draw_axis
+            )
         ary, axes = process_ary_axes(ary, [chain_axis, draw_axis])
 
         if log_weights is not None:
@@ -1642,6 +1717,57 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
 
         return self._loo_pit(ary, y_obs, log_weights, rng=rng, pareto_pit=pareto_pit)
 
+    def loo_resample(
+        self,
+        ary,
+        log_weights,
+        chain_axis=-2,
+        draw_axis=-1,
+        random_state=None,
+    ):
+        """Resample posterior or posterior predictive draws using PSIS-LOO weights.
+
+        Parameters
+        ----------
+        ary : array-like
+            Posterior or posterior predictive samples. Broadcast against `log_weights`
+            after moving sample axes to the end. The same draw indices are used
+            along non-sample axes over which `log_weights` is broadcast.
+        log_weights : array-like
+            Pre-computed PSIS log weights.
+        chain_axis : int or None, default -2
+            Axis for chains. If None, `ary` and `log_weights` have no chain axis.
+        draw_axis : int, default -1
+            Axis for draws.
+        random_state : int or Generator, optional
+            Random seed or Generator for resampling. If None, uses seed 31247.
+
+        Returns
+        -------
+        resampled : ndarray
+            Resampled draws with shape ``(*obs_shape, n_samples)``, where
+            ``n_samples`` is the total number of input samples across sample axes.
+        """
+        ary = np.asarray(ary)
+        log_weights = np.asarray(log_weights, dtype=float)
+        ary, log_weights, chain_axis, draw_axis = process_chain_none_multi(
+            ary, log_weights, chain_axis=chain_axis, draw_axis=draw_axis
+        )
+        ary, axes = process_ary_axes(ary, [chain_axis, draw_axis])
+        log_weights, _ = process_ary_axes(log_weights, [chain_axis, draw_axis])
+
+        if random_state is None:
+            rng = np.random.default_rng(31247)
+        else:
+            rng = np.random.default_rng(random_state)
+
+        n_sample_dims = len(axes)
+        sample_size = int(np.prod(ary.shape[-n_sample_dims:]))
+        ary = ary.reshape(*ary.shape[:-n_sample_dims], sample_size)
+        log_weights = log_weights.reshape(*log_weights.shape[:-n_sample_dims], sample_size)
+
+        return self._loo_resample(ary, log_weights, rng=rng)
+
     def loo_expectation(
         self,
         ary,
@@ -1719,6 +1845,86 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
         loo_quantile_ufunc = make_ufunc(self._loo_quantile, n_output=1, n_input=2, n_dims=len(axes))
         return loo_quantile_ufunc(ary, log_weights, prob)
 
+    def loo_influence(
+        self,
+        ary,
+        log_weights,
+        kind="mean",
+        standardize=True,
+        probs=None,
+        chain_axis=-2,
+        draw_axis=-1,
+    ):
+        """Compute influential observations based on leave-one-out (LOO) expectations.
+
+        Parameters
+        ----------
+        ary : array-like
+            Posterior or posterior predictive samples. It is broadcast against
+            `log_weights`, so, for example, posterior samples with shape
+            ``(chain, draw)`` can be combined with log weights with shape
+            ``(n_obs, chain, draw)``.
+        log_weights : array-like
+            Pre-computed PSIS log weights.
+        kind : str, default "mean"
+            Summary to compare. One of "mean", "median", "sd", "var", "quantile" or
+            "octiles". "octiles" averages the change over the seven octiles from 0.125
+            to 0.875.
+        standardize : bool, default True
+            Whether to divide the change by the standard deviation (``kind="mean"``),
+            the MAD (``kind="median"``) or the summary itself (``kind="sd"`` and
+            ``kind="var"``). Ignored for "quantile" and "octiles".
+        probs : float or list of float, optional
+            Quantile probabilities to use when `kind` is "quantile". The change is
+            averaged over them. Ignored for the other kinds.
+        chain_axis : int, default -2
+            Axis for chains.
+        draw_axis : int, default -1
+            Axis for draws.
+
+        Returns
+        -------
+        influence : array-like
+            Influence of each observation.
+        """
+        valid_kinds = ("mean", "median", "sd", "var", "quantile", "octiles")
+        if kind not in valid_kinds:
+            raise ValueError(f"kind must be one of {valid_kinds}, got {kind}")
+        if kind == "octiles":
+            probs = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]
+        elif kind == "quantile" and probs is None:
+            raise ValueError("probs must be provided when kind is 'quantile'")
+
+        ary, log_weights = np.broadcast_arrays(ary, log_weights)
+        ary, log_weights, chain_axis, draw_axis = process_chain_none_multi(
+            ary, log_weights, chain_axis=chain_axis, draw_axis=draw_axis
+        )
+        sample_axes = [chain_axis, draw_axis]
+
+        if kind in ("quantile", "octiles"):
+            probs = np.atleast_1d(probs)
+            loo_values = np.stack(
+                [
+                    self.loo_quantile(
+                        ary, log_weights, prob, chain_axis=chain_axis, draw_axis=draw_axis
+                    )
+                    for prob in probs
+                ],
+                axis=-1,
+            )
+            full_values = self.quantile(ary, probs, axis=sample_axes)
+            return np.abs(loo_values - full_values).mean(axis=-1)
+
+        summaries = {"mean": self.mean, "median": self.median, "sd": self.std, "var": self.var}
+        scales = {"mean": self.std, "median": self.mad, "sd": self.std, "var": self.var}
+        loo_values = self.loo_expectation(
+            ary, log_weights, kind=kind, chain_axis=chain_axis, draw_axis=draw_axis
+        )
+        influence = np.abs(loo_values - summaries[kind](ary, axis=sample_axes))
+        if standardize:
+            influence = influence / scales[kind](ary, axis=sample_axes)
+        return influence
+
     def loo_summary(self, elpd_i, p_loo_i):
         """Aggregate pointwise LOO values.
 
@@ -1773,6 +1979,43 @@ class BaseArray(_DensityBase, _DiagnosticsBase):
             circular=circular,
             random_state=random_state,
         )
+
+    def log_lik_nonfactorized(self, y, mean, cov=None, prec=None, chol=None, lower=True, df=None):
+        """Compute pointwise conditional log-likelihoods of a multivariate normal or Student-t.
+
+        Parameters
+        ----------
+        y : array-like
+            Observed values, with the observations along the last axis.
+        mean : array-like
+            Mean of the distribution. Must broadcast against y.
+        cov : array-like, optional
+            Covariance matrix of the multivariate normal or scale matrix of the
+            multivariate Student-t, along the last two axes.
+        prec : array-like, optional
+            Precision matrix, the inverse of cov, along the last two axes.
+        chol : array-like, optional
+            Cholesky factor of cov, along the last two axes.
+        lower : bool, default True
+            Whether chol is the lower triangular factor. If False, it is the upper one.
+        df : array-like, optional
+            Degrees of freedom of the multivariate Student-t. If None, the distribution
+            is multivariate normal.
+
+        Returns
+        -------
+        log_lik : array-like
+            Log-likelihood of each observation given all the others.
+        """
+        if sum(matrix is not None for matrix in (cov, prec, chol)) != 1:
+            raise ValueError("Exactly one of `cov`, `prec` and `chol` must be provided.")
+        if cov is not None:
+            prec = np.linalg.inv(cov)
+        elif chol is not None:
+            chol_inv = solve_triangular(chol, np.eye(np.shape(chol)[-1]), lower=lower)
+            prec = chol_inv.mT @ chol_inv if lower else chol_inv @ chol_inv.mT
+
+        return self._log_lik_nonfactorized(np.asarray(y) - mean, np.asarray(prec), df)
 
     def srs_estimator(self, y_sample, n_data_points):
         """Compute simple random sampling estimate for subsampled LOO.

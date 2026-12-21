@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from tensor_grep.backends.base import BackendExecutionError, ComputeBackend
 from tensor_grep.core.case_semantics import case_regex_flags
-from tensor_grep.core.config import SearchConfig
+from tensor_grep.core.config import SearchConfig, validate_max_count
 from tensor_grep.core.result import MatchLine, SearchResult
 
 if TYPE_CHECKING:
@@ -160,6 +160,7 @@ def _process_chunk_on_device(
                 line_number=int(idx) + 1,
                 text=_strip_line_ending(str(text)),
                 file=file_path,
+                citation_matched=True,
             )
         )
 
@@ -396,6 +397,7 @@ class CuDFBackend(ComputeBackend):
     def search(
         self, file_path: str, pattern: str, config: SearchConfig | None = None
     ) -> SearchResult:
+        validate_max_count(config)
         # H6 audit (Backend Fail-Closed Contract): CuDFBackend was the only backend with ZERO
         # BackendExecutionError raises -- a GPU OOM / driver / regex fault escaped raw, so the
         # per-file CPU-fallback retry (`except BackendExecutionError`, cli/main.py) never fired
@@ -490,6 +492,7 @@ class CuDFBackend(ComputeBackend):
                                 line_number=int(idx) + 1,
                                 text=_strip_line_ending(str(text)),
                                 file=file_path,
+                                citation_matched=True,
                             )
                         )
                 except ImportError:
@@ -508,6 +511,7 @@ class CuDFBackend(ComputeBackend):
                                 line_number=int(idx) + 1,
                                 text=_strip_line_ending(str(text)),
                                 file=file_path,
+                                citation_matched=True,
                             )
                         )
                 except Exception as exc:
@@ -529,6 +533,7 @@ class CuDFBackend(ComputeBackend):
                                 line_number=int(idx) + 1,
                                 text=_strip_line_ending(str(text)),
                                 file=file_path,
+                                citation_matched=True,
                             )
                         )
 
@@ -635,6 +640,7 @@ class CuDFBackend(ComputeBackend):
                                     line_number=int(idx) + 1 + line_offset,
                                     text=_strip_line_ending(str(text)),
                                     file=file_path,
+                                    citation_matched=True,
                                 )
                             )
 

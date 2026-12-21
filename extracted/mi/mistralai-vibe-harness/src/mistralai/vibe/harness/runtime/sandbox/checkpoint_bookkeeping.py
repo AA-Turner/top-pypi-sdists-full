@@ -42,11 +42,21 @@ class SandboxCheckpointNotices(CheckpointNotices, Protocol):
         that one is still pending; otherwise it is told after it."""
         ...
 
+    @property
+    def revived_stale(self) -> str:
+        """A revived Session's sandbox holds its last checkpoint: recent changes may be missing."""
+        ...
+
+    @property
+    def revived_empty(self) -> str:
+        """No checkpoint of the revived Session was found, or restoring it was given up: its sandbox
+        starts empty."""
+        ...
+
 
 class RestoredInPlaceNotices(SandboxCheckpointNotices, Protocol):
     """The notices of a sandbox restored inside its replacement, which may bring back only part of
-    the checkpoint, and which a revived Session's first sandbox restores from the Session's last
-    checkpoint."""
+    the checkpoint."""
 
     @property
     def lost_saved_partial(self) -> str:
@@ -59,19 +69,8 @@ class RestoredInPlaceNotices(SandboxCheckpointNotices, Protocol):
         ...
 
     @property
-    def revived_stale(self) -> str:
-        """A revived Session's sandbox holds its last checkpoint: recent changes may be missing."""
-        ...
-
-    @property
     def revived_stale_partial(self) -> str:
         """A revived Session's sandbox holds part of its last checkpoint."""
-        ...
-
-    @property
-    def revived_empty(self) -> str:
-        """No checkpoint of the revived Session was found, or restoring it was given up: its sandbox
-        starts empty."""
         ...
 
 

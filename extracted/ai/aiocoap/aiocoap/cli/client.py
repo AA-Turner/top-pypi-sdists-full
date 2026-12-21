@@ -4,16 +4,15 @@
 
 """aiocoap-client is a simple command-line tool for interacting with CoAP servers"""
 
-import copy
-import sys
-import asyncio
 import argparse
+import asyncio
+import copy
 import logging
+import shlex
 import signal
 import subprocess
+import sys
 from pathlib import Path
-
-import shlex
 
 # even though not used directly, this has side effects on the input() function
 # used in interactive mode
@@ -23,32 +22,28 @@ except ImportError:
     pass  # that's normal on some platforms, and ok since it's just a usability enhancement
 
 import aiocoap
+import aiocoap.config
 import aiocoap.defaults
 import aiocoap.meta
 import aiocoap.proxy.client
+from aiocoap.cli.common import add_verbosity_arguments, set_up_logging
+from aiocoap.numbers import ContentFormat
 from aiocoap.util import contenttype
 from aiocoap.util.cli import ActionNoYes
-from aiocoap.numbers import ContentFormat
 
 log = logging.getLogger("coap.aiocoap-client")
 
 
 def augment_parser_for_global(p, *, prescreen=False):
     p.add_argument(
-        "-v",
-        "--verbose",
-        help="Increase the debug output",
-        action="count",
-    )
-    p.add_argument(
-        "-q",
-        "--quiet",
-        help="Decrease the debug output",
-        action="count",
+        "--config",
+        help="Configuration file to load",
+        type=Path,
     )
     p.add_argument(
         "--version", action="version", version="%(prog)s " + aiocoap.meta.version
     )
+    add_verbosity_arguments(p)
 
     p.add_argument(
         "--interactive",
@@ -100,7 +95,7 @@ def augment_parser_for_either(p):
 def augment_parser_for_interactive(p, *, prescreen=False):
     p.add_argument(
         "--non",
-        help="Send request as non-confirmable (NON) message",
+        help="Send request without reliable transport (e.g. over UDP: as non-confirmable (NON) message)",
         action="store_true",
     )
     p.add_argument(
@@ -158,36 +153,6 @@ def build_parser(*, use_global=True, use_interactive=True, prescreen=False):
     return p
 
 
-def configure_logging(verbosity, color):
-    if color is not False:
-        try:
-            import colorlog
-        except ImportError:
-            color = False
-        else:
-            colorlog.basicConfig()
-    if not color:
-        logging.basicConfig()
-
-    if verbosity <= -2:
-        logging.getLogger("coap").setLevel(logging.CRITICAL + 1)
-    elif verbosity == -1:
-        logging.getLogger("coap").setLevel(logging.ERROR)
-    elif verbosity == 0:
-        logging.getLogger("coap").setLevel(logging.WARNING)
-    elif verbosity == 1:
-        logging.getLogger("coap").setLevel(logging.WARNING)
-        logging.getLogger("coap.aiocoap-client").setLevel(logging.INFO)
-    elif verbosity == 2:
-        logging.getLogger("coap").setLevel(logging.INFO)
-    elif verbosity >= 3:
-        logging.getLogger("coap").setLevel(logging.DEBUG)
-    elif verbosity >= 4:
-        logging.getLogger("coap").setLevel(0)
-
-    log.debug("Logging configured.")
-
-
 def colored(text, options, tokenlambda):
     """Apply pygments based coloring if options.color is set. Tokelambda is a
     callback to which pygments.token is passed and which returns a token type;
@@ -196,8 +161,8 @@ def colored(text, options, tokenlambda):
     if not options.color:
         return str(text)
 
+    from pygments import format, token
     from pygments.formatters import TerminalFormatter
-    from pygments import token, format
 
     return format(
         [(tokenlambda(token), str(text))],
@@ -216,10 +181,10 @@ def incoming_observation(options, response):
         p.communicate(response.payload)
     else:
         sys.stdout.write(colored("---", options, lambda token: token.Comment.Preproc))
+        sys.stdout.write("\n")
         if response.code.is_successful():
             present(response, options, file=sys.stderr)
         else:
-            sys.stdout.flush()
             print(
                 colored(
                     response.code, options, lambda token: token.Token.Generic.Error
@@ -228,6 +193,7 @@ def incoming_observation(options, response):
             )
             if response.payload:
                 present(response, options, file=sys.stderr)
+        sys.stdout.flush()
 
 
 def apply_credentials(context, credentials, errfn):
@@ -238,8 +204,8 @@ def apply_credentials(context, credentials, errfn):
             context.client_credentials.load_from_dict(json.load(credentials.open("rb")))
         elif credentials.suffix == ".diag":
             try:
-                import cbor_diag
                 import cbor2
+                import cbor_diag
             except ImportError:
                 raise errfn(
                     "Loading credentials in CBOR diagnostic format requires cbor2 and cbor_diag package"
@@ -310,7 +276,14 @@ def present(message, options, file=sys.stdout):
 
     payload = None
 
-    cf = message.opt.content_format or message.request.opt.content_format
+    cf = message.opt.content_format
+
+    if cf is None:
+        if message.code.is_successful():
+            cf = message.request.opt.content_format
+        else:
+            cf = ContentFormat.TEXT
+
     if cf is not None and cf.is_known():
         mime = cf.media_type
     else:
@@ -330,8 +303,9 @@ def present(message, options, file=sys.stdout):
 
     color = options.color
     if color:
-        from aiocoap.util.prettyprint import lexer_for_mime
         import pygments
+
+        from aiocoap.util.prettyprint import lexer_for_mime
 
         try:
             lexer = lexer_for_mime(mime)
@@ -347,8 +321,8 @@ def present(message, options, file=sys.stdout):
             color = False
 
     if color:
-        from pygments.formatters import TerminalFormatter
         from pygments import highlight
+        from pygments.formatters import TerminalFormatter
 
         highlit = highlight(
             payload,
@@ -402,7 +376,8 @@ async def single_request(args, context, globalopts=None):
             apply_credentials(context, options.credentials, parser.error)
 
         request = aiocoap.Message(
-            code=code, mtype=aiocoap.NON if options.non else aiocoap.CON
+            code=code,
+            transport_tuning=aiocoap.Unreliable if options.non else aiocoap.Reliable,
         )
         request.set_request_uri(options.url, set_uri_host=options.set_hostname)
 
@@ -417,7 +392,6 @@ async def single_request(args, context, globalopts=None):
 
         if options.observe:
             request.opt.observe = 0
-            observation_is_over = asyncio.get_event_loop().create_future()
 
         if options.content_format:
             try:
@@ -495,19 +469,7 @@ async def single_request(args, context, globalopts=None):
 
         requester = interface.request(request)
 
-        if options.observe:
-            requester.observation.register_errback(observation_is_over.set_result)
-            requester.observation.register_callback(
-                lambda data, options=options: incoming_observation(options, data)
-            )
-
-        try:
-            response_data = await requester.response
-        finally:
-            if not requester.response.done():
-                requester.response.cancel()
-            if options.observe and not requester.observation.cancelled:
-                requester.observation.cancel()
+        response_data = await requester.response
 
         log.info("Received response:")
         for line in message_to_text(response_data, "from"):
@@ -534,8 +496,11 @@ async def single_request(args, context, globalopts=None):
             sys.exit(1)
 
         if options.observe:
-            exit_reason = await observation_is_over
-            print("Observation is over: %r" % (exit_reason,), file=sys.stderr)
+            try:
+                async for notification in requester.observation:
+                    incoming_observation(options, notification)
+            except Exception as exit_reason:
+                print("Observation is over: %r" % (exit_reason,), file=sys.stderr)
     except aiocoap.error.HelpfulError as e:
         print(str(e), file=sys.stderr)
         extra_help = e.extra_help(
@@ -570,10 +535,10 @@ async def single_request(args, context, globalopts=None):
         sys.exit(1)
 
 
-async def single_request_with_context(args):
+async def single_request_with_context(args, config):
     """Wrapper around single_request until sync_main gets made fully async, and
     async context managers are used to manage contexts."""
-    context = await aiocoap.Context.create_client_context()
+    context = await aiocoap.Context.create_client_context(transports=config.transport)
     try:
         await single_request(args, context)
     finally:
@@ -583,16 +548,18 @@ async def single_request_with_context(args):
 interactive_expecting_keyboard_interrupt = None
 
 
-async def interactive(globalopts):
+async def interactive(globalopts, config):
     global interactive_expecting_keyboard_interrupt
-    interactive_expecting_keyboard_interrupt = asyncio.get_event_loop().create_future()
+    interactive_expecting_keyboard_interrupt = (
+        asyncio.get_running_loop().create_future()
+    )
 
-    context = await aiocoap.Context.create_client_context()
+    context = await aiocoap.Context.create_client_context(transports=config.transport)
 
     while True:
         try:
             # when http://bugs.python.org/issue22412 is resolved, use that instead
-            line = await asyncio.get_event_loop().run_in_executor(
+            line = await asyncio.get_running_loop().run_in_executor(
                 None, lambda: input("aiocoap> ")
             )
         except EOFError:
@@ -622,7 +589,7 @@ async def interactive(globalopts):
             name="Interactive prompt command %r" % line,
         )
         interactive_expecting_keyboard_interrupt = (
-            asyncio.get_event_loop().create_future()
+            asyncio.get_running_loop().create_future()
         )
 
         done, pending = await asyncio.wait(
@@ -653,20 +620,26 @@ async def main(args=None):
     first_parser = build_parser(prescreen=True)
     first_args = first_parser.parse_args(args)
 
-    configure_logging(
-        (first_args.verbose or 0) - (first_args.quiet or 0), first_args.color
-    )
+    set_up_logging(first_args, [log], first_args.color)
+
+    if first_args.config is not None:
+        try:
+            config = aiocoap.config.Config.load_from_file(first_args.config)
+        except ValueError as e:
+            first_parser.error(f"Error loading file {first_args.config!r}: {e}")
+    else:
+        config = aiocoap.config.Config()
 
     if not first_args.interactive:
         try:
-            await single_request_with_context(args)
+            await single_request_with_context(args, config)
         except asyncio.exceptions.CancelledError:
             sys.exit(3)
     else:
         global_parser = build_parser(use_interactive=False)
         globalopts = global_parser.parse_args(args)
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
         def ctrl_c():
             try:
@@ -677,7 +650,7 @@ async def main(args=None):
 
         loop.add_signal_handler(signal.SIGINT, ctrl_c)
 
-        await interactive(globalopts)
+        await interactive(globalopts, config)
 
 
 def sync_main(args=None):

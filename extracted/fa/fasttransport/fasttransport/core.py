@@ -17,10 +17,11 @@ assert cli.get("items/1") == {"ok": True, "path": "/items/1"}
 # - order: 1
 # - title: Transports and REST clients
 
-from contextlib import nullcontext
+from contextlib import aclosing, nullcontext
 from functools import partial
 import asyncio, httpx2, json as jsonlib, time
 
+from fastcore.aio import then
 from fastcore.basics import store_attr
 from fastcore.meta import delegates
 from fastcore.net import norm_uds_url, split_uds_url
@@ -58,21 +59,18 @@ class AsyncTransport:
             return nullcontext(self.client)
         return self._ccls(timeout=self.timeout, follow_redirects=self.follow_redirects, verify=self.verify, transport=self._tcls(uds=uds, verify=self.verify) if uds else None)
 
-    def _headers(self, headers=None): return {**self.base_headers, **(headers or {})}
-
     def _request_headers(self, headers=None, *, files=None):
-        h = self._headers(headers)
-        if files is not None:
-            for k in list(h):
-                if k.lower() == "content-type": h.pop(k, None)
+        h = httpx2.Headers(self.base_headers)
+        h.update(headers)
+        if files is not None: h.pop("content-type", None)
         return h
 
     @staticmethod
     def _decode(resp):
         if not resp.content: return None
-        ctype = (resp.headers.get("content-type") or "").lower()
-        if "application/json" in ctype or ctype.endswith("+json"): return resp.json()
-        if ctype.startswith("text/") or "application/x-ndjson" in ctype: return resp.text
+        ctype = resp.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if ctype=="application/json" or ctype.endswith("+json"): return resp.json()
+        if ctype.startswith("text/") or ctype=="application/x-ndjson": return resp.text
         return resp.content
 
     def _result(self, resp, raw):
@@ -94,7 +92,7 @@ class AsyncTransport:
                 await asyncio.sleep(0.5 * 2**i)
         return await self._send(method, url, **kw)
 
-    async def request(
+    def _request(
         self,
         method:str,         # HTTP method (e.g. `'GET'`, `'POST'`)
         url:str,            # Target request URL
@@ -107,10 +105,14 @@ class AsyncTransport:
         content=None,       # Raw bytes/str request body
         raw:bool=False,     # Return the `httpx2.Response` instead of decoding the body
     ): # Decoded JSON, `str`, `bytes`, `None`, or `httpx2.Response` when `raw=True`
-        "Send an async HTTP request, retrying connection errors, and decode the response body."
-        resp = await self._attempt(method, url, headers=self._request_headers(headers, files=files),
+        resp = self._attempt(method, url, headers=self._request_headers(headers, files=files),
             params=params, json=json, data=data, files=files, content=content)
-        return self._result(resp, raw)
+        return then(resp, partial(self._result, raw=raw))
+
+    @delegates(_request)
+    async def request(self, method:str, url:str, **kwargs):
+        "Send an async HTTP request, retrying connection errors, and decode the response body."
+        return await self._request(method, url, **kwargs)
 
     async def stream(
         self,
@@ -125,26 +127,20 @@ class AsyncTransport:
     ): # Async iterator yielding parsed `dict` SSE payloads until `[DONE]`
         "Stream Server-Sent Events and yield each non-empty JSON object payload until `[DONE]`."
         url, uds = split_uds_url(url)
-        async with self._client(uds) as client:
-            async with client.stream(method, url, headers=self._request_headers(headers, files=files),
-                params=params, json=json, data=data, files=files) as resp:
-                try: resp.raise_for_status()
-                except httpx2.HTTPStatusError as e:
-                    try: await resp.aread()
-                    except Exception: pass
-                    e.args = (f"{e}\n{resp.text}",)
-                    raise
-                if 'content-type' not in resp.headers: resp.headers['content-type'] = 'text/event-stream'  # some backends omit it
-                events = aiter(EventSource(resp, max_event_size=None))
-                try:
-                    async for event in events:
-                        if not event.data: continue
-                        if event.data == "[DONE]": return
-                        try: raw = jsonlib.loads(event.data)
-                        except jsonlib.JSONDecodeError as e: raise ProtocolError(f"Invalid SSE JSON: {e}") from e
-                        if isinstance(raw, dict): yield raw
-                        else: raise ProtocolError(f"Expected SSE JSON object, got {type(raw).__name__}")
-                finally: await events.aclose()
+        headers = self._request_headers(headers, files=files)
+        async with self._client(uds) as client, client.stream(method, url, headers=headers, params=params, json=json, data=data, files=files) as resp:
+            if not resp.is_success:
+                await resp.aread()
+                self._result(resp, True)
+            resp.headers.setdefault('content-type', 'text/event-stream')  # some backends omit it
+            async with aclosing(aiter(EventSource(resp, max_event_size=None))) as events:
+                async for event in events:
+                    if not event.data: continue
+                    if event.data == "[DONE]": return
+                    try: raw = event.json()
+                    except jsonlib.JSONDecodeError as e: raise ProtocolError(f"Invalid SSE JSON: {e}") from e
+                    if not isinstance(raw, dict): raise ProtocolError(f"Expected SSE JSON object, got {type(raw).__name__}")
+                    yield raw
 
     async def aclose(self) -> None:
         "Close the persistent `client` if one was supplied."
@@ -167,23 +163,10 @@ class SyncTransport(AsyncTransport):
                 time.sleep(0.5 * 2**i)
         return self._send(method, url, **kw)
 
-    def request(
-        self,
-        method:str,         # HTTP method (e.g. `'GET'`, `'POST'`)
-        url:str,            # Target request URL
-        *,
-        headers:dict=None,  # Per-request headers overriding `base_headers`
-        params:dict=None,   # Query string parameters
-        json=None,          # JSON-serializable request body
-        data=None,          # Form or raw request data
-        files=None,         # Multipart files
-        content=None,       # Raw bytes/str request body
-        raw:bool=False,     # Return the `httpx2.Response` instead of decoding the body
-    ): # Decoded JSON, `str`, `bytes`, `None`, or `httpx2.Response` when `raw=True`
+    @delegates(AsyncTransport.request)
+    def request(self, method:str, url:str, **kwargs):
         "Send a synchronous HTTP request, retrying connection errors, and decode the response body."
-        resp = self._attempt(method, url, headers=self._request_headers(headers, files=files),
-            params=params, json=json, data=data, files=files, content=content)
-        return self._result(resp, raw)
+        return self._request(method, url, **kwargs)
 
     def stream(self, *args, **kwargs):
         "Raise `TypeError`; SSE streaming requires `AsyncTransport` (or `fastcore.aio.iter_sync`)."
@@ -237,7 +220,6 @@ class HttpCli:
 class AsyncHttpCli(HttpCli):
     "Async twin of `HttpCli` over `AsyncTransport`; verb attributes return awaitables."
     tcls = AsyncTransport
-    async def _req(self, method, path='', **kw): return await self.transport.request(method, self._url(path), **kw)
 
 
 class ProtocolError(Exception):

@@ -78,3 +78,18 @@ class ColorSpaceSignature(str, Enum):
     def __str__(self) -> str: ...
     @classmethod
     def from_signature(cls, sig: str) -> ColorSpaceSignature | str: ...
+
+DEFAULT_COPYRIGHT: str
+DEFAULT_ICC_VERSION: int
+DEFAULT_RENDERING_INTENT: int
+INK_PERCENT: float
+MAX_CHANNELS: int
+XYZ_U1F15_SCALE: float
+DEFAULT_A2B_GRID: int
+DEFAULT_B2A_GRID: int
+U16_MAX: int
+CIE_DELTA: float
+CIE_EPSILON: float
+CIE_SLOPE: float
+CIE_INV_SLOPE: float
+CIE_OFFSET: float

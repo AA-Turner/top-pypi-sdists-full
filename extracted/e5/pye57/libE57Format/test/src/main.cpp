@@ -1,5 +1,5 @@
 // libE57Format testing Copyright © 2022 Andy Maloney <asmaloney@gmail.com>
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BSL-1.0
 
 #include "gtest/gtest.h"
 
@@ -26,13 +26,20 @@ int main( int argc, char **argv )
 {
    Random::seed( 42 );
 
+   // ensure the directory for our write test files exists
+#if defined( _WIN32 ) && defined( _MSC_VER )
+   _mkdir( "./write-tests" );
+#else
+   mkdir( "./write-tests", 0755 );
+#endif
+
    ::testing::FLAGS_gtest_color = "yes";
    ::testing::InitGoogleTest( &argc, argv );
 
    // IF our data path doesn't exist, then exclude some tests.
    if ( !TestData::Exists() )
    {
-      ::testing::GTEST_FLAG( filter ) = "-*Data.*";
+      ::testing::GTEST_FLAG( filter ) = "-SimpleReaderData.*:Extension_DIST.*";
    }
 
    std::cout << "e57Format version: " << e57::Version::library() << std::endl;

@@ -237,17 +237,7 @@ class EventContext:
 
     async def _publish_with_retry(self, events: list[WorkflowEvent], deadline: float) -> None:
         try:
-            async for attempt in tenacity.AsyncRetrying(
-                retry=tenacity.retry_if_exception(_is_transient_publish_error),
-                stop=tenacity.stop_before_delay(deadline - time.monotonic()),
-                wait=tenacity.wait_exponential(
-                    multiplier=_PUBLISH_RETRY_INITIAL_BACKOFF_SECONDS, max=_PUBLISH_RETRY_MAX_BACKOFF_SECONDS
-                ),
-                before_sleep=functools.partial(_on_publish_retry, events),
-                reraise=True,
-            ):
-                with attempt:
-                    await self._event_publisher.publish(events)
+            await self._retry_transient_failures(events, deadline)
         except Exception as e:
             if _is_payload_too_large(e):
                 if len(events) == 1:
@@ -262,7 +252,35 @@ class EventContext:
             ):
                 raise _permanent_publish_failure(events, e) from e
             record_event_publish_retry(len(events))
-            raise _publish_failed_error(events, e, non_retryable=False) from e
+            raise _retryable_publish_failure(events, e) from e
+
+    async def _retry_transient_failures(self, events: list[WorkflowEvent], deadline: float) -> None:
+        try:
+            async for attempt in tenacity.AsyncRetrying(
+                retry=tenacity.retry_if_exception(_is_transient_publish_error),
+                stop=tenacity.stop_before_delay(deadline - time.monotonic()),
+                wait=tenacity.wait_exponential(
+                    multiplier=_PUBLISH_RETRY_INITIAL_BACKOFF_SECONDS, max=_PUBLISH_RETRY_MAX_BACKOFF_SECONDS
+                ),
+                before_sleep=functools.partial(_on_publish_retry, events),
+                reraise=True,
+            ):
+                with attempt:
+                    await self._event_publisher.publish(events)
+        except Exception as e:
+            if not _is_expired_route_token(e):
+                raise
+            # The budget is spent, yet the events never reached the API: their token expired on the way. A request
+            # can wait for a pooled connection longer than a route token lives, as httpcore restarts the pool timeout
+            # each time another request takes the freed connection, so under heavy traffic even the token freshly
+            # minted for the last attempt can expire. The publisher evicted it: one more attempt sends on a new one.
+            record_event_publish_retry(len(events))
+            logger.warning(
+                "Retrying workflow event batch on a fresh route token past its retry budget",
+                event_types=list(dict.fromkeys(event.event_type for event in events)),
+                **extract_error_context(e),
+            )
+            await self._event_publisher.publish(events)
 
     async def publish_event_with_retry(self, event: WorkflowEvent) -> None:
         await self.publish_encoded_events_with_retry([await self.encode_or_raise(event)])
@@ -339,6 +357,15 @@ def _permanent_publish_failure(events: list[WorkflowEvent], error: Exception) ->
     return _publish_failed_error(events, error)
 
 
+def _retryable_publish_failure(events: list[WorkflowEvent], error: Exception) -> ApplicationError:
+    logger.warning(
+        "Workflow event failed to publish within its retry budget",
+        event_types=list(dict.fromkeys(f"{event.event_type}" for event in events)),
+        **extract_error_context(error),
+    )
+    return _publish_failed_error(events, error, non_retryable=False)
+
+
 def _is_transient_publish_error(error: BaseException) -> bool:
     return isinstance(error, Exception) and not _is_permanent_publish_error(error)
 
@@ -351,6 +378,15 @@ def _is_permanent_publish_error(error: Exception) -> bool:
     if http_error.status == HTTPStatus.UNAUTHORIZED and str(http_error.code) in _REFRESHABLE_ROUTE_TOKEN_CODES:
         return False
     return 400 <= http_error.status < 500 and http_error.status not in _TRANSIENT_CLIENT_ERROR_STATUSES
+
+
+def _is_expired_route_token(error: Exception) -> bool:
+    http_error = _as_workflows_exception(error)
+    return (
+        http_error is not None
+        and http_error.status == HTTPStatus.UNAUTHORIZED
+        and str(http_error.code) == EVENT_ROUTE_TOKEN_EXPIRED_CODE
+    )
 
 
 def _publish_failed_error(

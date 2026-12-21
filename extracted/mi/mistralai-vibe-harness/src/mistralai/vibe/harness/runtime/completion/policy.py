@@ -56,7 +56,7 @@ from .models import (
     CompletionToolMessage,
     CompletionUserMessage,
 )
-from .profile import REASONING_LOWEST, STREAM_IDLE_SECONDS
+from .profile import CATALOGUE_TIMEOUT_SECONDS, REASONING_LOWEST, STREAM_IDLE_SECONDS
 from .sleep import MAX_TIME_WITH_SLEEP_SECONDS, RETRY_SECONDS_AFTER_SLEEP
 from .structured_output import response_format_output_type
 
@@ -146,6 +146,15 @@ class CompletionRequestPolicy(RuntimeModel):
     retry_seconds_after_sleep: Annotated[float, Field(ge=0, allow_inf_nan=False)] = Field(
         default=RETRY_SECONDS_AFTER_SLEEP,
         exclude_if=lambda value: value == RETRY_SECONDS_AFTER_SLEEP,
+    )
+    # Seconds a Session credential lookup for the model catalogue may take before the
+    # catalogue lookup is skipped. Left out of the wire at its default, as above, and
+    # read by the local Host only.
+    catalogue_credential_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = (
+        Field(
+            default=CATALOGUE_TIMEOUT_SECONDS,
+            exclude_if=lambda value: value == CATALOGUE_TIMEOUT_SECONDS,
+        )
     )
 
     # Seconds the source images of one completion have to be read (retries and backoffs

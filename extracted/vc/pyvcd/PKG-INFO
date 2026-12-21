@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyvcd
-Version: 0.5.2
+Version: 0.5.3
 Summary: Value change dump (VCD) file support for Python
 Author: Peter Grayson
 Author-email: Peter Grayson <pete@jpgrayson.net>
@@ -20,6 +20,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Scientific/Engineering

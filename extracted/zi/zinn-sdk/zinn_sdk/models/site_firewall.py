@@ -25,6 +25,10 @@ class SiteFirewall:
     """
     Attributes:
         site_id (UUID):
+        trusted_skips_challenge (bool): Whether an address on `trusted` is exempt from "check every visitor"
+            (`challenge_until`). False on a site served by OpenLiteSpeed (a customer's own server on the standard stack):
+            there the trusted list skips the rule sets but the visitor check still asks every address, so the panel says so
+            (CP-G7).
         app_profile (str): The per-application hardening profile the site's rules come from: `wordpress`, an application
             key such as `drupal` or `nextcloud`, the generic PHP baseline, or empty for a site with no application rules
             (static, Node and the like).
@@ -48,6 +52,7 @@ class SiteFirewall:
     """
 
     site_id: UUID
+    trusted_skips_challenge: bool
     app_profile: str
     wordpress_controls: bool
     login: SiteFirewallLogin
@@ -69,6 +74,8 @@ class SiteFirewall:
         from ..models.site_firewall_flood import SiteFirewallFlood  # noqa: PLC0415
 
         site_id = str(self.site_id)
+
+        trusted_skips_challenge = self.trusted_skips_challenge
 
         app_profile = self.app_profile
 
@@ -123,6 +130,7 @@ class SiteFirewall:
         field_dict.update(
             {
                 "site_id": site_id,
+                "trusted_skips_challenge": trusted_skips_challenge,
                 "app_profile": app_profile,
                 "wordpress_controls": wordpress_controls,
                 "login": login,
@@ -149,6 +157,8 @@ class SiteFirewall:
 
         d = dict(src_dict)
         site_id = UUID(d.pop("site_id"))
+
+        trusted_skips_challenge = d.pop("trusted_skips_challenge")
 
         app_profile = d.pop("app_profile")
 
@@ -231,6 +241,7 @@ class SiteFirewall:
 
         site_firewall = cls(
             site_id=site_id,
+            trusted_skips_challenge=trusted_skips_challenge,
             app_profile=app_profile,
             wordpress_controls=wordpress_controls,
             login=login,

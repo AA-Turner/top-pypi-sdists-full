@@ -1,7 +1,7 @@
 r'''
 # `aws_sagemaker_app_image_config`
 
-Refer to the Terraform Registry for docs: [`aws_sagemaker_app_image_config`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config).
+Refer to the Terraform Registry for docs: [`aws_sagemaker_app_image_config`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SagemakerAppImageConfig(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.sagemakerAppImageConfig.SagemakerAppImageConfig",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config aws_sagemaker_app_image_config}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config aws_sagemaker_app_image_config}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class SagemakerAppImageConfig(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config aws_sagemaker_app_image_config} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config aws_sagemaker_app_image_config} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param app_image_config_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#app_image_config_name SagemakerAppImageConfig#app_image_config_name}.
-        :param code_editor_app_image_config: code_editor_app_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#code_editor_app_image_config SagemakerAppImageConfig#code_editor_app_image_config}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#id SagemakerAppImageConfig#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param jupyter_lab_image_config: jupyter_lab_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#jupyter_lab_image_config SagemakerAppImageConfig#jupyter_lab_image_config}
-        :param kernel_gateway_image_config: kernel_gateway_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#kernel_gateway_image_config SagemakerAppImageConfig#kernel_gateway_image_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#region SagemakerAppImageConfig#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#tags SagemakerAppImageConfig#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#tags_all SagemakerAppImageConfig#tags_all}.
+        :param app_image_config_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#app_image_config_name SagemakerAppImageConfig#app_image_config_name}.
+        :param code_editor_app_image_config: code_editor_app_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#code_editor_app_image_config SagemakerAppImageConfig#code_editor_app_image_config}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#id SagemakerAppImageConfig#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param jupyter_lab_image_config: jupyter_lab_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#jupyter_lab_image_config SagemakerAppImageConfig#jupyter_lab_image_config}
+        :param kernel_gateway_image_config: kernel_gateway_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#kernel_gateway_image_config SagemakerAppImageConfig#kernel_gateway_image_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#region SagemakerAppImageConfig#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#tags SagemakerAppImageConfig#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#tags_all SagemakerAppImageConfig#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class SagemakerAppImageConfig(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the SagemakerAppImageConfig to import.
-        :param import_from_id: The id of the existing SagemakerAppImageConfig that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing SagemakerAppImageConfig that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the SagemakerAppImageConfig to import is found.
         '''
         if __debug__:
@@ -147,8 +147,8 @@ class SagemakerAppImageConfig(
         file_system_config: typing.Optional[typing.Union["SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param container_config: container_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
-        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
+        :param container_config: container_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
+        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
         '''
         value = SagemakerAppImageConfigCodeEditorAppImageConfig(
             container_config=container_config, file_system_config=file_system_config
@@ -164,8 +164,8 @@ class SagemakerAppImageConfig(
         file_system_config: typing.Optional[typing.Union["SagemakerAppImageConfigJupyterLabImageConfigFileSystemConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param container_config: container_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
-        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
+        :param container_config: container_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
+        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
         '''
         value = SagemakerAppImageConfigJupyterLabImageConfig(
             container_config=container_config, file_system_config=file_system_config
@@ -181,8 +181,8 @@ class SagemakerAppImageConfig(
         file_system_config: typing.Optional[typing.Union["SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param kernel_spec: kernel_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#kernel_spec SagemakerAppImageConfig#kernel_spec}
-        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
+        :param kernel_spec: kernel_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#kernel_spec SagemakerAppImageConfig#kernel_spec}
+        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
         '''
         value = SagemakerAppImageConfigKernelGatewayImageConfig(
             kernel_spec=kernel_spec, file_system_config=file_system_config
@@ -241,8 +241,8 @@ class SagemakerAppImageConfig(
     @jsii.member(jsii_name="codeEditorAppImageConfig")
     def code_editor_app_image_config(
         self,
-    ) -> "SagemakerAppImageConfigCodeEditorAppImageConfigOutputReference":
-        return typing.cast("SagemakerAppImageConfigCodeEditorAppImageConfigOutputReference", jsii.get(self, "codeEditorAppImageConfig"))
+    ) -> "SagemakerAppImageConfigJupyterLabImageConfigOutputReference":
+        return typing.cast("SagemakerAppImageConfigJupyterLabImageConfigOutputReference", jsii.get(self, "codeEditorAppImageConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="jupyterLabImageConfig")
@@ -383,8 +383,8 @@ class SagemakerAppImageConfigCodeEditorAppImageConfig:
         file_system_config: typing.Optional[typing.Union["SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param container_config: container_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
-        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
+        :param container_config: container_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
+        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
         '''
         if isinstance(container_config, dict):
             container_config = SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig(**container_config)
@@ -406,7 +406,7 @@ class SagemakerAppImageConfigCodeEditorAppImageConfig:
     ) -> typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig"]:
         '''container_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
         '''
         result = self._values.get("container_config")
         return typing.cast(typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig"], result)
@@ -417,7 +417,7 @@ class SagemakerAppImageConfigCodeEditorAppImageConfig:
     ) -> typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig"]:
         '''file_system_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
         '''
         result = self._values.get("file_system_config")
         return typing.cast(typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig"], result)
@@ -452,9 +452,9 @@ class SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig:
         container_environment_variables: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param container_arguments: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.
-        :param container_entrypoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.
-        :param container_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.
+        :param container_arguments: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.
+        :param container_entrypoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.
+        :param container_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8d77ecd94838b99d96caa7e497e0dab94b722001b390c4e92a7e971900de6256)
@@ -471,13 +471,13 @@ class SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig:
 
     @builtins.property
     def container_arguments(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.'''
         result = self._values.get("container_arguments")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def container_entrypoint(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.'''
         result = self._values.get("container_entrypoint")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -485,7 +485,7 @@ class SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig:
     def container_environment_variables(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.'''
         result = self._values.get("container_environment_variables")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -499,114 +499,6 @@ class SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig:
         return "SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerAppImageConfig.SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4a203ad69b5be0953b964f44560ed660c8325b9e6338fdc4fa47b34bdd6ce701)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetContainerArguments")
-    def reset_container_arguments(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContainerArguments", []))
-
-    @jsii.member(jsii_name="resetContainerEntrypoint")
-    def reset_container_entrypoint(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContainerEntrypoint", []))
-
-    @jsii.member(jsii_name="resetContainerEnvironmentVariables")
-    def reset_container_environment_variables(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContainerEnvironmentVariables", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerArgumentsInput")
-    def container_arguments_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "containerArgumentsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerEntrypointInput")
-    def container_entrypoint_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "containerEntrypointInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerEnvironmentVariablesInput")
-    def container_environment_variables_input(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "containerEnvironmentVariablesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerArguments")
-    def container_arguments(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "containerArguments"))
-
-    @container_arguments.setter
-    def container_arguments(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__973e65dafcdf723e54323d0d5133cfb33564bd9d5892556d0fd2f446b57c0985)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "containerArguments", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="containerEntrypoint")
-    def container_entrypoint(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "containerEntrypoint"))
-
-    @container_entrypoint.setter
-    def container_entrypoint(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c83249d0b7bc4f7d573d7de091a9b1d636332dd830df15c53aad61a44f35c6f0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "containerEntrypoint", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="containerEnvironmentVariables")
-    def container_environment_variables(
-        self,
-    ) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "containerEnvironmentVariables"))
-
-    @container_environment_variables.setter
-    def container_environment_variables(
-        self,
-        value: typing.Mapping[builtins.str, builtins.str],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__578296f048d76e4b60f2518444e18ead6c4a17e26fa49a7b5d89b0b0d8d9e6d9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "containerEnvironmentVariables", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig"]:
-        return typing.cast(typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__66f60239d24a5908498b3bffcd041d4e4d31cf17067abfc9e77b6fd94884ea26)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -627,9 +519,9 @@ class SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig:
         mount_path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
-        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
-        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
+        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
+        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
+        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3ab553652c591b75daba3aa71962170d49bf77bd2db8f8d8104f0d7615277b4b)
@@ -646,19 +538,19 @@ class SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig:
 
     @builtins.property
     def default_gid(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.'''
         result = self._values.get("default_gid")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def default_uid(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.'''
         result = self._values.get("default_uid")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def mount_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.'''
         result = self._values.get("mount_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -672,221 +564,6 @@ class SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig:
         return "SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerAppImageConfig.SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e206df1fc3533a3c7b1d5f9402b27302e4bb09645e60881f57437d74c5b01eea)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetDefaultGid")
-    def reset_default_gid(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDefaultGid", []))
-
-    @jsii.member(jsii_name="resetDefaultUid")
-    def reset_default_uid(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDefaultUid", []))
-
-    @jsii.member(jsii_name="resetMountPath")
-    def reset_mount_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMountPath", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultGidInput")
-    def default_gid_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "defaultGidInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultUidInput")
-    def default_uid_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "defaultUidInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="mountPathInput")
-    def mount_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "mountPathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultGid")
-    def default_gid(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "defaultGid"))
-
-    @default_gid.setter
-    def default_gid(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fe4473806da52bdd7e0ad726fd0841f35585656da868311e11aa5face815cf5d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "defaultGid", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultUid")
-    def default_uid(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "defaultUid"))
-
-    @default_uid.setter
-    def default_uid(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c7732384409e8b17104358c4611e661074167e4914fe5a6ab3a4407e53b0d1b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "defaultUid", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="mountPath")
-    def mount_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "mountPath"))
-
-    @mount_path.setter
-    def mount_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__01f60ecf27b3f4fa42ac17ef51809e1ab62a70b98501e14a5c41fde69a1877a6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "mountPath", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig"]:
-        return typing.cast(typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__842af4965b4a5878b40fcaf2691ca0809036f8dd647279acd7005d85fe8df7e2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerAppImageConfigCodeEditorAppImageConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerAppImageConfig.SagemakerAppImageConfigCodeEditorAppImageConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8d9e5232c16fc85e950dd74b396e624b97cd07641eae4b41ebba23d6dcbd8eb4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putContainerConfig")
-    def put_container_config(
-        self,
-        *,
-        container_arguments: typing.Optional[typing.Sequence[builtins.str]] = None,
-        container_entrypoint: typing.Optional[typing.Sequence[builtins.str]] = None,
-        container_environment_variables: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
-    ) -> None:
-        '''
-        :param container_arguments: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.
-        :param container_entrypoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.
-        :param container_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.
-        '''
-        value = SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig(
-            container_arguments=container_arguments,
-            container_entrypoint=container_entrypoint,
-            container_environment_variables=container_environment_variables,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putContainerConfig", [value]))
-
-    @jsii.member(jsii_name="putFileSystemConfig")
-    def put_file_system_config(
-        self,
-        *,
-        default_gid: typing.Optional[jsii.Number] = None,
-        default_uid: typing.Optional[jsii.Number] = None,
-        mount_path: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
-        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
-        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
-        '''
-        value = SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig(
-            default_gid=default_gid, default_uid=default_uid, mount_path=mount_path
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putFileSystemConfig", [value]))
-
-    @jsii.member(jsii_name="resetContainerConfig")
-    def reset_container_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetContainerConfig", []))
-
-    @jsii.member(jsii_name="resetFileSystemConfig")
-    def reset_file_system_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetFileSystemConfig", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerConfig")
-    def container_config(
-        self,
-    ) -> "SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfigOutputReference":
-        return typing.cast("SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfigOutputReference", jsii.get(self, "containerConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemConfig")
-    def file_system_config(
-        self,
-    ) -> "SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfigOutputReference":
-        return typing.cast("SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfigOutputReference", jsii.get(self, "fileSystemConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="containerConfigInput")
-    def container_config_input(
-        self,
-    ) -> typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig"]:
-        return typing.cast(typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig"], jsii.get(self, "containerConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="fileSystemConfigInput")
-    def file_system_config_input(
-        self,
-    ) -> typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig"]:
-        return typing.cast(typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig"], jsii.get(self, "fileSystemConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfig"]:
-        return typing.cast(typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1c267077a25ca472d8538f3f9e30ef6938ca2c941dca04532b0f9733876544d1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -938,14 +615,14 @@ class SagemakerAppImageConfigConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param app_image_config_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#app_image_config_name SagemakerAppImageConfig#app_image_config_name}.
-        :param code_editor_app_image_config: code_editor_app_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#code_editor_app_image_config SagemakerAppImageConfig#code_editor_app_image_config}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#id SagemakerAppImageConfig#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param jupyter_lab_image_config: jupyter_lab_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#jupyter_lab_image_config SagemakerAppImageConfig#jupyter_lab_image_config}
-        :param kernel_gateway_image_config: kernel_gateway_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#kernel_gateway_image_config SagemakerAppImageConfig#kernel_gateway_image_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#region SagemakerAppImageConfig#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#tags SagemakerAppImageConfig#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#tags_all SagemakerAppImageConfig#tags_all}.
+        :param app_image_config_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#app_image_config_name SagemakerAppImageConfig#app_image_config_name}.
+        :param code_editor_app_image_config: code_editor_app_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#code_editor_app_image_config SagemakerAppImageConfig#code_editor_app_image_config}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#id SagemakerAppImageConfig#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param jupyter_lab_image_config: jupyter_lab_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#jupyter_lab_image_config SagemakerAppImageConfig#jupyter_lab_image_config}
+        :param kernel_gateway_image_config: kernel_gateway_image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#kernel_gateway_image_config SagemakerAppImageConfig#kernel_gateway_image_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#region SagemakerAppImageConfig#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#tags SagemakerAppImageConfig#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#tags_all SagemakerAppImageConfig#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1072,7 +749,7 @@ class SagemakerAppImageConfigConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def app_image_config_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#app_image_config_name SagemakerAppImageConfig#app_image_config_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#app_image_config_name SagemakerAppImageConfig#app_image_config_name}.'''
         result = self._values.get("app_image_config_name")
         assert result is not None, "Required property 'app_image_config_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1083,14 +760,14 @@ class SagemakerAppImageConfigConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfig"]:
         '''code_editor_app_image_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#code_editor_app_image_config SagemakerAppImageConfig#code_editor_app_image_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#code_editor_app_image_config SagemakerAppImageConfig#code_editor_app_image_config}
         '''
         result = self._values.get("code_editor_app_image_config")
         return typing.cast(typing.Optional["SagemakerAppImageConfigCodeEditorAppImageConfig"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#id SagemakerAppImageConfig#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#id SagemakerAppImageConfig#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1104,7 +781,7 @@ class SagemakerAppImageConfigConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["SagemakerAppImageConfigJupyterLabImageConfig"]:
         '''jupyter_lab_image_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#jupyter_lab_image_config SagemakerAppImageConfig#jupyter_lab_image_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#jupyter_lab_image_config SagemakerAppImageConfig#jupyter_lab_image_config}
         '''
         result = self._values.get("jupyter_lab_image_config")
         return typing.cast(typing.Optional["SagemakerAppImageConfigJupyterLabImageConfig"], result)
@@ -1115,7 +792,7 @@ class SagemakerAppImageConfigConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["SagemakerAppImageConfigKernelGatewayImageConfig"]:
         '''kernel_gateway_image_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#kernel_gateway_image_config SagemakerAppImageConfig#kernel_gateway_image_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#kernel_gateway_image_config SagemakerAppImageConfig#kernel_gateway_image_config}
         '''
         result = self._values.get("kernel_gateway_image_config")
         return typing.cast(typing.Optional["SagemakerAppImageConfigKernelGatewayImageConfig"], result)
@@ -1124,20 +801,20 @@ class SagemakerAppImageConfigConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#region SagemakerAppImageConfig#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#region SagemakerAppImageConfig#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#tags SagemakerAppImageConfig#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#tags SagemakerAppImageConfig#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#tags_all SagemakerAppImageConfig#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#tags_all SagemakerAppImageConfig#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1169,8 +846,8 @@ class SagemakerAppImageConfigJupyterLabImageConfig:
         file_system_config: typing.Optional[typing.Union["SagemakerAppImageConfigJupyterLabImageConfigFileSystemConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param container_config: container_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
-        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
+        :param container_config: container_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
+        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
         '''
         if isinstance(container_config, dict):
             container_config = SagemakerAppImageConfigJupyterLabImageConfigContainerConfig(**container_config)
@@ -1192,7 +869,7 @@ class SagemakerAppImageConfigJupyterLabImageConfig:
     ) -> typing.Optional["SagemakerAppImageConfigJupyterLabImageConfigContainerConfig"]:
         '''container_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_config SagemakerAppImageConfig#container_config}
         '''
         result = self._values.get("container_config")
         return typing.cast(typing.Optional["SagemakerAppImageConfigJupyterLabImageConfigContainerConfig"], result)
@@ -1203,7 +880,7 @@ class SagemakerAppImageConfigJupyterLabImageConfig:
     ) -> typing.Optional["SagemakerAppImageConfigJupyterLabImageConfigFileSystemConfig"]:
         '''file_system_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
         '''
         result = self._values.get("file_system_config")
         return typing.cast(typing.Optional["SagemakerAppImageConfigJupyterLabImageConfigFileSystemConfig"], result)
@@ -1238,9 +915,9 @@ class SagemakerAppImageConfigJupyterLabImageConfigContainerConfig:
         container_environment_variables: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param container_arguments: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.
-        :param container_entrypoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.
-        :param container_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.
+        :param container_arguments: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.
+        :param container_entrypoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.
+        :param container_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d9a577af62ac895a7c162e9e7eb2b8897b66a36dd7f680350d57a1c4cb3c9816)
@@ -1257,13 +934,13 @@ class SagemakerAppImageConfigJupyterLabImageConfigContainerConfig:
 
     @builtins.property
     def container_arguments(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.'''
         result = self._values.get("container_arguments")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def container_entrypoint(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.'''
         result = self._values.get("container_entrypoint")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1271,7 +948,7 @@ class SagemakerAppImageConfigJupyterLabImageConfigContainerConfig:
     def container_environment_variables(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.'''
         result = self._values.get("container_environment_variables")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1413,9 +1090,9 @@ class SagemakerAppImageConfigJupyterLabImageConfigFileSystemConfig:
         mount_path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
-        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
-        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
+        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
+        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
+        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__836989e4d7d9a83326620792d7d7ecdb47145720acc7550ae14147d4b1bb0f11)
@@ -1432,19 +1109,19 @@ class SagemakerAppImageConfigJupyterLabImageConfigFileSystemConfig:
 
     @builtins.property
     def default_gid(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.'''
         result = self._values.get("default_gid")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def default_uid(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.'''
         result = self._values.get("default_uid")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def mount_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.'''
         result = self._values.get("mount_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1590,9 +1267,9 @@ class SagemakerAppImageConfigJupyterLabImageConfigOutputReference(
         container_environment_variables: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param container_arguments: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.
-        :param container_entrypoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.
-        :param container_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.
+        :param container_arguments: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_arguments SagemakerAppImageConfig#container_arguments}.
+        :param container_entrypoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_entrypoint SagemakerAppImageConfig#container_entrypoint}.
+        :param container_environment_variables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#container_environment_variables SagemakerAppImageConfig#container_environment_variables}.
         '''
         value = SagemakerAppImageConfigJupyterLabImageConfigContainerConfig(
             container_arguments=container_arguments,
@@ -1611,9 +1288,9 @@ class SagemakerAppImageConfigJupyterLabImageConfigOutputReference(
         mount_path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
-        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
-        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
+        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
+        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
+        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
         '''
         value = SagemakerAppImageConfigJupyterLabImageConfigFileSystemConfig(
             default_gid=default_gid, default_uid=default_uid, mount_path=mount_path
@@ -1691,8 +1368,8 @@ class SagemakerAppImageConfigKernelGatewayImageConfig:
         file_system_config: typing.Optional[typing.Union["SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param kernel_spec: kernel_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#kernel_spec SagemakerAppImageConfig#kernel_spec}
-        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
+        :param kernel_spec: kernel_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#kernel_spec SagemakerAppImageConfig#kernel_spec}
+        :param file_system_config: file_system_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
         '''
         if isinstance(file_system_config, dict):
             file_system_config = SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig(**file_system_config)
@@ -1712,7 +1389,7 @@ class SagemakerAppImageConfigKernelGatewayImageConfig:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerAppImageConfigKernelGatewayImageConfigKernelSpec"]]:
         '''kernel_spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#kernel_spec SagemakerAppImageConfig#kernel_spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#kernel_spec SagemakerAppImageConfig#kernel_spec}
         '''
         result = self._values.get("kernel_spec")
         assert result is not None, "Required property 'kernel_spec' is missing"
@@ -1724,7 +1401,7 @@ class SagemakerAppImageConfigKernelGatewayImageConfig:
     ) -> typing.Optional["SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig"]:
         '''file_system_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#file_system_config SagemakerAppImageConfig#file_system_config}
         '''
         result = self._values.get("file_system_config")
         return typing.cast(typing.Optional["SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig"], result)
@@ -1759,9 +1436,9 @@ class SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig:
         mount_path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
-        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
-        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
+        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
+        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
+        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ba04d4d4e434749ed119a091510c955925de9807b3ac2d4c8e78ba6ed91b05e5)
@@ -1778,19 +1455,19 @@ class SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig:
 
     @builtins.property
     def default_gid(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.'''
         result = self._values.get("default_gid")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def default_uid(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.'''
         result = self._values.get("default_uid")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def mount_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.'''
         result = self._values.get("mount_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1806,107 +1483,6 @@ class SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig:
         )
 
 
-class SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerAppImageConfig.SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__96fb9b2eeb7a512ddf1cf3304c929fb82904d596257eef53b8028ec808d1f991)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetDefaultGid")
-    def reset_default_gid(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDefaultGid", []))
-
-    @jsii.member(jsii_name="resetDefaultUid")
-    def reset_default_uid(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDefaultUid", []))
-
-    @jsii.member(jsii_name="resetMountPath")
-    def reset_mount_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMountPath", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultGidInput")
-    def default_gid_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "defaultGidInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultUidInput")
-    def default_uid_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "defaultUidInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="mountPathInput")
-    def mount_path_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "mountPathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultGid")
-    def default_gid(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "defaultGid"))
-
-    @default_gid.setter
-    def default_gid(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c7062d9d0860cc0668ab6994ac5400c554f97e27979004a139d16719c701c279)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "defaultGid", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultUid")
-    def default_uid(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "defaultUid"))
-
-    @default_uid.setter
-    def default_uid(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d03d73094891a147cf7a2a60f6055b330e34d4d0a5acd2b76888b43f6c40e950)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "defaultUid", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="mountPath")
-    def mount_path(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "mountPath"))
-
-    @mount_path.setter
-    def mount_path(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b3bef9285f50b0091e0167e39142dabe7088ec8e6399d3ebacd81ea56263ce6e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "mountPath", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig"]:
-        return typing.cast(typing.Optional["SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f7ab92f5d1a5c7f9698e9dc45bb42f6943ded8795f9c87b5dde0b95a0bf24a97)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerAppImageConfig.SagemakerAppImageConfigKernelGatewayImageConfigKernelSpec",
     jsii_struct_bases=[],
@@ -1920,8 +1496,8 @@ class SagemakerAppImageConfigKernelGatewayImageConfigKernelSpec:
         display_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#name SagemakerAppImageConfig#name}.
-        :param display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#display_name SagemakerAppImageConfig#display_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#name SagemakerAppImageConfig#name}.
+        :param display_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#display_name SagemakerAppImageConfig#display_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ceb8c34c0a89ceb179d8f1aab35a35a18aabcb7a7213df30e3d30c9a2dfc11e4)
@@ -1935,14 +1511,14 @@ class SagemakerAppImageConfigKernelGatewayImageConfigKernelSpec:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#name SagemakerAppImageConfig#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#name SagemakerAppImageConfig#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def display_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#display_name SagemakerAppImageConfig#display_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#display_name SagemakerAppImageConfig#display_name}.'''
         result = self._values.get("display_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2123,9 +1699,9 @@ class SagemakerAppImageConfigKernelGatewayImageConfigOutputReference(
         mount_path: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
-        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
-        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
+        :param default_gid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_gid SagemakerAppImageConfig#default_gid}.
+        :param default_uid: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#default_uid SagemakerAppImageConfig#default_uid}.
+        :param mount_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_app_image_config#mount_path SagemakerAppImageConfig#mount_path}.
         '''
         value = SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig(
             default_gid=default_gid, default_uid=default_uid, mount_path=mount_path
@@ -2154,8 +1730,8 @@ class SagemakerAppImageConfigKernelGatewayImageConfigOutputReference(
     @jsii.member(jsii_name="fileSystemConfig")
     def file_system_config(
         self,
-    ) -> "SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfigOutputReference":
-        return typing.cast("SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfigOutputReference", jsii.get(self, "fileSystemConfig"))
+    ) -> "SagemakerAppImageConfigJupyterLabImageConfigFileSystemConfigOutputReference":
+        return typing.cast("SagemakerAppImageConfigJupyterLabImageConfigFileSystemConfigOutputReference", jsii.get(self, "fileSystemConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="kernelSpec")
@@ -2200,10 +1776,7 @@ __all__ = [
     "SagemakerAppImageConfig",
     "SagemakerAppImageConfigCodeEditorAppImageConfig",
     "SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig",
-    "SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfigOutputReference",
     "SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig",
-    "SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfigOutputReference",
-    "SagemakerAppImageConfigCodeEditorAppImageConfigOutputReference",
     "SagemakerAppImageConfigConfig",
     "SagemakerAppImageConfigJupyterLabImageConfig",
     "SagemakerAppImageConfigJupyterLabImageConfigContainerConfig",
@@ -2213,7 +1786,6 @@ __all__ = [
     "SagemakerAppImageConfigJupyterLabImageConfigOutputReference",
     "SagemakerAppImageConfigKernelGatewayImageConfig",
     "SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig",
-    "SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfigOutputReference",
     "SagemakerAppImageConfigKernelGatewayImageConfigKernelSpec",
     "SagemakerAppImageConfigKernelGatewayImageConfigKernelSpecList",
     "SagemakerAppImageConfigKernelGatewayImageConfigKernelSpecOutputReference",
@@ -2301,86 +1873,11 @@ def _typecheckingstub__8d77ecd94838b99d96caa7e497e0dab94b722001b390c4e92a7e97190
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__4a203ad69b5be0953b964f44560ed660c8325b9e6338fdc4fa47b34bdd6ce701(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__973e65dafcdf723e54323d0d5133cfb33564bd9d5892556d0fd2f446b57c0985(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c83249d0b7bc4f7d573d7de091a9b1d636332dd830df15c53aad61a44f35c6f0(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__578296f048d76e4b60f2518444e18ead6c4a17e26fa49a7b5d89b0b0d8d9e6d9(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__66f60239d24a5908498b3bffcd041d4e4d31cf17067abfc9e77b6fd94884ea26(
-    value: typing.Optional[SagemakerAppImageConfigCodeEditorAppImageConfigContainerConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__3ab553652c591b75daba3aa71962170d49bf77bd2db8f8d8104f0d7615277b4b(
     *,
     default_gid: typing.Optional[jsii.Number] = None,
     default_uid: typing.Optional[jsii.Number] = None,
     mount_path: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e206df1fc3533a3c7b1d5f9402b27302e4bb09645e60881f57437d74c5b01eea(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fe4473806da52bdd7e0ad726fd0841f35585656da868311e11aa5face815cf5d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c7732384409e8b17104358c4611e661074167e4914fe5a6ab3a4407e53b0d1b(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__01f60ecf27b3f4fa42ac17ef51809e1ab62a70b98501e14a5c41fde69a1877a6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__842af4965b4a5878b40fcaf2691ca0809036f8dd647279acd7005d85fe8df7e2(
-    value: typing.Optional[SagemakerAppImageConfigCodeEditorAppImageConfigFileSystemConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8d9e5232c16fc85e950dd74b396e624b97cd07641eae4b41ebba23d6dcbd8eb4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1c267077a25ca472d8538f3f9e30ef6938ca2c941dca04532b0f9733876544d1(
-    value: typing.Optional[SagemakerAppImageConfigCodeEditorAppImageConfig],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -2520,37 +2017,6 @@ def _typecheckingstub__ba04d4d4e434749ed119a091510c955925de9807b3ac2d4c8e78ba6ed
     default_gid: typing.Optional[jsii.Number] = None,
     default_uid: typing.Optional[jsii.Number] = None,
     mount_path: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__96fb9b2eeb7a512ddf1cf3304c929fb82904d596257eef53b8028ec808d1f991(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c7062d9d0860cc0668ab6994ac5400c554f97e27979004a139d16719c701c279(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d03d73094891a147cf7a2a60f6055b330e34d4d0a5acd2b76888b43f6c40e950(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b3bef9285f50b0091e0167e39142dabe7088ec8e6399d3ebacd81ea56263ce6e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f7ab92f5d1a5c7f9698e9dc45bb42f6943ded8795f9c87b5dde0b95a0bf24a97(
-    value: typing.Optional[SagemakerAppImageConfigKernelGatewayImageConfigFileSystemConfig],
 ) -> None:
     """Type checking stubs"""
     pass

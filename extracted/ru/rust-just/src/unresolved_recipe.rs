@@ -1,16 +1,16 @@
 use super::*;
 
-pub(crate) type UnresolvedRecipe<'src> = Recipe<'src, UnresolvedDependency<'src>>;
+pub(crate) type UnresolvedRecipe = Recipe<UnresolvedDependency>;
 
-impl<'src> UnresolvedRecipe<'src> {
+impl UnresolvedRecipe {
   pub(crate) fn resolve(
     mut self,
-    evaluator: &mut Evaluator<'src, '_>,
+    evaluator: &mut Evaluator<'_>,
     modulepath: &Modulepath,
-    resolved: Vec<Arc<Recipe<'src>>>,
+    resolved: Vec<Arc<Recipe>>,
     settings: &Settings,
-    variable_resolver: &VariableResolver<'src, '_>,
-  ) -> CompileResult<'src, Recipe<'src>> {
+    variable_resolver: &VariableResolver<'_>,
+  ) -> CompileResult<Recipe> {
     assert_eq!(
       self.dependencies.len(),
       resolved.len(),
@@ -33,7 +33,12 @@ impl<'src> UnresolvedRecipe<'src> {
       }
     }
 
-    let parameters = self.parameters.as_slice().into();
+    let names = self
+      .parameters
+      .iter()
+      .map(|parameter| (parameter.name.clone(), parameter.number))
+      .collect::<Vec<(Name, Number)>>();
+    let parameters = names.as_slice().into();
     let empty = ExpressionContext::new();
 
     for dependency in &mut self.dependencies {
@@ -60,17 +65,14 @@ impl<'src> UnresolvedRecipe<'src> {
     let attributes = self
       .attributes
       .into_items()
-      .map(|(mut attribute, name)| {
+      .map(|(mut attribute, (name, trailing_comment))| {
         match &mut attribute {
           Attribute::Arg {
             help_property,
             pattern_property,
             ..
           } => {
-            if let Some((_key, expression)) = help_property {
-              variable_resolver.resolve_expression(expression, &empty, &mut variable_references)?;
-            }
-            if let Some((_key, expression)) = pattern_property {
+            for (_key, expression) in [help_property, pattern_property].into_iter().flatten() {
               variable_resolver.resolve_expression(expression, &empty, &mut variable_references)?;
             }
           }
@@ -80,32 +82,16 @@ impl<'src> UnresolvedRecipe<'src> {
             inputs,
             outputs,
           } => {
-            if let Some(environment) = environment {
+            for expression in [environment, extra, inputs, outputs].into_iter().flatten() {
               variable_resolver.resolve_expression(
-                environment,
-                &parameters,
-                &mut variable_references,
-              )?;
-            }
-            if let Some(extra) = extra {
-              variable_resolver.resolve_expression(extra, &parameters, &mut variable_references)?;
-            }
-            if let Some(inputs) = inputs {
-              variable_resolver.resolve_expression(
-                inputs,
-                &parameters,
-                &mut variable_references,
-              )?;
-            }
-            if let Some(outputs) = outputs {
-              variable_resolver.resolve_expression(
-                outputs,
+                expression,
                 &parameters,
                 &mut variable_references,
               )?;
             }
           }
           Attribute::Confirm(Some(expression))
+          | Attribute::Dotenv { path: expression }
           | Attribute::Timestamp(Some(expression))
           | Attribute::WorkingDirectory(expression) => {
             variable_resolver.resolve_expression(
@@ -187,7 +173,7 @@ impl<'src> UnresolvedRecipe<'src> {
         {
           let value = evaluator.evaluate_value_const(expression)?;
           if !value.is_empty() {
-            let compiled = Pattern::new(&value, *key)?;
+            let compiled = Pattern::new(&value, key)?;
             self
               .parameters
               .iter_mut()
@@ -197,7 +183,7 @@ impl<'src> UnresolvedRecipe<'src> {
             *pattern = Some(compiled);
           }
         }
-        Ok((attribute, name))
+        Ok((attribute, (name, trailing_comment)))
       })
       .collect::<CompileResult<AttributeSet>>()?;
 
@@ -251,7 +237,7 @@ impl<'src> UnresolvedRecipe<'src> {
 
     let mut recipe_path = modulepath.clone();
 
-    recipe_path.components.push(self.name.lexeme().into());
+    recipe_path.components.push(self.name.to_string());
 
     Ok(Recipe {
       attributes,
@@ -269,6 +255,7 @@ impl<'src> UnresolvedRecipe<'src> {
       quiet: self.quiet,
       recipe_path: Some(recipe_path),
       shebang: self.shebang,
+      trailing_comment: self.trailing_comment,
       variable_references,
     })
   }

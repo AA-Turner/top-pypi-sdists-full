@@ -2,4 +2,4 @@
 
 import typing
 
-Format = typing.Union[typing.Literal["md", "html", "json"], typing.Any]
+Format = typing.Union[typing.Literal["md", "html", "json", "zip", "csv", "xlsx"], typing.Any]

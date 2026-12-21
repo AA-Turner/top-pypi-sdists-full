@@ -11,6 +11,7 @@ secret redactor the project memory uses.
 """
 
 from __future__ import annotations
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import hashlib
 import json
@@ -127,8 +128,8 @@ def remember_session(session_id: str, transcript_path: str, agent: str = "", cwd
             newest = sorted(state.items(), key=lambda kv: int(kv[1].get("updated_at") or 0), reverse=True)
             state = dict(newest[:MAX_SESSIONS_STATE])
         write_text_atomic(_state_path(), json.dumps(state, indent=2, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('transcript_recall', _ts_exc)
 
 
 def lookup_session(session_id: str) -> Optional[Dict[str, Any]]:
@@ -172,7 +173,8 @@ def read_records(path: str, max_bytes: int = MAX_FILE_BYTES) -> List[Dict[str, A
             continue
         try:
             parsed = json.loads(raw)
-        except Exception:
+        except Exception as _ts_exc:
+            _ts_record_swallowed('transcript_recall', _ts_exc)
             continue
         if isinstance(parsed, dict):
             parsed.setdefault("_record_index", idx)
@@ -255,8 +257,8 @@ def _record_text(rec: Dict[str, Any]) -> Tuple[str, List[Tuple[str, Dict[str, An
 
             text, calls, prompt = _model_io_parts(rec)
             return text, calls, prompt
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('transcript_recall', _ts_exc)
     text = _extract_step_text(rec)
     try:
         calls = _extract_step_tool_calls(rec)
@@ -538,12 +540,25 @@ _TS_NOISE_BLOCK_RE = re.compile(
     re.DOTALL,
 )
 _TS_NOISE_LINE_RE = re.compile(
-    r"(?://|#)\s*\[TOCP [^\]]+\]|⚡\s*\*\*TokenSafe\*\*:.*$",
+    r"(?://|#)\s*\[TOCP [^\]]+\]|⚡\s*\*\*TokenSafe\*\*:.*$"
+    r"|^Created At:[^\n]*$|^Completed At:[^\n]*$|^Showing lines \d+-\d+ of \d+\s*$",
     re.MULTILINE,
 )
+_RAW_TOOL_OUTPUT_RE = re.compile(
+    r"^\s*(?:Created At:|Completed At:|Showing lines \d+-\d+ of \d+|Command exited with code \d+)"
+)
+
+_WRAPPER_BLOCK_RE = re.compile(
+    r"<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>",
+    re.DOTALL | re.IGNORECASE,
+)
+_WRAPPER_TAG_RE = re.compile(r"</?(?:USER_REQUEST|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|CONTEXT_SUMMARY)>", re.IGNORECASE)
+
 
 def _strip_tokensafe_noise(text: str) -> str:
     cleaned = _TS_NOISE_BLOCK_RE.sub(" ", text or "")
+    cleaned = _WRAPPER_BLOCK_RE.sub(" ", cleaned)
+    cleaned = _WRAPPER_TAG_RE.sub(" ", cleaned)
     cleaned = _TS_NOISE_LINE_RE.sub(" ", cleaned)
     return cleaned
 
@@ -808,7 +823,14 @@ def match_for_prompt(
     if not turns:
         return None
 
-    ranked = rank_turns(query, turns, limit=max(1, limit * 2))
+    # Skip turns whose body is purely raw tool-output metadata mislabeled as assistant.
+    clean_turns = [
+        t for t in turns
+        if not (_RAW_TOOL_OUTPUT_RE.match(t.text or "") and (t.role or "") == "assistant")
+    ]
+    if not clean_turns:
+        return None
+    ranked = rank_turns(query, clean_turns, limit=max(1, limit * 2))
     hits = [(score, turn) for score, turn in ranked if score >= min_score][:limit]
     if not hits:
         return None
@@ -868,6 +890,6 @@ def maybe_match_first_prompt(
             optimized_tokens=0,
             details={"matched": bool(hit)},
         )
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('transcript_recall', _ts_exc)
     return hit

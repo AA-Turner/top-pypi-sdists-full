@@ -47,6 +47,12 @@ from .handlers import (
     CapabilityAbandonmentHandler,
     LiveCapabilityBindings,
 )
+from .manager import (
+    CapabilityListingFailures,
+    CapabilityRefreshOutcome,
+    CapabilityRelistResult,
+    CapabilitySourceNotFoundError,
+)
 from .models import (
     TOOL_SCHEMA_NOT_OBJECT,
     ActionExecutionRoute,
@@ -70,6 +76,7 @@ from .models import (
     HookExecutionRoute,
     HookInvocationBase,
     HookNotice,
+    HookNotRun,
     McpHostSourceConfiguration,
     McpHttpSourceConfiguration,
     McpIntegrationMetadata,
@@ -93,6 +100,8 @@ from .models import (
     PostAgentTurnHookInvocation,
     PostAgentTurnHookReject,
     PostAgentTurnHookRetry,
+    PostCompactionHookContinue,
+    PostCompactionHookInvocation,
     PostLlmCallHookAccept,
     PostLlmCallHookInvocation,
     PostLlmCallHookReject,
@@ -117,6 +126,7 @@ from .models import (
     ReplaceAssistantContent,
     SessionMaterialization,
     ToolNameHookMatcher,
+    hook_not_run_result,
 )
 from .partial_results import ActionResultPublisher, ActionResultReporter
 from .plugins.mcp import McpCapabilityHost, McpToolCallRequest
@@ -191,7 +201,11 @@ __all__ = [
     "CapabilityInvocation",
     "CapabilityInvocationFailed",
     "CapabilityInvocationResult",
+    "CapabilityListingFailures",
+    "CapabilityRefreshOutcome",
     "CapabilityRegistration",
+    "CapabilityRelistResult",
+    "CapabilitySourceNotFoundError",
     "CapabilityRegistrationRegistry",
     "CapabilitySourceNotice",
     "CapabilitySourceSnapshot",
@@ -207,6 +221,7 @@ __all__ = [
     "HookContextUsage",
     "HookExecutionRoute",
     "HookInvocationBase",
+    "HookNotRun",
     "HookNotice",
     "LiveCapabilityBindings",
     "LocalSkillSource",
@@ -257,7 +272,9 @@ __all__ = [
     "PostAgentTurnHookInvocation",
     "PostAgentTurnHookReject",
     "PostAgentTurnHookRetry",
+    "PostCompactionHookContinue",
     "PostLlmCallHookAccept",
+    "PostCompactionHookInvocation",
     "PostLlmCallHookInvocation",
     "PostLlmCallHookReject",
     "PostLlmCallHookRetry",
@@ -296,6 +313,7 @@ __all__ = [
     "current_provided_tool_invocation",
     "current_provided_tool_result_reporter",
     "emit_hook_notice",
+    "hook_not_run_result",
     "validate_capability_result",
 ]
 

@@ -306,18 +306,137 @@ def replaces_record(components, failed: dict) -> bool:
     return not components and not failed
 
 
-def cpu_model() -> str:
-    """The first CPU's model name from /proc/cpuinfo, the identity a run is
-    recorded under. A hostname is never written: the model and the pinned
-    cpus say what was measured, and a name says only where."""
-    try:
-        text = Path("/proc/cpuinfo").read_text(encoding="utf-8")
-    except OSError:
-        return "unknown"
+def _cpuinfo_model(text: str) -> str | None:
+    """The first ``model name`` line of a /proc/cpuinfo text, if any."""
     for line in text.splitlines():
         if line.startswith("model name"):
-            return line.split(":", 1)[1].strip()
-    return "unknown"
+            value = line.split(":", 1)[1].strip()
+            if value:
+                return value
+    return None
+
+
+def _lscpu_model(runner=subprocess.run) -> str | None:
+    """lscpu's ``Model name``, read with LC_ALL=C so the label is English.
+
+    An absent lscpu, a failing one, or a value lscpu leaves as ``-`` all
+    contribute nothing, so the caller falls through to the next source.
+
+    *runner* is the process runner, injected so a test can stand in for
+    lscpu without a fake executable on PATH, which Windows cannot run.
+
+    >>> isinstance(_lscpu_model(), (str, type(None)))
+    True
+    """
+    try:
+        run = runner(
+            ["lscpu"],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "LC_ALL": "C"},
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if run.returncode != 0:
+        return None
+    for line in run.stdout.splitlines():
+        if line.startswith("Model name:"):
+            value = line.split(":", 1)[1].strip()
+            if value not in ("", "-"):
+                return value
+    return None
+
+
+def _raw_identifiers(text: str) -> str | None:
+    """``implementer 0x.. part 0x..`` from the cpuinfo text, or None.
+
+    The distinct implementers and parts found across all processors are
+    joined with commas, so a big.LITTLE part reports both parts. No table
+    decodes an identifier to a core name: this list is not maintained here,
+    and the raw values say what the kernel reported.
+    """
+    impls: set[str] = set()
+    parts: set[str] = set()
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key, value = key.strip(), value.strip()
+        if key == "CPU implementer" and value:
+            impls.add(value)
+        elif key == "CPU part" and value:
+            parts.add(value)
+    if not impls or not parts:
+        return None
+    return (
+        f"implementer {','.join(sorted(impls))} part {','.join(sorted(parts))}"
+    )
+
+
+def _describes_host(cpuinfo: str | Path) -> bool:
+    """Whether *cpuinfo* is the host's own /proc/cpuinfo.
+
+    lscpu describes the host it runs on. A caller that passes some other
+    cpuinfo file is describing a CPU that may not be this one, so the host's
+    lscpu must not answer for it.
+
+    >>> _describes_host("/proc/cpuinfo")
+    True
+    >>> _describes_host("/tmp/other-cpuinfo")
+    False
+    """
+    return Path(cpuinfo) == Path("/proc/cpuinfo")
+
+
+def cpu_model(
+    cpuinfo: str | Path = "/proc/cpuinfo", *, lscpu=_lscpu_model
+) -> str:
+    """The CPU's identity string, from the first source that has one.
+
+    The order is the one the record stamp and the benchmark labels both use,
+    so they agree on one machine:
+
+    1. the ``model name`` line of *cpuinfo*;
+    2. lscpu's ``Model name``, with LC_ALL=C, when lscpu is on PATH and
+       *cpuinfo* is the host's own /proc/cpuinfo (see :func:`_describes_host`);
+       a caller's other file is not described by the host's lscpu;
+    3. the raw ``CPU implementer`` and ``CPU part`` identifiers, which ARM
+       kernels report in place of a name;
+    4. ``"unknown"``.
+
+    A CPU model string is not a hostname, so it is published as it stands.
+    Nothing compares two runs by this value: it is written into the record
+    and rendered, and a changed source changes the text, not any result.
+
+    >>> isinstance(cpu_model("/nonexistent/cpuinfo"), str)
+    True
+    """
+    try:
+        text = Path(cpuinfo).read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    return _identity(text, host=_describes_host(cpuinfo), lscpu=lscpu)
+
+
+def _identity(text: str, *, host: bool, lscpu=_lscpu_model) -> str:
+    """The identity of the cpuinfo *text*, given whether it is the host's.
+
+    Split out of :func:`cpu_model` so the source order is testable on a
+    string, without a file or a PATH. *host* says whether lscpu may answer.
+
+    >>> _identity("model name: X", host=False)
+    'X'
+    >>> _identity("", host=False)
+    'unknown'
+    """
+    return (
+        _cpuinfo_model(text)
+        or (lscpu() if host else None)
+        or _raw_identifiers(text)
+        or "unknown"
+    )
 
 
 def build_variant(build: str) -> str | None:

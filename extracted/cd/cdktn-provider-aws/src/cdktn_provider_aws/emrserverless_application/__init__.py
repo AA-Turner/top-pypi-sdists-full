@@ -1,7 +1,7 @@
 r'''
 # `aws_emrserverless_application`
 
-Refer to the Terraform Registry for docs: [`aws_emrserverless_application`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application).
+Refer to the Terraform Registry for docs: [`aws_emrserverless_application`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class EmrserverlessApplication(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.emrserverlessApplication.EmrserverlessApplication",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application aws_emrserverless_application}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application aws_emrserverless_application}.'''
 
     def __init__(
         self,
@@ -82,29 +82,29 @@ class EmrserverlessApplication(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application aws_emrserverless_application} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application aws_emrserverless_application} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.
-        :param release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#release_label EmrserverlessApplication#release_label}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#type EmrserverlessApplication#type}.
-        :param architecture: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#architecture EmrserverlessApplication#architecture}.
-        :param auto_start_configuration: auto_start_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#auto_start_configuration EmrserverlessApplication#auto_start_configuration}
-        :param auto_stop_configuration: auto_stop_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#auto_stop_configuration EmrserverlessApplication#auto_stop_configuration}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#id EmrserverlessApplication#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param image_configuration: image_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#image_configuration EmrserverlessApplication#image_configuration}
-        :param initial_capacity: initial_capacity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#initial_capacity EmrserverlessApplication#initial_capacity}
-        :param interactive_configuration: interactive_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#interactive_configuration EmrserverlessApplication#interactive_configuration}
-        :param job_level_cost_allocation_configuration: job_level_cost_allocation_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#job_level_cost_allocation_configuration EmrserverlessApplication#job_level_cost_allocation_configuration}
-        :param maximum_capacity: maximum_capacity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#maximum_capacity EmrserverlessApplication#maximum_capacity}
-        :param monitoring_configuration: monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#monitoring_configuration EmrserverlessApplication#monitoring_configuration}
-        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#network_configuration EmrserverlessApplication#network_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#region EmrserverlessApplication#region}
-        :param runtime_configuration: runtime_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#runtime_configuration EmrserverlessApplication#runtime_configuration}
-        :param scheduler_configuration: scheduler_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#scheduler_configuration EmrserverlessApplication#scheduler_configuration}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#tags EmrserverlessApplication#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#tags_all EmrserverlessApplication#tags_all}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.
+        :param release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#release_label EmrserverlessApplication#release_label}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#type EmrserverlessApplication#type}.
+        :param architecture: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#architecture EmrserverlessApplication#architecture}.
+        :param auto_start_configuration: auto_start_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#auto_start_configuration EmrserverlessApplication#auto_start_configuration}
+        :param auto_stop_configuration: auto_stop_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#auto_stop_configuration EmrserverlessApplication#auto_stop_configuration}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#id EmrserverlessApplication#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param image_configuration: image_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#image_configuration EmrserverlessApplication#image_configuration}
+        :param initial_capacity: initial_capacity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#initial_capacity EmrserverlessApplication#initial_capacity}
+        :param interactive_configuration: interactive_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#interactive_configuration EmrserverlessApplication#interactive_configuration}
+        :param job_level_cost_allocation_configuration: job_level_cost_allocation_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#job_level_cost_allocation_configuration EmrserverlessApplication#job_level_cost_allocation_configuration}
+        :param maximum_capacity: maximum_capacity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#maximum_capacity EmrserverlessApplication#maximum_capacity}
+        :param monitoring_configuration: monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#monitoring_configuration EmrserverlessApplication#monitoring_configuration}
+        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#network_configuration EmrserverlessApplication#network_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#region EmrserverlessApplication#region}
+        :param runtime_configuration: runtime_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#runtime_configuration EmrserverlessApplication#runtime_configuration}
+        :param scheduler_configuration: scheduler_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#scheduler_configuration EmrserverlessApplication#scheduler_configuration}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#tags EmrserverlessApplication#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#tags_all EmrserverlessApplication#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -161,7 +161,7 @@ class EmrserverlessApplication(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the EmrserverlessApplication to import.
-        :param import_from_id: The id of the existing EmrserverlessApplication that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing EmrserverlessApplication that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the EmrserverlessApplication to import is found.
         '''
         if __debug__:
@@ -179,7 +179,7 @@ class EmrserverlessApplication(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
         '''
         value = EmrserverlessApplicationAutoStartConfiguration(enabled=enabled)
 
@@ -193,8 +193,8 @@ class EmrserverlessApplication(
         idle_timeout_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
-        :param idle_timeout_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#idle_timeout_minutes EmrserverlessApplication#idle_timeout_minutes}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param idle_timeout_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#idle_timeout_minutes EmrserverlessApplication#idle_timeout_minutes}.
         '''
         value = EmrserverlessApplicationAutoStopConfiguration(
             enabled=enabled, idle_timeout_minutes=idle_timeout_minutes
@@ -205,7 +205,7 @@ class EmrserverlessApplication(
     @jsii.member(jsii_name="putImageConfiguration")
     def put_image_configuration(self, *, image_uri: builtins.str) -> None:
         '''
-        :param image_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#image_uri EmrserverlessApplication#image_uri}.
+        :param image_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#image_uri EmrserverlessApplication#image_uri}.
         '''
         value = EmrserverlessApplicationImageConfiguration(image_uri=image_uri)
 
@@ -232,8 +232,8 @@ class EmrserverlessApplication(
         studio_enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param livy_endpoint_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#livy_endpoint_enabled EmrserverlessApplication#livy_endpoint_enabled}.
-        :param studio_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#studio_enabled EmrserverlessApplication#studio_enabled}.
+        :param livy_endpoint_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#livy_endpoint_enabled EmrserverlessApplication#livy_endpoint_enabled}.
+        :param studio_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#studio_enabled EmrserverlessApplication#studio_enabled}.
         '''
         value = EmrserverlessApplicationInteractiveConfiguration(
             livy_endpoint_enabled=livy_endpoint_enabled, studio_enabled=studio_enabled
@@ -248,7 +248,7 @@ class EmrserverlessApplication(
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
         '''
         value = EmrserverlessApplicationJobLevelCostAllocationConfiguration(
             enabled=enabled
@@ -265,9 +265,9 @@ class EmrserverlessApplication(
         disk: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.
-        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.
-        :param disk: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.
+        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.
+        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.
+        :param disk: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.
         '''
         value = EmrserverlessApplicationMaximumCapacity(
             cpu=cpu, memory=memory, disk=disk
@@ -285,10 +285,10 @@ class EmrserverlessApplication(
         s3_monitoring_configuration: typing.Optional[typing.Union["EmrserverlessApplicationMonitoringConfigurationS3MonitoringConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_logging_configuration: cloudwatch_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#cloudwatch_logging_configuration EmrserverlessApplication#cloudwatch_logging_configuration}
-        :param managed_persistence_monitoring_configuration: managed_persistence_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#managed_persistence_monitoring_configuration EmrserverlessApplication#managed_persistence_monitoring_configuration}
-        :param prometheus_monitoring_configuration: prometheus_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#prometheus_monitoring_configuration EmrserverlessApplication#prometheus_monitoring_configuration}
-        :param s3_monitoring_configuration: s3_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#s3_monitoring_configuration EmrserverlessApplication#s3_monitoring_configuration}
+        :param cloudwatch_logging_configuration: cloudwatch_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#cloudwatch_logging_configuration EmrserverlessApplication#cloudwatch_logging_configuration}
+        :param managed_persistence_monitoring_configuration: managed_persistence_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#managed_persistence_monitoring_configuration EmrserverlessApplication#managed_persistence_monitoring_configuration}
+        :param prometheus_monitoring_configuration: prometheus_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#prometheus_monitoring_configuration EmrserverlessApplication#prometheus_monitoring_configuration}
+        :param s3_monitoring_configuration: s3_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#s3_monitoring_configuration EmrserverlessApplication#s3_monitoring_configuration}
         '''
         value = EmrserverlessApplicationMonitoringConfiguration(
             cloudwatch_logging_configuration=cloudwatch_logging_configuration,
@@ -307,8 +307,8 @@ class EmrserverlessApplication(
         subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#security_group_ids EmrserverlessApplication#security_group_ids}.
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#subnet_ids EmrserverlessApplication#subnet_ids}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#security_group_ids EmrserverlessApplication#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#subnet_ids EmrserverlessApplication#subnet_ids}.
         '''
         value = EmrserverlessApplicationNetworkConfiguration(
             security_group_ids=security_group_ids, subnet_ids=subnet_ids
@@ -337,8 +337,8 @@ class EmrserverlessApplication(
         queue_timeout_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_concurrent_runs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#max_concurrent_runs EmrserverlessApplication#max_concurrent_runs}.
-        :param queue_timeout_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#queue_timeout_minutes EmrserverlessApplication#queue_timeout_minutes}.
+        :param max_concurrent_runs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#max_concurrent_runs EmrserverlessApplication#max_concurrent_runs}.
+        :param queue_timeout_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#queue_timeout_minutes EmrserverlessApplication#queue_timeout_minutes}.
         '''
         value = EmrserverlessApplicationSchedulerConfiguration(
             max_concurrent_runs=max_concurrent_runs,
@@ -733,7 +733,7 @@ class EmrserverlessApplicationAutoStartConfiguration:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fb519e9a7a2ec3eae031d6cc23974206caf4378ce3491f3809107d1a12a0dc68)
@@ -746,7 +746,7 @@ class EmrserverlessApplicationAutoStartConfiguration:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -839,8 +839,8 @@ class EmrserverlessApplicationAutoStopConfiguration:
         idle_timeout_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
-        :param idle_timeout_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#idle_timeout_minutes EmrserverlessApplication#idle_timeout_minutes}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param idle_timeout_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#idle_timeout_minutes EmrserverlessApplication#idle_timeout_minutes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f3d5efe5d055cbcebdbcf40b4203baedde2e7b3e88d29495b91ea2631036c8a8)
@@ -856,13 +856,13 @@ class EmrserverlessApplicationAutoStopConfiguration:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def idle_timeout_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#idle_timeout_minutes EmrserverlessApplication#idle_timeout_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#idle_timeout_minutes EmrserverlessApplication#idle_timeout_minutes}.'''
         result = self._values.get("idle_timeout_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1034,25 +1034,25 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.
-        :param release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#release_label EmrserverlessApplication#release_label}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#type EmrserverlessApplication#type}.
-        :param architecture: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#architecture EmrserverlessApplication#architecture}.
-        :param auto_start_configuration: auto_start_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#auto_start_configuration EmrserverlessApplication#auto_start_configuration}
-        :param auto_stop_configuration: auto_stop_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#auto_stop_configuration EmrserverlessApplication#auto_stop_configuration}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#id EmrserverlessApplication#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param image_configuration: image_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#image_configuration EmrserverlessApplication#image_configuration}
-        :param initial_capacity: initial_capacity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#initial_capacity EmrserverlessApplication#initial_capacity}
-        :param interactive_configuration: interactive_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#interactive_configuration EmrserverlessApplication#interactive_configuration}
-        :param job_level_cost_allocation_configuration: job_level_cost_allocation_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#job_level_cost_allocation_configuration EmrserverlessApplication#job_level_cost_allocation_configuration}
-        :param maximum_capacity: maximum_capacity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#maximum_capacity EmrserverlessApplication#maximum_capacity}
-        :param monitoring_configuration: monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#monitoring_configuration EmrserverlessApplication#monitoring_configuration}
-        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#network_configuration EmrserverlessApplication#network_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#region EmrserverlessApplication#region}
-        :param runtime_configuration: runtime_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#runtime_configuration EmrserverlessApplication#runtime_configuration}
-        :param scheduler_configuration: scheduler_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#scheduler_configuration EmrserverlessApplication#scheduler_configuration}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#tags EmrserverlessApplication#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#tags_all EmrserverlessApplication#tags_all}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.
+        :param release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#release_label EmrserverlessApplication#release_label}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#type EmrserverlessApplication#type}.
+        :param architecture: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#architecture EmrserverlessApplication#architecture}.
+        :param auto_start_configuration: auto_start_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#auto_start_configuration EmrserverlessApplication#auto_start_configuration}
+        :param auto_stop_configuration: auto_stop_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#auto_stop_configuration EmrserverlessApplication#auto_stop_configuration}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#id EmrserverlessApplication#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param image_configuration: image_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#image_configuration EmrserverlessApplication#image_configuration}
+        :param initial_capacity: initial_capacity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#initial_capacity EmrserverlessApplication#initial_capacity}
+        :param interactive_configuration: interactive_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#interactive_configuration EmrserverlessApplication#interactive_configuration}
+        :param job_level_cost_allocation_configuration: job_level_cost_allocation_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#job_level_cost_allocation_configuration EmrserverlessApplication#job_level_cost_allocation_configuration}
+        :param maximum_capacity: maximum_capacity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#maximum_capacity EmrserverlessApplication#maximum_capacity}
+        :param monitoring_configuration: monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#monitoring_configuration EmrserverlessApplication#monitoring_configuration}
+        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#network_configuration EmrserverlessApplication#network_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#region EmrserverlessApplication#region}
+        :param runtime_configuration: runtime_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#runtime_configuration EmrserverlessApplication#runtime_configuration}
+        :param scheduler_configuration: scheduler_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#scheduler_configuration EmrserverlessApplication#scheduler_configuration}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#tags EmrserverlessApplication#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#tags_all EmrserverlessApplication#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1222,28 +1222,28 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def release_label(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#release_label EmrserverlessApplication#release_label}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#release_label EmrserverlessApplication#release_label}.'''
         result = self._values.get("release_label")
         assert result is not None, "Required property 'release_label' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#type EmrserverlessApplication#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#type EmrserverlessApplication#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def architecture(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#architecture EmrserverlessApplication#architecture}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#architecture EmrserverlessApplication#architecture}.'''
         result = self._values.get("architecture")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1253,7 +1253,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrserverlessApplicationAutoStartConfiguration"]:
         '''auto_start_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#auto_start_configuration EmrserverlessApplication#auto_start_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#auto_start_configuration EmrserverlessApplication#auto_start_configuration}
         '''
         result = self._values.get("auto_start_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationAutoStartConfiguration"], result)
@@ -1264,14 +1264,14 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrserverlessApplicationAutoStopConfiguration"]:
         '''auto_stop_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#auto_stop_configuration EmrserverlessApplication#auto_stop_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#auto_stop_configuration EmrserverlessApplication#auto_stop_configuration}
         '''
         result = self._values.get("auto_stop_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationAutoStopConfiguration"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#id EmrserverlessApplication#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#id EmrserverlessApplication#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1285,7 +1285,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrserverlessApplicationImageConfiguration"]:
         '''image_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#image_configuration EmrserverlessApplication#image_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#image_configuration EmrserverlessApplication#image_configuration}
         '''
         result = self._values.get("image_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationImageConfiguration"], result)
@@ -1296,7 +1296,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrserverlessApplicationInitialCapacity"]]]:
         '''initial_capacity block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#initial_capacity EmrserverlessApplication#initial_capacity}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#initial_capacity EmrserverlessApplication#initial_capacity}
         '''
         result = self._values.get("initial_capacity")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrserverlessApplicationInitialCapacity"]]], result)
@@ -1307,7 +1307,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrserverlessApplicationInteractiveConfiguration"]:
         '''interactive_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#interactive_configuration EmrserverlessApplication#interactive_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#interactive_configuration EmrserverlessApplication#interactive_configuration}
         '''
         result = self._values.get("interactive_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationInteractiveConfiguration"], result)
@@ -1318,7 +1318,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrserverlessApplicationJobLevelCostAllocationConfiguration"]:
         '''job_level_cost_allocation_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#job_level_cost_allocation_configuration EmrserverlessApplication#job_level_cost_allocation_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#job_level_cost_allocation_configuration EmrserverlessApplication#job_level_cost_allocation_configuration}
         '''
         result = self._values.get("job_level_cost_allocation_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationJobLevelCostAllocationConfiguration"], result)
@@ -1329,7 +1329,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrserverlessApplicationMaximumCapacity"]:
         '''maximum_capacity block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#maximum_capacity EmrserverlessApplication#maximum_capacity}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#maximum_capacity EmrserverlessApplication#maximum_capacity}
         '''
         result = self._values.get("maximum_capacity")
         return typing.cast(typing.Optional["EmrserverlessApplicationMaximumCapacity"], result)
@@ -1340,7 +1340,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrserverlessApplicationMonitoringConfiguration"]:
         '''monitoring_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#monitoring_configuration EmrserverlessApplication#monitoring_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#monitoring_configuration EmrserverlessApplication#monitoring_configuration}
         '''
         result = self._values.get("monitoring_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationMonitoringConfiguration"], result)
@@ -1351,7 +1351,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrserverlessApplicationNetworkConfiguration"]:
         '''network_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#network_configuration EmrserverlessApplication#network_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#network_configuration EmrserverlessApplication#network_configuration}
         '''
         result = self._values.get("network_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationNetworkConfiguration"], result)
@@ -1360,7 +1360,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#region EmrserverlessApplication#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#region EmrserverlessApplication#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1371,7 +1371,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrserverlessApplicationRuntimeConfiguration"]]]:
         '''runtime_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#runtime_configuration EmrserverlessApplication#runtime_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#runtime_configuration EmrserverlessApplication#runtime_configuration}
         '''
         result = self._values.get("runtime_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrserverlessApplicationRuntimeConfiguration"]]], result)
@@ -1382,20 +1382,20 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrserverlessApplicationSchedulerConfiguration"]:
         '''scheduler_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#scheduler_configuration EmrserverlessApplication#scheduler_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#scheduler_configuration EmrserverlessApplication#scheduler_configuration}
         '''
         result = self._values.get("scheduler_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationSchedulerConfiguration"], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#tags EmrserverlessApplication#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#tags EmrserverlessApplication#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#tags_all EmrserverlessApplication#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#tags_all EmrserverlessApplication#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1419,7 +1419,7 @@ class EmrserverlessApplicationConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class EmrserverlessApplicationImageConfiguration:
     def __init__(self, *, image_uri: builtins.str) -> None:
         '''
-        :param image_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#image_uri EmrserverlessApplication#image_uri}.
+        :param image_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#image_uri EmrserverlessApplication#image_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8109f1f74e26c5be4b1abc28dbbe4a206ff9071256f92fa6430a2978e2d1525c)
@@ -1430,7 +1430,7 @@ class EmrserverlessApplicationImageConfiguration:
 
     @builtins.property
     def image_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#image_uri EmrserverlessApplication#image_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#image_uri EmrserverlessApplication#image_uri}.'''
         result = self._values.get("image_uri")
         assert result is not None, "Required property 'image_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -1518,8 +1518,8 @@ class EmrserverlessApplicationInitialCapacity:
         initial_capacity_config: typing.Optional[typing.Union["EmrserverlessApplicationInitialCapacityInitialCapacityConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param initial_capacity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#initial_capacity_type EmrserverlessApplication#initial_capacity_type}.
-        :param initial_capacity_config: initial_capacity_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#initial_capacity_config EmrserverlessApplication#initial_capacity_config}
+        :param initial_capacity_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#initial_capacity_type EmrserverlessApplication#initial_capacity_type}.
+        :param initial_capacity_config: initial_capacity_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#initial_capacity_config EmrserverlessApplication#initial_capacity_config}
         '''
         if isinstance(initial_capacity_config, dict):
             initial_capacity_config = EmrserverlessApplicationInitialCapacityInitialCapacityConfig(**initial_capacity_config)
@@ -1535,7 +1535,7 @@ class EmrserverlessApplicationInitialCapacity:
 
     @builtins.property
     def initial_capacity_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#initial_capacity_type EmrserverlessApplication#initial_capacity_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#initial_capacity_type EmrserverlessApplication#initial_capacity_type}.'''
         result = self._values.get("initial_capacity_type")
         assert result is not None, "Required property 'initial_capacity_type' is missing"
         return typing.cast(builtins.str, result)
@@ -1546,7 +1546,7 @@ class EmrserverlessApplicationInitialCapacity:
     ) -> typing.Optional["EmrserverlessApplicationInitialCapacityInitialCapacityConfig"]:
         '''initial_capacity_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#initial_capacity_config EmrserverlessApplication#initial_capacity_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#initial_capacity_config EmrserverlessApplication#initial_capacity_config}
         '''
         result = self._values.get("initial_capacity_config")
         return typing.cast(typing.Optional["EmrserverlessApplicationInitialCapacityInitialCapacityConfig"], result)
@@ -1579,8 +1579,8 @@ class EmrserverlessApplicationInitialCapacityInitialCapacityConfig:
         worker_configuration: typing.Optional[typing.Union["EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param worker_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#worker_count EmrserverlessApplication#worker_count}.
-        :param worker_configuration: worker_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#worker_configuration EmrserverlessApplication#worker_configuration}
+        :param worker_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#worker_count EmrserverlessApplication#worker_count}.
+        :param worker_configuration: worker_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#worker_configuration EmrserverlessApplication#worker_configuration}
         '''
         if isinstance(worker_configuration, dict):
             worker_configuration = EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration(**worker_configuration)
@@ -1596,7 +1596,7 @@ class EmrserverlessApplicationInitialCapacityInitialCapacityConfig:
 
     @builtins.property
     def worker_count(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#worker_count EmrserverlessApplication#worker_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#worker_count EmrserverlessApplication#worker_count}.'''
         result = self._values.get("worker_count")
         assert result is not None, "Required property 'worker_count' is missing"
         return typing.cast(jsii.Number, result)
@@ -1607,7 +1607,7 @@ class EmrserverlessApplicationInitialCapacityInitialCapacityConfig:
     ) -> typing.Optional["EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration"]:
         '''worker_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#worker_configuration EmrserverlessApplication#worker_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#worker_configuration EmrserverlessApplication#worker_configuration}
         '''
         result = self._values.get("worker_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration"], result)
@@ -1653,9 +1653,9 @@ class EmrserverlessApplicationInitialCapacityInitialCapacityConfigOutputReferenc
         disk: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.
-        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.
-        :param disk: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.
+        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.
+        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.
+        :param disk: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.
         '''
         value = EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration(
             cpu=cpu, memory=memory, disk=disk
@@ -1671,8 +1671,8 @@ class EmrserverlessApplicationInitialCapacityInitialCapacityConfigOutputReferenc
     @jsii.member(jsii_name="workerConfiguration")
     def worker_configuration(
         self,
-    ) -> "EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfigurationOutputReference":
-        return typing.cast("EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfigurationOutputReference", jsii.get(self, "workerConfiguration"))
+    ) -> "EmrserverlessApplicationMaximumCapacityOutputReference":
+        return typing.cast("EmrserverlessApplicationMaximumCapacityOutputReference", jsii.get(self, "workerConfiguration"))
 
     @builtins.property
     @jsii.member(jsii_name="workerConfigurationInput")
@@ -1730,9 +1730,9 @@ class EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfigur
         disk: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.
-        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.
-        :param disk: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.
+        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.
+        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.
+        :param disk: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__307a965e64cc6b665cb828181bdc249ca3552b13b2c9f1c4d6bc5e48c8323730)
@@ -1748,21 +1748,21 @@ class EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfigur
 
     @builtins.property
     def cpu(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.'''
         result = self._values.get("cpu")
         assert result is not None, "Required property 'cpu' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def memory(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.'''
         result = self._values.get("memory")
         assert result is not None, "Required property 'memory' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def disk(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.'''
         result = self._values.get("disk")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1776,99 +1776,6 @@ class EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfigur
         return "EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfigurationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrserverlessApplication.EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfigurationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__32b85203790b2d264929469ed1046d6a531adc9cc050c4be1da72fd175e064a2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetDisk")
-    def reset_disk(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDisk", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="cpuInput")
-    def cpu_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "cpuInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="diskInput")
-    def disk_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "diskInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="memoryInput")
-    def memory_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "memoryInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="cpu")
-    def cpu(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "cpu"))
-
-    @cpu.setter
-    def cpu(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ebfe75a937be2093bcf9ab51e8c9950f746bee0584d453ef4c217b1779f7bccb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "cpu", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="disk")
-    def disk(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "disk"))
-
-    @disk.setter
-    def disk(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9afe601db63e5630af378967fc3174fe9a10ee70399bfc24abac63847825931b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "disk", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="memory")
-    def memory(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "memory"))
-
-    @memory.setter
-    def memory(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a263e34f400075b2b4d4cacb193cc78a390e66b68a30eba9e1fd91293ed9e3e5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "memory", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration"]:
-        return typing.cast(typing.Optional["EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bee390f005cbcc6c0b356fcd9073a86d4823efb32f5946d468ace6846810aaf4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class EmrserverlessApplicationInitialCapacityList(
@@ -1959,8 +1866,8 @@ class EmrserverlessApplicationInitialCapacityOutputReference(
         worker_configuration: typing.Optional[typing.Union["EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param worker_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#worker_count EmrserverlessApplication#worker_count}.
-        :param worker_configuration: worker_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#worker_configuration EmrserverlessApplication#worker_configuration}
+        :param worker_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#worker_count EmrserverlessApplication#worker_count}.
+        :param worker_configuration: worker_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#worker_configuration EmrserverlessApplication#worker_configuration}
         '''
         value = EmrserverlessApplicationInitialCapacityInitialCapacityConfig(
             worker_count=worker_count, worker_configuration=worker_configuration
@@ -2037,8 +1944,8 @@ class EmrserverlessApplicationInteractiveConfiguration:
         studio_enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param livy_endpoint_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#livy_endpoint_enabled EmrserverlessApplication#livy_endpoint_enabled}.
-        :param studio_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#studio_enabled EmrserverlessApplication#studio_enabled}.
+        :param livy_endpoint_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#livy_endpoint_enabled EmrserverlessApplication#livy_endpoint_enabled}.
+        :param studio_enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#studio_enabled EmrserverlessApplication#studio_enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b9f0fe5b32d58a28556cc468d988191ab84fac77226724e489073ef08b6f9f74)
@@ -2054,7 +1961,7 @@ class EmrserverlessApplicationInteractiveConfiguration:
     def livy_endpoint_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#livy_endpoint_enabled EmrserverlessApplication#livy_endpoint_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#livy_endpoint_enabled EmrserverlessApplication#livy_endpoint_enabled}.'''
         result = self._values.get("livy_endpoint_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2062,7 +1969,7 @@ class EmrserverlessApplicationInteractiveConfiguration:
     def studio_enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#studio_enabled EmrserverlessApplication#studio_enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#studio_enabled EmrserverlessApplication#studio_enabled}.'''
         result = self._values.get("studio_enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2184,7 +2091,7 @@ class EmrserverlessApplicationJobLevelCostAllocationConfiguration:
         enabled: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0b391320b31844dfd84fc99c7ceb4be8d2afedabf5de3c16ee456c22881ddacf)
@@ -2197,7 +2104,7 @@ class EmrserverlessApplicationJobLevelCostAllocationConfiguration:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2291,9 +2198,9 @@ class EmrserverlessApplicationMaximumCapacity:
         disk: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.
-        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.
-        :param disk: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.
+        :param cpu: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.
+        :param memory: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.
+        :param disk: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0444b98bf1f077817a389d0fc72edce3610588df5508bb49fe50fc764b18ca83)
@@ -2309,21 +2216,21 @@ class EmrserverlessApplicationMaximumCapacity:
 
     @builtins.property
     def cpu(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#cpu EmrserverlessApplication#cpu}.'''
         result = self._values.get("cpu")
         assert result is not None, "Required property 'cpu' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def memory(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#memory EmrserverlessApplication#memory}.'''
         result = self._values.get("memory")
         assert result is not None, "Required property 'memory' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def disk(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#disk EmrserverlessApplication#disk}.'''
         result = self._values.get("disk")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2452,10 +2359,10 @@ class EmrserverlessApplicationMonitoringConfiguration:
         s3_monitoring_configuration: typing.Optional[typing.Union["EmrserverlessApplicationMonitoringConfigurationS3MonitoringConfiguration", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_logging_configuration: cloudwatch_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#cloudwatch_logging_configuration EmrserverlessApplication#cloudwatch_logging_configuration}
-        :param managed_persistence_monitoring_configuration: managed_persistence_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#managed_persistence_monitoring_configuration EmrserverlessApplication#managed_persistence_monitoring_configuration}
-        :param prometheus_monitoring_configuration: prometheus_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#prometheus_monitoring_configuration EmrserverlessApplication#prometheus_monitoring_configuration}
-        :param s3_monitoring_configuration: s3_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#s3_monitoring_configuration EmrserverlessApplication#s3_monitoring_configuration}
+        :param cloudwatch_logging_configuration: cloudwatch_logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#cloudwatch_logging_configuration EmrserverlessApplication#cloudwatch_logging_configuration}
+        :param managed_persistence_monitoring_configuration: managed_persistence_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#managed_persistence_monitoring_configuration EmrserverlessApplication#managed_persistence_monitoring_configuration}
+        :param prometheus_monitoring_configuration: prometheus_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#prometheus_monitoring_configuration EmrserverlessApplication#prometheus_monitoring_configuration}
+        :param s3_monitoring_configuration: s3_monitoring_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#s3_monitoring_configuration EmrserverlessApplication#s3_monitoring_configuration}
         '''
         if isinstance(cloudwatch_logging_configuration, dict):
             cloudwatch_logging_configuration = EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfiguration(**cloudwatch_logging_configuration)
@@ -2487,7 +2394,7 @@ class EmrserverlessApplicationMonitoringConfiguration:
     ) -> typing.Optional["EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfiguration"]:
         '''cloudwatch_logging_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#cloudwatch_logging_configuration EmrserverlessApplication#cloudwatch_logging_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#cloudwatch_logging_configuration EmrserverlessApplication#cloudwatch_logging_configuration}
         '''
         result = self._values.get("cloudwatch_logging_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfiguration"], result)
@@ -2498,7 +2405,7 @@ class EmrserverlessApplicationMonitoringConfiguration:
     ) -> typing.Optional["EmrserverlessApplicationMonitoringConfigurationManagedPersistenceMonitoringConfiguration"]:
         '''managed_persistence_monitoring_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#managed_persistence_monitoring_configuration EmrserverlessApplication#managed_persistence_monitoring_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#managed_persistence_monitoring_configuration EmrserverlessApplication#managed_persistence_monitoring_configuration}
         '''
         result = self._values.get("managed_persistence_monitoring_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationMonitoringConfigurationManagedPersistenceMonitoringConfiguration"], result)
@@ -2509,7 +2416,7 @@ class EmrserverlessApplicationMonitoringConfiguration:
     ) -> typing.Optional["EmrserverlessApplicationMonitoringConfigurationPrometheusMonitoringConfiguration"]:
         '''prometheus_monitoring_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#prometheus_monitoring_configuration EmrserverlessApplication#prometheus_monitoring_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#prometheus_monitoring_configuration EmrserverlessApplication#prometheus_monitoring_configuration}
         '''
         result = self._values.get("prometheus_monitoring_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationMonitoringConfigurationPrometheusMonitoringConfiguration"], result)
@@ -2520,7 +2427,7 @@ class EmrserverlessApplicationMonitoringConfiguration:
     ) -> typing.Optional["EmrserverlessApplicationMonitoringConfigurationS3MonitoringConfiguration"]:
         '''s3_monitoring_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#s3_monitoring_configuration EmrserverlessApplication#s3_monitoring_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#s3_monitoring_configuration EmrserverlessApplication#s3_monitoring_configuration}
         '''
         result = self._values.get("s3_monitoring_configuration")
         return typing.cast(typing.Optional["EmrserverlessApplicationMonitoringConfigurationS3MonitoringConfiguration"], result)
@@ -2559,11 +2466,11 @@ class EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfigurat
         log_types: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfigurationLogTypes", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
-        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
-        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_group_name EmrserverlessApplication#log_group_name}.
-        :param log_stream_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_stream_name_prefix EmrserverlessApplication#log_stream_name_prefix}.
-        :param log_types: log_types block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_types EmrserverlessApplication#log_types}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
+        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_group_name EmrserverlessApplication#log_group_name}.
+        :param log_stream_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_stream_name_prefix EmrserverlessApplication#log_stream_name_prefix}.
+        :param log_types: log_types block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_types EmrserverlessApplication#log_types}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a5447184df8e677c3d516e0f5aa1ba516507bf514fe7ec0126c2788de14abffc)
@@ -2586,26 +2493,26 @@ class EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfigurat
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def encryption_key_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.'''
         result = self._values.get("encryption_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def log_group_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_group_name EmrserverlessApplication#log_group_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_group_name EmrserverlessApplication#log_group_name}.'''
         result = self._values.get("log_group_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def log_stream_name_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_stream_name_prefix EmrserverlessApplication#log_stream_name_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_stream_name_prefix EmrserverlessApplication#log_stream_name_prefix}.'''
         result = self._values.get("log_stream_name_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2615,7 +2522,7 @@ class EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfigurat
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfigurationLogTypes"]]]:
         '''log_types block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_types EmrserverlessApplication#log_types}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_types EmrserverlessApplication#log_types}
         '''
         result = self._values.get("log_types")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfigurationLogTypes"]]], result)
@@ -2645,8 +2552,8 @@ class EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfigurat
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#values EmrserverlessApplication#values}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#values EmrserverlessApplication#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__746c695579bcec43d4e262d02f7f3cdfd74c61f1ca2331f79ca503e550634f6f)
@@ -2659,14 +2566,14 @@ class EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfigurat
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#name EmrserverlessApplication#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#values EmrserverlessApplication#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#values EmrserverlessApplication#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2982,8 +2889,8 @@ class EmrserverlessApplicationMonitoringConfigurationManagedPersistenceMonitorin
         encryption_key_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
-        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9a71f1a18994543e60a3ec867416725089bb19763a3fb23f6b5f9a8a287750bb)
@@ -2999,13 +2906,13 @@ class EmrserverlessApplicationMonitoringConfigurationManagedPersistenceMonitorin
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def encryption_key_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.'''
         result = self._values.get("encryption_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3137,11 +3044,11 @@ class EmrserverlessApplicationMonitoringConfigurationOutputReference(
         log_types: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfigurationLogTypes", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
-        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
-        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_group_name EmrserverlessApplication#log_group_name}.
-        :param log_stream_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_stream_name_prefix EmrserverlessApplication#log_stream_name_prefix}.
-        :param log_types: log_types block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_types EmrserverlessApplication#log_types}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
+        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_group_name EmrserverlessApplication#log_group_name}.
+        :param log_stream_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_stream_name_prefix EmrserverlessApplication#log_stream_name_prefix}.
+        :param log_types: log_types block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_types EmrserverlessApplication#log_types}
         '''
         value = EmrserverlessApplicationMonitoringConfigurationCloudwatchLoggingConfiguration(
             enabled=enabled,
@@ -3161,8 +3068,8 @@ class EmrserverlessApplicationMonitoringConfigurationOutputReference(
         encryption_key_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
-        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#enabled EmrserverlessApplication#enabled}.
+        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
         '''
         value = EmrserverlessApplicationMonitoringConfigurationManagedPersistenceMonitoringConfiguration(
             enabled=enabled, encryption_key_arn=encryption_key_arn
@@ -3177,7 +3084,7 @@ class EmrserverlessApplicationMonitoringConfigurationOutputReference(
         remote_write_url: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param remote_write_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#remote_write_url EmrserverlessApplication#remote_write_url}.
+        :param remote_write_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#remote_write_url EmrserverlessApplication#remote_write_url}.
         '''
         value = EmrserverlessApplicationMonitoringConfigurationPrometheusMonitoringConfiguration(
             remote_write_url=remote_write_url
@@ -3193,8 +3100,8 @@ class EmrserverlessApplicationMonitoringConfigurationOutputReference(
         log_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
-        :param log_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_uri EmrserverlessApplication#log_uri}.
+        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
+        :param log_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_uri EmrserverlessApplication#log_uri}.
         '''
         value = EmrserverlessApplicationMonitoringConfigurationS3MonitoringConfiguration(
             encryption_key_arn=encryption_key_arn, log_uri=log_uri
@@ -3304,7 +3211,7 @@ class EmrserverlessApplicationMonitoringConfigurationPrometheusMonitoringConfigu
         remote_write_url: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param remote_write_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#remote_write_url EmrserverlessApplication#remote_write_url}.
+        :param remote_write_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#remote_write_url EmrserverlessApplication#remote_write_url}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__524ffd04ed6df35c74fbee0e6deec5820ac2a84b8f416fb12daa3429df4c153a)
@@ -3315,7 +3222,7 @@ class EmrserverlessApplicationMonitoringConfigurationPrometheusMonitoringConfigu
 
     @builtins.property
     def remote_write_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#remote_write_url EmrserverlessApplication#remote_write_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#remote_write_url EmrserverlessApplication#remote_write_url}.'''
         result = self._values.get("remote_write_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3403,8 +3310,8 @@ class EmrserverlessApplicationMonitoringConfigurationS3MonitoringConfiguration:
         log_uri: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
-        :param log_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_uri EmrserverlessApplication#log_uri}.
+        :param encryption_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.
+        :param log_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_uri EmrserverlessApplication#log_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d0ed16045dafbdbf6fe26be1dd6980ab723f77e3784fd6f16a301899290fae0b)
@@ -3418,13 +3325,13 @@ class EmrserverlessApplicationMonitoringConfigurationS3MonitoringConfiguration:
 
     @builtins.property
     def encryption_key_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#encryption_key_arn EmrserverlessApplication#encryption_key_arn}.'''
         result = self._values.get("encryption_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def log_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#log_uri EmrserverlessApplication#log_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#log_uri EmrserverlessApplication#log_uri}.'''
         result = self._values.get("log_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3533,8 +3440,8 @@ class EmrserverlessApplicationNetworkConfiguration:
         subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#security_group_ids EmrserverlessApplication#security_group_ids}.
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#subnet_ids EmrserverlessApplication#subnet_ids}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#security_group_ids EmrserverlessApplication#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#subnet_ids EmrserverlessApplication#subnet_ids}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b8b1ee93c58dc515c6b68f571f4c6cad18fab2d0c2e4a6fd40641796baa5f5be)
@@ -3548,13 +3455,13 @@ class EmrserverlessApplicationNetworkConfiguration:
 
     @builtins.property
     def security_group_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#security_group_ids EmrserverlessApplication#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#security_group_ids EmrserverlessApplication#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def subnet_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#subnet_ids EmrserverlessApplication#subnet_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#subnet_ids EmrserverlessApplication#subnet_ids}.'''
         result = self._values.get("subnet_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -3663,8 +3570,8 @@ class EmrserverlessApplicationRuntimeConfiguration:
         properties: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#classification EmrserverlessApplication#classification}.
-        :param properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#properties EmrserverlessApplication#properties}.
+        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#classification EmrserverlessApplication#classification}.
+        :param properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#properties EmrserverlessApplication#properties}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__befef0f5d39e80d84a71317152c4d6773e7d5ed919869e99800df436bb858ff6)
@@ -3678,14 +3585,14 @@ class EmrserverlessApplicationRuntimeConfiguration:
 
     @builtins.property
     def classification(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#classification EmrserverlessApplication#classification}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#classification EmrserverlessApplication#classification}.'''
         result = self._values.get("classification")
         assert result is not None, "Required property 'classification' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def properties(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#properties EmrserverlessApplication#properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#properties EmrserverlessApplication#properties}.'''
         result = self._values.get("properties")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -3855,8 +3762,8 @@ class EmrserverlessApplicationSchedulerConfiguration:
         queue_timeout_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param max_concurrent_runs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#max_concurrent_runs EmrserverlessApplication#max_concurrent_runs}.
-        :param queue_timeout_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#queue_timeout_minutes EmrserverlessApplication#queue_timeout_minutes}.
+        :param max_concurrent_runs: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#max_concurrent_runs EmrserverlessApplication#max_concurrent_runs}.
+        :param queue_timeout_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#queue_timeout_minutes EmrserverlessApplication#queue_timeout_minutes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__717cf337bfe0e59006383e6f90422ed7659e03d6be959eeec811ca9efda93894)
@@ -3870,13 +3777,13 @@ class EmrserverlessApplicationSchedulerConfiguration:
 
     @builtins.property
     def max_concurrent_runs(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#max_concurrent_runs EmrserverlessApplication#max_concurrent_runs}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#max_concurrent_runs EmrserverlessApplication#max_concurrent_runs}.'''
         result = self._values.get("max_concurrent_runs")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def queue_timeout_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emrserverless_application#queue_timeout_minutes EmrserverlessApplication#queue_timeout_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emrserverless_application#queue_timeout_minutes EmrserverlessApplication#queue_timeout_minutes}.'''
         result = self._values.get("queue_timeout_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3985,7 +3892,6 @@ __all__ = [
     "EmrserverlessApplicationInitialCapacityInitialCapacityConfig",
     "EmrserverlessApplicationInitialCapacityInitialCapacityConfigOutputReference",
     "EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration",
-    "EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfigurationOutputReference",
     "EmrserverlessApplicationInitialCapacityList",
     "EmrserverlessApplicationInitialCapacityOutputReference",
     "EmrserverlessApplicationInteractiveConfiguration",
@@ -4278,37 +4184,6 @@ def _typecheckingstub__307a965e64cc6b665cb828181bdc249ca3552b13b2c9f1c4d6bc5e48c
     cpu: builtins.str,
     memory: builtins.str,
     disk: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__32b85203790b2d264929469ed1046d6a531adc9cc050c4be1da72fd175e064a2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ebfe75a937be2093bcf9ab51e8c9950f746bee0584d453ef4c217b1779f7bccb(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9afe601db63e5630af378967fc3174fe9a10ee70399bfc24abac63847825931b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a263e34f400075b2b4d4cacb193cc78a390e66b68a30eba9e1fd91293ed9e3e5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bee390f005cbcc6c0b356fcd9073a86d4823efb32f5946d468ace6846810aaf4(
-    value: typing.Optional[EmrserverlessApplicationInitialCapacityInitialCapacityConfigWorkerConfiguration],
 ) -> None:
     """Type checking stubs"""
     pass

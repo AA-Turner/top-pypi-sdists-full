@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.create_social_video_body_aspect import CreateSocialVideoBodyAspect
+from ..models.create_social_video_body_template import CreateSocialVideoBodyTemplate
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="CreateSocialVideoBody")
@@ -26,6 +27,12 @@ class CreateSocialVideoBody:
         button (str | Unset):
         aspect (CreateSocialVideoBodyAspect | Unset): The clip's shape (1080x1920, 1080x1080 or 1920x1080); the credit
             price is the same. Default: CreateSocialVideoBodyAspect.VALUE_0.
+        template (CreateSocialVideoBodyTemplate | Unset): The clip's style: auto lets the AI pick; promo, quote,
+            listicle (numbered points), news, before_after or testimonial. The credit price is the same. Default:
+            CreateSocialVideoBodyTemplate.AUTO.
+        subtitles (str | Unset): Burned-in subtitles in another shipped language (row 15c); blank = none. `422`
+            `SUBTITLES_LOCALE` for a language we do not ship, `SUBTITLES_SAME_LANGUAGE` when it is the clip's own. Default:
+            ''.
     """
 
     org_id: UUID | Unset = UNSET
@@ -36,6 +43,8 @@ class CreateSocialVideoBody:
     accent: str | Unset = UNSET
     button: str | Unset = UNSET
     aspect: CreateSocialVideoBodyAspect | Unset = CreateSocialVideoBodyAspect.VALUE_0
+    template: CreateSocialVideoBodyTemplate | Unset = CreateSocialVideoBodyTemplate.AUTO
+    subtitles: str | Unset = ""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -59,6 +68,12 @@ class CreateSocialVideoBody:
         if not isinstance(self.aspect, Unset):
             aspect = self.aspect.value
 
+        template: str | Unset = UNSET
+        if not isinstance(self.template, Unset):
+            template = self.template.value
+
+        subtitles = self.subtitles
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -78,6 +93,10 @@ class CreateSocialVideoBody:
             field_dict["button"] = button
         if aspect is not UNSET:
             field_dict["aspect"] = aspect
+        if template is not UNSET:
+            field_dict["template"] = template
+        if subtitles is not UNSET:
+            field_dict["subtitles"] = subtitles
 
         return field_dict
 
@@ -110,6 +129,15 @@ class CreateSocialVideoBody:
         else:
             aspect = CreateSocialVideoBodyAspect(_aspect)
 
+        _template = d.pop("template", UNSET)
+        template: CreateSocialVideoBodyTemplate | Unset
+        if isinstance(_template, Unset):
+            template = UNSET
+        else:
+            template = CreateSocialVideoBodyTemplate(_template)
+
+        subtitles = d.pop("subtitles", UNSET)
+
         create_social_video_body = cls(
             org_id=org_id,
             text=text,
@@ -119,6 +147,8 @@ class CreateSocialVideoBody:
             accent=accent,
             button=button,
             aspect=aspect,
+            template=template,
+            subtitles=subtitles,
         )
 
         create_social_video_body.additional_properties = d

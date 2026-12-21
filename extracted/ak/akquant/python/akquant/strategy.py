@@ -273,6 +273,8 @@ class InstrumentSnapshot:
     margin_ratio: float
     tick_size: float
     lot_size: float
+    min_quantity: Optional[float] = None
+    quantity_step: Optional[float] = None
     option_margin_model: Optional[InstrumentOptionMarginModelName] = None
     option_type: Optional[InstrumentOptionTypeName] = None
     strike_price: Optional[float] = None
@@ -476,6 +478,9 @@ class Strategy:
     # run_backtest / run_from_checkpoint 写 True: schedule_* 拿不到交易日列表时据此
     # 报错, 而不是落到实盘的逐次登记(单独构造的实例不受影响)。
     _framework_in_backtest: bool
+    # 本次运行的申报规则对象(run_backtest / run_live / run_from_checkpoint 的
+    # board_rules): 预检时按行情时间解析当日交易状态(停牌等). 不入存档.
+    _board_rules_resolver: Any = None
     _framework_emit_previous_portfolio_snapshot: bool
     _framework_current_callback: Optional[str]
     _framework_current_order: Optional[Any]

@@ -43,6 +43,7 @@ from cayu._task_wait import (
     CapturedAwaitableOutcome,
     await_shielded_task_outcome,
     capture_awaitable_outcome,
+    redeliver_task_cancellation,
     restore_task_cancellation_requests,
 )
 from cayu._validation import (
@@ -404,7 +405,8 @@ _COMMAND_VALIDATION_LOCATIONS = frozenset(
 _SAFE_COMMAND_SHAPE_MESSAGES = frozenset(
     {
         "Process commands require non-empty argv.",
-        "Process argv entries must be non-empty strings.",
+        "Process argv entries must be strings.",
+        "Process argv must start with a program name.",
         "Process commands cannot define shell script.",
         "Shell commands require a non-empty script.",
         "Shell commands cannot define argv.",
@@ -895,6 +897,9 @@ class ExecCommand(_CommandValidationModel):
 
     `argv` is the default safe process form. `shell` is reserved for explicit
     shell scripts where parsing, expansion, and quoting are intentional.
+    The first `argv` entry names the program. Every later one reaches it
+    unchanged, empty strings included, except in a brokered sandbox, which
+    refuses empty and blank ones before it runs anything.
     """
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -936,9 +941,12 @@ class ExecCommand(_CommandValidationModel):
             if not self.argv:
                 raise ValueError("Process commands require non-empty argv.")
             for item in self.argv:
-                if type(item) is not str or not item.strip():
-                    raise ValueError("Process argv entries must be non-empty strings.")
+                if type(item) is not str:
+                    raise ValueError("Process argv entries must be strings.")
                 require_durable_text(item, "Process argv entry")
+            # Only the program needs a name; an empty argument is a value tools read.
+            if not self.argv[0].strip():
+                raise ValueError("Process argv must start with a program name.")
             if self.shell is not None:
                 raise ValueError("Process commands cannot define shell script.")
         if self.kind == "shell":
@@ -1211,6 +1219,13 @@ class Runner(ABC):
     transport caps output declares the cap for ASCII output, so callers such as
     guarded workspace reads can size requests to fit instead of being cut off.
     Runner wrappers must preserve the declaration.
+    """
+    max_exec_stdin_bytes: int | None = None
+    """The most UTF-8 bytes of ``stdin`` one command takes; a longer one is refused.
+
+    ``None`` means the runner declares no bound. A runner whose transport bounds
+    stdin declares it, so callers such as guarded workspace writes can split what
+    they send. Runner wrappers must preserve the declaration.
     """
     _environment_authority_lock: ClassVar[threading.Lock] = threading.Lock()
 
@@ -1774,7 +1789,7 @@ class Runner(ABC):
             attach_cancellation_artifacts(outcome.cancellation, result.artifacts)
             if failure is not None:
                 attach_runner_cancellation_failure(outcome.cancellation, failure)
-            restore_task_cancellation_requests(
+            await redeliver_task_cancellation(
                 outcome.cancellation_requests_consumed,
                 cancellation=outcome.cancellation,
             )
@@ -1829,12 +1844,15 @@ class Runner(ABC):
         elif captured is not None:
             self._record_terminal_lifecycle(task)
         cancellation = outcome.cancellation
-        restore_task_cancellation_requests(
-            outcome.cancellation_requests_consumed, cancellation=cancellation
-        )
         if failure is not None and _contains_runner_fatal_signal(failure):
+            restore_task_cancellation_requests(
+                outcome.cancellation_requests_consumed, cancellation=cancellation
+            )
             raise failure
         if cancellation is not None:
+            await redeliver_task_cancellation(
+                outcome.cancellation_requests_consumed, cancellation=cancellation
+            )
             if failure is not None:
                 attach_runner_cancellation_failure(cancellation, failure)
                 raise cancellation from failure

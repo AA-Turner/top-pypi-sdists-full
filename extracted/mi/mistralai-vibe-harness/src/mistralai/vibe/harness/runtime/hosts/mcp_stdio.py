@@ -28,6 +28,7 @@ from ..capabilities.models import (
 )
 from ..capabilities.plugin_mount import PluginMount, moved_roots
 from ..capabilities.plugins.mcp import McpCapabilityHost, McpToolCallRequest
+from ..capabilities.tool_start_up import tool_start_up
 from ..logging import get_logger
 from ..process_transport import (
     BackgroundProcessTransport,
@@ -198,7 +199,10 @@ class McpStdioCapabilityHost(McpCapabilityHost):
         request: McpToolCallRequest,
     ) -> McpToolCallResult:
         source = _require_stdio_source(request.source)
-        process = await self._process_for(source)
+        # Mounting the plugin's files, or finding the server's last start, sends nothing to the
+        # tool yet; the process's `request` marks the server's own start.
+        with tool_start_up():
+            process = await self._process_for(source)
         try:
             payload = await process.request(
                 "tools/call",
@@ -528,7 +532,10 @@ class _McpStdioProcess:
                 self._action_id,
                 f"{method}-{self._instance_id}-{next(self._discovery_numbers)}",
             )
-        process_id = await self._wait_until_ready()
+        # Starting the server and its MCP handshake send nothing to a tool yet: an app's call
+        # whose limit passes here answers that its tool did not run.
+        with tool_start_up():
+            process_id = await self._wait_until_ready()
         return await self._send(
             process_id,
             method,

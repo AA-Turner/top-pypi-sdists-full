@@ -21,6 +21,7 @@ def ess(
     method="bulk",
     relative=False,
     prob=None,
+    circular=False,
     chain_axis=0,
     draw_axis=1,
 ):
@@ -65,6 +66,13 @@ def ess(
         Return relative ess ``ress = ess / n``
     prob : float, or tuple of two floats, optional
         Probability value for "tail", "quantile" or "local" ess functions.
+        For "tail", a float ``p`` uses the ``p`` and ``1 - p`` quantiles.
+        If not given for labeled data, "tail" uses the ends of the
+        ``rcParams["stats.ci_prob"]`` central interval, the same quantiles as
+        :func:`~arviz_stats.eti`.
+    circular : bool, default False
+        Whether the data are angles in radians. If True, the ESS is computed on the deviations
+        from the circular mean, wrapped to :math:`[-\pi, \pi)`.
     chain_axis, draw_axis : int, optional
         Integer indicators of the axis that correspond to the chain and the draw dimension.
         `chain_axis` can be ``None``.
@@ -111,13 +119,14 @@ def ess(
             method=method,
             relative=relative,
             prob=prob,
+            circular=circular,
             chain_axis=chain_axis,
             draw_axis=draw_axis,
         )
 
     if isinstance(data, xr.core.groupby.DataArrayGroupBy | xr.core.groupby.DatasetGroupBy):
         # Make sure the grouped dimension is added as one of the dimensions to be reduced
-        sample_dims = list(set(validate_dims(sample_dims)).union(data.group1d.dims))
+        sample_dims = list(dict.fromkeys([*validate_dims(sample_dims), *data.group1d.dims]))
         return data.map(
             ess,
             sample_dims=sample_dims,
@@ -126,13 +135,14 @@ def ess(
             method=method,
             relative=relative,
             prob=prob,
+            circular=circular,
         )
 
     if isinstance(data, xr.DataArray):
         if coords is not None:
             data = data.sel(coords)
         return data.azstats.ess(
-            sample_dims=sample_dims, method=method, relative=relative, prob=prob
+            sample_dims=sample_dims, method=method, relative=relative, prob=prob, circular=circular
         )
 
     if isinstance(data, xr.DataTree):
@@ -142,7 +152,12 @@ def ess(
         if coords is not None:
             data = data.sel(coords)
         return data.azstats.ess(
-            sample_dims=sample_dims, group=group, method=method, relative=relative, prob=prob
+            sample_dims=sample_dims,
+            group=group,
+            method=method,
+            relative=relative,
+            prob=prob,
+            circular=circular,
         )
 
     data = convert_to_dataset(data, group=group)
@@ -151,7 +166,9 @@ def ess(
     if coords is not None:
         data = data.sel(coords)
 
-    return data.azstats.ess(sample_dims=sample_dims, method=method, relative=relative, prob=prob)
+    return data.azstats.ess(
+        sample_dims=sample_dims, method=method, relative=relative, prob=prob, circular=circular
+    )
 
 
 def rhat(
@@ -162,6 +179,7 @@ def rhat(
     filter_vars=None,
     coords=None,
     method="rank",
+    circular=False,
     chain_axis=0,
     draw_axis=1,
 ):
@@ -198,6 +216,9 @@ def rhat(
         of the data for which to perform the computation.
     method : {"rank", "identity", "split", "z_scale", "folded"}, default "rank"
         Select the R-hat computation method. See Notes section for more details.
+    circular : bool, default False
+        Whether to treat the data as angles in radians. If True, R-hat is computed on the
+        deviations from the circular mean, wrapped to :math:`[-\pi, \pi)`.
     chain_axis, draw_axis : int, optional
         Integer indicators of the axis that correspond to the chain and the draw dimension.
         `chain_axis` can be ``None``.
@@ -265,25 +286,27 @@ def rhat(
         return get_array_function("rhat")(
             data,
             method=method,
+            circular=circular,
             chain_axis=chain_axis,
             draw_axis=draw_axis,
         )
 
     if isinstance(data, xr.core.groupby.DataArrayGroupBy | xr.core.groupby.DatasetGroupBy):
         # Make sure the grouped dimension is added as one of the dimensions to be reduced
-        sample_dims = list(set(validate_dims(sample_dims)).union(data.group1d.dims))
+        sample_dims = list(dict.fromkeys([*validate_dims(sample_dims), *data.group1d.dims]))
         return data.map(
             rhat,
             sample_dims=sample_dims,
             var_names=var_names,
             coords=coords,
             method=method,
+            circular=circular,
         )
 
     if isinstance(data, xr.DataArray):
         if coords is not None:
             data = data.sel(coords)
-        return data.azstats.rhat(sample_dims=sample_dims, method=method)
+        return data.azstats.rhat(sample_dims=sample_dims, method=method, circular=circular)
 
     if isinstance(data, xr.DataTree):
         data = data.azstats.filter_vars(
@@ -291,7 +314,9 @@ def rhat(
         ).datatree
         if coords is not None:
             data = data.sel(coords)
-        return data.azstats.rhat(sample_dims=sample_dims, group=group, method=method)
+        return data.azstats.rhat(
+            sample_dims=sample_dims, group=group, method=method, circular=circular
+        )
 
     data = convert_to_dataset(data, group=group)
 
@@ -299,7 +324,7 @@ def rhat(
     if coords is not None:
         data = data.sel(coords)
 
-    return data.azstats.rhat(sample_dims=sample_dims, method=method)
+    return data.azstats.rhat(sample_dims=sample_dims, method=method, circular=circular)
 
 
 def rhat_nested(
@@ -333,8 +358,12 @@ def rhat_nested(
         - xarray object: apply dimension aware function to all relevant subsets
         - others: passed to :func:`arviz_base.convert_to_dataset`
 
-        At least 2 posterior chains are needed to compute this diagnostic of one or more
-        stochastic parameters.
+        At least 2 superchains are needed to compute this diagnostic. Each superchain
+        must contain at least 2 chains, or each chain must have at least 2 draws, so that
+        the within-superchain variance can be estimated. The split-based methods ("rank",
+        "split", "folded", "z_scale") split each chain in two and therefore need at least
+        2 draws per chain. ``method="identity"`` works with a single draw per chain and is
+        the estimator exactly as defined in Margossian et al. (2024) [1]_.
 
     sample_dims : iterable of hashable, optional
         Dimensions to be considered sample dimensions and are to be reduced.
@@ -352,6 +381,9 @@ def rhat_nested(
         - "folded"
         - "z_scale"
         - "identity"
+
+        ``"identity"`` matches the definition in [1]_ and the ``posterior`` R package;
+        the other methods first apply the split/rank/fold transformations of [2]_.
     coords : dict, optional
         Dictionary of dimension/index names to coordinate values defining a subset
         of the data for which to perform the computation.
@@ -374,6 +406,27 @@ def rhat_nested(
     ess : Estimate the effective sample size (ess).
     plot_forest : Forest plot to compare HDI intervals from a number of distributions.
 
+    Examples
+    --------
+    Calculate nested R-hat with two superchains of two chains each:
+
+    .. ipython::
+
+        In [1]: from arviz_base import load_arviz_data
+           ...: import arviz_stats as azs
+           ...: data = load_arviz_data('centered_eight')
+           ...: azs.rhat_nested(data, superchain_ids=[0, 0, 1, 1])
+
+    With a single draw per chain the split-based methods return nan; use
+    ``method="identity"``:
+
+    .. ipython::
+
+        In [1]: import numpy as np
+           ...: rng = np.random.default_rng(0)
+           ...: samples = rng.normal(size=(8, 1))
+           ...: azs.rhat_nested(samples, superchain_ids=[0, 0, 0, 0, 1, 1, 1, 1], method="identity")
+
     References
     ----------
     .. [1] Margossian et al. *Nested R-hat: Assessing the convergence of
@@ -395,7 +448,7 @@ def rhat_nested(
 
     if isinstance(data, xr.core.groupby.DataArrayGroupBy | xr.core.groupby.DatasetGroupBy):
         # Make sure the grouped dimension is added as one of the dimensions to be reduced
-        sample_dims = list(set(validate_dims(sample_dims)).union(data.group1d.dims))
+        sample_dims = list(dict.fromkeys([*validate_dims(sample_dims), *data.group1d.dims]))
         return data.map(
             rhat_nested,
             sample_dims=sample_dims,
@@ -526,7 +579,7 @@ def mcse(
 
     if isinstance(data, xr.core.groupby.DataArrayGroupBy | xr.core.groupby.DatasetGroupBy):
         # Make sure the grouped dimension is added as one of the dimensions to be reduced
-        sample_dims = list(set(validate_dims(sample_dims)).union(data.group1d.dims))
+        sample_dims = list(dict.fromkeys([*validate_dims(sample_dims), *data.group1d.dims]))
         return data.map(
             mcse,
             sample_dims=sample_dims,
@@ -652,6 +705,7 @@ def diagnose(
     bfmi_threshold=0.3,
     show_diagnostics=True,
     return_diagnostics=False,
+    stats=None,
 ):
     """Run comprehensive diagnostic checks for MCMC sampling.
 
@@ -685,15 +739,15 @@ def diagnose(
     group : str, default "posterior"
         Group to check for convergence diagnostics (R-hat, ESS).
     rhat_max : float, default 1.01
-        Maximum acceptable R-hat value. Parameters with R-hat > rhat_max
-        will be flagged.
+        Maximum acceptable R-hat value. R-hat is the maximum of the rank-normalized and
+        folded rank-normalized R-hat. Parameters with R-hat > rhat_max will be flagged.
     ess_min_ratio : float, default 0.001
-        Minimum acceptable ratio of ESS to total samples. Parameters with
-        ESS/N < ess_min_ratio will be flagged.
+        Minimum acceptable ratio of ESS to total samples. ESS is the minimum of the
+        bulk and tail ESS. Parameters with ESS/N < ess_min_ratio will be flagged.
     ess_threshold : int, optional
-        Minimum acceptable ESS value. Parameters with ESS < ess_threshold
-        will be flagged. Defaults to 100 * number of chains. If None and the chain
-        dimension is not present, this check will be skipped.
+        Minimum acceptable ESS value, compared with the minimum of the bulk and tail ESS.
+        Parameters with ESS < ess_threshold will be flagged. Defaults to 100 * number of
+        chains. If None and the chain dimension is not present, this check will be skipped.
     bfmi_threshold : float, default 0.3
         Minimum acceptable E-BFMI value. Values below this threshold indicate
         potential issues with the sampler's exploration.
@@ -702,6 +756,18 @@ def diagnose(
     return_diagnostics : bool, default False
         If True, return a dictionary with detailed diagnostic results in addition
         to the boolean has_errors flag.
+    stats : dict, optional
+        Pre-computed diagnostics to use instead of computing them, for example to use
+        :func:`rhat_nested` or a tail ESS with a different ``prob``. Valid keys are:
+
+        - "rhat": replaces the maximum of the rank-normalized and folded R-hat.
+        - "ess": replaces the minimum of the bulk and tail ESS. It is used for both
+          the ``ess_min_ratio`` and the ``ess_threshold`` checks.
+        - "bfmi": replaces the E-BFMI values, one per chain.
+
+        "rhat" and "ess" must be Datasets or DataTrees and "bfmi" a DataArray or a
+        DataTree with an "energy" variable. Pre-computed values are not filtered
+        by ``var_names``, ``filter_vars`` or ``coords``.
 
     Returns
     -------
@@ -786,12 +852,27 @@ def diagnose(
         if n_divergent > 0:
             has_errors = True
             pct = diagnostics_results["divergent"]["pct"]
+            inference_library = dt.attrs.get("inference_library", "").lower()
+
+            param_mapping = {
+                "pymc": "target_accept",
+                "stan": "adapt_delta",
+                "cmdstanpy": "adapt_delta",
+                "numpyro": "adapt_step_size",
+                "pyro": "adapt_step_size",
+                "blackjax": "target_acceptance_rate",
+                "tensorflow_probability": "target_accept_prob",
+                "tfp": "target_accept_prob",
+            }
+
+            param_name = param_mapping.get(inference_library, "target acceptance rate")
+
             messages.append(
                 f"{n_divergent} of {total_samples} ({pct:.2f}%) transitions ended with a "
                 "divergence.\n"
                 "These divergent transitions indicate that HMC is not fully able to explore "
                 "the posterior distribution.\n"
-                "Try increasing adapt delta closer to 1.\n"
+                f"Try increasing the {param_name} parameter closer to 1.\n"
                 "If this doesn't remove all divergences, try to reparameterize the model."
             )
         else:
@@ -823,7 +904,12 @@ def diagnose(
 
     # Check E-BFMI
     if sample_stats_available and "energy" in sample_stats:
-        bfmi_values = bfmi(dt, sample_dims=sample_dims)["energy"]
+        if stats is not None and "bfmi" in stats:
+            bfmi_values = stats["bfmi"]
+            if hasattr(bfmi_values, "dataset"):
+                bfmi_values = bfmi_values.dataset["energy"]
+        else:
+            bfmi_values = bfmi(dt, sample_dims=sample_dims)["energy"]
 
         low_bfmi = bfmi_values < bfmi_threshold
         chain_dim = low_bfmi.dims[0]
@@ -850,26 +936,30 @@ def diagnose(
             messages.append("E-BFMI satisfactory for all chains.")
 
     # Check ESS
-    ess_bulk = ess(
-        dt,
-        sample_dims=sample_dims,
-        group=group,
-        var_names=var_names,
-        filter_vars=filter_vars,
-        coords=coords,
-        method="bulk",
-    )
-    ess_tail = ess(
-        dt,
-        sample_dims=sample_dims,
-        group=group,
-        var_names=var_names,
-        filter_vars=filter_vars,
-        coords=coords,
-        method="tail",
-    )
-
-    ess_min = np.minimum(ess_bulk.dataset, ess_tail.dataset)
+    if stats is not None and "ess" in stats:
+        ess_min = stats["ess"]
+        if hasattr(ess_min, "dataset"):
+            ess_min = ess_min.dataset
+    else:
+        ess_bulk = ess(
+            dt,
+            sample_dims=sample_dims,
+            group=group,
+            var_names=var_names,
+            filter_vars=filter_vars,
+            coords=coords,
+            method="bulk",
+        )
+        ess_tail = ess(
+            dt,
+            sample_dims=sample_dims,
+            group=group,
+            var_names=var_names,
+            filter_vars=filter_vars,
+            coords=coords,
+            method="tail",
+        )
+        ess_min = np.minimum(ess_bulk.dataset, ess_tail.dataset)
     ess_ratio = ess_min / total_samples
     bad_ess_params = [var for var in ess_ratio.data_vars if (ess_ratio[var] < ess_min_ratio).any()]
 
@@ -904,7 +994,7 @@ def diagnose(
 
     if ess_threshold is not None:
         below_minimum_params = [
-            var for var in ess_bulk.ds.data_vars if (ess_bulk.ds[var] < ess_threshold).any()
+            var for var in ess_min.data_vars if (ess_min[var] < ess_threshold).any()
         ]
 
         if below_minimum_params:
@@ -921,26 +1011,30 @@ def diagnose(
             messages.append("Effective sample size satisfactory for all parameters.")
 
     # Check R-hat
-    rhat_rank = rhat(
-        dt,
-        sample_dims=sample_dims,
-        group=group,
-        var_names=var_names,
-        filter_vars=filter_vars,
-        coords=coords,
-        method="rank",
-    )
-    rhat_folded = rhat(
-        dt,
-        sample_dims=sample_dims,
-        group=group,
-        var_names=var_names,
-        filter_vars=filter_vars,
-        coords=coords,
-        method="folded",
-    )
-
-    rhat_max_vals = np.maximum(rhat_rank.dataset, rhat_folded.dataset)
+    if stats is not None and "rhat" in stats:
+        rhat_max_vals = stats["rhat"]
+        if hasattr(rhat_max_vals, "dataset"):
+            rhat_max_vals = rhat_max_vals.dataset
+    else:
+        rhat_rank = rhat(
+            dt,
+            sample_dims=sample_dims,
+            group=group,
+            var_names=var_names,
+            filter_vars=filter_vars,
+            coords=coords,
+            method="rank",
+        )
+        rhat_folded = rhat(
+            dt,
+            sample_dims=sample_dims,
+            group=group,
+            var_names=var_names,
+            filter_vars=filter_vars,
+            coords=coords,
+            method="folded",
+        )
+        rhat_max_vals = np.maximum(rhat_rank.dataset, rhat_folded.dataset)
     bad_rhat_params = [
         var for var in rhat_max_vals.data_vars if (rhat_max_vals[var] > rhat_max).any()
     ]
@@ -966,6 +1060,11 @@ def diagnose(
 
     if not has_errors:
         messages.append("\nProcessing complete, no problems detected.")
+    else:
+        messages.append(
+            "\nFor more information on how to interpret and address sampling issues, please check "
+            "https://arviz-devs.github.io/EABM/Chapters/MCMC_diagnostics.html"
+        )
 
     if show_diagnostics:
         print("\n".join(messages), file=sys.stdout)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -16,6 +17,7 @@ from dreamscale.policy.run_loop import (
 )
 from dreamscale.policy.runtime.action_smoothing import validate_normalized_grippers
 from dreamscale.policy.runtime.contract import resolve_runtime_contract
+from dreamscale.policy.runtime.savgol import apply_savgol_actions, resolve_savgol
 from dreamscale.policy.telemetry import RunTelemetryAccumulator, publish_run_summary
 from dreamscale.policy.types import (
     ActionEvent,
@@ -64,6 +66,8 @@ async def run_sync(
         or strategy.chunk_size not in (None, contract.chunk_size)
     ):
         raise ValueError("strategy must match the adapter's execution contract")
+    savgol = resolve_savgol(strategy.savgol, contract)
+    executed_history: deque[tuple[float, ...]] = deque(maxlen=max(2, savgol.half_window))
     execution_size = contract.execution_chunk_size
     fewest_rows = contract.fewest_chunk_rows
     # An episode history counts the robot's executed actions (InternW0-Δ): each request
@@ -146,6 +150,11 @@ async def run_sync(
             actions = tuple(tuple(float(v) for v in row) for row in values)
             for action in actions:
                 validate_normalized_grippers(action, contract.normalized_gripper_indices)
+            sg_window: int | None = None
+            if savgol.enabled:
+                actions, sg_window = apply_savgol_actions(
+                    actions, savgol=savgol, executed_history=tuple(executed_history),
+                )
             timing = _timing_event_from_result(chunk)
             telemetry.record(timing)
             emit("on_timing", timing)
@@ -175,6 +184,8 @@ async def run_sync(
                     0,
                     0,
                     0.0,
+                    savgol=savgol.enabled,
+                    savgol_window_steps=sg_window,
                 ),
             )
             emit(
@@ -204,6 +215,7 @@ async def run_sync(
                     executor=executor,
                 )
                 accepted = _accepted_action(result, action)
+                executed_history.append(accepted)
                 emit(
                     "on_dispatch",
                     DispatchEvent(

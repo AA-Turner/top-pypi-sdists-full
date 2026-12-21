@@ -4,6 +4,7 @@ import typing
 
 import typing_extensions
 from .doc_ai_error_detail import DocAiErrorDetailParams
+from .doc_ai_error_model_error import DocAiErrorModelErrorParams
 
 
 class DocAiErrorModelParams(typing_extensions.TypedDict):
@@ -35,4 +36,34 @@ class DocAiErrorModelParams(typing_extensions.TypedDict):
     errors: typing_extensions.NotRequired[typing.Sequence[DocAiErrorDetailParams]]
     """
     Optional list of individual error details.
+    """
+
+    code: typing_extensions.NotRequired[str]
+    """
+    Machine-readable error code, for example `RESULTS_NOT_READY` or `MODEL_INVALID`.
+    """
+
+    message: typing_extensions.NotRequired[str]
+    """
+    The error message without the code prefix.
+    """
+
+    error: typing_extensions.NotRequired[DocAiErrorModelErrorParams]
+    """
+    Present on some errors only, so check the HTTP status and `code` instead. When present, it is `true`, or on a billing error (`402`, and some `403` responses) an object that repeats `code`, `message` and `request_id`.
+    """
+
+    request_id: typing_extensions.NotRequired[str]
+    """
+    The request's ID. Quote it when you contact support.
+    """
+
+    retryable: typing_extensions.NotRequired[bool]
+    """
+    Whether the same request may succeed if you retry it later.
+    """
+
+    job_status: typing_extensions.NotRequired[str]
+    """
+    On a `409` from the results endpoint: the job's current status.
     """

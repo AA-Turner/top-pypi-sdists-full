@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, TypeVar
+from uuid import UUID
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.app_sumo_uptime_claim_result_code import AppSumoUptimeClaimResultCode
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="AppSumoUptimeClaimResult")
+
+
+@_attrs_define
+class AppSumoUptimeClaimResult:
+    """
+    Attributes:
+        claimed (bool):
+        org_id (UUID | Unset):
+        purchase_id (UUID | Unset):
+        code (AppSumoUptimeClaimResultCode | Unset):
+    """
+
+    claimed: bool
+    org_id: UUID | Unset = UNSET
+    purchase_id: UUID | Unset = UNSET
+    code: AppSumoUptimeClaimResultCode | Unset = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        claimed = self.claimed
+
+        org_id: str | Unset = UNSET
+        if not isinstance(self.org_id, Unset):
+            org_id = str(self.org_id)
+
+        purchase_id: str | Unset = UNSET
+        if not isinstance(self.purchase_id, Unset):
+            purchase_id = str(self.purchase_id)
+
+        code: str | Unset = UNSET
+        if not isinstance(self.code, Unset):
+            code = self.code.value
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "claimed": claimed,
+            }
+        )
+        if org_id is not UNSET:
+            field_dict["org_id"] = org_id
+        if purchase_id is not UNSET:
+            field_dict["purchase_id"] = purchase_id
+        if code is not UNSET:
+            field_dict["code"] = code
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        claimed = d.pop("claimed")
+
+        _org_id = d.pop("org_id", UNSET)
+        org_id: UUID | Unset
+        if isinstance(_org_id, Unset):
+            org_id = UNSET
+        else:
+            org_id = UUID(_org_id)
+
+        _purchase_id = d.pop("purchase_id", UNSET)
+        purchase_id: UUID | Unset
+        if isinstance(_purchase_id, Unset):
+            purchase_id = UNSET
+        else:
+            purchase_id = UUID(_purchase_id)
+
+        _code = d.pop("code", UNSET)
+        code: AppSumoUptimeClaimResultCode | Unset
+        if isinstance(_code, Unset):
+            code = UNSET
+        else:
+            code = AppSumoUptimeClaimResultCode(_code)
+
+        app_sumo_uptime_claim_result = cls(
+            claimed=claimed,
+            org_id=org_id,
+            purchase_id=purchase_id,
+            code=code,
+        )
+
+        app_sumo_uptime_claim_result.additional_properties = d
+        return app_sumo_uptime_claim_result
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

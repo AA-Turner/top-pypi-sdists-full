@@ -22,7 +22,7 @@ class ConnectSandbox:
         timeout (int): Timeout in seconds from the current time after which the sandbox should expire
     """
 
-    timeout: int
+    timeout: Union[Unset, int] = UNSET
     allow_public_traffic: Union[Unset, bool] = UNSET
     network: Union[Unset, "SandboxNetworkConfig"] = UNSET
     secure: Union[Unset, bool] = UNSET
@@ -40,11 +40,8 @@ class ConnectSandbox:
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
-        field_dict.update(
-            {
-                "timeout": timeout,
-            }
-        )
+        if timeout is not UNSET:
+            field_dict["timeout"] = timeout
         if allow_public_traffic is not UNSET:
             field_dict["allowPublicTraffic"] = allow_public_traffic
         if network is not UNSET:
@@ -70,7 +67,7 @@ class ConnectSandbox:
 
         secure = d.pop("secure", UNSET)
 
-        timeout = d.pop("timeout")
+        timeout = d.pop("timeout", UNSET)
 
         connect_sandbox = cls(
             timeout=timeout,

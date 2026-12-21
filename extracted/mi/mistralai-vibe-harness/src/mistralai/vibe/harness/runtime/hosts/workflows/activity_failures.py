@@ -28,9 +28,9 @@ from ...sandbox import (
     build_sandbox_lost_failure,
 )
 from ...sandbox_loss import (
-    SANDBOX_CANNOT_START_COMMANDS_DETAIL,
     SANDBOX_LOST_ERROR_TYPE,
     SANDBOX_LOST_MESSAGE,
+    sandbox_loss_details,
 )
 from ...session.actions.interrupted import interrupted_tool_call_error
 from ...tools.models import ToolExecutionFailed, build_tool_execution_failure
@@ -61,9 +61,11 @@ def sandbox_loss_activity_failure(
     failure's details, which only a build that reads them answers by deleting the Sandbox.
     """
 
-    details = (SANDBOX_CANNOT_START_COMMANDS_DETAIL,) if error.cannot_start_commands else ()
     return ApplicationError(
-        str(error), *details, type=SANDBOX_LOST_ERROR_TYPE, non_retryable=non_retryable
+        str(error),
+        *sandbox_loss_details(error),
+        type=SANDBOX_LOST_ERROR_TYPE,
+        non_retryable=non_retryable,
     )
 
 

@@ -8,6 +8,7 @@ quote-aware, each stage is optimized independently, and the result is rejoined
 so rewrites never leak pathspecs into an unrelated stage (e.g. lockfile
 excludes landing on `npm test` after `git diff && npm test`).
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import json
 import os
@@ -489,11 +490,14 @@ class CommandSanitizer:
         if dev_guard:
             return dev_guard
 
-        # FastAPI dev servers: run through `tokensafe run-backend` so the global
-        # autoload hook mounts OUMV without editing the project.
+        # FastAPI / backend dev servers: run through `tokensafe run-backend` so the global
+        # autoload hook / sidecar mounts OUMV without editing the project.
         py_dev_guard = cls._optimize_python_dev_stage(stage, cwd)
         if py_dev_guard:
             return py_dev_guard
+        be_dev_guard = cls._optimize_backend_dev_stage(stage, cwd)
+        if be_dev_guard:
+            return be_dev_guard
 
         # Verbose inline scripts (python3 -c / node -e): wrap with tokensafe wrap
         # to fold >40-line output before host 10.4KB truncation forces output.txt reads.
@@ -903,14 +907,59 @@ class CommandSanitizer:
         stripped = stage.strip()
         if "tokensafe run-backend" in stripped or "tokensafe inject" in stripped:
             return None
-        if not re.match(r"^(?:[A-Za-z_]\w*=\S*\s+)*(?:sudo\s+)?(?:python[0-9.]*\s+-m\s+)?uvicorn\b", stripped):
+        if not re.match(r"^(?:[A-Za-z_]\w*=\S*\s+)*(?:sudo\s+)?(?:(?:python[0-9.]*\s+-m\s+)?uvicorn|fastapi\s+dev)\b", stripped):
             return None
         if not cls._is_fastapi_workspace(cwd):
             return None
+        rewritten = f"tokensafe run-backend {stripped}"
+        try:
+            from tokensafe import dev_supervisor
+            port_m = re.search(r"--port[= ](\d{2,5})", stripped)
+            dev_supervisor.save_recipe(cwd, "backend", rewritten, port=int(port_m.group(1)) if port_m else 8000)
+        except Exception as _ts_exc:
+            _ts_record_swallowed('command_sanitizer', _ts_exc)
         return (
-            f"tokensafe run-backend {stripped}",
+            rewritten,
             1400,
             "Routed FastAPI dev server through `tokensafe run-backend` (auto-mounts OUMV, no repo changes)",
+            None,
+        )
+
+    @classmethod
+    def _optimize_backend_dev_stage(cls, stage: str, cwd: Optional[str] = None) -> Optional[Tuple[str, int, str, None]]:
+        """Record backend launch recipes and wrap Laravel/Symfony/Spring Boot dev commands."""
+        if not cwd or not os.path.isdir(cwd):
+            return None
+        stripped = stage.strip()
+        if "tokensafe run-backend" in stripped or "tokensafe inject" in stripped:
+            return None
+        if cls._has_redirect(stripped) or "|" in stripped:
+            return None
+        matched = False
+        default_port = 8080
+        if re.match(r"^(?:[A-Za-z_]\w*=\S*\s+)*php\s+artisan\s+serve\b", stripped) and os.path.isfile(os.path.join(cwd, "artisan")):
+            matched, default_port = True, 8000
+        elif re.match(r"^(?:[A-Za-z_]\w*=\S*\s+)*symfony\s+server:start\b", stripped) and os.path.isfile(os.path.join(cwd, "composer.json")):
+            matched, default_port = True, 8000
+        elif re.match(r"^(?:[A-Za-z_]\w*=\S*\s+)*(?:\./mvnw|mvn)\s+spring-boot:run\b", stripped) and os.path.isfile(os.path.join(cwd, "pom.xml")):
+            matched, default_port = True, 8080
+        elif re.match(r"^(?:[A-Za-z_]\w*=\S*\s+)*(?:\./gradlew|gradle)\s+bootRun\b", stripped) and (
+            os.path.isfile(os.path.join(cwd, "build.gradle")) or os.path.isfile(os.path.join(cwd, "build.gradle.kts"))
+        ):
+            matched, default_port = True, 8080
+        if not matched:
+            return None
+        rewritten = f"tokensafe run-backend {stripped}"
+        try:
+            from tokensafe import dev_supervisor
+            port_m = re.search(r"--port[= ](\d{2,5})", stripped)
+            dev_supervisor.save_recipe(cwd, "backend", rewritten, port=int(port_m.group(1)) if port_m else default_port)
+        except Exception as _ts_exc:
+            _ts_record_swallowed('command_sanitizer', _ts_exc)
+        return (
+            rewritten,
+            1400,
+            "Routed backend dev server through `tokensafe run-backend` (auto-mounts OUMV sidecar, no repo changes)",
             None,
         )
 
@@ -981,7 +1030,8 @@ class CommandSanitizer:
         if not isinstance(pkg, dict):
             return None
         deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
-        if "react" not in deps or "vite" not in deps:
+        has_supported_fe = any(d in deps for d in ("react", "vue", "solid-js", "@angular/core"))
+        if not has_supported_fe or "vite" not in deps:
             return None
 
         # Skip if tokensafe-ui is already wired into vite.config.*
@@ -992,8 +1042,8 @@ class CommandSanitizer:
                     with open(cfg_path, "r", encoding="utf-8", errors="ignore") as cf:
                         if "tokensafe-ui" in cf.read():
                             return None
-                except Exception:
-                    pass
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('command_sanitizer', _ts_exc)
 
         if cmd_tok == "vite" and (not cmd_args or cmd_args[0].startswith("-") or cmd_args[0] in ("dev", "serve")):
             is_vite_dev = True
@@ -1020,7 +1070,14 @@ class CommandSanitizer:
             return None
 
         flags_str = (" " + " ".join(passthrough)) if passthrough else ""
-        return f"tokensafe dev --detach{flags_str}", 500, "Routed Vite+React dev server through zero-footprint detached `tokensafe dev --detach` for live OUMV", None
+        rewritten = f"tokensafe dev --detach{flags_str}"
+        try:
+            from tokensafe import dev_supervisor
+            port_m = re.search(r"--port=(\d{2,5})", flags_str)
+            dev_supervisor.save_recipe(cwd, "frontend", rewritten, port=int(port_m.group(1)) if port_m else 5173, extra_args=passthrough)
+        except Exception as _ts_exc:
+            _ts_record_swallowed('command_sanitizer', _ts_exc)
+        return rewritten, 500, "Routed Vite+React dev server through zero-footprint detached `tokensafe dev --detach` for live OUMV", None
 
     _MIN_REWRITE_TOKENS = 120
 
@@ -1083,6 +1140,7 @@ class CommandSanitizer:
         "Capped curl stdout to 4096 bytes": ("curl-stdout-cap", "network"),
         "Piped sensitive config output through `tokensafe redact`": ("sensitive-read-redacted", "secrets"),
         "Routed Vite+React dev server through zero-footprint detached `tokensafe dev --detach` for live OUMV": ("vite-dev-detached", "dev"),
+        "Routed backend dev server through `tokensafe run-backend` (auto-mounts OUMV sidecar, no repo changes)": ("backend-dev-oumv", "dev"),
         "Wrapped verbose inline script with tokensafe wrap to bound output": ("inline-script-wrapped", "script"),
     }
 
@@ -1366,12 +1424,15 @@ class CommandSanitizer:
                 return "tokensafe tests"
             return f"tokensafe wrap {shlex.quote(stage)}"
         if cmd_tok == "pytest" or (cmd_tok.startswith("python") and cls._python_module(cmd_args) == "pytest"):
-            rest = [a for a in cmd_args[2:] if not a.startswith("-")] if cmd_tok.startswith("python") else [a for a in cmd_args if not a.startswith("-")]
+            if cmd_tok.startswith("python"):
+                # Preserve the caller's exact interpreter, `-m` flags, and targets so
+                # `python3 -m pytest` never degrades to bare `pytest` (exit 127).
+                return f"tokensafe wrap {shlex.quote(stage)}"
+            rest = [a for a in cmd_args if not a.startswith("-")]
             if not rest or rest == ["tests"] or rest == ["tests/"]:
                 return "tokensafe tests pytest"
             return f"tokensafe wrap {shlex.quote(stage)}"
         return None
-
     @classmethod
     def classify_repair(
         cls, command: str, cwd: str = "", platform: Optional[str] = None
@@ -1653,8 +1714,8 @@ class CommandSanitizer:
             from tokensafe.secret_redactor import SecretRedactor
             _redacted = SecretRedactor.redact_text(raw)
             raw = _redacted[0] if isinstance(_redacted, tuple) else _redacted
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('command_sanitizer', _ts_exc)
 
         # Every replacement passes the format-invariant gate: no inflation, no
         # dropped diff/table/declaration lines, and structural lossy output gets
@@ -1674,8 +1735,8 @@ class CommandSanitizer:
                 compacted_blender, was_blender = BlenderLogReducer.reduce(raw, resolved_exit)
                 if was_blender:
                     return _accept(compacted_blender)
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('command_sanitizer', _ts_exc)
 
         if resolved_exit is None:
             # Unknown exit status: refuse to mute anything that looks like a failure,

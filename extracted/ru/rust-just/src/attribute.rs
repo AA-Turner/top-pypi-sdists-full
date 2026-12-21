@@ -9,53 +9,56 @@ use super::*;
 #[strum_discriminants(name(AttributeKind))]
 #[strum_discriminants(derive(EnumString, Ord, PartialOrd))]
 #[strum_discriminants(strum(serialize_all = "kebab-case"))]
-pub(crate) enum Attribute<'src> {
+pub(crate) enum Attribute {
   Android,
   Arg {
     #[serde(skip)]
-    flag: Option<Token<'src>>,
+    flag: Option<Token>,
     help: Option<String>,
     #[serde(skip)]
-    help_property: Option<(Name<'src>, Expression<'src>)>,
-    long: Option<StringLiteral<'src>>,
+    help_property: Option<(Name, Expression)>,
+    long: Option<StringLiteral>,
     #[serde(skip)]
-    long_key: Option<Name<'src>>,
+    long_key: Option<Name>,
     max: Option<u64>,
     #[serde(skip)]
-    max_key: Option<Name<'src>>,
+    max_key: Option<Name>,
     min: Option<u64>,
     #[serde(skip)]
-    min_key: Option<Name<'src>>,
+    min_key: Option<Name>,
     #[serde(skip)]
-    multiple: Option<Token<'src>>,
-    name: StringLiteral<'src>,
+    multiple: Option<Token>,
+    name: StringLiteral,
     pattern: Option<Pattern>,
     #[serde(skip)]
-    pattern_property: Option<(Name<'src>, Expression<'src>)>,
-    short: Option<StringLiteral<'src>>,
+    pattern_property: Option<(Name, Expression)>,
+    short: Option<StringLiteral>,
     #[serde(skip)]
-    short_key: Option<Name<'src>>,
-    value: Option<Expression<'src>>,
+    short_key: Option<Name>,
+    value: Option<Expression>,
   },
   Cache {
-    environment: Option<Expression<'src>>,
-    extra: Option<Expression<'src>>,
-    inputs: Option<Expression<'src>>,
-    outputs: Option<Expression<'src>>,
+    environment: Option<Expression>,
+    extra: Option<Expression>,
+    inputs: Option<Expression>,
+    outputs: Option<Expression>,
   },
-  Confirm(Option<Expression<'src>>),
+  Confirm(Option<Expression>),
   Continue(BTreeSet<Signal>),
   Default,
-  Doc(Option<Expression<'src>>),
+  Doc(Option<Expression>),
+  Dotenv {
+    path: Expression,
+  },
   Dragonfly,
-  Env(Expression<'src>, Expression<'src>),
+  Env(Expression, Expression),
   ExitMessage,
-  Extension(StringLiteral<'src>),
+  Extension(StringLiteral),
   Freebsd,
-  Group(StringLiteral<'src>),
+  Group(StringLiteral),
   Linux,
   Macos,
-  Metadata(Vec<StringLiteral<'src>>),
+  Metadata(Vec<StringLiteral>),
   Netbsd,
   NoCd,
   NoExitMessage,
@@ -64,12 +67,12 @@ pub(crate) enum Attribute<'src> {
   Parallel,
   PositionalArguments,
   Private,
-  Script(Option<Interpreter<StringLiteral<'src>>>),
+  Script(Option<Interpreter<StringLiteral>>),
   Shell,
-  Timestamp(Option<Expression<'src>>),
+  Timestamp(Option<Expression>),
   Unix,
   Windows,
-  WorkingDirectory(Expression<'src>),
+  WorkingDirectory(Expression),
 }
 
 impl AttributeKind {
@@ -81,7 +84,7 @@ impl AttributeKind {
   }
 
   pub(crate) fn accepts_keyword_arguments(self) -> bool {
-    matches!(self, Self::Arg | Self::Cache)
+    matches!(self, Self::Arg | Self::Cache | Self::Dotenv)
   }
 
   pub(crate) fn is_enabler(self) -> bool {
@@ -104,6 +107,7 @@ impl AttributeKind {
       Self::Android
       | Self::Cache
       | Self::Default
+      | Self::Dotenv
       | Self::Dragonfly
       | Self::ExitMessage
       | Self::Freebsd
@@ -129,11 +133,8 @@ impl AttributeKind {
   }
 }
 
-impl<'src> Attribute<'src> {
-  fn check_option_name(
-    parameter: &StringLiteral<'src>,
-    literal: &StringLiteral<'src>,
-  ) -> CompileResult<'src> {
+impl Attribute {
+  fn check_option_name(parameter: &StringLiteral, literal: &StringLiteral) -> CompileResult {
     if literal.cooked.contains('=') {
       return Err(
         literal
@@ -164,17 +165,17 @@ impl<'src> Attribute<'src> {
   }
 
   pub(crate) fn new(
-    name: Name<'src>,
+    name: &Name,
     kind: AttributeKind,
-    arguments: Vec<(Token<'src>, Expression<'src>)>,
-    mut keyword_arguments: BTreeMap<&'src str, (Name<'src>, Option<Expression<'src>>)>,
-  ) -> CompileResult<'src, Self> {
+    arguments: Vec<(&Token, Expression)>,
+    mut keyword_arguments: BTreeMap<String, (Name, Option<Expression>)>,
+  ) -> CompileResult<Self> {
     let found = arguments.len();
     let range = kind.argument_range();
     if !range.contains(&found) {
       return Err(
         name.error(CompileErrorKind::AttributeArgumentCountMismatch {
-          attribute: name,
+          attribute: name.clone(),
           found,
           min: *range.start(),
           max: *range.end(),
@@ -185,8 +186,8 @@ impl<'src> Attribute<'src> {
     if kind.accepts_expressions() {
       if let Some((_name, (key, _literal))) = keyword_arguments.pop_first() {
         return Err(key.error(CompileErrorKind::UnknownAttributeKey {
-          attribute: name.lexeme(),
-          key: key.lexeme(),
+          attribute: name.to_string(),
+          key: key.to_string(),
         }));
       }
 
@@ -217,9 +218,9 @@ impl<'src> Attribute<'src> {
       .into_iter()
       .map(|(token, argument)| {
         let Expression::StringLiteral { string_literal } = argument else {
-          return Err(
-            token.error(CompileErrorKind::AttributeArgumentExpression { attribute: name }),
-          );
+          return Err(token.error(CompileErrorKind::AttributeArgumentExpression {
+            attribute: name.clone(),
+          }));
         };
         Ok(string_literal)
       })
@@ -258,6 +259,16 @@ impl<'src> Attribute<'src> {
         unreachable!()
       }
       AttributeKind::Default => Self::Default,
+      AttributeKind::Dotenv => Self::Dotenv {
+        path: Self::remove_required(&mut keyword_arguments, "path")?
+          .map(|(_key, expression)| expression)
+          .ok_or_else(|| {
+            name.error(CompileErrorKind::MissingAttributeKey {
+              attribute: name.clone(),
+              key: "path",
+            })
+          })?,
+      },
       AttributeKind::Dragonfly => Self::Dragonfly,
       AttributeKind::ExitMessage => Self::ExitMessage,
       AttributeKind::Extension => Self::Extension(arguments.into_iter().next().unwrap()),
@@ -288,8 +299,8 @@ impl<'src> Attribute<'src> {
 
     if let Some((_name, (key, _literal))) = keyword_arguments.pop_first() {
       return Err(key.error(CompileErrorKind::UnknownAttributeKey {
-        attribute: name.lexeme(),
-        key: key.lexeme(),
+        attribute: name.to_string(),
+        key: key.to_string(),
       }));
     }
 
@@ -297,19 +308,17 @@ impl<'src> Attribute<'src> {
   }
 
   fn new_arg(
-    name: Name<'src>,
-    arguments: Vec<StringLiteral<'src>>,
-    keyword_arguments: &mut BTreeMap<&'src str, (Name<'src>, Option<Expression<'src>>)>,
-  ) -> CompileResult<'src, Self> {
-    static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new("^(0|[1-9][0-9]*)$").unwrap());
-
+    name: &Name,
+    arguments: Vec<StringLiteral>,
+    keyword_arguments: &mut BTreeMap<String, (Name, Option<Expression>)>,
+  ) -> CompileResult<Self> {
     let arg = arguments.into_iter().next().unwrap();
 
     let (long, long_key) = keyword_arguments
       .remove("long")
       .map(|(key, expression)| {
         if let Some(expression) = expression {
-          let literal = Self::require_string_literal(name, key, expression)?;
+          let literal = Self::require_string_literal(name, &key, expression)?;
           Self::check_option_name(&arg, &literal)?;
           Ok((Some(literal), None))
         } else {
@@ -324,7 +333,7 @@ impl<'src> Attribute<'src> {
         .remove("short")
         .map(|(key, expression)| {
           if let Some(expression) = expression {
-            let literal = Self::require_string_literal(name, key, expression)?;
+            let literal = Self::require_string_literal(name, &key, expression)?;
 
             Self::check_option_name(&arg, &literal)?;
 
@@ -349,7 +358,7 @@ impl<'src> Attribute<'src> {
     let value = Self::remove_required(keyword_arguments, "value")?
       .map(|(key, expression)| {
         if long.is_none() && short.is_none() {
-          return Err(key.error(CompileErrorKind::ArgAttributeRequiresOption { key }));
+          return Err(key.error(CompileErrorKind::ArgAttributeRequiresOption { key: key.clone() }));
         }
         Ok(expression)
       })
@@ -364,7 +373,7 @@ impl<'src> Attribute<'src> {
           }));
         }
         if long.is_none() && short.is_none() {
-          return Err(key.error(CompileErrorKind::ArgAttributeRequiresOption { key }));
+          return Err(key.error(CompileErrorKind::ArgAttributeRequiresOption { key: key.clone() }));
         }
         if value.is_some() {
           return Err(key.error(CompileErrorKind::FlagAndValueArgAttribute {
@@ -376,7 +385,7 @@ impl<'src> Attribute<'src> {
             parameter: arg.cooked.clone(),
           }));
         }
-        Ok(*key)
+        Ok(key.token)
       })
       .transpose()?;
 
@@ -384,68 +393,25 @@ impl<'src> Attribute<'src> {
       .remove("multiple")
       .map(|(key, expression)| {
         if expression.is_some() {
-          return Err(key.error(CompileErrorKind::AttributeKeyTakesNoValue { key }));
+          return Err(key.error(CompileErrorKind::AttributeKeyTakesNoValue { key: key.clone() }));
         }
         if long.is_none() && short.is_none() {
-          return Err(key.error(CompileErrorKind::ArgAttributeRequiresOption { key }));
+          return Err(key.error(CompileErrorKind::ArgAttributeRequiresOption { key: key.clone() }));
         }
-        Ok(*key)
+        Ok(key.token)
       })
       .transpose()?;
 
-    let (max, max_key) = Self::remove_required(keyword_arguments, "max")?
-      .map(|(key, expression)| {
-        let literal = Self::require_string_literal(name, key, expression)?;
+    let (max, max_key) = Self::remove_count(name, keyword_arguments, "max")?;
 
-        if !NUMBER.is_match(&literal.cooked) {
-          return Err(literal.token.error(CompileErrorKind::ArgumentCountValue {
-            key,
-            value: literal.cooked.clone(),
-          }));
-        }
-
-        let max = literal.cooked.parse::<u64>().map_err(|source| {
-          literal.token.error(CompileErrorKind::ArgumentCountParse {
-            key,
-            value: literal.cooked.clone(),
-            source,
-          })
-        })?;
-
-        Ok((Some(max), Some(key)))
-      })
-      .transpose()?
-      .unwrap_or_default();
-
-    let (min, min_key) = Self::remove_required(keyword_arguments, "min")?
-      .map(|(key, expression)| {
-        let literal = Self::require_string_literal(name, key, expression)?;
-
-        if !NUMBER.is_match(&literal.cooked) {
-          return Err(literal.token.error(CompileErrorKind::ArgumentCountValue {
-            key,
-            value: literal.cooked.clone(),
-          }));
-        }
-
-        let min = literal.cooked.parse::<u64>().map_err(|source| {
-          literal.token.error(CompileErrorKind::ArgumentCountParse {
-            key,
-            value: literal.cooked.clone(),
-            source,
-          })
-        })?;
-
-        Ok((Some(min), Some(key)))
-      })
-      .transpose()?
-      .unwrap_or_default();
+    let (min, min_key) = Self::remove_count(name, keyword_arguments, "min")?;
 
     if let (Some(min), Some(max)) = (min, max)
       && min > max
     {
       return Err(
         min_key
+          .as_ref()
           .unwrap()
           .error(CompileErrorKind::ArgAttributeMinExceedsMax { min, max }),
       );
@@ -473,27 +439,60 @@ impl<'src> Attribute<'src> {
     })
   }
 
+  fn remove_count(
+    name: &Name,
+    keyword_arguments: &mut BTreeMap<String, (Name, Option<Expression>)>,
+    key: &str,
+  ) -> CompileResult<(Option<u64>, Option<Name>)> {
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new("^(0|[1-9][0-9]*)$").unwrap());
+
+    let Some((key, expression)) = Self::remove_required(keyword_arguments, key)? else {
+      return Ok((None, None));
+    };
+
+    let literal = Self::require_string_literal(name, &key, expression)?;
+
+    if !NUMBER.is_match(&literal.cooked) {
+      return Err(literal.token.error(CompileErrorKind::ArgumentCountValue {
+        key,
+        value: literal.cooked.clone(),
+      }));
+    }
+
+    let count = literal.cooked.parse::<u64>().map_err(|source| {
+      literal.token.error(CompileErrorKind::ArgumentCountParse {
+        key: key.clone(),
+        value: literal.cooked.clone(),
+        source,
+      })
+    })?;
+
+    Ok((Some(count), Some(key)))
+  }
+
   fn remove_required(
-    keyword_arguments: &mut BTreeMap<&'src str, (Name<'src>, Option<Expression<'src>>)>,
-    key: &'src str,
-  ) -> CompileResult<'src, Option<(Name<'src>, Expression<'src>)>> {
+    keyword_arguments: &mut BTreeMap<String, (Name, Option<Expression>)>,
+    key: &str,
+  ) -> CompileResult<Option<(Name, Expression)>> {
     let Some((key, expression)) = keyword_arguments.remove(key) else {
       return Ok(None);
     };
 
-    let expression =
-      expression.ok_or_else(|| key.error(CompileErrorKind::AttributeKeyMissingValue { key }))?;
+    let expression = expression
+      .ok_or_else(|| key.error(CompileErrorKind::AttributeKeyMissingValue { key: key.clone() }))?;
 
     Ok(Some((key, expression)))
   }
 
   fn require_string_literal(
-    attribute: Name<'src>,
-    key: Name<'src>,
-    expression: Expression<'src>,
-  ) -> CompileResult<'src, StringLiteral<'src>> {
+    attribute: &Name,
+    key: &Name,
+    expression: Expression,
+  ) -> CompileResult<StringLiteral> {
     let Expression::StringLiteral { string_literal } = expression else {
-      return Err(key.error(CompileErrorKind::AttributeArgumentExpression { attribute }));
+      return Err(key.error(CompileErrorKind::AttributeArgumentExpression {
+        attribute: attribute.clone(),
+      }));
     };
 
     Ok(string_literal)
@@ -515,7 +514,7 @@ impl<'src> Attribute<'src> {
   }
 }
 
-impl Display for Attribute<'_> {
+impl Display for Attribute {
   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
     write!(f, "{}", self.name())?;
 
@@ -648,6 +647,7 @@ impl Display for Attribute<'_> {
           write!(f, ")")?;
         }
       }
+      Self::Dotenv { path } => write!(f, "(path={path})")?,
       Self::Env(key, value) => write!(f, "({key}, {value})")?,
       Self::Metadata(arguments) => {
         write!(f, "(")?;

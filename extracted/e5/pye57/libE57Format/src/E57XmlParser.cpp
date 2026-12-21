@@ -33,6 +33,7 @@
 #include <xercesc/sax2/XMLReaderFactory.hpp>
 
 #include <xercesc/util/BinInputStream.hpp>
+#include <xercesc/util/SecurityManager.hpp>
 #include <xercesc/util/TransService.hpp>
 
 #include "BlobNodeImpl.h"
@@ -101,7 +102,7 @@ namespace
          TranscodeToStr UTF8Transcoder( xml_str, "UTF-8" );
          u_str = ustring( reinterpret_cast<const char *>( UTF8Transcoder.str() ) );
       }
-      return ( u_str );
+      return u_str;
    }
 
    ustring lookupAttribute( const Attributes &attributes, const XMLCh *attribute_name )
@@ -117,7 +118,7 @@ namespace
    bool isAttributeDefined( const Attributes &attributes, const XMLCh *attribute_name )
    {
       XMLSize_t attr_index;
-      return ( attributes.getIndex( attribute_name, attr_index ) );
+      return attributes.getIndex( attribute_name, attr_index );
    }
 }
 
@@ -135,7 +136,7 @@ public:
 
    XMLFilePos curPos() const override
    {
-      return ( logicalPosition_ );
+      return logicalPosition_;
    }
 
    XMLSize_t readBytes( XMLByte *toFill, XMLSize_t maxToRead ) override;
@@ -155,8 +156,8 @@ private:
 
 E57FileInputStream::E57FileInputStream( CheckedFile *cf, uint64_t logicalStart,
                                         uint64_t logicalLength ) :
-   cf_( cf ),
-   logicalStart_( logicalStart ), logicalLength_( logicalLength ), logicalPosition_( logicalStart )
+   cf_( cf ), logicalStart_( logicalStart ), logicalLength_( logicalLength ),
+   logicalPosition_( logicalStart )
 {
 }
 
@@ -164,13 +165,13 @@ XMLSize_t E57FileInputStream::readBytes( XMLByte *const toFill, const XMLSize_t 
 {
    if ( logicalPosition_ > logicalStart_ + logicalLength_ )
    {
-      return ( 0 );
+      return 0;
    }
 
    int64_t available = logicalStart_ + logicalLength_ - logicalPosition_;
    if ( available <= 0 )
    {
-      return ( 0 );
+      return 0;
    }
 
    size_t maxToRead_size = maxToRead;
@@ -208,7 +209,7 @@ XMLSize_t E57FileInputStream::readBytes( XMLByte *const toFill, const XMLSize_t 
    cf_->seek( logicalPosition_ );
    cf_->read( reinterpret_cast<char *>( toFill ), readCount ); //??? cast ok?
    logicalPosition_ += readCount;
-   return ( readCount );
+   return readCount;
 }
 
 //=============================================================================
@@ -285,6 +286,8 @@ void E57XmlParser::init()
    // Initialize the XML4C2 system
    try
    {
+      // NOTE: This is not thread safe for multiple simultaneous E57 readers.
+      //       Ideally we'd do this once, not once per reader.
       XMLPlatformUtils::Initialize();
    }
    catch ( const XMLException &ex )
@@ -308,6 +311,15 @@ void E57XmlParser::init()
    xmlReader->setFeature( XMLUni::fgXercesSchema, true );
    xmlReader->setFeature( XMLUni::fgXercesSchemaFullChecking, true );
    xmlReader->setFeature( XMLUni::fgSAX2CoreNameSpacePrefixes, true );
+
+   // prevent external DTD
+   xmlReader->setFeature( XMLUni::fgXercesDisableDefaultEntityResolution, true );
+   xmlReader->setFeature( XMLUni::fgXercesLoadExternalDTD, false );
+
+   // Cap entity expansion. With no SecurityManager installed Xerces skipw the check entirely,
+   static SecurityManager sSecurityManager;
+   sSecurityManager.setEntityExpansionLimit( 0 );
+   xmlReader->setProperty( XMLUni::fgXercesSecurityManager, &sSecurityManager );
 
    xmlReader->setContentHandler( this );
    xmlReader->setErrorHandler( this );
@@ -711,52 +723,70 @@ void E57XmlParser::endElement( const XMLCh *const uri, const XMLCh *const localN
       break;
       case TypeInteger:
       {
-         // Convert child text (if any) to value, else default to 0.0
-         int64_t intValue;
-         if ( pi.childText.length() > 0 )
+         // Convert child text (if any) to value, else default to 0
+         int64_t intValue = 0;
+         bool foundValue = false;
+
+         if ( !pi.childText.empty() )
          {
             intValue = convertStrToLL( pi.childText );
+            foundValue = true;
          }
-         else
-         {
-            intValue = 0;
-         }
+
          std::shared_ptr<IntegerNodeImpl> i_ni(
             new IntegerNodeImpl( imf_, intValue, pi.minimum, pi.maximum ) );
+
+         if ( foundValue )
+         {
+            i_ni->validateValue();
+         }
+
          current_ni = i_ni;
       }
       break;
       case TypeScaledInteger:
       {
-         // Convert child text (if any) to value, else default to 0.0
-         int64_t intValue;
-         if ( pi.childText.length() > 0 )
+         // Convert child text (if any) to value, else default to 0
+         int64_t intValue = 0;
+         bool foundValue = false;
+
+         if ( !pi.childText.empty() )
          {
             intValue = convertStrToLL( pi.childText );
+            foundValue = true;
          }
-         else
-         {
-            intValue = 0;
-         }
+
          std::shared_ptr<ScaledIntegerNodeImpl> si_ni( new ScaledIntegerNodeImpl(
             imf_, intValue, pi.minimum, pi.maximum, pi.scale, pi.offset ) );
+
+         if ( foundValue )
+         {
+            si_ni->validateValue();
+         }
+
          current_ni = si_ni;
       }
       break;
       case TypeFloat:
       {
-         // Convert child text (if any) to value
+         // Convert child text (if any) to value, else default to 0.0
          double floatValue = 0.0;
-         bool validValue = false;
+         bool foundValue = false;
 
-         if ( pi.childText.length() > 0 )
+         if ( !pi.childText.empty() )
          {
             floatValue = strToDouble( pi.childText );
-            validValue = true;
+            foundValue = true;
          }
 
-         std::shared_ptr<FloatNodeImpl> f_ni( new FloatNodeImpl(
-            imf_, floatValue, validValue, pi.precision, pi.floatMinimum, pi.floatMaximum ) );
+         std::shared_ptr<FloatNodeImpl> f_ni(
+            new FloatNodeImpl( imf_, floatValue, pi.precision, pi.floatMinimum, pi.floatMaximum ) );
+
+         if ( foundValue )
+         {
+            f_ni->validateValue();
+         }
+
          current_ni = f_ni;
       }
       break;
@@ -892,7 +922,7 @@ void E57XmlParser::characters( const XMLCh *const chars, const XMLSize_t length 
 #ifdef E57_VERBOSE
    std::cout << "characters, chars=\"" << toUString( chars ) << "\" length=" << length << std::endl;
 #else
-   UNUSED( length );
+   E57_UNUSED( length );
 #endif
 
    // Get active element

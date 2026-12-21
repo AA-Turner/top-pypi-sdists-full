@@ -4,20 +4,23 @@
  * persistent pool with the same contract.
  *
  * doppler is single-threaded C by default; this is the one place that fans a
- * genuinely independent, CPU-bound workload across cores (the per-source
- * signal build in wfm_plan's prepare(); the searcher's roll per thread). The contract is deliberately narrow:
+ * genuinely independent, CPU-bound workload across cores. Why there are two
+ * primitives, what each costs and when a caller should use neither is
+ * docs/design/dp-parallel.md. The contract is deliberately narrow:
  * run body(i, ctx) for every i in [0, n), possibly concurrently, and return
  * only once all n have completed. body MUST be free of cross-i data races — it
  * may read shared read-only state through ctx and must write only to per-i
  * outputs (a distinct slot per i). Given that, the observable result is
  * bit-identical to the plain serial loop no matter how the work is scheduled.
  *
- * Portability: POSIX threads on the two supported platforms (linux, macos).
- * Every path to *not* running parallel — a single online core, n <= 1, a
- * forced-serial caller, or a malloc/thread-create failure — degrades to
- * running the whole range on the calling thread, so the function always does
- * all the work. Header-only (static) so the sole caller pulls it in with no
- * separate translation unit; link Threads::Threads on that target.
+ * Portability: the platform split is dp_thread.h's (POSIX threads on Linux
+ * and macOS, Win32 on Windows), and the contract is the same on all three.
+ * Every path to *not* running parallel — n <= 1, one worker asked for, an
+ * automatic count on a single usable core, or no helper that could be
+ * created — runs the whole range on the calling thread, so the function
+ * always does all the work. An explicit count is honored even where it
+ * exceeds the cores. Header-only (static), so a caller needs no separate
+ * translation unit; link Threads::Threads on its target.
  */
 #ifndef DP_PARALLEL_H
 #define DP_PARALLEL_H
@@ -25,6 +28,7 @@
 #include "doppler/clib_common.h" /* dp_mallocn / dp_xmallocn / dp_xcalloc */
 #include "doppler/dp_thread.h"
 #include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 /**
@@ -43,6 +47,47 @@ typedef struct dp_pool dp_pool_t;
 
 #ifndef __cplusplus
 #include <stdatomic.h>
+
+/**
+ * @brief The workers a caller asking for @p nthreads gets, itself included:
+ *        the one rule a thread count resolves by.
+ *
+ * <= 0 asks for every processor this process may use (dp_cpu_count()). The
+ * count is then capped at @p cap, the most workers that could ever be
+ * handed work, since one past it would hold a thread and wait, and it is
+ * never below 1.  A result of 1 means no pool: run on the caller.
+ *
+ * dp_parallel_for(), dp_pool_create(), Corr2D, DelayDoppler and the
+ * correlator's search resolve by it.  AsyncDsssPool keeps its own copy,
+ * because it refuses a negative count (doppler#3771).
+ *
+ * @param nthreads  The request: 1 serial, > 1 that many, <= 0 every usable
+ *                  processor.
+ * @param cap       The most useful workers; SIZE_MAX for no cap, 0 as 1.
+ * @return Workers to run, >= 1.
+ * @code
+ * #include <assert.h>
+ * #include <stdint.h>
+ * #include "doppler/dp_parallel.h"
+ * int main (void)
+ * {
+ *   assert (dp_threads_resolve (1, SIZE_MAX) == 1);
+ *   assert (dp_threads_resolve (8, 3) == 3);
+ *   assert (dp_threads_resolve (0, SIZE_MAX) == dp_cpu_count ());
+ *   assert (dp_threads_resolve (-1, 1) == 1);
+ *   assert (dp_threads_resolve (4, 0) == 1);
+ *   return 0;
+ * }
+ * @endcode
+ */
+static inline int
+dp_threads_resolve (int nthreads, size_t cap)
+{
+  int nt = nthreads > 0 ? nthreads : dp_cpu_count ();
+  if ((size_t)nt > cap)
+    nt = cap > 0 ? (int)cap : 1;
+  return nt;
+}
 
 /**
  * @brief One parallel-for run: the range, the work, and the shared cursor.
@@ -80,19 +125,19 @@ DP_THREAD_FN (dp_pf_worker, arg)
  * @brief Run body(i, ctx) for every i in [0, n) across up to max_threads
  *        workers.
  *
- * max_threads <= 0 auto-selects the online core count; 1 forces serial. The
- * calling thread is itself a worker, so total concurrency is max_threads
- * (max_threads - 1 helpers spawned + the caller draining alongside them),
- * capped at @p n.  Whenever helpers cannot be spawned the caller alone
- * drains the full range, so the range is always completed.  Helpers are
- * created and joined within this call.
+ * max_threads <= 0 asks for every processor this process may use; 1 forces
+ * serial. The calling thread is itself a worker, so total concurrency is
+ * max_threads (max_threads - 1 helpers spawned + the caller draining
+ * alongside them), capped at @p n.  Whenever helpers cannot be spawned the
+ * caller alone drains the full range, so the range is always completed.
+ * Helpers are created and joined within this call.
  *
  * @param n            Number of indices; 0 returns at once.
  * @param body         Per-index work.  Each index is passed to exactly one
  *                     call, in no guaranteed order, possibly concurrently.
  * @param ctx          Opaque context passed to every body() call.
  * @param max_threads  Total worker count including the caller; <= 0 means
- *                     the online core count, 1 means serial.
+ *                     every usable processor, 1 means serial.
  */
 static inline void
 dp_parallel_for (size_t n, void (*body) (size_t, void *), void *ctx,
@@ -101,15 +146,7 @@ dp_parallel_for (size_t n, void (*body) (size_t, void *), void *ctx,
   if (n == 0)
     return;
 
-  int nt = max_threads;
-  if (nt <= 0)
-    {
-      long online = dp_cpu_count ();
-      nt          = (online > 1) ? (int)online : 1;
-    }
-  if ((size_t)nt > n)
-    nt = (int)n;
-
+  const int nt = dp_threads_resolve (max_threads, n);
   if (nt <= 1) /* serial: single core, forced, or n == 1 */
     {
       for (size_t i = 0; i < n; i++)
@@ -123,9 +160,9 @@ dp_parallel_for (size_t n, void (*body) (size_t, void *), void *ctx,
   s.ctx  = ctx;
   atomic_init (&s.next, (size_t)0);
 
-  /* Spawn nt-1 helpers; the caller is the nt-th worker. A malloc or
-   * A thread-create failure just leaves fewer (or zero) helpers — the caller's
-   * own dp_pf_worker() below still drains everything left on the cursor. */
+  /* Spawn nt-1 helpers; the caller is the nt-th worker. A malloc or a
+   * thread-create failure leaves fewer helpers, or none: the caller's own
+   * dp_pf_worker() below still drains everything left on the cursor. */
   dp_thread_t *th
       = (dp_thread_t *)dp_mallocn ((size_t)(nt - 1), sizeof *th);
   int          spawned = 0;
@@ -147,16 +184,14 @@ dp_parallel_for (size_t n, void (*body) (size_t, void *), void *ctx,
 /* ── A persistent pool: the same contract, the threads created once ──────
  *
  * dp_parallel_for() spawns its helpers per call, which is right for a caller
- * that fans once per second and wrong for one that fans once per epoch: the
- * continuous searcher's roll per thread (docs/design/async-dsss-receiver.md
- * §2.3) hands work over every 0.2 ms, and a thread creation per worker per
- * push would be most of the budget. dp_pool_run() has exactly
+ * that fans rarely and wrong for one that fans on every block or frame: it
+ * would pay a thread creation per helper each time. dp_pool_run() has exactly
  * dp_parallel_for()'s contract -- body(i, ctx) for every i in [0, n), each
  * index to exactly one worker, bit-identical to the serial loop, the caller
  * draining alongside its helpers, always completing the range -- over
  * helpers created once at dp_pool_create() and parked on a condition
- * variable between runs. A run costs one broadcast and one join-by-counter,
- * not nthreads thread creations.
+ * variable between runs. A run costs one wake per helper it can use, not a
+ * thread creation.
  *
  * A pool of one thread has no helpers and runs everything on the caller; a
  * NULL pool behaves the same, so a component can carry an optional pool and
@@ -173,30 +208,48 @@ struct dp_pool
                              slots; the first @c helpers are live) */
   int             helpers; /**< helper threads actually running        */
   int             stop;    /**< set by dp_pool_destroy(): helpers exit */
-  unsigned long   gen;  /**< bumped per run; helpers wake on a change */
-  int             busy; /**< helpers still draining the current run   */
+  /** Runs started.  No helper reads it: the slot count below separates
+   *  runs.  It stays because test_correlator_search tells a pool that
+   *  has run from a new one by it (a new pool counts 0), which pointer
+   *  equality alone cannot do once an address may be reused. */
+  unsigned long   gen;
+  /** Slots this run offers: min(n - 1, helpers).  A slot is a count, not
+   *  a helper: one helper may take more than one in a run (it finishes,
+   *  finds a slot still free, takes it, drains nothing and checks out
+   *  again), and the accounting holds because slots are fungible.  Once
+   *  the caller has drained the cursor it lowers @c want to @c joined, so
+   *  a slot no helper took in time is released, not waited for. */
+  int             want;
+  int             joined; /**< slots taken; == want between runs     */
+  int             busy;   /**< slots taken and not yet checked out   */
   dp_pf_shared_t  work; /**< the current run's range, body and cursor */
 };
 
-/** A pool helper's thread body: park on @c wake until dp_pool_run() bumps
- * @c gen or dp_pool_destroy() sets @c stop, drain the run's cursor with
- * dp_pf_worker(), decrement @c busy (signaling @c done at zero), repeat.
+/** A pool helper's thread body: park on @c wake until a run has a slot
+ * free (@c joined < @c want) or dp_pool_destroy() sets @c stop; take the
+ * slot, drain the run's cursor with dp_pf_worker(), decrement @c busy
+ * (signaling @c done at zero), repeat.  A helper woken when every slot is
+ * taken (a spurious wake, or a signal another helper answered first) parks
+ * again without touching @c busy; one that finds a slot still free after
+ * draining takes it too, which costs it no wake.  The slot count alone
+ * separates runs:
+ * between runs @c joined equals @c want, and dp_pool_run() resets
+ * @c joined to 0 under the mutex, so a helper never compares @c gen.
  * Returns only on @c stop. */
 DP_THREAD_FN (dp_pool_worker, arg)
 {
-  dp_pool_t    *p   = (dp_pool_t *)arg;
-  unsigned long seen = 0;
+  dp_pool_t *p = (dp_pool_t *)arg;
   for (;;)
     {
       dp_mutex_lock (&p->mu);
-      while (!p->stop && p->gen == seen)
+      while (!p->stop && p->joined >= p->want)
         dp_cond_wait (&p->wake, &p->mu);
       if (p->stop)
         {
           dp_mutex_unlock (&p->mu);
           DP_THREAD_RETURN;
         }
-      seen = p->gen;
+      p->joined++;
       dp_mutex_unlock (&p->mu);
       dp_pf_worker (&p->work); /* drain the cursor alongside the caller */
       dp_mutex_lock (&p->mu);
@@ -214,7 +267,7 @@ DP_THREAD_FN (dp_pool_worker, arg)
  * dp_pool_threads() reports the size actually achieved.
  *
  * @param max_threads  Total worker count including the caller; <= 0
- *                     auto-selects the online core count; 1 creates no
+ *                     means every usable processor; 1 creates no
  *                     helper.
  * @return The pool, owned by the caller (free with dp_pool_destroy()).
  *         Never NULL: the pool's own allocations are fixed-size and abort
@@ -223,12 +276,7 @@ DP_THREAD_FN (dp_pool_worker, arg)
 static inline dp_pool_t *
 dp_pool_create (int max_threads)
 {
-  int nt = max_threads;
-  if (nt <= 0)
-    {
-      long online = dp_cpu_count ();
-      nt          = (online > 1) ? (int)online : 1;
-    }
+  const int nt = dp_threads_resolve (max_threads, SIZE_MAX);
   /* Fixed sizes from a validated count: abort-on-OOM, no unwind path. */
   dp_pool_t *p = (dp_pool_t *)dp_xcalloc (1, sizeof *p);
   dp_mutex_init (&p->mu);
@@ -267,6 +315,19 @@ dp_pool_threads (const dp_pool_t *p)
  * A NULL pool, a pool with no helpers, or n == 1 runs serially on the
  * caller.  Not reentrant: one run at a time, from one thread.
  *
+ * A run uses at most min(n - 1, helpers) helpers besides the caller, and
+ * wakes only those: each is signaled once, and the rest stay parked, so a
+ * run of two items on a pool of every core costs one wake, not one per
+ * helper.  A helper that was not yet parked takes a slot by seeing it free
+ * under the mutex, without a signal.  The call returns once all n are
+ * done: it waits for the helpers that took a slot, never for one that had
+ * not started by the time the caller found the cursor empty, whose slot is
+ * released (so a slow wake costs the run nothing once the work is done).
+ * Its cost is moved, not removed: the helper signalled for a released slot
+ * still wakes, finds every slot taken and parks again, one wasted wake per
+ * released slot, paid on that helper's thread after the call has
+ * returned, never on the caller's path.
+ *
  * @param p     The pool, or NULL for serial execution.
  * @param n     Number of indices; 0 returns at once.
  * @param body  Per-index work; each index goes to exactly one call.
@@ -289,12 +350,21 @@ dp_pool_run (dp_pool_t *p, size_t n, void (*body) (size_t, void *),
   p->work.body = body;
   p->work.ctx  = ctx;
   atomic_store (&p->work.next, (size_t)0);
-  p->busy = p->helpers;
+  p->want   = (size_t)p->helpers < n - 1 ? p->helpers : (int)(n - 1);
+  p->joined = 0;
+  p->busy   = p->want;
   p->gen++;
-  dp_cond_broadcast (&p->wake);
+  for (int k = 0; k < p->want; k++)
+    dp_cond_signal (&p->wake);
   dp_mutex_unlock (&p->mu);
   dp_pf_worker (&p->work); /* the caller drains alongside the helpers */
   dp_mutex_lock (&p->mu);
+  /* The cursor is exhausted: a helper that has not taken its slot yet
+     would find nothing to do, so its slot is released rather than waited
+     for.  Under the mutex, so a helper has either joined (and is counted
+     in busy) or will find joined == want and park again. */
+  p->busy -= p->want - p->joined;
+  p->want = p->joined;
   while (p->busy > 0)
     dp_cond_wait (&p->done, &p->mu);
   dp_mutex_unlock (&p->mu);

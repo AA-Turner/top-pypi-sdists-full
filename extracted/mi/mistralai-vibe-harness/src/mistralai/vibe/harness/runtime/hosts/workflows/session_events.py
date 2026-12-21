@@ -999,17 +999,6 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
         if size <= limit:
             return projection
         details = entry.details if isinstance(entry.details, dict) else {}
-        logger.warning(
-            "App tool call too large for history, published without its result",
-            code=_TOOL_RESULT_TOO_LARGE_CODE,
-            entry_error_code=details.get("error_code"),
-            tool_name=details.get("tool"),
-            session_id=self._session_id,
-            entry_id=entry.id,
-            publisher_type=self.publisher_type,
-            entry_bytes=size,
-            limit_bytes=limit,
-        )
         # A rebuilt Session, and the host of the app that made the call, read this as its failure.
         # A call that already failed keeps its own code and, while the entry then fits, its own
         # message, so a Hook's skip stays `tool_skipped` with its reason, even when the arguments
@@ -1039,17 +1028,46 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
 
         # Each step leaves out more, until the entry fits; the last keeps the call's identity only.
         # A message too large on its own goes before arguments that would fit.
-        steps = (
-            without("result", keep_message=True),
-            {**without("result and arguments", keep_message=True), "arguments": {}},
-            without("result and error message", keep_message=False),
-            {**without("result, arguments and error message", keep_message=False), "arguments": {}},
-        )
+        steps = [
+            (left_out, {**without(left_out, keep_message=keep_message), **cleared})
+            for left_out, keep_message, cleared in (
+                ("result", True, {}),
+                ("result and arguments", True, {"arguments": {}}),
+                ("result and error message", False, {}),
+                ("result, arguments and error message", False, {"arguments": {}}),
+            )
+        ]
         reduced = None
-        for details_left in steps:
+        left_out, published_bytes = "", size
+        for step, details_left in steps:
             reduced = self.project_history_entry(entry.model_copy(update={"details": details_left}))
-            if reduced is None or self._published_state_bytes(reduced.state)[0] <= limit:
-                return reduced
+            if reduced is None:
+                return None
+            published_bytes = self._published_state_bytes(reduced.state)[0]
+            left_out = step
+            if published_bytes <= limit:
+                break
+        log_fields: dict[str, object] = {
+            "code": _TOOL_RESULT_TOO_LARGE_CODE,
+            "entry_error_code": details.get("error_code"),
+            "tool_name": details.get("tool"),
+            "session_id": self._session_id,
+            "entry_id": entry.id,
+            "publisher_type": self.publisher_type,
+            "left_out": left_out,
+            "entry_bytes": size,
+            "published_bytes": published_bytes,
+            "limit_bytes": limit,
+        }
+        if published_bytes > limit:
+            # Even the call's identity alone is over the limit: the events API refuses the entry.
+            logger.error(
+                "App tool call too large for history even with its identity alone", **log_fields
+            )
+        else:
+            logger.warning(
+                "App tool call too large for history, published without part of it", **log_fields
+            )
         return reduced
 
     async def _publish_added_entry(self, entry: harness_session.HistoryEntry) -> None:

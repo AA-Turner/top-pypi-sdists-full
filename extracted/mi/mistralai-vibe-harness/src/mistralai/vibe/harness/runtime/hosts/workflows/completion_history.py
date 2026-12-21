@@ -2,10 +2,11 @@
 
 The completion activity asks the installed mode source for its mode on each call and records
 the answer in its result. Workflow code reads only the recorded answer, so a replay schedules the
-same commands whatever the source answers later. With no source installed, every call is `off`.
+same commands whatever the source answers later. Without a store, a call is `off` and no source is
+asked; with one, a call is `on` when no source is installed.
 
-The mode exists for the rollout only. Once the store path is the default, the mode and `shadow`
-are removed, and whether the worker installs a store is the only switch.
+The mode source exists for the rollout only: a worker that installs none takes the store as its
+only switch. Once no worker installs one, the mode and `shadow` are removed.
 
 The store keeps the model messages of a Session outside Temporal. The Harness defines only its
 port: the worker installs an adapter, so the Harness never imports the storage it uses.
@@ -52,11 +53,18 @@ def set_completion_history_mode_source(source: CompletionHistoryModeSource) -> C
 
 
 async def completion_history_mode(session_id: str | None) -> CompletionHistoryMode:
-    """The mode of one model call, `off` with no source, or when the source fails or is slow."""
+    """The mode of one model call.
 
+    `off` without a store, whatever the source would answer: the call has nowhere to keep its
+    history. With a store, the source's answer, `on` with no source, and `off` when the source
+    fails or is slow.
+    """
+
+    if _store is None:
+        return CompletionHistoryMode.OFF
     source = _mode_source
     if source is None:
-        return CompletionHistoryMode.OFF
+        return CompletionHistoryMode.ON
     try:
         async with asyncio.timeout(_MODE_TIMEOUT_SECONDS):
             return await source(session_id)

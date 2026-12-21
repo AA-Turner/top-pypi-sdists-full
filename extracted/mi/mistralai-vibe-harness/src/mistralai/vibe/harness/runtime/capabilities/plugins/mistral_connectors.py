@@ -39,9 +39,11 @@ from ..models import (
     ConnectorAllowlistSelection,
     ConnectorAllSelection,
     ConnectorNoticeDetails,
+    FailedMcpSourceSnapshot,
     FailedMistralConnectorSourceSnapshot,
     McpHostSourceConfiguration,
     McpSourceConfiguration,
+    McpSourceSnapshot,
     McpToolCatalog,
     MistralConnectorCatalog,
     MistralConnectorConfiguration,
@@ -50,6 +52,7 @@ from ..models import (
     MistralConnectorSourceSnapshotResult,
     SessionMaterialization,
 )
+from .mcp import McpSourceListing, known_mcp_listings
 
 type MistralConnectorHostListing = list[MistralConnectorDescriptor] | MistralConnectorCatalog
 
@@ -1089,13 +1092,13 @@ async def list_mistral_connectors(
     and gives an unavailable catalog.
     """
 
-    listing_configuration = _listing_configuration(configuration, host)
+    listing_configuration = connector_listing_configuration(configuration, host)
     if listing_configuration is None:
         return None
     return await _list_connectors(listing_configuration, host)
 
 
-def _listing_configuration(
+def connector_listing_configuration(
     configuration: MistralConnectorConfiguration | None,
     host: MistralConnectorHost | None,
 ) -> MistralConnectorConfiguration | None:
@@ -1134,7 +1137,7 @@ async def prepare_mistral_connectors(
 ) -> PreparedMistralConnectors:
     """Prepare the connectors' tools and notices, listing them unless `known_listing` is given."""
 
-    listing_configuration = _listing_configuration(configuration, host)
+    listing_configuration = connector_listing_configuration(configuration, host)
     if listing_configuration is None:
         return PreparedMistralConnectors(sign_in=False, snapshots=[], notices=[], mcp_sources=[])
     configuration = listing_configuration
@@ -1220,6 +1223,86 @@ async def prepare_mistral_connectors(
         notices=list(notices.values()),
         mcp_sources=mcp_sources,
         mcp_catalogs=mcp_catalogs,
+    )
+
+
+def saved_connector_listing(
+    snapshot: MistralConnectorSourceSnapshotResult,
+) -> MistralConnectorListing:
+    """The listing `snapshot` saved, to prepare its connectors from without listing again."""
+
+    if isinstance(snapshot, FailedMistralConnectorSourceSnapshot):
+        return MistralConnectorsStillUnavailableError()
+    return MistralConnectorCatalog(
+        connectors=snapshot.connectors,
+        mcp_catalog_status="unavailable" if snapshot.catalog_unavailable else "available",
+    )
+
+
+def connector_snapshot(
+    materialization: SessionMaterialization,
+) -> MistralConnectorSourceSnapshotResult | None:
+    """The connector snapshot `materialization` saved; None when it lists no connectors."""
+
+    for snapshot in materialization.source_snapshots:
+        if isinstance(
+            snapshot, MistralConnectorSourceSnapshot | FailedMistralConnectorSourceSnapshot
+        ):
+            return snapshot
+    return None
+
+
+def unchanged_connector_listings(
+    previous: SessionMaterialization, configuration: MistralConnectorConfiguration | None
+) -> tuple[MistralConnectorListing, dict[str, McpSourceListing]] | None:
+    """The connector listing `previous` saved, and its connectors' MCP tools, when it listed
+    with `configuration`: the agent's connectors and its plugins' declarations unchanged, in
+    any order, as the selection reads them (`_select_connectors`)."""
+
+    snapshot = connector_snapshot(previous)
+    if (
+        snapshot is None
+        or configuration is None
+        or _listing_inputs_key(snapshot.configuration) != _listing_inputs_key(configuration)
+    ):
+        return None
+    source_ids = {
+        connector.mcp_source.id
+        for connector in (
+            snapshot.connectors if isinstance(snapshot, MistralConnectorSourceSnapshot) else ()
+        )
+        if connector.mcp_source is not None
+    }
+    tools = known_mcp_listings(
+        [
+            saved
+            for saved in previous.source_snapshots
+            if isinstance(saved, McpSourceSnapshot | FailedMcpSourceSnapshot)
+            and saved.source.id in source_ids
+        ],
+        {},
+        previous.source_notices,
+    )
+    return saved_connector_listing(snapshot), tools
+
+
+def _listing_inputs_key(configuration: MistralConnectorConfiguration) -> object:
+    """What a connector listing depends on, with the ids its lists hold as sets."""
+
+    selection = configuration.selection
+    return (
+        selection.type,
+        frozenset(selection.connector_ids)
+        if isinstance(selection, ConnectorAllowlistSelection)
+        else None,
+        tuple(sorted(configuration.credential_names.items())),
+        configuration.authentication,
+        configuration.execution_identity,
+        frozenset(configuration.plugin_connectors),
+        frozenset(
+            (connector_id, frozenset(tools))
+            for connector_id, tools in configuration.plugin_connector_tools.items()
+        ),
     )
 
 

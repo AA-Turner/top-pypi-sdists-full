@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from ._lazy_exports import lazy_exports as _lazy_exports
 
 if TYPE_CHECKING:
+    from .capabilities.app_tool_calls import AppToolCallPolicy
     from .completion.models import (
         CompletionError,
         CompletionFailure,
@@ -213,6 +214,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "SteerTurnCommand",
     ),
     ".session.events.state": ("SessionEventBatch",),
+    ".capabilities.app_tool_calls": ("AppToolCallPolicy",),
     ".session.model_wait": ("ModelWaitPolicy",),
     ".session.processes": ("BackgroundNotificationPolicy", "ProcessWatcherPolicy"),
     ".session.programs": ("ProgramExecutionPolicy",),
@@ -253,6 +255,7 @@ __all__ = [
     "TurnExecutionPolicy",
     "BackgroundNotificationPolicy",
     "ProcessWatcherPolicy",
+    "AppToolCallPolicy",
     "CompletionRequestPolicy",
     "ModelWaitPolicy",
     "ActiveTurnCommandAdmission",

@@ -55,7 +55,7 @@ def concat_model_dict(data):
         ds_list = data.values()
         if not all(isinstance(ds, xr.Dataset) for ds in ds_list):
             raise TypeError("Provided data must be a Dataset or dictionary of Datasets")
-        data = xr.concat(ds_list, dim="model").assign_coords(model=list(data))
+        data = xr.concat(ds_list, dim="model", join="outer").assign_coords(model=list(data))
     return data
 
 
@@ -189,6 +189,52 @@ def process_facet_dims(data, facet_dims):
             )
         n_facets = np.prod([len(np.unique(data[dim])) for dim in facet_dims])
     return n_facets, facets_per_var
+
+
+def process_axes(axes, n_plots):
+    """Turn axes into a flat list."""
+    if isinstance(axes, np.ndarray):
+        axes = list(axes.ravel())
+    elif isinstance(axes, (list, tuple)):
+        axes = list(np.asarray(axes, dtype=object).ravel())
+    else:
+        axes = [axes]
+    if len(axes) < n_plots:
+        raise ValueError(
+            f"Received {len(axes)} axes but {n_plots} plots are required. "
+            "Provide at least one axis per requested plot."
+        )
+    return axes
+
+
+def init_plotting_grid(
+    n_plots,
+    n_rows,
+    n_cols,
+    *,
+    backend,
+    figure_kwargs,
+    axes=None,
+):
+    """Create or bind the plotting grid."""
+    if axes is not None:
+        if backend != "matplotlib":
+            raise NotImplementedError("`axes` is only supported for the matplotlib backend.")
+        targets = process_axes(axes, n_plots)
+        fig = targets[0].get_figure()
+        ax_ary = np.empty((n_rows, n_cols), dtype=object)
+        ax_ary.reshape(-1)[:n_plots] = targets[:n_plots]
+        return fig, ax_ary
+
+    plot_bknd = import_module(f".backend.{backend}", package="arviz_plots")
+    fig, ax_ary = plot_bknd.create_plotting_grid(
+        n_plots,
+        n_rows,
+        n_cols,
+        squeeze=False,
+        **figure_kwargs,
+    )
+    return fig, ax_ary
 
 
 def leaf_dataset(dt, leaf_name):
@@ -753,6 +799,7 @@ class PlotCollection:
         col_wrap=4,
         backend=None,
         figure_kwargs=None,
+        axes=None,
         **kwargs,
     ):
         """Instantiate a PlotCollection and generate a grid iterating over subsets and wrapping.
@@ -778,7 +825,10 @@ class PlotCollection:
         figure_kwargs : mapping, optional
             Passed to :func:`~.backend.create_plotting_grid` of the chosen plotting backend.
             To add a figure title, use :meth:`~arviz_plots.PlotCollection.add_title` after
-            creating the PlotCollection.
+            creating the PlotCollection. Ignored when `axes` is provided.
+        axes : `~matplotlib.axes.Axes` or array_like of them, optional
+            Existing matplotlib axes to use instead of creating a new figure.
+            When provided, `figure_kwargs` is ignored. Only supported by the matplotlib backend.
         **kwargs : mapping, optional
             Passed as is to the initializer of ``PlotCollection``. That is,
             used for ``aes`` and ``**kwargs`` arguments.
@@ -822,9 +872,13 @@ class PlotCollection:
             n_rows = div_mod[0] + (div_mod[1] != 0)
             n_cols = col_wrap
 
-        plot_bknd = import_module(f".backend.{backend}", package="arviz_plots")
-        fig, ax_ary = plot_bknd.create_plotting_grid(
-            n_plots, n_rows, n_cols, squeeze=False, **figure_kwargs
+        fig, ax_ary = init_plotting_grid(
+            n_plots,
+            n_rows,
+            n_cols,
+            backend=backend,
+            figure_kwargs=figure_kwargs,
+            axes=axes,
         )
         col_id, row_id = np.meshgrid(np.arange(n_cols), np.arange(n_rows))
         viz_dict = {}
@@ -914,6 +968,7 @@ class PlotCollection:
         rows=None,
         backend=None,
         figure_kwargs=None,
+        axes=None,
         **kwargs,
     ):
         """Instantiate a PlotCollection and generate a plot grid iterating over rows and columns.
@@ -937,7 +992,10 @@ class PlotCollection:
         figure_kwargs : mapping, optional
             Passed to :func:`~.backend.create_plotting_grid` of the chosen plotting backend.
             To add a figure title, use :meth:`~arviz_plots.PlotCollection.add_title` after
-            creating the PlotCollection.
+            creating the PlotCollection. Ignored when `axes` is provided.
+        axes : `~matplotlib.axes.Axes` or array_like of them, optional
+            Existing matplotlib axes to use instead of creating a new figure. When provided,
+            `figure_kwargs` is ignored. Only supported by the matplotlib backend.
         **kwargs : mapping, optional
             Passed as is to the initializer of ``PlotCollection``. That is,
             used for ``aes`` and ``**kwargs`` arguments.
@@ -972,9 +1030,13 @@ class PlotCollection:
                 f"rcParams['plot.max_subplots']={max_plots}. "
                 "Reduce the number of plots or increase this limit."
             )
-        plot_bknd = import_module(f".backend.{backend}", package="arviz_plots")
-        fig, ax_ary = plot_bknd.create_plotting_grid(
-            n_plots, n_rows, n_cols, squeeze=False, **figure_kwargs
+        fig, ax_ary = init_plotting_grid(
+            n_plots,
+            n_rows,
+            n_cols,
+            backend=backend,
+            figure_kwargs=figure_kwargs,
+            axes=axes,
         )
         col_id, row_id = np.meshgrid(np.arange(n_cols), np.arange(n_rows))
         viz_dict = {}
@@ -1163,11 +1225,11 @@ class PlotCollection:
         row_ds = self.viz["row_index"].dataset
         col_ds = self.viz["col_index"].dataset
         if row_index < 0:
-            row_index = int(row_ds.max().to_array().max() + 1 + row_index)
+            row_index = int(row_ds.max().to_dataarray().max() + 1 + row_index)
         if col_index < 0:
-            col_index = int(col_ds.max().to_array().max() + 1 + col_index)
+            col_index = int(col_ds.max().to_dataarray().max() + 1 + col_index)
         condition = (row_ds == row_index) & (col_ds == col_index)
-        var_condition = condition.any().to_array()
+        var_condition = condition.any().to_dataarray()
         if not var_condition.any():
             raise ValueError(
                 f"Mo match found for provided indexes (row: {row_index}, column: {col_index}). "
@@ -1550,6 +1612,7 @@ class PlotCollection:
         if "labeller" in kwargs and kwargs["labeller"] is None:
             kwargs["labeller"] = default_labeller
         self.map(func, func_label, data=plot_data, **kwargs)
+        return self
 
     def add_legend(
         self,
@@ -1657,7 +1720,7 @@ class PlotCollection:
 
         legend_title = None if text_only else title
 
-        self.viz[f"legend/{dim_str}"] = plot_bknd.legend(
+        legend = plot_bknd.legend(
             self,
             kwarg_list,
             label_list,
@@ -1667,3 +1730,5 @@ class PlotCollection:
             update_visuals=update_visuals,
             **kwargs,
         )
+        self.viz[f"legend/{dim_str}"] = legend
+        return legend

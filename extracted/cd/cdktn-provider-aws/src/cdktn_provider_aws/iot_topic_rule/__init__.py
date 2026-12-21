@@ -1,7 +1,7 @@
 r'''
 # `aws_iot_topic_rule`
 
-Refer to the Terraform Registry for docs: [`aws_iot_topic_rule`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule).
+Refer to the Terraform Registry for docs: [`aws_iot_topic_rule`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class IotTopicRule(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRule",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule aws_iot_topic_rule}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule aws_iot_topic_rule}.'''
 
     def __init__(
         self,
@@ -92,39 +92,39 @@ class IotTopicRule(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule aws_iot_topic_rule} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule aws_iot_topic_rule} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#enabled IotTopicRule#enabled}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.
-        :param sql: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sql IotTopicRule#sql}.
-        :param sql_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sql_version IotTopicRule#sql_version}.
-        :param cloudwatch_alarm: cloudwatch_alarm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
-        :param cloudwatch_metric: cloudwatch_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#description IotTopicRule#description}.
-        :param dynamodb: dynamodb block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
-        :param dynamodbv2: dynamodbv2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
-        :param elasticsearch: elasticsearch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
-        :param error_action: error_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#error_action IotTopicRule#error_action}
-        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param iot_analytics: iot_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
-        :param iot_events: iot_events block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
-        :param kafka: kafka block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
-        :param kinesis: kinesis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
-        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#region IotTopicRule#region}
-        :param republish: republish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
-        :param sns: sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
-        :param sqs: sqs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
-        :param step_functions: step_functions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#tags IotTopicRule#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#tags_all IotTopicRule#tags_all}.
-        :param timestream: timestream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#enabled IotTopicRule#enabled}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.
+        :param sql: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sql IotTopicRule#sql}.
+        :param sql_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sql_version IotTopicRule#sql_version}.
+        :param cloudwatch_alarm: cloudwatch_alarm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
+        :param cloudwatch_metric: cloudwatch_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#description IotTopicRule#description}.
+        :param dynamodb: dynamodb block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
+        :param dynamodbv2: dynamodbv2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
+        :param elasticsearch: elasticsearch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
+        :param error_action: error_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#error_action IotTopicRule#error_action}
+        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param iot_analytics: iot_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
+        :param iot_events: iot_events block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
+        :param kafka: kafka block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
+        :param kinesis: kinesis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
+        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#region IotTopicRule#region}
+        :param republish: republish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
+        :param sns: sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
+        :param sqs: sqs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
+        :param step_functions: step_functions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#tags IotTopicRule#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#tags_all IotTopicRule#tags_all}.
+        :param timestream: timestream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -191,7 +191,7 @@ class IotTopicRule(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the IotTopicRule to import.
-        :param import_from_id: The id of the existing IotTopicRule that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing IotTopicRule that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the IotTopicRule to import is found.
         '''
         if __debug__:
@@ -305,25 +305,25 @@ class IotTopicRule(
         timestream: typing.Optional[typing.Union["IotTopicRuleErrorActionTimestream", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_alarm: cloudwatch_alarm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
-        :param cloudwatch_metric: cloudwatch_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
-        :param dynamodb: dynamodb block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
-        :param dynamodbv2: dynamodbv2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
-        :param elasticsearch: elasticsearch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
-        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
-        :param iot_analytics: iot_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
-        :param iot_events: iot_events block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
-        :param kafka: kafka block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
-        :param kinesis: kinesis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
-        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
-        :param republish: republish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
-        :param sns: sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
-        :param sqs: sqs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
-        :param step_functions: step_functions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
-        :param timestream: timestream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
+        :param cloudwatch_alarm: cloudwatch_alarm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
+        :param cloudwatch_metric: cloudwatch_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
+        :param dynamodb: dynamodb block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
+        :param dynamodbv2: dynamodbv2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
+        :param elasticsearch: elasticsearch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
+        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
+        :param iot_analytics: iot_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
+        :param iot_events: iot_events block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
+        :param kafka: kafka block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
+        :param kinesis: kinesis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
+        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
+        :param republish: republish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
+        :param sns: sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
+        :param sqs: sqs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
+        :param step_functions: step_functions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
+        :param timestream: timestream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
         '''
         value = IotTopicRuleErrorAction(
             cloudwatch_alarm=cloudwatch_alarm,
@@ -1056,10 +1056,10 @@ class IotTopicRuleCloudwatchAlarm:
         state_value: builtins.str,
     ) -> None:
         '''
-        :param alarm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param state_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.
-        :param state_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.
+        :param alarm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param state_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.
+        :param state_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__82f78171057e8280666918ad6edf9efc89cc4adb00cb36043a02f7934f8fb349)
@@ -1076,28 +1076,28 @@ class IotTopicRuleCloudwatchAlarm:
 
     @builtins.property
     def alarm_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.'''
         result = self._values.get("alarm_name")
         assert result is not None, "Required property 'alarm_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def state_reason(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.'''
         result = self._values.get("state_reason")
         assert result is not None, "Required property 'state_reason' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def state_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.'''
         result = self._values.get("state_value")
         assert result is not None, "Required property 'state_value' is missing"
         return typing.cast(builtins.str, result)
@@ -1295,9 +1295,9 @@ class IotTopicRuleCloudwatchLogs:
         batch_mode: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__93713ee7d872c594fdfb0e08132caf1cbfaf66341ab164e802f2e5b75cde4057)
@@ -1313,14 +1313,14 @@ class IotTopicRuleCloudwatchLogs:
 
     @builtins.property
     def log_group_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.'''
         result = self._values.get("log_group_name")
         assert result is not None, "Required property 'log_group_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1329,7 +1329,7 @@ class IotTopicRuleCloudwatchLogs:
     def batch_mode(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
         result = self._values.get("batch_mode")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1524,12 +1524,12 @@ class IotTopicRuleCloudwatchMetric:
         metric_timestamp: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.
-        :param metric_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.
-        :param metric_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.
-        :param metric_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param metric_timestamp: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.
+        :param metric_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.
+        :param metric_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.
+        :param metric_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param metric_timestamp: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__91c1edeb1b50e46f12dcffb2508a171e8df23e7fa3d9027b9cea3e069643dd42)
@@ -1551,42 +1551,42 @@ class IotTopicRuleCloudwatchMetric:
 
     @builtins.property
     def metric_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.'''
         result = self._values.get("metric_name")
         assert result is not None, "Required property 'metric_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_namespace(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.'''
         result = self._values.get("metric_namespace")
         assert result is not None, "Required property 'metric_namespace' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.'''
         result = self._values.get("metric_unit")
         assert result is not None, "Required property 'metric_unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.'''
         result = self._values.get("metric_value")
         assert result is not None, "Required property 'metric_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_timestamp(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.'''
         result = self._values.get("metric_timestamp")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1894,35 +1894,35 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#enabled IotTopicRule#enabled}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.
-        :param sql: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sql IotTopicRule#sql}.
-        :param sql_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sql_version IotTopicRule#sql_version}.
-        :param cloudwatch_alarm: cloudwatch_alarm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
-        :param cloudwatch_metric: cloudwatch_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#description IotTopicRule#description}.
-        :param dynamodb: dynamodb block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
-        :param dynamodbv2: dynamodbv2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
-        :param elasticsearch: elasticsearch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
-        :param error_action: error_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#error_action IotTopicRule#error_action}
-        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param iot_analytics: iot_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
-        :param iot_events: iot_events block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
-        :param kafka: kafka block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
-        :param kinesis: kinesis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
-        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#region IotTopicRule#region}
-        :param republish: republish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
-        :param sns: sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
-        :param sqs: sqs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
-        :param step_functions: step_functions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#tags IotTopicRule#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#tags_all IotTopicRule#tags_all}.
-        :param timestream: timestream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#enabled IotTopicRule#enabled}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.
+        :param sql: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sql IotTopicRule#sql}.
+        :param sql_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sql_version IotTopicRule#sql_version}.
+        :param cloudwatch_alarm: cloudwatch_alarm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
+        :param cloudwatch_metric: cloudwatch_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#description IotTopicRule#description}.
+        :param dynamodb: dynamodb block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
+        :param dynamodbv2: dynamodbv2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
+        :param elasticsearch: elasticsearch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
+        :param error_action: error_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#error_action IotTopicRule#error_action}
+        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param iot_analytics: iot_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
+        :param iot_events: iot_events block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
+        :param kafka: kafka block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
+        :param kinesis: kinesis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
+        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#region IotTopicRule#region}
+        :param republish: republish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
+        :param sns: sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
+        :param sqs: sqs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
+        :param step_functions: step_functions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#tags IotTopicRule#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#tags_all IotTopicRule#tags_all}.
+        :param timestream: timestream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -2105,28 +2105,28 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#enabled IotTopicRule#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#enabled IotTopicRule#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def sql(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sql IotTopicRule#sql}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sql IotTopicRule#sql}.'''
         result = self._values.get("sql")
         assert result is not None, "Required property 'sql' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def sql_version(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sql_version IotTopicRule#sql_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sql_version IotTopicRule#sql_version}.'''
         result = self._values.get("sql_version")
         assert result is not None, "Required property 'sql_version' is missing"
         return typing.cast(builtins.str, result)
@@ -2137,7 +2137,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleCloudwatchAlarm"]]]:
         '''cloudwatch_alarm block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
         '''
         result = self._values.get("cloudwatch_alarm")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleCloudwatchAlarm"]]], result)
@@ -2148,7 +2148,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleCloudwatchLogs"]]]:
         '''cloudwatch_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
         '''
         result = self._values.get("cloudwatch_logs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleCloudwatchLogs"]]], result)
@@ -2159,14 +2159,14 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleCloudwatchMetric"]]]:
         '''cloudwatch_metric block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
         '''
         result = self._values.get("cloudwatch_metric")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleCloudwatchMetric"]]], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#description IotTopicRule#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#description IotTopicRule#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2176,7 +2176,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleDynamodb"]]]:
         '''dynamodb block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
         '''
         result = self._values.get("dynamodb")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleDynamodb"]]], result)
@@ -2187,7 +2187,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleDynamodbv2"]]]:
         '''dynamodbv2 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
         '''
         result = self._values.get("dynamodbv2")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleDynamodbv2"]]], result)
@@ -2198,7 +2198,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleElasticsearch"]]]:
         '''elasticsearch block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
         '''
         result = self._values.get("elasticsearch")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleElasticsearch"]]], result)
@@ -2207,7 +2207,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def error_action(self) -> typing.Optional["IotTopicRuleErrorAction"]:
         '''error_action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#error_action IotTopicRule#error_action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#error_action IotTopicRule#error_action}
         '''
         result = self._values.get("error_action")
         return typing.cast(typing.Optional["IotTopicRuleErrorAction"], result)
@@ -2218,7 +2218,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleFirehose"]]]:
         '''firehose block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
         '''
         result = self._values.get("firehose")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleFirehose"]]], result)
@@ -2229,14 +2229,14 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleHttp"]]]:
         '''http block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
         '''
         result = self._values.get("http")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleHttp"]]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#id IotTopicRule#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#id IotTopicRule#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -2250,7 +2250,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleIotAnalytics"]]]:
         '''iot_analytics block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
         '''
         result = self._values.get("iot_analytics")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleIotAnalytics"]]], result)
@@ -2261,7 +2261,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleIotEvents"]]]:
         '''iot_events block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
         '''
         result = self._values.get("iot_events")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleIotEvents"]]], result)
@@ -2272,7 +2272,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleKafka"]]]:
         '''kafka block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
         '''
         result = self._values.get("kafka")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleKafka"]]], result)
@@ -2283,7 +2283,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleKinesis"]]]:
         '''kinesis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
         '''
         result = self._values.get("kinesis")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleKinesis"]]], result)
@@ -2294,7 +2294,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleLambda"]]]:
         '''lambda block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
         '''
         result = self._values.get("lambda_")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleLambda"]]], result)
@@ -2303,7 +2303,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#region IotTopicRule#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#region IotTopicRule#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2314,7 +2314,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleRepublish"]]]:
         '''republish block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
         '''
         result = self._values.get("republish")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleRepublish"]]], result)
@@ -2325,7 +2325,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleS3"]]]:
         '''s3 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
         '''
         result = self._values.get("s3")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleS3"]]], result)
@@ -2336,7 +2336,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleSns"]]]:
         '''sns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
         '''
         result = self._values.get("sns")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleSns"]]], result)
@@ -2347,7 +2347,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleSqs"]]]:
         '''sqs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
         '''
         result = self._values.get("sqs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleSqs"]]], result)
@@ -2358,20 +2358,20 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleStepFunctions"]]]:
         '''step_functions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
         '''
         result = self._values.get("step_functions")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleStepFunctions"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#tags IotTopicRule#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#tags IotTopicRule#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#tags_all IotTopicRule#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#tags_all IotTopicRule#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2381,7 +2381,7 @@ class IotTopicRuleConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleTimestream"]]]:
         '''timestream block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
         '''
         result = self._values.get("timestream")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleTimestream"]]], result)
@@ -2430,16 +2430,16 @@ class IotTopicRuleDynamodb:
         range_key_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param hash_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.
-        :param hash_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
-        :param hash_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.
-        :param operation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.
-        :param payload_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.
-        :param range_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.
-        :param range_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.
-        :param range_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.
+        :param hash_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.
+        :param hash_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param hash_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.
+        :param operation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.
+        :param payload_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.
+        :param range_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.
+        :param range_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.
+        :param range_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8de5bfde10f7023d2e9a39148e23846d5d17348898d1fffe851927cb0431c614)
@@ -2474,65 +2474,65 @@ class IotTopicRuleDynamodb:
 
     @builtins.property
     def hash_key_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.'''
         result = self._values.get("hash_key_field")
         assert result is not None, "Required property 'hash_key_field' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def hash_key_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.'''
         result = self._values.get("hash_key_value")
         assert result is not None, "Required property 'hash_key_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
         result = self._values.get("table_name")
         assert result is not None, "Required property 'table_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def hash_key_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.'''
         result = self._values.get("hash_key_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def operation(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.'''
         result = self._values.get("operation")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def payload_field(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.'''
         result = self._values.get("payload_field")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def range_key_field(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.'''
         result = self._values.get("range_key_field")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def range_key_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.'''
         result = self._values.get("range_key_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def range_key_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.'''
         result = self._values.get("range_key_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2850,8 +2850,8 @@ class IotTopicRuleDynamodbv2:
         put_item: typing.Optional[typing.Union["IotTopicRuleDynamodbv2PutItem", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param put_item: put_item block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param put_item: put_item block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
         '''
         if isinstance(put_item, dict):
             put_item = IotTopicRuleDynamodbv2PutItem(**put_item)
@@ -2867,7 +2867,7 @@ class IotTopicRuleDynamodbv2:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -2876,7 +2876,7 @@ class IotTopicRuleDynamodbv2:
     def put_item(self) -> typing.Optional["IotTopicRuleDynamodbv2PutItem"]:
         '''put_item block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
         '''
         result = self._values.get("put_item")
         return typing.cast(typing.Optional["IotTopicRuleDynamodbv2PutItem"], result)
@@ -2973,7 +2973,7 @@ class IotTopicRuleDynamodbv2OutputReference(
     @jsii.member(jsii_name="putPutItem")
     def put_put_item(self, *, table_name: builtins.str) -> None:
         '''
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
         '''
         value = IotTopicRuleDynamodbv2PutItem(table_name=table_name)
 
@@ -3036,7 +3036,7 @@ class IotTopicRuleDynamodbv2OutputReference(
 class IotTopicRuleDynamodbv2PutItem:
     def __init__(self, *, table_name: builtins.str) -> None:
         '''
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__88b56de5901f8c8320403b4a219629b60211c351f1922ed9f76411ab00a7bd46)
@@ -3047,7 +3047,7 @@ class IotTopicRuleDynamodbv2PutItem:
 
     @builtins.property
     def table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
         result = self._values.get("table_name")
         assert result is not None, "Required property 'table_name' is missing"
         return typing.cast(builtins.str, result)
@@ -3139,11 +3139,11 @@ class IotTopicRuleElasticsearch:
         type: builtins.str,
     ) -> None:
         '''
-        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param index: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.
+        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param index: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6c9aa54d683eace9924b11b40c2edf3a5ab14fe3f027cde186b0b010ceb6946c)
@@ -3162,14 +3162,14 @@ class IotTopicRuleElasticsearch:
 
     @builtins.property
     def endpoint(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.'''
         result = self._values.get("endpoint")
         assert result is not None, "Required property 'endpoint' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#id IotTopicRule#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#id IotTopicRule#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -3180,21 +3180,21 @@ class IotTopicRuleElasticsearch:
 
     @builtins.property
     def index(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.'''
         result = self._values.get("index")
         assert result is not None, "Required property 'index' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -3441,25 +3441,25 @@ class IotTopicRuleErrorAction:
         timestream: typing.Optional[typing.Union["IotTopicRuleErrorActionTimestream", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_alarm: cloudwatch_alarm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
-        :param cloudwatch_metric: cloudwatch_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
-        :param dynamodb: dynamodb block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
-        :param dynamodbv2: dynamodbv2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
-        :param elasticsearch: elasticsearch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
-        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
-        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
-        :param iot_analytics: iot_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
-        :param iot_events: iot_events block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
-        :param kafka: kafka block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
-        :param kinesis: kinesis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
-        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
-        :param republish: republish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
-        :param sns: sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
-        :param sqs: sqs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
-        :param step_functions: step_functions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
-        :param timestream: timestream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
+        :param cloudwatch_alarm: cloudwatch_alarm block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
+        :param cloudwatch_metric: cloudwatch_metric block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
+        :param dynamodb: dynamodb block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
+        :param dynamodbv2: dynamodbv2 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
+        :param elasticsearch: elasticsearch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
+        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
+        :param http: http block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
+        :param iot_analytics: iot_analytics block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
+        :param iot_events: iot_events block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
+        :param kafka: kafka block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
+        :param kinesis: kinesis block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
+        :param lambda_: lambda block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
+        :param republish: republish block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
+        :param sns: sns block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
+        :param sqs: sqs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
+        :param step_functions: step_functions block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
+        :param timestream: timestream block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
         '''
         if isinstance(cloudwatch_alarm, dict):
             cloudwatch_alarm = IotTopicRuleErrorActionCloudwatchAlarm(**cloudwatch_alarm)
@@ -3566,7 +3566,7 @@ class IotTopicRuleErrorAction:
     ) -> typing.Optional["IotTopicRuleErrorActionCloudwatchAlarm"]:
         '''cloudwatch_alarm block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_alarm IotTopicRule#cloudwatch_alarm}
         '''
         result = self._values.get("cloudwatch_alarm")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionCloudwatchAlarm"], result)
@@ -3577,7 +3577,7 @@ class IotTopicRuleErrorAction:
     ) -> typing.Optional["IotTopicRuleErrorActionCloudwatchLogs"]:
         '''cloudwatch_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_logs IotTopicRule#cloudwatch_logs}
         '''
         result = self._values.get("cloudwatch_logs")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionCloudwatchLogs"], result)
@@ -3588,7 +3588,7 @@ class IotTopicRuleErrorAction:
     ) -> typing.Optional["IotTopicRuleErrorActionCloudwatchMetric"]:
         '''cloudwatch_metric block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#cloudwatch_metric IotTopicRule#cloudwatch_metric}
         '''
         result = self._values.get("cloudwatch_metric")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionCloudwatchMetric"], result)
@@ -3597,7 +3597,7 @@ class IotTopicRuleErrorAction:
     def dynamodb(self) -> typing.Optional["IotTopicRuleErrorActionDynamodb"]:
         '''dynamodb block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodb IotTopicRule#dynamodb}
         '''
         result = self._values.get("dynamodb")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionDynamodb"], result)
@@ -3606,7 +3606,7 @@ class IotTopicRuleErrorAction:
     def dynamodbv2(self) -> typing.Optional["IotTopicRuleErrorActionDynamodbv2"]:
         '''dynamodbv2 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dynamodbv2 IotTopicRule#dynamodbv2}
         '''
         result = self._values.get("dynamodbv2")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionDynamodbv2"], result)
@@ -3615,7 +3615,7 @@ class IotTopicRuleErrorAction:
     def elasticsearch(self) -> typing.Optional["IotTopicRuleErrorActionElasticsearch"]:
         '''elasticsearch block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#elasticsearch IotTopicRule#elasticsearch}
         '''
         result = self._values.get("elasticsearch")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionElasticsearch"], result)
@@ -3624,7 +3624,7 @@ class IotTopicRuleErrorAction:
     def firehose(self) -> typing.Optional["IotTopicRuleErrorActionFirehose"]:
         '''firehose block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#firehose IotTopicRule#firehose}
         '''
         result = self._values.get("firehose")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionFirehose"], result)
@@ -3633,7 +3633,7 @@ class IotTopicRuleErrorAction:
     def http(self) -> typing.Optional["IotTopicRuleErrorActionHttp"]:
         '''http block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http IotTopicRule#http}
         '''
         result = self._values.get("http")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionHttp"], result)
@@ -3642,7 +3642,7 @@ class IotTopicRuleErrorAction:
     def iot_analytics(self) -> typing.Optional["IotTopicRuleErrorActionIotAnalytics"]:
         '''iot_analytics block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_analytics IotTopicRule#iot_analytics}
         '''
         result = self._values.get("iot_analytics")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionIotAnalytics"], result)
@@ -3651,7 +3651,7 @@ class IotTopicRuleErrorAction:
     def iot_events(self) -> typing.Optional["IotTopicRuleErrorActionIotEvents"]:
         '''iot_events block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#iot_events IotTopicRule#iot_events}
         '''
         result = self._values.get("iot_events")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionIotEvents"], result)
@@ -3660,7 +3660,7 @@ class IotTopicRuleErrorAction:
     def kafka(self) -> typing.Optional["IotTopicRuleErrorActionKafka"]:
         '''kafka block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kafka IotTopicRule#kafka}
         '''
         result = self._values.get("kafka")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionKafka"], result)
@@ -3669,7 +3669,7 @@ class IotTopicRuleErrorAction:
     def kinesis(self) -> typing.Optional["IotTopicRuleErrorActionKinesis"]:
         '''kinesis block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#kinesis IotTopicRule#kinesis}
         '''
         result = self._values.get("kinesis")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionKinesis"], result)
@@ -3678,7 +3678,7 @@ class IotTopicRuleErrorAction:
     def lambda_(self) -> typing.Optional["IotTopicRuleErrorActionLambda"]:
         '''lambda block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#lambda IotTopicRule#lambda}
         '''
         result = self._values.get("lambda_")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionLambda"], result)
@@ -3687,7 +3687,7 @@ class IotTopicRuleErrorAction:
     def republish(self) -> typing.Optional["IotTopicRuleErrorActionRepublish"]:
         '''republish block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#republish IotTopicRule#republish}
         '''
         result = self._values.get("republish")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionRepublish"], result)
@@ -3696,7 +3696,7 @@ class IotTopicRuleErrorAction:
     def s3(self) -> typing.Optional["IotTopicRuleErrorActionS3"]:
         '''s3 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#s3 IotTopicRule#s3}
         '''
         result = self._values.get("s3")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionS3"], result)
@@ -3705,7 +3705,7 @@ class IotTopicRuleErrorAction:
     def sns(self) -> typing.Optional["IotTopicRuleErrorActionSns"]:
         '''sns block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sns IotTopicRule#sns}
         '''
         result = self._values.get("sns")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionSns"], result)
@@ -3714,7 +3714,7 @@ class IotTopicRuleErrorAction:
     def sqs(self) -> typing.Optional["IotTopicRuleErrorActionSqs"]:
         '''sqs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#sqs IotTopicRule#sqs}
         '''
         result = self._values.get("sqs")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionSqs"], result)
@@ -3723,7 +3723,7 @@ class IotTopicRuleErrorAction:
     def step_functions(self) -> typing.Optional["IotTopicRuleErrorActionStepFunctions"]:
         '''step_functions block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#step_functions IotTopicRule#step_functions}
         '''
         result = self._values.get("step_functions")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionStepFunctions"], result)
@@ -3732,7 +3732,7 @@ class IotTopicRuleErrorAction:
     def timestream(self) -> typing.Optional["IotTopicRuleErrorActionTimestream"]:
         '''timestream block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestream IotTopicRule#timestream}
         '''
         result = self._values.get("timestream")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionTimestream"], result)
@@ -3769,10 +3769,10 @@ class IotTopicRuleErrorActionCloudwatchAlarm:
         state_value: builtins.str,
     ) -> None:
         '''
-        :param alarm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param state_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.
-        :param state_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.
+        :param alarm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param state_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.
+        :param state_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__31ec52e73f453a37aaa910eee67b494d2e65ebcf71eef4a8315fd9325844b0ff)
@@ -3789,28 +3789,28 @@ class IotTopicRuleErrorActionCloudwatchAlarm:
 
     @builtins.property
     def alarm_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.'''
         result = self._values.get("alarm_name")
         assert result is not None, "Required property 'alarm_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def state_reason(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.'''
         result = self._values.get("state_reason")
         assert result is not None, "Required property 'state_reason' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def state_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.'''
         result = self._values.get("state_value")
         assert result is not None, "Required property 'state_value' is missing"
         return typing.cast(builtins.str, result)
@@ -3951,9 +3951,9 @@ class IotTopicRuleErrorActionCloudwatchLogs:
         batch_mode: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__257012640b51813558139969c202d4368478abe1067fd1dbb5134e7f686c513e)
@@ -3969,14 +3969,14 @@ class IotTopicRuleErrorActionCloudwatchLogs:
 
     @builtins.property
     def log_group_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.'''
         result = self._values.get("log_group_name")
         assert result is not None, "Required property 'log_group_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -3985,7 +3985,7 @@ class IotTopicRuleErrorActionCloudwatchLogs:
     def batch_mode(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
         result = self._values.get("batch_mode")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -4123,12 +4123,12 @@ class IotTopicRuleErrorActionCloudwatchMetric:
         metric_timestamp: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.
-        :param metric_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.
-        :param metric_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.
-        :param metric_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param metric_timestamp: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.
+        :param metric_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.
+        :param metric_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.
+        :param metric_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param metric_timestamp: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__be5658fae73dcd7ae5a7f368c98c3a48d56f2ae6484971644df06ed4474ae994)
@@ -4150,42 +4150,42 @@ class IotTopicRuleErrorActionCloudwatchMetric:
 
     @builtins.property
     def metric_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.'''
         result = self._values.get("metric_name")
         assert result is not None, "Required property 'metric_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_namespace(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.'''
         result = self._values.get("metric_namespace")
         assert result is not None, "Required property 'metric_namespace' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.'''
         result = self._values.get("metric_unit")
         assert result is not None, "Required property 'metric_unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.'''
         result = self._values.get("metric_value")
         assert result is not None, "Required property 'metric_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def metric_timestamp(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.'''
         result = self._values.get("metric_timestamp")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4377,16 +4377,16 @@ class IotTopicRuleErrorActionDynamodb:
         range_key_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param hash_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.
-        :param hash_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
-        :param hash_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.
-        :param operation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.
-        :param payload_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.
-        :param range_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.
-        :param range_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.
-        :param range_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.
+        :param hash_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.
+        :param hash_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param hash_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.
+        :param operation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.
+        :param payload_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.
+        :param range_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.
+        :param range_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.
+        :param range_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f625d24ea319b6ca47f9b9a94ff9769b5b324f7779d6808f8527f0780c5a6151)
@@ -4421,65 +4421,65 @@ class IotTopicRuleErrorActionDynamodb:
 
     @builtins.property
     def hash_key_field(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.'''
         result = self._values.get("hash_key_field")
         assert result is not None, "Required property 'hash_key_field' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def hash_key_value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.'''
         result = self._values.get("hash_key_value")
         assert result is not None, "Required property 'hash_key_value' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
         result = self._values.get("table_name")
         assert result is not None, "Required property 'table_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def hash_key_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.'''
         result = self._values.get("hash_key_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def operation(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.'''
         result = self._values.get("operation")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def payload_field(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.'''
         result = self._values.get("payload_field")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def range_key_field(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.'''
         result = self._values.get("range_key_field")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def range_key_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.'''
         result = self._values.get("range_key_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def range_key_value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.'''
         result = self._values.get("range_key_value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4738,8 +4738,8 @@ class IotTopicRuleErrorActionDynamodbv2:
         put_item: typing.Optional[typing.Union["IotTopicRuleErrorActionDynamodbv2PutItem", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param put_item: put_item block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param put_item: put_item block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
         '''
         if isinstance(put_item, dict):
             put_item = IotTopicRuleErrorActionDynamodbv2PutItem(**put_item)
@@ -4755,7 +4755,7 @@ class IotTopicRuleErrorActionDynamodbv2:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -4764,7 +4764,7 @@ class IotTopicRuleErrorActionDynamodbv2:
     def put_item(self) -> typing.Optional["IotTopicRuleErrorActionDynamodbv2PutItem"]:
         '''put_item block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
         '''
         result = self._values.get("put_item")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionDynamodbv2PutItem"], result)
@@ -4804,7 +4804,7 @@ class IotTopicRuleErrorActionDynamodbv2OutputReference(
     @jsii.member(jsii_name="putPutItem")
     def put_put_item(self, *, table_name: builtins.str) -> None:
         '''
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
         '''
         value = IotTopicRuleErrorActionDynamodbv2PutItem(table_name=table_name)
 
@@ -4816,8 +4816,8 @@ class IotTopicRuleErrorActionDynamodbv2OutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="putItem")
-    def put_item(self) -> "IotTopicRuleErrorActionDynamodbv2PutItemOutputReference":
-        return typing.cast("IotTopicRuleErrorActionDynamodbv2PutItemOutputReference", jsii.get(self, "putItem"))
+    def put_item(self) -> "IotTopicRuleDynamodbv2PutItemOutputReference":
+        return typing.cast("IotTopicRuleDynamodbv2PutItemOutputReference", jsii.get(self, "putItem"))
 
     @builtins.property
     @jsii.member(jsii_name="putItemInput")
@@ -4867,7 +4867,7 @@ class IotTopicRuleErrorActionDynamodbv2OutputReference(
 class IotTopicRuleErrorActionDynamodbv2PutItem:
     def __init__(self, *, table_name: builtins.str) -> None:
         '''
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2163d3f19b374dcef0582cdba51feba84618ce5d727f2393021db5898a827479)
@@ -4878,7 +4878,7 @@ class IotTopicRuleErrorActionDynamodbv2PutItem:
 
     @builtins.property
     def table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
         result = self._values.get("table_name")
         assert result is not None, "Required property 'table_name' is missing"
         return typing.cast(builtins.str, result)
@@ -4893,61 +4893,6 @@ class IotTopicRuleErrorActionDynamodbv2PutItem:
         return "IotTopicRuleErrorActionDynamodbv2PutItem(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class IotTopicRuleErrorActionDynamodbv2PutItemOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleErrorActionDynamodbv2PutItemOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__31a3ef2646b9efdc001e9201919dc3f7aec6851f1361cf8a58497c0e9e259f9a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="tableNameInput")
-    def table_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "tableNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tableName")
-    def table_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "tableName"))
-
-    @table_name.setter
-    def table_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ade47b2cb411151808e3ec61701e4c38a31c51974ccb2b8e1332675789743564)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "tableName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["IotTopicRuleErrorActionDynamodbv2PutItem"]:
-        return typing.cast(typing.Optional["IotTopicRuleErrorActionDynamodbv2PutItem"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["IotTopicRuleErrorActionDynamodbv2PutItem"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b1eea2814da2ada7025dbd8ef87f1846f135aba54031f03dd1d82426ac8300b4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4972,11 +4917,11 @@ class IotTopicRuleErrorActionElasticsearch:
         type: builtins.str,
     ) -> None:
         '''
-        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param index: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.
+        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param index: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__32b0d55420f69ec18f229d27a3d5007ba854a951103638a1aa72efd9671c10a8)
@@ -4995,14 +4940,14 @@ class IotTopicRuleErrorActionElasticsearch:
 
     @builtins.property
     def endpoint(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.'''
         result = self._values.get("endpoint")
         assert result is not None, "Required property 'endpoint' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#id IotTopicRule#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#id IotTopicRule#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -5013,21 +4958,21 @@ class IotTopicRuleErrorActionElasticsearch:
 
     @builtins.property
     def index(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.'''
         result = self._values.get("index")
         assert result is not None, "Required property 'index' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -5185,10 +5130,10 @@ class IotTopicRuleErrorActionFirehose:
         separator: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param delivery_stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
-        :param separator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.
+        :param delivery_stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param separator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dd6474100e82d11b9b62a8d8948b95e543e71711cb623d56657077bacd4e00c1)
@@ -5207,14 +5152,14 @@ class IotTopicRuleErrorActionFirehose:
 
     @builtins.property
     def delivery_stream_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.'''
         result = self._values.get("delivery_stream_name")
         assert result is not None, "Required property 'delivery_stream_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -5223,13 +5168,13 @@ class IotTopicRuleErrorActionFirehose:
     def batch_mode(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
         result = self._values.get("batch_mode")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def separator(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.'''
         result = self._values.get("separator")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5380,9 +5325,9 @@ class IotTopicRuleErrorActionHttp:
         http_header: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["IotTopicRuleErrorActionHttpHttpHeader", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.
-        :param confirmation_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.
-        :param http_header: http_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
+        :param url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.
+        :param confirmation_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.
+        :param http_header: http_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__61ff4e2b0982a09252aa6fecc02cf8d2294de1d4e3a5005937f3ace8bae1ea7d)
@@ -5399,14 +5344,14 @@ class IotTopicRuleErrorActionHttp:
 
     @builtins.property
     def url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.'''
         result = self._values.get("url")
         assert result is not None, "Required property 'url' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def confirmation_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.'''
         result = self._values.get("confirmation_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5416,7 +5361,7 @@ class IotTopicRuleErrorActionHttp:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionHttpHttpHeader"]]]:
         '''http_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
         '''
         result = self._values.get("http_header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionHttpHttpHeader"]]], result)
@@ -5441,8 +5386,8 @@ class IotTopicRuleErrorActionHttp:
 class IotTopicRuleErrorActionHttpHttpHeader:
     def __init__(self, *, key: builtins.str, value: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3161a5617435a1a7e3e81bfcd2d0b691859e6c4be738d326e93874d49a7d1977)
@@ -5455,14 +5400,14 @@ class IotTopicRuleErrorActionHttpHttpHeader:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -5477,138 +5422,6 @@ class IotTopicRuleErrorActionHttpHttpHeader:
         return "IotTopicRuleErrorActionHttpHttpHeader(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class IotTopicRuleErrorActionHttpHttpHeaderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleErrorActionHttpHttpHeaderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__28fcb8fff41725f63d255289236e0e439671a95542bf9c05c14e54e1cb57fd53)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "IotTopicRuleErrorActionHttpHttpHeaderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d75905c228715d12b25853189bb6327391b17e48f99eea410263d2b26ef0b1b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("IotTopicRuleErrorActionHttpHttpHeaderOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionHttpHttpHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionHttpHttpHeader"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionHttpHttpHeader"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__01ec591d82b0c7c9f20c99e2d9130eb1af9f8a94dd38d4aa35fd0ae1055708d0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class IotTopicRuleErrorActionHttpHttpHeaderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleErrorActionHttpHttpHeaderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__32472a8ae63cc40eaf0c5d0412e7d626f60fabbf06e1e95a1d7bcb7538aa5582)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="keyInput")
-    def key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "keyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="key")
-    def key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "key"))
-
-    @key.setter
-    def key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db853ac4ef6ec9cb9a6d0cf18c5333dc6e4f13a08cf0945f4f75953e791c6dad)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "key", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__032409b3ac5a2c81592e4246eed04cdd2f5b87b718d765c94fc62864a2d3f8d4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleErrorActionHttpHttpHeader"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleErrorActionHttpHttpHeader"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleErrorActionHttpHttpHeader"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7107347bdd62c313e7e1620ff29a9f9854c9faf48cc7739b9498f9ed8ddbb089)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class IotTopicRuleErrorActionHttpOutputReference(
@@ -5654,8 +5467,8 @@ class IotTopicRuleErrorActionHttpOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="httpHeader")
-    def http_header(self) -> "IotTopicRuleErrorActionHttpHttpHeaderList":
-        return typing.cast("IotTopicRuleErrorActionHttpHttpHeaderList", jsii.get(self, "httpHeader"))
+    def http_header(self) -> "IotTopicRuleKafkaHeaderList":
+        return typing.cast("IotTopicRuleKafkaHeaderList", jsii.get(self, "httpHeader"))
 
     @builtins.property
     @jsii.member(jsii_name="confirmationUrlInput")
@@ -5732,9 +5545,9 @@ class IotTopicRuleErrorActionIotAnalytics:
         batch_mode: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2e6d2b6c494a29402c882da3e80e101f54e00f16743f80775552d04e82b867c6)
@@ -5750,14 +5563,14 @@ class IotTopicRuleErrorActionIotAnalytics:
 
     @builtins.property
     def channel_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.'''
         result = self._values.get("channel_name")
         assert result is not None, "Required property 'channel_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -5766,7 +5579,7 @@ class IotTopicRuleErrorActionIotAnalytics:
     def batch_mode(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
         result = self._values.get("batch_mode")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -5898,10 +5711,10 @@ class IotTopicRuleErrorActionIotEvents:
         message_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param input_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
-        :param message_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.
+        :param input_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param message_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c4eb7ed2a537711e6afbdce3ba52c1c62ccdcb4b1abe503bc0ecaf71b64d9257)
@@ -5920,14 +5733,14 @@ class IotTopicRuleErrorActionIotEvents:
 
     @builtins.property
     def input_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.'''
         result = self._values.get("input_name")
         assert result is not None, "Required property 'input_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -5936,13 +5749,13 @@ class IotTopicRuleErrorActionIotEvents:
     def batch_mode(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
         result = self._values.get("batch_mode")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def message_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.'''
         result = self._values.get("message_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6099,12 +5912,12 @@ class IotTopicRuleErrorActionKafka:
         partition: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param client_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.
-        :param destination_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.
-        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
-        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param partition: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.
+        :param client_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.
+        :param destination_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.
+        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
+        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param partition: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__382b961f835e2c7ece842a763415d0225e58f1e92e8285686687b2d3d88b77ef)
@@ -6128,21 +5941,21 @@ class IotTopicRuleErrorActionKafka:
 
     @builtins.property
     def client_properties(self) -> typing.Mapping[builtins.str, builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.'''
         result = self._values.get("client_properties")
         assert result is not None, "Required property 'client_properties' is missing"
         return typing.cast(typing.Mapping[builtins.str, builtins.str], result)
 
     @builtins.property
     def destination_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.'''
         result = self._values.get("destination_arn")
         assert result is not None, "Required property 'destination_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def topic(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.'''
         result = self._values.get("topic")
         assert result is not None, "Required property 'topic' is missing"
         return typing.cast(builtins.str, result)
@@ -6153,20 +5966,20 @@ class IotTopicRuleErrorActionKafka:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionKafkaHeader"]]]:
         '''header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
         '''
         result = self._values.get("header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionKafkaHeader"]]], result)
 
     @builtins.property
     def key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
         result = self._values.get("key")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def partition(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.'''
         result = self._values.get("partition")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6190,8 +6003,8 @@ class IotTopicRuleErrorActionKafka:
 class IotTopicRuleErrorActionKafkaHeader:
     def __init__(self, *, key: builtins.str, value: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__46c4abaeaac9481c7fb4925abbbec5d4948b6aa9efc57ed066960a50226405cb)
@@ -6204,14 +6017,14 @@ class IotTopicRuleErrorActionKafkaHeader:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -6226,138 +6039,6 @@ class IotTopicRuleErrorActionKafkaHeader:
         return "IotTopicRuleErrorActionKafkaHeader(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class IotTopicRuleErrorActionKafkaHeaderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleErrorActionKafkaHeaderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__28e4a3b77775cd7a040f93df2276a35ca2900e3c4d6daa958436932c1a6ef7d7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "IotTopicRuleErrorActionKafkaHeaderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5d028e0265ea74a85a1e605371fccc7882cc6e5a41a8efd2d7c03f73f18538da)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("IotTopicRuleErrorActionKafkaHeaderOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionKafkaHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionKafkaHeader"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionKafkaHeader"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0924af469ae3e7a41eb865c3a8f7efd3ee2ca7a6768135e748cedd79e985dba1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class IotTopicRuleErrorActionKafkaHeaderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleErrorActionKafkaHeaderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b58578e42b5f0b0b06998ad01ea52f45f74d12065a4fe93d90c69b4af63cb5e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="keyInput")
-    def key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "keyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="key")
-    def key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "key"))
-
-    @key.setter
-    def key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__528cf2cd6eeafd58a6b7b0a267688bd2dcfc98f517b37c0c6c39d31bc29ebc22)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "key", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90e22f0089c02bb44e078194b5776d0f749d7b9841f958a516cf33e26173ac6f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleErrorActionKafkaHeader"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleErrorActionKafkaHeader"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleErrorActionKafkaHeader"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0632603bd9c3fd34f5de2b1a67f3ec174278259aaefd02dafa5cde94621b0e9f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class IotTopicRuleErrorActionKafkaOutputReference(
@@ -6407,8 +6088,8 @@ class IotTopicRuleErrorActionKafkaOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="header")
-    def header(self) -> "IotTopicRuleErrorActionKafkaHeaderList":
-        return typing.cast("IotTopicRuleErrorActionKafkaHeaderList", jsii.get(self, "header"))
+    def header(self) -> "IotTopicRuleKafkaHeaderList":
+        return typing.cast("IotTopicRuleKafkaHeaderList", jsii.get(self, "header"))
 
     @builtins.property
     @jsii.member(jsii_name="clientPropertiesInput")
@@ -6541,9 +6222,9 @@ class IotTopicRuleErrorActionKinesis:
         partition_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.
-        :param partition_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.
+        :param partition_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5b64cda47a53f3f062ab92a434c13c4bacc6e5ef9c20d08996a2df2a572415e5)
@@ -6559,21 +6240,21 @@ class IotTopicRuleErrorActionKinesis:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def stream_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.'''
         result = self._values.get("stream_name")
         assert result is not None, "Required property 'stream_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def partition_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.'''
         result = self._values.get("partition_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6688,7 +6369,7 @@ class IotTopicRuleErrorActionKinesisOutputReference(
 class IotTopicRuleErrorActionLambda:
     def __init__(self, *, function_arn: builtins.str) -> None:
         '''
-        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.
+        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e1f41f7c5f9b20ec224dc9634f33ca7c14a1e1a3bf704b62531c0f41a89540d5)
@@ -6699,7 +6380,7 @@ class IotTopicRuleErrorActionLambda:
 
     @builtins.property
     def function_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.'''
         result = self._values.get("function_arn")
         assert result is not None, "Required property 'function_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -6799,10 +6480,10 @@ class IotTopicRuleErrorActionOutputReference(
         state_value: builtins.str,
     ) -> None:
         '''
-        :param alarm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param state_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.
-        :param state_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.
+        :param alarm_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#alarm_name IotTopicRule#alarm_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param state_reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_reason IotTopicRule#state_reason}.
+        :param state_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_value IotTopicRule#state_value}.
         '''
         value = IotTopicRuleErrorActionCloudwatchAlarm(
             alarm_name=alarm_name,
@@ -6822,9 +6503,9 @@ class IotTopicRuleErrorActionOutputReference(
         batch_mode: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param log_group_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#log_group_name IotTopicRule#log_group_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
         '''
         value = IotTopicRuleErrorActionCloudwatchLogs(
             log_group_name=log_group_name, role_arn=role_arn, batch_mode=batch_mode
@@ -6844,12 +6525,12 @@ class IotTopicRuleErrorActionOutputReference(
         metric_timestamp: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.
-        :param metric_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.
-        :param metric_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.
-        :param metric_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param metric_timestamp: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.
+        :param metric_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_name IotTopicRule#metric_name}.
+        :param metric_namespace: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_namespace IotTopicRule#metric_namespace}.
+        :param metric_unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_unit IotTopicRule#metric_unit}.
+        :param metric_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_value IotTopicRule#metric_value}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param metric_timestamp: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#metric_timestamp IotTopicRule#metric_timestamp}.
         '''
         value = IotTopicRuleErrorActionCloudwatchMetric(
             metric_name=metric_name,
@@ -6878,16 +6559,16 @@ class IotTopicRuleErrorActionOutputReference(
         range_key_value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param hash_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.
-        :param hash_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
-        :param hash_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.
-        :param operation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.
-        :param payload_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.
-        :param range_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.
-        :param range_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.
-        :param range_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.
+        :param hash_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_field IotTopicRule#hash_key_field}.
+        :param hash_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_value IotTopicRule#hash_key_value}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param hash_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#hash_key_type IotTopicRule#hash_key_type}.
+        :param operation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#operation IotTopicRule#operation}.
+        :param payload_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#payload_field IotTopicRule#payload_field}.
+        :param range_key_field: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_field IotTopicRule#range_key_field}.
+        :param range_key_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_type IotTopicRule#range_key_type}.
+        :param range_key_value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#range_key_value IotTopicRule#range_key_value}.
         '''
         value = IotTopicRuleErrorActionDynamodb(
             hash_key_field=hash_key_field,
@@ -6912,8 +6593,8 @@ class IotTopicRuleErrorActionOutputReference(
         put_item: typing.Optional[typing.Union["IotTopicRuleErrorActionDynamodbv2PutItem", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param put_item: put_item block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param put_item: put_item block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#put_item IotTopicRule#put_item}
         '''
         value = IotTopicRuleErrorActionDynamodbv2(role_arn=role_arn, put_item=put_item)
 
@@ -6930,11 +6611,11 @@ class IotTopicRuleErrorActionOutputReference(
         type: builtins.str,
     ) -> None:
         '''
-        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param index: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.
+        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#endpoint IotTopicRule#endpoint}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#id IotTopicRule#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param index: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#index IotTopicRule#index}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#type IotTopicRule#type}.
         '''
         value = IotTopicRuleErrorActionElasticsearch(
             endpoint=endpoint, id=id, index=index, role_arn=role_arn, type=type
@@ -6952,10 +6633,10 @@ class IotTopicRuleErrorActionOutputReference(
         separator: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param delivery_stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
-        :param separator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.
+        :param delivery_stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param separator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.
         '''
         value = IotTopicRuleErrorActionFirehose(
             delivery_stream_name=delivery_stream_name,
@@ -6975,9 +6656,9 @@ class IotTopicRuleErrorActionOutputReference(
         http_header: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["IotTopicRuleErrorActionHttpHttpHeader", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.
-        :param confirmation_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.
-        :param http_header: http_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
+        :param url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.
+        :param confirmation_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.
+        :param http_header: http_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
         '''
         value = IotTopicRuleErrorActionHttp(
             url=url, confirmation_url=confirmation_url, http_header=http_header
@@ -6994,9 +6675,9 @@ class IotTopicRuleErrorActionOutputReference(
         batch_mode: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
         '''
         value = IotTopicRuleErrorActionIotAnalytics(
             channel_name=channel_name, role_arn=role_arn, batch_mode=batch_mode
@@ -7014,10 +6695,10 @@ class IotTopicRuleErrorActionOutputReference(
         message_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param input_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
-        :param message_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.
+        :param input_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param message_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.
         '''
         value = IotTopicRuleErrorActionIotEvents(
             input_name=input_name,
@@ -7040,12 +6721,12 @@ class IotTopicRuleErrorActionOutputReference(
         partition: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param client_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.
-        :param destination_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.
-        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
-        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param partition: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.
+        :param client_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.
+        :param destination_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.
+        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
+        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param partition: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.
         '''
         value = IotTopicRuleErrorActionKafka(
             client_properties=client_properties,
@@ -7067,9 +6748,9 @@ class IotTopicRuleErrorActionOutputReference(
         partition_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.
-        :param partition_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.
+        :param partition_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.
         '''
         value = IotTopicRuleErrorActionKinesis(
             role_arn=role_arn, stream_name=stream_name, partition_key=partition_key
@@ -7080,7 +6761,7 @@ class IotTopicRuleErrorActionOutputReference(
     @jsii.member(jsii_name="putLambda")
     def put_lambda(self, *, function_arn: builtins.str) -> None:
         '''
-        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.
+        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.
         '''
         value = IotTopicRuleErrorActionLambda(function_arn=function_arn)
 
@@ -7095,9 +6776,9 @@ class IotTopicRuleErrorActionOutputReference(
         qos: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
-        :param qos: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
+        :param qos: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.
         '''
         value = IotTopicRuleErrorActionRepublish(
             role_arn=role_arn, topic=topic, qos=qos
@@ -7115,10 +6796,10 @@ class IotTopicRuleErrorActionOutputReference(
         canned_acl: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param canned_acl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.
+        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param canned_acl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.
         '''
         value = IotTopicRuleErrorActionS3(
             bucket_name=bucket_name, key=key, role_arn=role_arn, canned_acl=canned_acl
@@ -7135,9 +6816,9 @@ class IotTopicRuleErrorActionOutputReference(
         message_format: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param target_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.
-        :param message_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param target_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.
+        :param message_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.
         '''
         value = IotTopicRuleErrorActionSns(
             role_arn=role_arn, target_arn=target_arn, message_format=message_format
@@ -7154,9 +6835,9 @@ class IotTopicRuleErrorActionOutputReference(
         use_base64: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param queue_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param use_base64: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.
+        :param queue_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param use_base64: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.
         '''
         value = IotTopicRuleErrorActionSqs(
             queue_url=queue_url, role_arn=role_arn, use_base64=use_base64
@@ -7173,9 +6854,9 @@ class IotTopicRuleErrorActionOutputReference(
         execution_name_prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param state_machine_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.
-        :param execution_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param state_machine_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.
+        :param execution_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.
         '''
         value = IotTopicRuleErrorActionStepFunctions(
             role_arn=role_arn,
@@ -7196,11 +6877,11 @@ class IotTopicRuleErrorActionOutputReference(
         timestamp: typing.Optional[typing.Union["IotTopicRuleErrorActionTimestreamTimestamp", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.
-        :param dimension: dimension block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
-        :param timestamp: timestamp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.
+        :param dimension: dimension block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param timestamp: timestamp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
         '''
         value = IotTopicRuleErrorActionTimestream(
             database_name=database_name,
@@ -7521,9 +7202,9 @@ class IotTopicRuleErrorActionRepublish:
         qos: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
-        :param qos: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
+        :param qos: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2e4f8d0a9060cfee44884056a9257abee2b3c9f57d5c720940d28925112748af)
@@ -7539,21 +7220,21 @@ class IotTopicRuleErrorActionRepublish:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def topic(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.'''
         result = self._values.get("topic")
         assert result is not None, "Required property 'topic' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def qos(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.'''
         result = self._values.get("qos")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -7680,10 +7361,10 @@ class IotTopicRuleErrorActionS3:
         canned_acl: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param canned_acl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.
+        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param canned_acl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2b57561a8f2fcfd4ecda5fc69466d933c45ce0de553d2a3a61aa5bcf576e9d7f)
@@ -7701,28 +7382,28 @@ class IotTopicRuleErrorActionS3:
 
     @builtins.property
     def bucket_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.'''
         result = self._values.get("bucket_name")
         assert result is not None, "Required property 'bucket_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def canned_acl(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.'''
         result = self._values.get("canned_acl")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7864,9 +7545,9 @@ class IotTopicRuleErrorActionSns:
         message_format: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param target_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.
-        :param message_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param target_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.
+        :param message_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a2701eab489642b57e35f0ad6d2b0fa1d75927c9d9044911861a055baa3c7f3a)
@@ -7882,21 +7563,21 @@ class IotTopicRuleErrorActionSns:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def target_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.'''
         result = self._values.get("target_arn")
         assert result is not None, "Required property 'target_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def message_format(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.'''
         result = self._values.get("message_format")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -8021,9 +7702,9 @@ class IotTopicRuleErrorActionSqs:
         use_base64: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param queue_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param use_base64: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.
+        :param queue_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param use_base64: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d6602c92ba4cb1477093579c81a2038f3aa774279ebba38bfae0c76e50d11b7d)
@@ -8038,21 +7719,21 @@ class IotTopicRuleErrorActionSqs:
 
     @builtins.property
     def queue_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.'''
         result = self._values.get("queue_url")
         assert result is not None, "Required property 'queue_url' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def use_base64(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.'''
         result = self._values.get("use_base64")
         assert result is not None, "Required property 'use_base64' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -8179,9 +7860,9 @@ class IotTopicRuleErrorActionStepFunctions:
         execution_name_prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param state_machine_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.
-        :param execution_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param state_machine_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.
+        :param execution_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2625f1d5ea87076e18f700284d694cbd8b32c3b9a2ec2a72194cb92642a6247d)
@@ -8197,21 +7878,21 @@ class IotTopicRuleErrorActionStepFunctions:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def state_machine_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.'''
         result = self._values.get("state_machine_name")
         assert result is not None, "Required property 'state_machine_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def execution_name_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.'''
         result = self._values.get("execution_name_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -8340,11 +8021,11 @@ class IotTopicRuleErrorActionTimestream:
         timestamp: typing.Optional[typing.Union["IotTopicRuleErrorActionTimestreamTimestamp", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.
-        :param dimension: dimension block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
-        :param timestamp: timestamp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.
+        :param dimension: dimension block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param timestamp: timestamp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
         '''
         if isinstance(timestamp, dict):
             timestamp = IotTopicRuleErrorActionTimestreamTimestamp(**timestamp)
@@ -8366,7 +8047,7 @@ class IotTopicRuleErrorActionTimestream:
 
     @builtins.property
     def database_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.'''
         result = self._values.get("database_name")
         assert result is not None, "Required property 'database_name' is missing"
         return typing.cast(builtins.str, result)
@@ -8377,7 +8058,7 @@ class IotTopicRuleErrorActionTimestream:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionTimestreamDimension"]]:
         '''dimension block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
         '''
         result = self._values.get("dimension")
         assert result is not None, "Required property 'dimension' is missing"
@@ -8385,14 +8066,14 @@ class IotTopicRuleErrorActionTimestream:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
         result = self._values.get("table_name")
         assert result is not None, "Required property 'table_name' is missing"
         return typing.cast(builtins.str, result)
@@ -8403,7 +8084,7 @@ class IotTopicRuleErrorActionTimestream:
     ) -> typing.Optional["IotTopicRuleErrorActionTimestreamTimestamp"]:
         '''timestamp block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
         '''
         result = self._values.get("timestamp")
         return typing.cast(typing.Optional["IotTopicRuleErrorActionTimestreamTimestamp"], result)
@@ -8428,8 +8109,8 @@ class IotTopicRuleErrorActionTimestream:
 class IotTopicRuleErrorActionTimestreamDimension:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f9176aee76c15ebec47aee9555a394ba1a3c018eab7cf5f6bf4d4e3b2c4b4cb3)
@@ -8442,14 +8123,14 @@ class IotTopicRuleErrorActionTimestreamDimension:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -8464,138 +8145,6 @@ class IotTopicRuleErrorActionTimestreamDimension:
         return "IotTopicRuleErrorActionTimestreamDimension(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class IotTopicRuleErrorActionTimestreamDimensionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleErrorActionTimestreamDimensionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__961d0e606b5b07e49dc7de3a7c3b74c09e82d19728244c4952188df77eb1b10a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "IotTopicRuleErrorActionTimestreamDimensionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6e9902afff5be697e188799804350be62b594a4d18c9d55939680c73ac2da95)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("IotTopicRuleErrorActionTimestreamDimensionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionTimestreamDimension"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionTimestreamDimension"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleErrorActionTimestreamDimension"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6d35a0997495fb10cfc769c9d5930ef4efca9552c9ab7df1dc61384f7ba74527)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class IotTopicRuleErrorActionTimestreamDimensionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleErrorActionTimestreamDimensionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__00ca9876ab579f377345bd2db57af588f41aaf385bdb31fab25a98ff35c98d91)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d9066798162b8d169559bb5802a18c4472ff0ee07b28d84a16f46684690419e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3b6ea9fda1e93b02a6da969ca4993f358dd226dc0ec546ed107717a877d76528)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleErrorActionTimestreamDimension"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleErrorActionTimestreamDimension"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleErrorActionTimestreamDimension"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf52cffecc1af0ba896406b67479a144bbdccbd324df3db3b5aa52b12ac10326)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class IotTopicRuleErrorActionTimestreamOutputReference(
@@ -8634,8 +8183,8 @@ class IotTopicRuleErrorActionTimestreamOutputReference(
     @jsii.member(jsii_name="putTimestamp")
     def put_timestamp(self, *, unit: builtins.str, value: builtins.str) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         value_ = IotTopicRuleErrorActionTimestreamTimestamp(unit=unit, value=value)
 
@@ -8647,13 +8196,13 @@ class IotTopicRuleErrorActionTimestreamOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="dimension")
-    def dimension(self) -> "IotTopicRuleErrorActionTimestreamDimensionList":
-        return typing.cast("IotTopicRuleErrorActionTimestreamDimensionList", jsii.get(self, "dimension"))
+    def dimension(self) -> "IotTopicRuleTimestreamDimensionList":
+        return typing.cast("IotTopicRuleTimestreamDimensionList", jsii.get(self, "dimension"))
 
     @builtins.property
     @jsii.member(jsii_name="timestamp")
-    def timestamp(self) -> "IotTopicRuleErrorActionTimestreamTimestampOutputReference":
-        return typing.cast("IotTopicRuleErrorActionTimestreamTimestampOutputReference", jsii.get(self, "timestamp"))
+    def timestamp(self) -> "IotTopicRuleTimestreamTimestampOutputReference":
+        return typing.cast("IotTopicRuleTimestreamTimestampOutputReference", jsii.get(self, "timestamp"))
 
     @builtins.property
     @jsii.member(jsii_name="databaseNameInput")
@@ -8744,8 +8293,8 @@ class IotTopicRuleErrorActionTimestreamOutputReference(
 class IotTopicRuleErrorActionTimestreamTimestamp:
     def __init__(self, *, unit: builtins.str, value: builtins.str) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__be850aba3c7d7b20fe514ccfb0a595d7015f096a89813f6e74f06c887e85e840)
@@ -8758,14 +8307,14 @@ class IotTopicRuleErrorActionTimestreamTimestamp:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -8780,78 +8329,6 @@ class IotTopicRuleErrorActionTimestreamTimestamp:
         return "IotTopicRuleErrorActionTimestreamTimestamp(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class IotTopicRuleErrorActionTimestreamTimestampOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleErrorActionTimestreamTimestampOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e0fb649f97fad7c89677c10d1e28e75ae5124e5d0ff815d1979b0434afa4f39d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="unitInput")
-    def unit_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "unitInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="unit")
-    def unit(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "unit"))
-
-    @unit.setter
-    def unit(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__55c8c9fbea482842e877244fc6b00bf0ed80b720b5ae6f0c121639d28f07b596)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "unit", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bc797b69527afdc565312ca3a3143a987cb45067b9da323c10add113904892a2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["IotTopicRuleErrorActionTimestreamTimestamp"]:
-        return typing.cast(typing.Optional["IotTopicRuleErrorActionTimestreamTimestamp"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["IotTopicRuleErrorActionTimestreamTimestamp"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4cc76846bcd099f4a92b1674151a73b5075d169e59766835effdfdbdb7f847a8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -8874,10 +8351,10 @@ class IotTopicRuleFirehose:
         separator: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param delivery_stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
-        :param separator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.
+        :param delivery_stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param separator: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__38b1e23f70f8134be5882afefe6f1bd45c48da7d9328086855f95f4318bbe203)
@@ -8896,14 +8373,14 @@ class IotTopicRuleFirehose:
 
     @builtins.property
     def delivery_stream_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#delivery_stream_name IotTopicRule#delivery_stream_name}.'''
         result = self._values.get("delivery_stream_name")
         assert result is not None, "Required property 'delivery_stream_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -8912,13 +8389,13 @@ class IotTopicRuleFirehose:
     def batch_mode(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
         result = self._values.get("batch_mode")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def separator(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#separator IotTopicRule#separator}.'''
         result = self._values.get("separator")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -9128,9 +8605,9 @@ class IotTopicRuleHttp:
         http_header: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["IotTopicRuleHttpHttpHeader", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.
-        :param confirmation_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.
-        :param http_header: http_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
+        :param url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.
+        :param confirmation_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.
+        :param http_header: http_header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d6eb74cd181847fb91fb990ef198322085f88706bf8cafbd57167bd535cfef77)
@@ -9147,14 +8624,14 @@ class IotTopicRuleHttp:
 
     @builtins.property
     def url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#url IotTopicRule#url}.'''
         result = self._values.get("url")
         assert result is not None, "Required property 'url' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def confirmation_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#confirmation_url IotTopicRule#confirmation_url}.'''
         result = self._values.get("confirmation_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -9164,7 +8641,7 @@ class IotTopicRuleHttp:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleHttpHttpHeader"]]]:
         '''http_header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#http_header IotTopicRule#http_header}
         '''
         result = self._values.get("http_header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleHttpHttpHeader"]]], result)
@@ -9189,8 +8666,8 @@ class IotTopicRuleHttp:
 class IotTopicRuleHttpHttpHeader:
     def __init__(self, *, key: builtins.str, value: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e06dc4c41d8d5eef4d1458eb16bf7787b072489cb23983e40671697386f905a4)
@@ -9203,14 +8680,14 @@ class IotTopicRuleHttpHttpHeader:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -9225,135 +8702,6 @@ class IotTopicRuleHttpHttpHeader:
         return "IotTopicRuleHttpHttpHeader(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class IotTopicRuleHttpHttpHeaderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleHttpHttpHeaderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__615e15038ba5362a288f0c954f89a9b3362b0a478d2da212e15e247610f35d21)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(self, index: jsii.Number) -> "IotTopicRuleHttpHttpHeaderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__507c4b3a271fccf71231d461c3327939928ab9c75c123136255a17eaa78c5b26)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("IotTopicRuleHttpHttpHeaderOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleHttpHttpHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleHttpHttpHeader"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleHttpHttpHeader"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9863308448197136fe5bd4e4382ffe75cb17c537f8818b6c24a12fcdb9d746e6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class IotTopicRuleHttpHttpHeaderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.iotTopicRule.IotTopicRuleHttpHttpHeaderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2453fc916a1227cd9bbe8348883e9f73d0a8a59c83c9b415e561eba75e407969)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="keyInput")
-    def key_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "keyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="key")
-    def key(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "key"))
-
-    @key.setter
-    def key(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__19a6ba5b5a6160e42fc7fe366050e34f0abd7b883f5c4fe5d02555b46652b44d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "key", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a5697c52ebee0a695f9e4c472fe8836c7b04d25dafcdbf5fea0b8a4b92a36274)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleHttpHttpHeader"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleHttpHttpHeader"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "IotTopicRuleHttpHttpHeader"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__12338b2a8748dbf9879f197df31607ec0eea98f2c203186e0be90e93b9a6df5d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class IotTopicRuleHttpList(
@@ -9456,8 +8804,8 @@ class IotTopicRuleHttpOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="httpHeader")
-    def http_header(self) -> "IotTopicRuleHttpHttpHeaderList":
-        return typing.cast("IotTopicRuleHttpHttpHeaderList", jsii.get(self, "httpHeader"))
+    def http_header(self) -> "IotTopicRuleKafkaHeaderList":
+        return typing.cast("IotTopicRuleKafkaHeaderList", jsii.get(self, "httpHeader"))
 
     @builtins.property
     @jsii.member(jsii_name="confirmationUrlInput")
@@ -9536,9 +8884,9 @@ class IotTopicRuleIotAnalytics:
         batch_mode: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4bcdda0b5718945cb7f0a115727f56e0c95bf9a014f4cb1f4349f9ffb4a04c24)
@@ -9554,14 +8902,14 @@ class IotTopicRuleIotAnalytics:
 
     @builtins.property
     def channel_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#channel_name IotTopicRule#channel_name}.'''
         result = self._values.get("channel_name")
         assert result is not None, "Required property 'channel_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -9570,7 +8918,7 @@ class IotTopicRuleIotAnalytics:
     def batch_mode(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
         result = self._values.get("batch_mode")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -9761,10 +9109,10 @@ class IotTopicRuleIotEvents:
         message_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param input_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
-        :param message_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.
+        :param input_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param batch_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.
+        :param message_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__36d2d7a8a576c5a924c3a05d335afefad8493e30a04c9233f5a827251247481d)
@@ -9783,14 +9131,14 @@ class IotTopicRuleIotEvents:
 
     @builtins.property
     def input_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#input_name IotTopicRule#input_name}.'''
         result = self._values.get("input_name")
         assert result is not None, "Required property 'input_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -9799,13 +9147,13 @@ class IotTopicRuleIotEvents:
     def batch_mode(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#batch_mode IotTopicRule#batch_mode}.'''
         result = self._values.get("batch_mode")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def message_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_id IotTopicRule#message_id}.'''
         result = self._values.get("message_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -10021,12 +9369,12 @@ class IotTopicRuleKafka:
         partition: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param client_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.
-        :param destination_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.
-        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
-        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param partition: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.
+        :param client_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.
+        :param destination_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.
+        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
+        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param partition: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__959e64e52b405e9d2a26e9b10c594d3fe47d232d07d415e6861f1693a189d6c4)
@@ -10050,21 +9398,21 @@ class IotTopicRuleKafka:
 
     @builtins.property
     def client_properties(self) -> typing.Mapping[builtins.str, builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#client_properties IotTopicRule#client_properties}.'''
         result = self._values.get("client_properties")
         assert result is not None, "Required property 'client_properties' is missing"
         return typing.cast(typing.Mapping[builtins.str, builtins.str], result)
 
     @builtins.property
     def destination_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#destination_arn IotTopicRule#destination_arn}.'''
         result = self._values.get("destination_arn")
         assert result is not None, "Required property 'destination_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def topic(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.'''
         result = self._values.get("topic")
         assert result is not None, "Required property 'topic' is missing"
         return typing.cast(builtins.str, result)
@@ -10075,20 +9423,20 @@ class IotTopicRuleKafka:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleKafkaHeader"]]]:
         '''header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#header IotTopicRule#header}
         '''
         result = self._values.get("header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleKafkaHeader"]]], result)
 
     @builtins.property
     def key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
         result = self._values.get("key")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def partition(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition IotTopicRule#partition}.'''
         result = self._values.get("partition")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -10112,8 +9460,8 @@ class IotTopicRuleKafka:
 class IotTopicRuleKafkaHeader:
     def __init__(self, *, key: builtins.str, value: builtins.str) -> None:
         '''
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2906504c75e928160861a70de9f3e60e058fc9e0f3dbd6c4e46435117bdd3a44)
@@ -10126,14 +9474,14 @@ class IotTopicRuleKafkaHeader:
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -10519,9 +9867,9 @@ class IotTopicRuleKinesis:
         partition_key: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.
-        :param partition_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param stream_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.
+        :param partition_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__70e255f6336ea11f9d907461398d15620c6e1035d50393876ee63a753ffe8191)
@@ -10537,21 +9885,21 @@ class IotTopicRuleKinesis:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def stream_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#stream_name IotTopicRule#stream_name}.'''
         result = self._values.get("stream_name")
         assert result is not None, "Required property 'stream_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def partition_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#partition_key IotTopicRule#partition_key}.'''
         result = self._values.get("partition_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -10725,7 +10073,7 @@ class IotTopicRuleKinesisOutputReference(
 class IotTopicRuleLambda:
     def __init__(self, *, function_arn: builtins.str) -> None:
         '''
-        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.
+        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d84bce0dcf01a8529f03e4b7100790d12286bf0bacb2dcab521c15b55493d957)
@@ -10736,7 +10084,7 @@ class IotTopicRuleLambda:
 
     @builtins.property
     def function_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#function_arn IotTopicRule#function_arn}.'''
         result = self._values.get("function_arn")
         assert result is not None, "Required property 'function_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -10879,9 +10227,9 @@ class IotTopicRuleRepublish:
         qos: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
-        :param qos: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param topic: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.
+        :param qos: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__34e08fe52f07447f0833199f8645456f5d63448030b5f091dcb3bb24d374afba)
@@ -10897,21 +10245,21 @@ class IotTopicRuleRepublish:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def topic(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#topic IotTopicRule#topic}.'''
         result = self._values.get("topic")
         assert result is not None, "Required property 'topic' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def qos(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#qos IotTopicRule#qos}.'''
         result = self._values.get("qos")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -11097,10 +10445,10 @@ class IotTopicRuleS3:
         canned_acl: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param canned_acl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.
+        :param bucket_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param canned_acl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1ab44c78bec3b7f943fa7509dd1c08ee033f107c0708733e1b918e5ffa2649de)
@@ -11118,28 +10466,28 @@ class IotTopicRuleS3:
 
     @builtins.property
     def bucket_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#bucket_name IotTopicRule#bucket_name}.'''
         result = self._values.get("bucket_name")
         assert result is not None, "Required property 'bucket_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#key IotTopicRule#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def canned_acl(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#canned_acl IotTopicRule#canned_acl}.'''
         result = self._values.get("canned_acl")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -11340,9 +10688,9 @@ class IotTopicRuleSns:
         message_format: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param target_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.
-        :param message_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param target_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.
+        :param message_format: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4b70853d0a444764b2cab4d9c44a1ded4fee1a94f5df5d74d7291ba2502e2df7)
@@ -11358,21 +10706,21 @@ class IotTopicRuleSns:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def target_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#target_arn IotTopicRule#target_arn}.'''
         result = self._values.get("target_arn")
         assert result is not None, "Required property 'target_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def message_format(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#message_format IotTopicRule#message_format}.'''
         result = self._values.get("message_format")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -11556,9 +10904,9 @@ class IotTopicRuleSqs:
         use_base64: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param queue_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param use_base64: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.
+        :param queue_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param use_base64: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__89995371b9db7b828002c8aaf6c40fedbf03ccd48c7a53127185d2e1be8bf3e6)
@@ -11573,21 +10921,21 @@ class IotTopicRuleSqs:
 
     @builtins.property
     def queue_url(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#queue_url IotTopicRule#queue_url}.'''
         result = self._values.get("queue_url")
         assert result is not None, "Required property 'queue_url' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def use_base64(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#use_base64 IotTopicRule#use_base64}.'''
         result = self._values.get("use_base64")
         assert result is not None, "Required property 'use_base64' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -11773,9 +11121,9 @@ class IotTopicRuleStepFunctions:
         execution_name_prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param state_machine_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.
-        :param execution_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param state_machine_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.
+        :param execution_name_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b87ef73b4e0e92d254df820fba902e183d8af2cff2dfa3faae99e1bdd94f7333)
@@ -11791,21 +11139,21 @@ class IotTopicRuleStepFunctions:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def state_machine_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#state_machine_name IotTopicRule#state_machine_name}.'''
         result = self._values.get("state_machine_name")
         assert result is not None, "Required property 'state_machine_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def execution_name_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#execution_name_prefix IotTopicRule#execution_name_prefix}.'''
         result = self._values.get("execution_name_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -11993,11 +11341,11 @@ class IotTopicRuleTimestream:
         timestamp: typing.Optional[typing.Union["IotTopicRuleTimestreamTimestamp", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.
-        :param dimension: dimension block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
-        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
-        :param timestamp: timestamp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.
+        :param dimension: dimension block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
+        :param role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.
+        :param timestamp: timestamp block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
         '''
         if isinstance(timestamp, dict):
             timestamp = IotTopicRuleTimestreamTimestamp(**timestamp)
@@ -12019,7 +11367,7 @@ class IotTopicRuleTimestream:
 
     @builtins.property
     def database_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#database_name IotTopicRule#database_name}.'''
         result = self._values.get("database_name")
         assert result is not None, "Required property 'database_name' is missing"
         return typing.cast(builtins.str, result)
@@ -12030,7 +11378,7 @@ class IotTopicRuleTimestream:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["IotTopicRuleTimestreamDimension"]]:
         '''dimension block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#dimension IotTopicRule#dimension}
         '''
         result = self._values.get("dimension")
         assert result is not None, "Required property 'dimension' is missing"
@@ -12038,14 +11386,14 @@ class IotTopicRuleTimestream:
 
     @builtins.property
     def role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#role_arn IotTopicRule#role_arn}.'''
         result = self._values.get("role_arn")
         assert result is not None, "Required property 'role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#table_name IotTopicRule#table_name}.'''
         result = self._values.get("table_name")
         assert result is not None, "Required property 'table_name' is missing"
         return typing.cast(builtins.str, result)
@@ -12054,7 +11402,7 @@ class IotTopicRuleTimestream:
     def timestamp(self) -> typing.Optional["IotTopicRuleTimestreamTimestamp"]:
         '''timestamp block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#timestamp IotTopicRule#timestamp}
         '''
         result = self._values.get("timestamp")
         return typing.cast(typing.Optional["IotTopicRuleTimestreamTimestamp"], result)
@@ -12079,8 +11427,8 @@ class IotTopicRuleTimestream:
 class IotTopicRuleTimestreamDimension:
     def __init__(self, *, name: builtins.str, value: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4f6f7febbf204f417d22179d294bb0c608c904029cbc03a0305db0de6bb5846e)
@@ -12093,14 +11441,14 @@ class IotTopicRuleTimestreamDimension:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#name IotTopicRule#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -12342,8 +11690,8 @@ class IotTopicRuleTimestreamOutputReference(
     @jsii.member(jsii_name="putTimestamp")
     def put_timestamp(self, *, unit: builtins.str, value: builtins.str) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         value_ = IotTopicRuleTimestreamTimestamp(unit=unit, value=value)
 
@@ -12452,8 +11800,8 @@ class IotTopicRuleTimestreamOutputReference(
 class IotTopicRuleTimestreamTimestamp:
     def __init__(self, *, unit: builtins.str, value: builtins.str) -> None:
         '''
-        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
+        :param unit: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d734b0fb8a7187601faaff56b8fa9a170ea33e164fabac79963b881fd1453d30)
@@ -12466,14 +11814,14 @@ class IotTopicRuleTimestreamTimestamp:
 
     @builtins.property
     def unit(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#unit IotTopicRule#unit}.'''
         result = self._values.get("unit")
         assert result is not None, "Required property 'unit' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iot_topic_rule#value IotTopicRule#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -12595,15 +11943,12 @@ __all__ = [
     "IotTopicRuleErrorActionDynamodbv2",
     "IotTopicRuleErrorActionDynamodbv2OutputReference",
     "IotTopicRuleErrorActionDynamodbv2PutItem",
-    "IotTopicRuleErrorActionDynamodbv2PutItemOutputReference",
     "IotTopicRuleErrorActionElasticsearch",
     "IotTopicRuleErrorActionElasticsearchOutputReference",
     "IotTopicRuleErrorActionFirehose",
     "IotTopicRuleErrorActionFirehoseOutputReference",
     "IotTopicRuleErrorActionHttp",
     "IotTopicRuleErrorActionHttpHttpHeader",
-    "IotTopicRuleErrorActionHttpHttpHeaderList",
-    "IotTopicRuleErrorActionHttpHttpHeaderOutputReference",
     "IotTopicRuleErrorActionHttpOutputReference",
     "IotTopicRuleErrorActionIotAnalytics",
     "IotTopicRuleErrorActionIotAnalyticsOutputReference",
@@ -12611,8 +11956,6 @@ __all__ = [
     "IotTopicRuleErrorActionIotEventsOutputReference",
     "IotTopicRuleErrorActionKafka",
     "IotTopicRuleErrorActionKafkaHeader",
-    "IotTopicRuleErrorActionKafkaHeaderList",
-    "IotTopicRuleErrorActionKafkaHeaderOutputReference",
     "IotTopicRuleErrorActionKafkaOutputReference",
     "IotTopicRuleErrorActionKinesis",
     "IotTopicRuleErrorActionKinesisOutputReference",
@@ -12631,18 +11974,13 @@ __all__ = [
     "IotTopicRuleErrorActionStepFunctionsOutputReference",
     "IotTopicRuleErrorActionTimestream",
     "IotTopicRuleErrorActionTimestreamDimension",
-    "IotTopicRuleErrorActionTimestreamDimensionList",
-    "IotTopicRuleErrorActionTimestreamDimensionOutputReference",
     "IotTopicRuleErrorActionTimestreamOutputReference",
     "IotTopicRuleErrorActionTimestreamTimestamp",
-    "IotTopicRuleErrorActionTimestreamTimestampOutputReference",
     "IotTopicRuleFirehose",
     "IotTopicRuleFirehoseList",
     "IotTopicRuleFirehoseOutputReference",
     "IotTopicRuleHttp",
     "IotTopicRuleHttpHttpHeader",
-    "IotTopicRuleHttpHttpHeaderList",
-    "IotTopicRuleHttpHttpHeaderOutputReference",
     "IotTopicRuleHttpList",
     "IotTopicRuleHttpOutputReference",
     "IotTopicRuleIotAnalytics",
@@ -13725,25 +13063,6 @@ def _typecheckingstub__2163d3f19b374dcef0582cdba51feba84618ce5d727f2393021db5898
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__31a3ef2646b9efdc001e9201919dc3f7aec6851f1361cf8a58497c0e9e259f9a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ade47b2cb411151808e3ec61701e4c38a31c51974ccb2b8e1332675789743564(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b1eea2814da2ada7025dbd8ef87f1846f135aba54031f03dd1d82426ac8300b4(
-    value: typing.Optional[IotTopicRuleErrorActionDynamodbv2PutItem],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__32b0d55420f69ec18f229d27a3d5007ba854a951103638a1aa72efd9671c10a8(
     *,
     endpoint: builtins.str,
@@ -13858,53 +13177,6 @@ def _typecheckingstub__3161a5617435a1a7e3e81bfcd2d0b691859e6c4be738d326e93874d49
     *,
     key: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__28fcb8fff41725f63d255289236e0e439671a95542bf9c05c14e54e1cb57fd53(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d75905c228715d12b25853189bb6327391b17e48f99eea410263d2b26ef0b1b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__01ec591d82b0c7c9f20c99e2d9130eb1af9f8a94dd38d4aa35fd0ae1055708d0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[IotTopicRuleErrorActionHttpHttpHeader]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__32472a8ae63cc40eaf0c5d0412e7d626f60fabbf06e1e95a1d7bcb7538aa5582(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db853ac4ef6ec9cb9a6d0cf18c5333dc6e4f13a08cf0945f4f75953e791c6dad(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__032409b3ac5a2c81592e4246eed04cdd2f5b87b718d765c94fc62864a2d3f8d4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7107347bdd62c313e7e1620ff29a9f9854c9faf48cc7739b9498f9ed8ddbb089(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, IotTopicRuleErrorActionHttpHttpHeader]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14043,53 +13315,6 @@ def _typecheckingstub__46c4abaeaac9481c7fb4925abbbec5d4948b6aa9efc57ed066960a502
     *,
     key: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__28e4a3b77775cd7a040f93df2276a35ca2900e3c4d6daa958436932c1a6ef7d7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5d028e0265ea74a85a1e605371fccc7882cc6e5a41a8efd2d7c03f73f18538da(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0924af469ae3e7a41eb865c3a8f7efd3ee2ca7a6768135e748cedd79e985dba1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[IotTopicRuleErrorActionKafkaHeader]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b58578e42b5f0b0b06998ad01ea52f45f74d12065a4fe93d90c69b4af63cb5e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__528cf2cd6eeafd58a6b7b0a267688bd2dcfc98f517b37c0c6c39d31bc29ebc22(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90e22f0089c02bb44e078194b5776d0f749d7b9841f958a516cf33e26173ac6f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0632603bd9c3fd34f5de2b1a67f3ec174278259aaefd02dafa5cde94621b0e9f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, IotTopicRuleErrorActionKafkaHeader]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14448,53 +13673,6 @@ def _typecheckingstub__f9176aee76c15ebec47aee9555a394ba1a3c018eab7cf5f6bf4d4e3b2
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__961d0e606b5b07e49dc7de3a7c3b74c09e82d19728244c4952188df77eb1b10a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6e9902afff5be697e188799804350be62b594a4d18c9d55939680c73ac2da95(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6d35a0997495fb10cfc769c9d5930ef4efca9552c9ab7df1dc61384f7ba74527(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[IotTopicRuleErrorActionTimestreamDimension]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__00ca9876ab579f377345bd2db57af588f41aaf385bdb31fab25a98ff35c98d91(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3d9066798162b8d169559bb5802a18c4472ff0ee07b28d84a16f46684690419e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3b6ea9fda1e93b02a6da969ca4993f358dd226dc0ec546ed107717a877d76528(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf52cffecc1af0ba896406b67479a144bbdccbd324df3db3b5aa52b12ac10326(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, IotTopicRuleErrorActionTimestreamDimension]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__823f4c7bef9d0eeebcdb5ab6d6d875ddac781bace169c1a9bdda4306f1b6d045(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -14536,31 +13714,6 @@ def _typecheckingstub__be850aba3c7d7b20fe514ccfb0a595d7015f096a89813f6e74f06c887
     *,
     unit: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e0fb649f97fad7c89677c10d1e28e75ae5124e5d0ff815d1979b0434afa4f39d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__55c8c9fbea482842e877244fc6b00bf0ed80b720b5ae6f0c121639d28f07b596(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bc797b69527afdc565312ca3a3143a987cb45067b9da323c10add113904892a2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4cc76846bcd099f4a92b1674151a73b5075d169e59766835effdfdbdb7f847a8(
-    value: typing.Optional[IotTopicRuleErrorActionTimestreamTimestamp],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14647,53 +13800,6 @@ def _typecheckingstub__e06dc4c41d8d5eef4d1458eb16bf7787b072489cb23983e4067169738
     *,
     key: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__615e15038ba5362a288f0c954f89a9b3362b0a478d2da212e15e247610f35d21(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__507c4b3a271fccf71231d461c3327939928ab9c75c123136255a17eaa78c5b26(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9863308448197136fe5bd4e4382ffe75cb17c537f8818b6c24a12fcdb9d746e6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[IotTopicRuleHttpHttpHeader]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2453fc916a1227cd9bbe8348883e9f73d0a8a59c83c9b415e561eba75e407969(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__19a6ba5b5a6160e42fc7fe366050e34f0abd7b883f5c4fe5d02555b46652b44d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a5697c52ebee0a695f9e4c472fe8836c7b04d25dafcdbf5fea0b8a4b92a36274(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__12338b2a8748dbf9879f197df31607ec0eea98f2c203186e0be90e93b9a6df5d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, IotTopicRuleHttpHttpHeader]],
 ) -> None:
     """Type checking stubs"""
     pass

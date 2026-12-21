@@ -14,6 +14,10 @@ from ...runtime.capabilities import (
     MistralConnectorHost,
     SkillHost,
 )
+from ...runtime.capabilities.app_tool_calls import (
+    DEFAULT_APP_TOOL_CALL_POLICY,
+    AppToolCallPolicy,
+)
 from ...runtime.completion.config import CompletionConfig, build_completion_provider
 from ...runtime.completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
 from ...runtime.completion.provider import CompletionProvider
@@ -130,6 +134,7 @@ class LocalSessionTransport(_LocalAttachment):
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
         process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
+        app_tool_call_policy: AppToolCallPolicy = DEFAULT_APP_TOOL_CALL_POLICY,
         resources: Sequence[LocalSessionResource] = (),
         session_resources: Sequence[LocalSessionResource] = (),
         determinism: DeterminismSource | None = None,
@@ -154,6 +159,7 @@ class LocalSessionTransport(_LocalAttachment):
             turn_policy=turn_policy,
             notification_policy=notification_policy,
             process_watcher_policy=process_watcher_policy,
+            app_tool_call_policy=app_tool_call_policy,
             resources=resources,
             session_resources=session_resources,
             determinism=determinism,

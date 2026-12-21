@@ -3,6 +3,7 @@
 #include "_bspline_front_core.h"
 #include "_nec5_seam_core.h"
 #include "_crossing_refusal_text.h"
+#include "_crossing_node_floor.h"
 #include "_soil_ends_inline.h"
 #include "_wire_names.h"
 
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -413,7 +415,7 @@ void soil_free_ends(WireArgs &args, double gz) {
 // (the crossing mid-span, a buried wire with no lower medium, a ground
 // contact beside a buried wire) declines instead: step 4 ports the labels,
 // not the sentences.
-const double kMinCrossingNodeSeparationM = 0.02;  // _below_interface.MIN_CROSSING_NODE_SEPARATION_M
+// The crossing-node floor: `_crossing_node_floor.h` (momwire#2209, momwire#2314).
 
 std::vector<uint8_t> wire_media(const std::vector<std::vector<double>> &polylines,
                                 const std::vector<std::vector<std::pair<int64_t, bool>>> &junctions,
@@ -518,46 +520,45 @@ std::vector<uint8_t> wire_media(const std::vector<std::vector<double>> &polyline
     // the crossing serve's scope (`crossing_junctions(..., two_radius=True)`),
     // refused in Python's NotImplementedError sentences (momwire#1607 C1)
     const auto refuse = [](const std::string &m) { throw FrontNotPorted(m, true); };
-    const auto g6 = [](double x) {  // Python's `f"{x:.6g}"`
-        char buf[64];
-        std::snprintf(buf, sizeof buf, "%.6g", x);
-        return std::string(buf);
-    };
     if (crossing.size() > 1) {
-        // `_closest_crossing_nodes`: each node at its first member's end, the
-        // pairs in `np.triu_indices` order, numpy's hypot, the first argmin
+        // `_binding_crossing_nodes`: each node at its first member's end with
+        // the largest radius among its members, the pairs in `np.triu_indices`
+        // order, numpy's hypot, the first argmin of separation / floor
         std::vector<std::array<double, 2>> pts;
+        std::vector<double> node_a;
         for (int64_t j : crossing) {
-            const auto &m0 = junctions[static_cast<size_t>(j)][0];
+            const auto &members = junctions[static_cast<size_t>(j)];
+            const auto &m0 = members[0];
             const std::vector<double> &pl = polylines[static_cast<size_t>(m0.first)];
             const size_t at = m0.second ? 0 : pl.size() - 3;
             pts.push_back({pl[at], pl[at + 1]});
+            double a = radii[static_cast<size_t>(m0.first)];
+            for (const auto &m : members) a = std::max(a, radii[static_cast<size_t>(m.first)]);
+            node_a.push_back(a);
         }
-        double best = 0.0;
+        double best = 0.0, best_sep = 0.0, best_a = 0.0, best_floor = 0.0;
         size_t bi = 0, bj = 0;
         bool first = true;
         for (size_t i = 0; i < pts.size(); i++)
             for (size_t j = i + 1; j < pts.size(); j++) {
                 const double sep = std::hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
                 if (std::isnan(sep)) throw FrontNotPorted("a NaN crossing-node separation");
-                if (first || sep < best) {
-                    best = sep;
+                const double a = std::max(node_a[i], node_a[j]);
+                const double lim = mw::crossing_node_floor(a);
+                const double ratio = sep / lim;
+                if (first || ratio < best) {
+                    best = ratio;
+                    best_sep = sep;
+                    best_a = a;
+                    best_floor = lim;
                     bi = i;
                     bj = j;
                     first = false;
                 }
             }
-        if (best < kMinCrossingNodeSeparationM)
-            refuse("crossing junctions " + std::to_string(crossing[bi]) + " and " + std::to_string(crossing[bj]) +
-                   ", at (" + g6(pts[bi][0]) + ", " + g6(pts[bi][1]) + ") and (" + g6(pts[bj][0]) + ", " +
-                   g6(pts[bj][1]) + "), stand " + g6(best) +
-                   " m apart: the crossing serve completes several crossing nodes per deck from " +
-                   g6(kMinCrossingNodeSeparationM) +
-                   " m apart, the closest separation its two-node gates were measured to hold at (antennaknobs plan U9, "
-                   "momwire#2209), and closer crossing nodes have no measured completion. Move the two nodes at least " +
-                   g6(kMinCrossingNodeSeparationM) +
-                   " m apart, or bring their wires to the interface as ONE crossing node: one above wire over the buried "
-                   "wires (the node fan, momwire#524)");
+        if (best_sep < best_floor)
+            refuse(mw::crossing_node_floor_refusal(crossing[bi], crossing[bj], pts[bi].data(), pts[bj].data(),
+                                                   best_sep, best_a));
     }
     for (int64_t j : crossing) {
         int64_t n_above = 0;
@@ -657,7 +658,10 @@ size_t nearest_knot(const std::vector<double> &arc, double s_f) {
 
 FeedRefine feed_refine_sites(const WireArgs &args) {
     FeedRefine out;
-    std::map<int64_t, std::set<int64_t>> sites;
+    // per feed: its wire and half-segment position (2k on knot k, 2s + 1 on
+    // segment s's centre), wire -1 when declined
+    std::vector<std::pair<int64_t, int64_t>> placed;
+    std::vector<std::vector<double>> hs;  // each feed's caller segment lengths
     for (const WireArgs::Feed &f : args.feeds) {
         const size_t w = static_cast<size_t>(f.wire);
         const std::vector<double> &pl = args.polylines[w];
@@ -680,26 +684,59 @@ FeedRefine feed_refine_sites(const WireArgs &args) {
         const double s_f = f.arc;
         const double slack = 1e-9 * std::max(wire_arc, 1.0);
         const size_t k = nearest_knot(arc, s_f);
+        hs.push_back(h);
         if (std::fabs(arc[k] - s_f) <= slack) {
-            if (!(0 < k && k + 1 < arc.size())) out.declined = true;
-            else out.on_knot = true;
+            if (!(0 < k && k + 1 < arc.size())) {
+                out.declined = true;
+                placed.emplace_back(-1, 0);
+            } else {
+                placed.emplace_back(f.wire, static_cast<int64_t>(2 * k));
+            }
             continue;
         }
         // `np.clip(np.searchsorted(arc, s_f, side="right") - 1, 0, h.size - 1)`
         int64_t seg = search_right(arc, s_f) - 1;
         seg = std::min<int64_t>(std::max<int64_t>(seg, 0), static_cast<int64_t>(h.size()) - 1);
-        if (std::fabs(0.5 * (arc[static_cast<size_t>(seg)] + arc[static_cast<size_t>(seg) + 1]) - s_f) <= slack)
-            sites[f.wire].insert(seg);
-        else
+        if (std::fabs(0.5 * (arc[static_cast<size_t>(seg)] + arc[static_cast<size_t>(seg) + 1]) - s_f) <= slack) {
+            placed.emplace_back(f.wire, 2 * seg + 1);
+        } else {
             out.declined = true;
+            placed.emplace_back(-1, 0);
+        }
+    }
+    std::map<int64_t, std::set<int64_t>> sites;
+    out.ports.assign(placed.size(), false);
+    for (size_t i = 0; i < placed.size(); i++) {
+        const int64_t w = placed[i].first, u = placed[i].second;
+        if (w < 0) continue;
+        bool in_run = false;
+        for (size_t j = 0; j < placed.size() && !in_run; j++)
+            in_run = j != i && placed[j].first == w && std::llabs(placed[j].second - u) <= 2;
+        if (in_run) continue;  // a run: an LD over a range, a spread feed
+        // the guard (`FEED_BREAK_MIN_H_OVER_A`): the solved segments beside
+        // the break, half the caller's at a centre port, both neighbours at
+        // a knot port
+        const std::vector<double> &h = hs[i];
+        const double a = args.radius_per_wire ? args.radius[static_cast<size_t>(w)] : args.radius[0];
+        const double h_s = (u % 2) ? 0.5 * h[static_cast<size_t>((u - 1) / 2)]
+                                   : std::min(h[static_cast<size_t>(u / 2 - 1)], h[static_cast<size_t>(u / 2)]);
+        if (h_s < FEED_BREAK_MIN_H_OVER_A * a) {
+            out.declined = true;
+            continue;
+        }
+        out.ports[i] = true;
+        if (u % 2) sites[w].insert((u - 1) / 2);
+        else out.on_knot = true;
     }
     for (const auto &kv : sites) out.sites[kv.first] = std::vector<int64_t>(kv.second.begin(), kv.second.end());
     return out;
 }
 
-WireSites feed_break_sites(const WireArgs &args, const Geometry &g) {
+WireSites feed_break_sites(const WireArgs &args, const Geometry &g, const FeedRefine &refine) {
     std::map<int64_t, std::set<int64_t>> sites;
-    for (const WireArgs::Feed &f : args.feeds) {
+    for (size_t i = 0; i < args.feeds.size(); i++) {
+        if (i >= refine.ports.size() || !refine.ports[i]) continue;
+        const WireArgs::Feed &f = args.feeds[i];
         const std::vector<double> &arc = g.per_wire[static_cast<size_t>(f.wire)].arc_at_knot;
         const double slack = 1e-9 * std::max(arc.back(), 1.0);
         const size_t k = nearest_knot(arc, f.arc);

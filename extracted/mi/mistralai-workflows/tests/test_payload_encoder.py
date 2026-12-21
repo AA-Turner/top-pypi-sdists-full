@@ -658,7 +658,11 @@ class TestNonEnvelopePayloadCodec:
 
         [encoded] = await codec.encode([payload])
 
-        assert encoded == payload
+        # Below every threshold, no transform is recorded. Partial encryption mode re-serializes
+        # the JSON document even with nothing to encrypt (in compact form since mistralai 3.8.0),
+        # so only compare the decoded content.
+        assert dict(encoded.metadata) == dict(payload.metadata)
+        assert json.loads(encoded.data) == json.loads(payload.data)
 
     @pytest.mark.asyncio
     async def test_full_encryption_stays_readable_by_earlier_workers(self):

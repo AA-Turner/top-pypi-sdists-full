@@ -1,7 +1,7 @@
 r'''
 # `aws_glue_connection`
 
-Refer to the Terraform Registry for docs: [`aws_glue_connection`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection).
+Refer to the Terraform Registry for docs: [`aws_glue_connection`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class GlueConnection(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.glueConnection.GlueConnection",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection aws_glue_connection}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection aws_glue_connection}.'''
 
     def __init__(
         self,
@@ -76,23 +76,23 @@ class GlueConnection(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection aws_glue_connection} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection aws_glue_connection} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#name GlueConnection#name}.
-        :param athena_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#athena_properties GlueConnection#athena_properties}.
-        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authentication_configuration GlueConnection#authentication_configuration}
-        :param catalog_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#catalog_id GlueConnection#catalog_id}.
-        :param connection_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#connection_properties GlueConnection#connection_properties}.
-        :param connection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#connection_type GlueConnection#connection_type}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#description GlueConnection#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#id GlueConnection#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param match_criteria: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#match_criteria GlueConnection#match_criteria}.
-        :param physical_connection_requirements: physical_connection_requirements block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#physical_connection_requirements GlueConnection#physical_connection_requirements}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#region GlueConnection#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#tags GlueConnection#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#tags_all GlueConnection#tags_all}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#name GlueConnection#name}.
+        :param athena_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#athena_properties GlueConnection#athena_properties}.
+        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authentication_configuration GlueConnection#authentication_configuration}
+        :param catalog_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#catalog_id GlueConnection#catalog_id}.
+        :param connection_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#connection_properties GlueConnection#connection_properties}.
+        :param connection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#connection_type GlueConnection#connection_type}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#description GlueConnection#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#id GlueConnection#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param match_criteria: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#match_criteria GlueConnection#match_criteria}.
+        :param physical_connection_requirements: physical_connection_requirements block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#physical_connection_requirements GlueConnection#physical_connection_requirements}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#region GlueConnection#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#tags GlueConnection#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#tags_all GlueConnection#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -143,7 +143,7 @@ class GlueConnection(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the GlueConnection to import.
-        :param import_from_id: The id of the existing GlueConnection that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing GlueConnection that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the GlueConnection to import is found.
         '''
         if __debug__:
@@ -166,12 +166,12 @@ class GlueConnection(
         secret_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authentication_type GlueConnection#authentication_type}.
-        :param basic_authentication_credentials: basic_authentication_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#basic_authentication_credentials GlueConnection#basic_authentication_credentials}
-        :param custom_authentication_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#custom_authentication_credentials GlueConnection#custom_authentication_credentials}.
-        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#kms_key_arn GlueConnection#kms_key_arn}.
-        :param oauth2_properties: oauth2_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_properties GlueConnection#oauth2_properties}
-        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#secret_arn GlueConnection#secret_arn}.
+        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authentication_type GlueConnection#authentication_type}.
+        :param basic_authentication_credentials: basic_authentication_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#basic_authentication_credentials GlueConnection#basic_authentication_credentials}
+        :param custom_authentication_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#custom_authentication_credentials GlueConnection#custom_authentication_credentials}.
+        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#kms_key_arn GlueConnection#kms_key_arn}.
+        :param oauth2_properties: oauth2_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_properties GlueConnection#oauth2_properties}
+        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#secret_arn GlueConnection#secret_arn}.
         '''
         value = GlueConnectionAuthenticationConfiguration(
             authentication_type=authentication_type,
@@ -193,9 +193,9 @@ class GlueConnection(
         subnet_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_zone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#availability_zone GlueConnection#availability_zone}.
-        :param security_group_id_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#security_group_id_list GlueConnection#security_group_id_list}.
-        :param subnet_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#subnet_id GlueConnection#subnet_id}.
+        :param availability_zone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#availability_zone GlueConnection#availability_zone}.
+        :param security_group_id_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#security_group_id_list GlueConnection#security_group_id_list}.
+        :param subnet_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#subnet_id GlueConnection#subnet_id}.
         '''
         value = GlueConnectionPhysicalConnectionRequirements(
             availability_zone=availability_zone,
@@ -524,12 +524,12 @@ class GlueConnectionAuthenticationConfiguration:
         secret_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authentication_type GlueConnection#authentication_type}.
-        :param basic_authentication_credentials: basic_authentication_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#basic_authentication_credentials GlueConnection#basic_authentication_credentials}
-        :param custom_authentication_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#custom_authentication_credentials GlueConnection#custom_authentication_credentials}.
-        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#kms_key_arn GlueConnection#kms_key_arn}.
-        :param oauth2_properties: oauth2_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_properties GlueConnection#oauth2_properties}
-        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#secret_arn GlueConnection#secret_arn}.
+        :param authentication_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authentication_type GlueConnection#authentication_type}.
+        :param basic_authentication_credentials: basic_authentication_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#basic_authentication_credentials GlueConnection#basic_authentication_credentials}
+        :param custom_authentication_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#custom_authentication_credentials GlueConnection#custom_authentication_credentials}.
+        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#kms_key_arn GlueConnection#kms_key_arn}.
+        :param oauth2_properties: oauth2_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_properties GlueConnection#oauth2_properties}
+        :param secret_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#secret_arn GlueConnection#secret_arn}.
         '''
         if isinstance(basic_authentication_credentials, dict):
             basic_authentication_credentials = GlueConnectionAuthenticationConfigurationBasicAuthenticationCredentials(**basic_authentication_credentials)
@@ -559,7 +559,7 @@ class GlueConnectionAuthenticationConfiguration:
 
     @builtins.property
     def authentication_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authentication_type GlueConnection#authentication_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authentication_type GlueConnection#authentication_type}.'''
         result = self._values.get("authentication_type")
         assert result is not None, "Required property 'authentication_type' is missing"
         return typing.cast(builtins.str, result)
@@ -570,7 +570,7 @@ class GlueConnectionAuthenticationConfiguration:
     ) -> typing.Optional["GlueConnectionAuthenticationConfigurationBasicAuthenticationCredentials"]:
         '''basic_authentication_credentials block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#basic_authentication_credentials GlueConnection#basic_authentication_credentials}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#basic_authentication_credentials GlueConnection#basic_authentication_credentials}
         '''
         result = self._values.get("basic_authentication_credentials")
         return typing.cast(typing.Optional["GlueConnectionAuthenticationConfigurationBasicAuthenticationCredentials"], result)
@@ -579,13 +579,13 @@ class GlueConnectionAuthenticationConfiguration:
     def custom_authentication_credentials(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#custom_authentication_credentials GlueConnection#custom_authentication_credentials}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#custom_authentication_credentials GlueConnection#custom_authentication_credentials}.'''
         result = self._values.get("custom_authentication_credentials")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def kms_key_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#kms_key_arn GlueConnection#kms_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#kms_key_arn GlueConnection#kms_key_arn}.'''
         result = self._values.get("kms_key_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -595,14 +595,14 @@ class GlueConnectionAuthenticationConfiguration:
     ) -> typing.Optional["GlueConnectionAuthenticationConfigurationOauth2Properties"]:
         '''oauth2_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_properties GlueConnection#oauth2_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_properties GlueConnection#oauth2_properties}
         '''
         result = self._values.get("oauth2_properties")
         return typing.cast(typing.Optional["GlueConnectionAuthenticationConfigurationOauth2Properties"], result)
 
     @builtins.property
     def secret_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#secret_arn GlueConnection#secret_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#secret_arn GlueConnection#secret_arn}.'''
         result = self._values.get("secret_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -626,8 +626,8 @@ class GlueConnectionAuthenticationConfiguration:
 class GlueConnectionAuthenticationConfigurationBasicAuthenticationCredentials:
     def __init__(self, *, password: builtins.str, username: builtins.str) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#password GlueConnection#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#username GlueConnection#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#password GlueConnection#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#username GlueConnection#username}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1cf47cac53d4c7b29924092aec7f57e2bed031b407abb183555a8be18862464a)
@@ -640,14 +640,14 @@ class GlueConnectionAuthenticationConfigurationBasicAuthenticationCredentials:
 
     @builtins.property
     def password(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#password GlueConnection#password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#password GlueConnection#password}.'''
         result = self._values.get("password")
         assert result is not None, "Required property 'password' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def username(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#username GlueConnection#username}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#username GlueConnection#username}.'''
         result = self._values.get("username")
         assert result is not None, "Required property 'username' is missing"
         return typing.cast(builtins.str, result)
@@ -760,12 +760,12 @@ class GlueConnectionAuthenticationConfigurationOauth2Properties:
         token_url_parameters_map: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param authorization_code_properties: authorization_code_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authorization_code_properties GlueConnection#authorization_code_properties}
-        :param oauth2_client_application: oauth2_client_application block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_client_application GlueConnection#oauth2_client_application}
-        :param oauth2_credentials: oauth2_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_credentials GlueConnection#oauth2_credentials}
-        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_grant_type GlueConnection#oauth2_grant_type}.
-        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#token_url GlueConnection#token_url}.
-        :param token_url_parameters_map: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#token_url_parameters_map GlueConnection#token_url_parameters_map}.
+        :param authorization_code_properties: authorization_code_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authorization_code_properties GlueConnection#authorization_code_properties}
+        :param oauth2_client_application: oauth2_client_application block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_client_application GlueConnection#oauth2_client_application}
+        :param oauth2_credentials: oauth2_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_credentials GlueConnection#oauth2_credentials}
+        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_grant_type GlueConnection#oauth2_grant_type}.
+        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#token_url GlueConnection#token_url}.
+        :param token_url_parameters_map: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#token_url_parameters_map GlueConnection#token_url_parameters_map}.
         '''
         if isinstance(authorization_code_properties, dict):
             authorization_code_properties = GlueConnectionAuthenticationConfigurationOauth2PropertiesAuthorizationCodeProperties(**authorization_code_properties)
@@ -801,7 +801,7 @@ class GlueConnectionAuthenticationConfigurationOauth2Properties:
     ) -> typing.Optional["GlueConnectionAuthenticationConfigurationOauth2PropertiesAuthorizationCodeProperties"]:
         '''authorization_code_properties block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authorization_code_properties GlueConnection#authorization_code_properties}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authorization_code_properties GlueConnection#authorization_code_properties}
         '''
         result = self._values.get("authorization_code_properties")
         return typing.cast(typing.Optional["GlueConnectionAuthenticationConfigurationOauth2PropertiesAuthorizationCodeProperties"], result)
@@ -812,7 +812,7 @@ class GlueConnectionAuthenticationConfigurationOauth2Properties:
     ) -> typing.Optional["GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2ClientApplication"]:
         '''oauth2_client_application block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_client_application GlueConnection#oauth2_client_application}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_client_application GlueConnection#oauth2_client_application}
         '''
         result = self._values.get("oauth2_client_application")
         return typing.cast(typing.Optional["GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2ClientApplication"], result)
@@ -823,20 +823,20 @@ class GlueConnectionAuthenticationConfigurationOauth2Properties:
     ) -> typing.Optional["GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2Credentials"]:
         '''oauth2_credentials block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_credentials GlueConnection#oauth2_credentials}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_credentials GlueConnection#oauth2_credentials}
         '''
         result = self._values.get("oauth2_credentials")
         return typing.cast(typing.Optional["GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2Credentials"], result)
 
     @builtins.property
     def oauth2_grant_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_grant_type GlueConnection#oauth2_grant_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_grant_type GlueConnection#oauth2_grant_type}.'''
         result = self._values.get("oauth2_grant_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def token_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#token_url GlueConnection#token_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#token_url GlueConnection#token_url}.'''
         result = self._values.get("token_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -844,7 +844,7 @@ class GlueConnectionAuthenticationConfigurationOauth2Properties:
     def token_url_parameters_map(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#token_url_parameters_map GlueConnection#token_url_parameters_map}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#token_url_parameters_map GlueConnection#token_url_parameters_map}.'''
         result = self._values.get("token_url_parameters_map")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -876,8 +876,8 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesAuthorizationCode
         redirect_uri: builtins.str,
     ) -> None:
         '''
-        :param authorization_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authorization_code GlueConnection#authorization_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#redirect_uri GlueConnection#redirect_uri}.
+        :param authorization_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authorization_code GlueConnection#authorization_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#redirect_uri GlueConnection#redirect_uri}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9d63d7b3403c43fd2cb53fc9a624810de329a2e01dc1a14255865ed0e0f592a7)
@@ -890,14 +890,14 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesAuthorizationCode
 
     @builtins.property
     def authorization_code(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authorization_code GlueConnection#authorization_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authorization_code GlueConnection#authorization_code}.'''
         result = self._values.get("authorization_code")
         assert result is not None, "Required property 'authorization_code' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def redirect_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#redirect_uri GlueConnection#redirect_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#redirect_uri GlueConnection#redirect_uri}.'''
         result = self._values.get("redirect_uri")
         assert result is not None, "Required property 'redirect_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -1002,8 +1002,8 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2ClientAppli
         user_managed_client_application_client_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param aws_managed_client_application_reference: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#aws_managed_client_application_reference GlueConnection#aws_managed_client_application_reference}.
-        :param user_managed_client_application_client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#user_managed_client_application_client_id GlueConnection#user_managed_client_application_client_id}.
+        :param aws_managed_client_application_reference: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#aws_managed_client_application_reference GlueConnection#aws_managed_client_application_reference}.
+        :param user_managed_client_application_client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#user_managed_client_application_client_id GlueConnection#user_managed_client_application_client_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e52884f47f30d75d0cbb57534f39a89eb14cfaa9c45357c1d638c755decc9a47)
@@ -1017,7 +1017,7 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2ClientAppli
 
     @builtins.property
     def aws_managed_client_application_reference(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#aws_managed_client_application_reference GlueConnection#aws_managed_client_application_reference}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#aws_managed_client_application_reference GlueConnection#aws_managed_client_application_reference}.'''
         result = self._values.get("aws_managed_client_application_reference")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1025,7 +1025,7 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2ClientAppli
     def user_managed_client_application_client_id(
         self,
     ) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#user_managed_client_application_client_id GlueConnection#user_managed_client_application_client_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#user_managed_client_application_client_id GlueConnection#user_managed_client_application_client_id}.'''
         result = self._values.get("user_managed_client_application_client_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1145,10 +1145,10 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2Credentials
         user_managed_client_application_client_secret: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#access_token GlueConnection#access_token}.
-        :param jwt_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#jwt_token GlueConnection#jwt_token}.
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#refresh_token GlueConnection#refresh_token}.
-        :param user_managed_client_application_client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#user_managed_client_application_client_secret GlueConnection#user_managed_client_application_client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#access_token GlueConnection#access_token}.
+        :param jwt_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#jwt_token GlueConnection#jwt_token}.
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#refresh_token GlueConnection#refresh_token}.
+        :param user_managed_client_application_client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#user_managed_client_application_client_secret GlueConnection#user_managed_client_application_client_secret}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__63f0a072fe0ec16ecd89d38f9634017bf719bb552efa588df50a549d6243c645)
@@ -1168,19 +1168,19 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2Credentials
 
     @builtins.property
     def access_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#access_token GlueConnection#access_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#access_token GlueConnection#access_token}.'''
         result = self._values.get("access_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def jwt_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#jwt_token GlueConnection#jwt_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#jwt_token GlueConnection#jwt_token}.'''
         result = self._values.get("jwt_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def refresh_token(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#refresh_token GlueConnection#refresh_token}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#refresh_token GlueConnection#refresh_token}.'''
         result = self._values.get("refresh_token")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1188,7 +1188,7 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2Credentials
     def user_managed_client_application_client_secret(
         self,
     ) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#user_managed_client_application_client_secret GlueConnection#user_managed_client_application_client_secret}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#user_managed_client_application_client_secret GlueConnection#user_managed_client_application_client_secret}.'''
         result = self._values.get("user_managed_client_application_client_secret")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1359,8 +1359,8 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesOutputReference(
         redirect_uri: builtins.str,
     ) -> None:
         '''
-        :param authorization_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authorization_code GlueConnection#authorization_code}.
-        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#redirect_uri GlueConnection#redirect_uri}.
+        :param authorization_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authorization_code GlueConnection#authorization_code}.
+        :param redirect_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#redirect_uri GlueConnection#redirect_uri}.
         '''
         value = GlueConnectionAuthenticationConfigurationOauth2PropertiesAuthorizationCodeProperties(
             authorization_code=authorization_code, redirect_uri=redirect_uri
@@ -1376,8 +1376,8 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesOutputReference(
         user_managed_client_application_client_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param aws_managed_client_application_reference: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#aws_managed_client_application_reference GlueConnection#aws_managed_client_application_reference}.
-        :param user_managed_client_application_client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#user_managed_client_application_client_id GlueConnection#user_managed_client_application_client_id}.
+        :param aws_managed_client_application_reference: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#aws_managed_client_application_reference GlueConnection#aws_managed_client_application_reference}.
+        :param user_managed_client_application_client_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#user_managed_client_application_client_id GlueConnection#user_managed_client_application_client_id}.
         '''
         value = GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2ClientApplication(
             aws_managed_client_application_reference=aws_managed_client_application_reference,
@@ -1396,10 +1396,10 @@ class GlueConnectionAuthenticationConfigurationOauth2PropertiesOutputReference(
         user_managed_client_application_client_secret: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#access_token GlueConnection#access_token}.
-        :param jwt_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#jwt_token GlueConnection#jwt_token}.
-        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#refresh_token GlueConnection#refresh_token}.
-        :param user_managed_client_application_client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#user_managed_client_application_client_secret GlueConnection#user_managed_client_application_client_secret}.
+        :param access_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#access_token GlueConnection#access_token}.
+        :param jwt_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#jwt_token GlueConnection#jwt_token}.
+        :param refresh_token: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#refresh_token GlueConnection#refresh_token}.
+        :param user_managed_client_application_client_secret: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#user_managed_client_application_client_secret GlueConnection#user_managed_client_application_client_secret}.
         '''
         value = GlueConnectionAuthenticationConfigurationOauth2PropertiesOauth2Credentials(
             access_token=access_token,
@@ -1578,8 +1578,8 @@ class GlueConnectionAuthenticationConfigurationOutputReference(
         username: builtins.str,
     ) -> None:
         '''
-        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#password GlueConnection#password}.
-        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#username GlueConnection#username}.
+        :param password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#password GlueConnection#password}.
+        :param username: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#username GlueConnection#username}.
         '''
         value = GlueConnectionAuthenticationConfigurationBasicAuthenticationCredentials(
             password=password, username=username
@@ -1599,12 +1599,12 @@ class GlueConnectionAuthenticationConfigurationOutputReference(
         token_url_parameters_map: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param authorization_code_properties: authorization_code_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authorization_code_properties GlueConnection#authorization_code_properties}
-        :param oauth2_client_application: oauth2_client_application block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_client_application GlueConnection#oauth2_client_application}
-        :param oauth2_credentials: oauth2_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_credentials GlueConnection#oauth2_credentials}
-        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#oauth2_grant_type GlueConnection#oauth2_grant_type}.
-        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#token_url GlueConnection#token_url}.
-        :param token_url_parameters_map: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#token_url_parameters_map GlueConnection#token_url_parameters_map}.
+        :param authorization_code_properties: authorization_code_properties block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authorization_code_properties GlueConnection#authorization_code_properties}
+        :param oauth2_client_application: oauth2_client_application block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_client_application GlueConnection#oauth2_client_application}
+        :param oauth2_credentials: oauth2_credentials block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_credentials GlueConnection#oauth2_credentials}
+        :param oauth2_grant_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#oauth2_grant_type GlueConnection#oauth2_grant_type}.
+        :param token_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#token_url GlueConnection#token_url}.
+        :param token_url_parameters_map: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#token_url_parameters_map GlueConnection#token_url_parameters_map}.
         '''
         value = GlueConnectionAuthenticationConfigurationOauth2Properties(
             authorization_code_properties=authorization_code_properties,
@@ -1817,19 +1817,19 @@ class GlueConnectionConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#name GlueConnection#name}.
-        :param athena_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#athena_properties GlueConnection#athena_properties}.
-        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authentication_configuration GlueConnection#authentication_configuration}
-        :param catalog_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#catalog_id GlueConnection#catalog_id}.
-        :param connection_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#connection_properties GlueConnection#connection_properties}.
-        :param connection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#connection_type GlueConnection#connection_type}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#description GlueConnection#description}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#id GlueConnection#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param match_criteria: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#match_criteria GlueConnection#match_criteria}.
-        :param physical_connection_requirements: physical_connection_requirements block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#physical_connection_requirements GlueConnection#physical_connection_requirements}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#region GlueConnection#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#tags GlueConnection#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#tags_all GlueConnection#tags_all}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#name GlueConnection#name}.
+        :param athena_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#athena_properties GlueConnection#athena_properties}.
+        :param authentication_configuration: authentication_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authentication_configuration GlueConnection#authentication_configuration}
+        :param catalog_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#catalog_id GlueConnection#catalog_id}.
+        :param connection_properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#connection_properties GlueConnection#connection_properties}.
+        :param connection_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#connection_type GlueConnection#connection_type}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#description GlueConnection#description}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#id GlueConnection#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param match_criteria: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#match_criteria GlueConnection#match_criteria}.
+        :param physical_connection_requirements: physical_connection_requirements block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#physical_connection_requirements GlueConnection#physical_connection_requirements}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#region GlueConnection#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#tags GlueConnection#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#tags_all GlueConnection#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1969,7 +1969,7 @@ class GlueConnectionConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#name GlueConnection#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#name GlueConnection#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -1978,7 +1978,7 @@ class GlueConnectionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def athena_properties(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#athena_properties GlueConnection#athena_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#athena_properties GlueConnection#athena_properties}.'''
         result = self._values.get("athena_properties")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1988,14 +1988,14 @@ class GlueConnectionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["GlueConnectionAuthenticationConfiguration"]:
         '''authentication_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#authentication_configuration GlueConnection#authentication_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#authentication_configuration GlueConnection#authentication_configuration}
         '''
         result = self._values.get("authentication_configuration")
         return typing.cast(typing.Optional["GlueConnectionAuthenticationConfiguration"], result)
 
     @builtins.property
     def catalog_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#catalog_id GlueConnection#catalog_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#catalog_id GlueConnection#catalog_id}.'''
         result = self._values.get("catalog_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2003,25 +2003,25 @@ class GlueConnectionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def connection_properties(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#connection_properties GlueConnection#connection_properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#connection_properties GlueConnection#connection_properties}.'''
         result = self._values.get("connection_properties")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def connection_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#connection_type GlueConnection#connection_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#connection_type GlueConnection#connection_type}.'''
         result = self._values.get("connection_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#description GlueConnection#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#description GlueConnection#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#id GlueConnection#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#id GlueConnection#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -2031,7 +2031,7 @@ class GlueConnectionConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def match_criteria(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#match_criteria GlueConnection#match_criteria}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#match_criteria GlueConnection#match_criteria}.'''
         result = self._values.get("match_criteria")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2041,7 +2041,7 @@ class GlueConnectionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["GlueConnectionPhysicalConnectionRequirements"]:
         '''physical_connection_requirements block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#physical_connection_requirements GlueConnection#physical_connection_requirements}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#physical_connection_requirements GlueConnection#physical_connection_requirements}
         '''
         result = self._values.get("physical_connection_requirements")
         return typing.cast(typing.Optional["GlueConnectionPhysicalConnectionRequirements"], result)
@@ -2050,20 +2050,20 @@ class GlueConnectionConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#region GlueConnection#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#region GlueConnection#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#tags GlueConnection#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#tags GlueConnection#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#tags_all GlueConnection#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#tags_all GlueConnection#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2097,9 +2097,9 @@ class GlueConnectionPhysicalConnectionRequirements:
         subnet_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param availability_zone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#availability_zone GlueConnection#availability_zone}.
-        :param security_group_id_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#security_group_id_list GlueConnection#security_group_id_list}.
-        :param subnet_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#subnet_id GlueConnection#subnet_id}.
+        :param availability_zone: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#availability_zone GlueConnection#availability_zone}.
+        :param security_group_id_list: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#security_group_id_list GlueConnection#security_group_id_list}.
+        :param subnet_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#subnet_id GlueConnection#subnet_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8c389247ed1da60f63e126bdc58a1bbdf34d486e86c501a0ca06025def4bc458)
@@ -2116,19 +2116,19 @@ class GlueConnectionPhysicalConnectionRequirements:
 
     @builtins.property
     def availability_zone(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#availability_zone GlueConnection#availability_zone}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#availability_zone GlueConnection#availability_zone}.'''
         result = self._values.get("availability_zone")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def security_group_id_list(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#security_group_id_list GlueConnection#security_group_id_list}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#security_group_id_list GlueConnection#security_group_id_list}.'''
         result = self._values.get("security_group_id_list")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def subnet_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_connection#subnet_id GlueConnection#subnet_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_connection#subnet_id GlueConnection#subnet_id}.'''
         result = self._values.get("subnet_id")
         return typing.cast(typing.Optional[builtins.str], result)
 

@@ -423,6 +423,8 @@ _SUBMODULE_FQN_MAP = {
     "@cdktn/provider-aws.connectUserHierarchyGroup": "cdktn_provider_aws.connect_user_hierarchy_group",
     "@cdktn/provider-aws.connectUserHierarchyStructure": "cdktn_provider_aws.connect_user_hierarchy_structure",
     "@cdktn/provider-aws.connectVocabulary": "cdktn_provider_aws.connect_vocabulary",
+    "@cdktn/provider-aws.continuumCollector": "cdktn_provider_aws.continuum_collector",
+    "@cdktn/provider-aws.continuumIntegration": "cdktn_provider_aws.continuum_integration",
     "@cdktn/provider-aws.controltowerBaseline": "cdktn_provider_aws.controltower_baseline",
     "@cdktn/provider-aws.controltowerControl": "cdktn_provider_aws.controltower_control",
     "@cdktn/provider-aws.controltowerLandingZone": "cdktn_provider_aws.controltower_landing_zone",
@@ -1072,6 +1074,7 @@ _SUBMODULE_FQN_MAP = {
     "@cdktn/provider-aws.dataAwsSubnets": "cdktn_provider_aws.data_aws_subnets",
     "@cdktn/provider-aws.dataAwsSyntheticsRuntimeVersion": "cdktn_provider_aws.data_aws_synthetics_runtime_version",
     "@cdktn/provider-aws.dataAwsSyntheticsRuntimeVersions": "cdktn_provider_aws.data_aws_synthetics_runtime_versions",
+    "@cdktn/provider-aws.dataAwsTimestreaminfluxdbDbBackups": "cdktn_provider_aws.data_aws_timestreaminfluxdb_db_backups",
     "@cdktn/provider-aws.dataAwsTimestreamwriteDatabase": "cdktn_provider_aws.data_aws_timestreamwrite_database",
     "@cdktn/provider-aws.dataAwsTimestreamwriteTable": "cdktn_provider_aws.data_aws_timestreamwrite_table",
     "@cdktn/provider-aws.dataAwsTransferConnector": "cdktn_provider_aws.data_aws_transfer_connector",
@@ -1412,6 +1415,7 @@ _SUBMODULE_FQN_MAP = {
     "@cdktn/provider-aws.ephemeralAwsSecretsmanagerSecretVersion": "cdktn_provider_aws.ephemeral_aws_secretsmanager_secret_version",
     "@cdktn/provider-aws.ephemeralAwsSsmParameter": "cdktn_provider_aws.ephemeral_aws_ssm_parameter",
     "@cdktn/provider-aws.ephemeralAwsStsWebIdentityToken": "cdktn_provider_aws.ephemeral_aws_sts_web_identity_token",
+    "@cdktn/provider-aws.eventbridgev2EventBus": "cdktn_provider_aws.eventbridgev2_event_bus",
     "@cdktn/provider-aws.evidentlyFeature": "cdktn_provider_aws.evidently_feature",
     "@cdktn/provider-aws.evidentlyLaunch": "cdktn_provider_aws.evidently_launch",
     "@cdktn/provider-aws.evidentlyProject": "cdktn_provider_aws.evidently_project",
@@ -2326,6 +2330,7 @@ _SUBMODULE_FQN_MAP = {
     "@cdktn/provider-aws.syntheticsCanary": "cdktn_provider_aws.synthetics_canary",
     "@cdktn/provider-aws.syntheticsGroup": "cdktn_provider_aws.synthetics_group",
     "@cdktn/provider-aws.syntheticsGroupAssociation": "cdktn_provider_aws.synthetics_group_association",
+    "@cdktn/provider-aws.timestreaminfluxdbDbBackup": "cdktn_provider_aws.timestreaminfluxdb_db_backup",
     "@cdktn/provider-aws.timestreaminfluxdbDbCluster": "cdktn_provider_aws.timestreaminfluxdb_db_cluster",
     "@cdktn/provider-aws.timestreaminfluxdbDbInstance": "cdktn_provider_aws.timestreaminfluxdb_db_instance",
     "@cdktn/provider-aws.timestreamqueryScheduledQuery": "cdktn_provider_aws.timestreamquery_scheduled_query",
@@ -2494,7 +2499,7 @@ _SUBMODULE_FQN_MAP = {
 }
 
 __jsii_assembly__ = jsii.JSIIAssembly.load(
-    "@cdktn/provider-aws", "26.1.0", __name__[0:-6], "provider-aws@26.1.0.jsii.tgz"
+    "@cdktn/provider-aws", "27.0.0", __name__[0:-6], "provider-aws@27.0.0.jsii.tgz"
 )
 
 __all__ = [

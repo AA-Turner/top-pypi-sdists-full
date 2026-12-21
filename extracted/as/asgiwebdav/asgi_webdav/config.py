@@ -12,16 +12,22 @@ from dataclass_wizard import EnvWizard, JSONWizard
 
 from asgi_webdav.cache import DAVCacheType
 from asgi_webdav.constants import (
+    COMPRESSION_WORKER_COUNT_MAX,
+    DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
+    DEFAULT_COMPRESSION_WORKER_COUNT,
     DEFAULT_FILENAME_CONTENT_TYPE_MAPPING,
     DEFAULT_HTTP_BASIC_AUTH_CACHE_TIMEOUT,
     DEFAULT_PASSWORD,
     DEFAULT_PASSWORD_ANONYMOUS,
     DEFAULT_PERMISSIONS,
+    DEFAULT_PROVIDER_MAX_DEPTH,
     DEFAULT_SUFFIX_CONTENT_TYPE_MAPPING,
     DEFAULT_USERNAME,
     DEFAULT_USERNAME_ANONYMOUS,
     AppEntryParameters,
     DAVCompressLevel,
+    DAVCreationDatePrecision,
+    DAVLockTimeoutMaxValue,
     LoggingLevel,
 )
 
@@ -38,6 +44,8 @@ class EnvConfig(EnvWizard):
 
     logging_level: str | None = None
     sentry_dsn: str | None = None
+    template_dir: str | None = None
+    template_failure_policy: str | None = None
 
 
 @dataclass
@@ -95,6 +103,15 @@ class Provider:
     home_dir: bool = False
     read_only: bool = False
     ignore_property_extra: bool = True
+    max_depth: int = DEFAULT_PROVIDER_MAX_DEPTH
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.max_depth, bool)
+            or not isinstance(self.max_depth, int)
+            or self.max_depth < 1
+        ):
+            raise ValueError("provider_mapping[].max_depth must be a positive integer")
 
 
 @dataclass
@@ -112,6 +129,29 @@ class TextFileCharsetDetect:
     default: str = "utf-8"
 
 
+def validate_compression_worker_count(
+    value: int | None, *, field_name: str = "compression.worker_count"
+) -> None:
+    if value is None:
+        return
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 0 <= value <= COMPRESSION_WORKER_COUNT_MAX
+    ):
+        raise ValueError(
+            f"{field_name} must be an integer between 0 and "
+            f"{COMPRESSION_WORKER_COUNT_MAX}"
+        )
+
+
+def validate_compression_content_minimum_length(
+    value: int, *, field_name: str = "compression.content_minimum_length"
+) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{field_name} must be a non-negative integer")
+
+
 @dataclass
 class Compression:
     enable: bool = True
@@ -122,6 +162,12 @@ class Compression:
     level: DAVCompressLevel = DAVCompressLevel.RECOMMEND
 
     content_type_user_rule: str = ""
+    worker_count: int = DEFAULT_COMPRESSION_WORKER_COUNT
+    content_minimum_length: int = DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
+
+    def __post_init__(self) -> None:
+        validate_compression_worker_count(self.worker_count)
+        validate_compression_content_minimum_length(self.content_minimum_length)
 
 
 @dataclass
@@ -155,6 +201,30 @@ class Logging:
 
 
 @dataclass
+class Compatibility:
+    creationdate_precision: DAVCreationDatePrecision = (
+        DAVCreationDatePrecision.MICROSECOND
+    )
+
+
+@dataclass
+class DAVLockConfig:
+    timeout_max: int = DAVLockTimeoutMaxValue
+    request_ifs_strict: bool = False
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.timeout_max, bool)
+            or not isinstance(self.timeout_max, int)
+            or not 0 < self.timeout_max <= DAVLockTimeoutMaxValue
+        ):
+            raise ValueError(
+                "dav_lock.timeout_max must be a positive integer not greater than "
+                f"{DAVLockTimeoutMaxValue}"
+            )
+
+
+@dataclass
 class Config(JSONWizard):
     # auth
     account_mapping: list[User] = field(default_factory=list)
@@ -178,10 +248,15 @@ class Config(JSONWizard):
     compression: Compression = field(default_factory=Compression)
     cors: CORS = field(default_factory=CORS)
     enable_dir_browser: bool = True
+    template_dir: str | None = None
+    template_failure_policy: str = "fallback"
 
     # other
     logging: Logging = field(default_factory=Logging)
     sentry_dsn: str | None = None
+
+    compatibility: Compatibility = field(default_factory=Compatibility)
+    dav_lock: DAVLockConfig = field(default_factory=DAVLockConfig)
 
     def _update_from_env_config(self, env_config: EnvConfig) -> None:
         # account_mapping
@@ -208,6 +283,17 @@ class Config(JSONWizard):
             self.sentry_dsn = env_config.sentry_dsn
             logger.info(f"Set Sentry DSN from ENV to {self.sentry_dsn}")
 
+        if env_config.template_dir is not None:
+            self.template_dir = env_config.template_dir
+            logger.info(f"Set template_dir from ENV to {env_config.template_dir}")
+
+        if env_config.template_failure_policy is not None:
+            self.template_failure_policy = env_config.template_failure_policy
+            logger.info(
+                "Set template_failure_policy from ENV to "
+                f"{env_config.template_failure_policy}"
+            )
+
     def _update_from_app_args(self, aep: AppEntryParameters) -> None:
         # account_mapping
         if aep.admin_user is not None:
@@ -221,6 +307,18 @@ class Config(JSONWizard):
                 ),
             )
             logger.info(f"Add user from ENV: {self.account_mapping[0].username}")
+
+        # template_dir
+        if aep.template_dir is not None:
+            self.template_dir = aep.template_dir
+            logger.info(f"Set template_dir from CLI to {aep.template_dir}")
+
+        if aep.template_failure_policy is not None:
+            self.template_failure_policy = aep.template_failure_policy
+            logger.info(
+                "Set template_failure_policy from CLI to "
+                f"{aep.template_failure_policy}"
+            )
 
         # provider_mapping
         if aep.root_path is not None:

@@ -4,13 +4,15 @@ import sys
 from collections.abc import Sequence
 from typing import Any, TextIO
 
+from bitfab.exit_status import exit_status
 from bitfab.replay_cli import _load_registry, _parse_command_args
 from bitfab.replay_registry import run_seed_cli
 
 USAGE = (
     "Usage: bitfab-seed --registry <path> <pipeline> --from-trace <id>[,<id>...]\n"
     "       bitfab-seed --registry <path> <pipeline> --cases <cases.jsonl>\n"
-    "       bitfab-seed --registry <path> <pipeline> --cases <scenarios.jsonl> --scenarios"
+    "       bitfab-seed --registry <path> <pipeline> --cases <scenarios.jsonl> --scenarios\n"
+    "       bitfab-seed --registry <path> <pipeline> --scenarios <scenarios.yaml>"
 )
 HELP = f"{USAGE}\nRun bitfab-seed --registry <path> <pipeline> --help for details."
 
@@ -36,7 +38,7 @@ def run_seed_main(
     try:
         run_seed_command(argv, stdout=stdout, stderr=stderr)
     except SystemExit as error:
-        return int(error.code or 0)
+        return exit_status(error, stderr)
     except Exception as error:
         print(str(error), file=stderr)
         return 1

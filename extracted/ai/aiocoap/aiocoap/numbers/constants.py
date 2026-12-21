@@ -7,8 +7,10 @@ of ways to determine eg. the estimated round trip time). Some parameters are
 invented here for practical purposes of the implementation (eg.
 DEFAULT_BLOCK_SIZE_EXP, EMPTY_ACK_DELAY)."""
 
-import warnings
 import string
+import warnings
+
+from ..util import DeprecationWarning
 
 COAP_PORT = 5683
 """The IANA-assigned standard port for COAP services."""
@@ -126,17 +128,29 @@ class TransportTuning:
     EMPTY_ACK_DELAY = 0.1
     """After this time protocol sends empty ACK, and separate response"""
 
-    REQUEST_TIMEOUT = MAX_TRANSMIT_WAIT
-    """Time after which server assumes it won't receive any answer.
-       It is not defined by IETF documents.
-       For human-operated devices it might be preferable to set some small value
-       (for example 10 seconds)
-       For M2M it's application dependent."""
+    @property
+    def REQUEST_TIMEOUT(self):
+        """Time after which server assumes it won't receive any answer.
+        It is not defined by IETF documents.
+        For human-operated devices it might be preferable to set some small value
+        (for example 10 seconds)
+        For M2M it's application dependent."""
+        warnings.warn(
+            "parameter is unused; use asyncio mechanisms to time out requests",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.MAX_TRANSMIT_WAIT
 
     DEFAULT_LEISURE = 5
 
     @property
     def MULTICAST_REQUEST_TIMEOUT(self):
+        warnings.warn(
+            "parameter is unused; use asyncio mechanisms to time out requests",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         return self.REQUEST_TIMEOUT + self.DEFAULT_LEISURE
 
     OBSERVATION_RESET_TIME = 128
@@ -185,5 +199,7 @@ SHUTDOWN_TIMEOUT = 3
 """Maximum time, in seconds, for which the process is kept around during shutdown"""
 
 __all__ = [
-    k for k in dir() if not k.startswith("_") and k not in ("warnings", "string")
+    k
+    for k in dir()
+    if not k.startswith("_") and k not in ("warnings", "string", "DeprecationWarning")
 ]

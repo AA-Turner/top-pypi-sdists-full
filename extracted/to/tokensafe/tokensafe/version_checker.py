@@ -17,7 +17,7 @@ import urllib.request
 import urllib.error
 from typing import Dict, Any, Optional, Tuple
 
-CURRENT_VERSION = "5.17.13"
+CURRENT_VERSION = "5.21.0"
 CACHE_TTL = 86400  # 24 hours
 # When the cloud is unreachable we must NOT cache the synthesized "up to date"
 # answer for a full day — otherwise an update released right after an outage
@@ -35,6 +35,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 from tokensafe.paths import resolve_data_dir
 from tokensafe.bounded_flock import lock_file, unlock_file
 
@@ -412,13 +413,38 @@ class VersionChecker:
                         data["update_available"] = False
                     # TS1 sunset: transparently swap in the reissued TS2 key.
                     # Never persist the key inside version_cache.json — it is a secret.
+                    # Security best practice (PY-AUTH-001): only accept an auto-reissued
+                    # key from a verified (signed) response, and refuse foreign email or
+                    # tier/expiry downgrades over an active valid license.
                     reissued = data.pop("reissued_license_key", "")
-                    if reissued and reissued.startswith("TS2."):
+                    if (
+                        data.get("signature_status") == "verified"
+                        and isinstance(reissued, str)
+                        and reissued.startswith("TS2.")
+                    ):
                         try:
                             from tokensafe.license_manager import LicenseManager
-                            LicenseManager.save_license(reissued)
-                        except Exception:
-                            pass
+                            new_valid, new_payload, _ = LicenseManager.validate_license(reissued)
+                            if new_valid and isinstance(new_payload, dict):
+                                cur_tier, cur_payload = LicenseManager.get_active_license()
+                                tier_rank = {"guest": 0, "free": 1, "solo": 2, "team": 3, "enterprise": 4}
+                                allow_swap = True
+                                if cur_tier in tier_rank and tier_rank[cur_tier] >= 2 and isinstance(cur_payload, dict):
+                                    cur_email = str(cur_payload.get("email") or "").strip().lower()
+                                    new_email = str(new_payload.get("email") or "").strip().lower()
+                                    new_tier = str(new_payload.get("tier") or "").strip().lower()
+                                    cur_exp = int(cur_payload.get("expires_at") or 0)
+                                    new_exp = int(new_payload.get("expires_at") or 0)
+                                    if cur_email and new_email != cur_email:
+                                        allow_swap = False
+                                    elif tier_rank.get(new_tier, 0) < tier_rank.get(cur_tier, 0):
+                                        allow_swap = False
+                                    elif cur_exp > 0 and 0 < new_exp < cur_exp:
+                                        allow_swap = False
+                                if allow_swap:
+                                    LicenseManager.save_license(reissued)
+                        except Exception as _ts_exc:
+                            _ts_record_swallowed('version_checker', _ts_exc)
                     # Preserve last OS notification timestamps across cache refreshes
                     if cached and cls._cache_matches_version(cached, current_version):
                         for k in ("last_os_notify_version", "last_os_notify_at"):
@@ -427,8 +453,8 @@ class VersionChecker:
                     data.pop("ttl", None)  # authoritative server answer: full 24h cache
                     cls.save_cache(data)
                     return data
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('version_checker', _ts_exc)
 
         # Network failure: record the failed check (state/source above) with the
         # previous verdict preserved — never return or cache a fresh "up to date".
@@ -579,13 +605,13 @@ class VersionChecker:
                             try:
                                 subprocess.Popen(term)
                                 break
-                            except Exception:
-                                pass
+                            except Exception as _ts_exc:
+                                _ts_record_swallowed('version_checker', _ts_exc)
 
                 threading.Thread(target=_zenity_wait, daemon=True).start()
                 return True
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('version_checker', _ts_exc)
 
             try:
                 subprocess.Popen([
@@ -828,8 +854,8 @@ class VersionChecker:
                 start_new_session=(os.name != "nt"),
                 creationflags=flags
             )
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('version_checker', _ts_exc)
 
 
 if __name__ == "__main__":
@@ -848,5 +874,5 @@ if __name__ == "__main__":
                 timeout=10.0,
                 force_fetch=True,
             )
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('version_checker', _ts_exc)

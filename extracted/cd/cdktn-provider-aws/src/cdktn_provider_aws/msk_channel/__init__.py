@@ -1,7 +1,7 @@
 r'''
 # `aws_msk_channel`
 
-Refer to the Terraform Registry for docs: [`aws_msk_channel`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel).
+Refer to the Terraform Registry for docs: [`aws_msk_channel`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class MskChannel(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.mskChannel.MskChannel",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel aws_msk_channel}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel aws_msk_channel}.'''
 
     def __init__(
         self,
@@ -73,20 +73,20 @@ class MskChannel(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel aws_msk_channel} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel aws_msk_channel} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#channel_name MskChannel#channel_name}.
-        :param cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#cluster_arn MskChannel#cluster_arn}.
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#encryption_configuration MskChannel#encryption_configuration}
-        :param iceberg_destination: iceberg_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#iceberg_destination MskChannel#iceberg_destination}
-        :param logging_info: logging_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#logging_info MskChannel#logging_info}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#region MskChannel#region}
-        :param s3_destination: s3_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#s3_destination MskChannel#s3_destination}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#tags MskChannel#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#timeouts MskChannel#timeouts}
-        :param topic_configuration: topic_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#topic_configuration MskChannel#topic_configuration}
+        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#channel_name MskChannel#channel_name}.
+        :param cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#cluster_arn MskChannel#cluster_arn}.
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#encryption_configuration MskChannel#encryption_configuration}
+        :param iceberg_destination: iceberg_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#iceberg_destination MskChannel#iceberg_destination}
+        :param logging_info: logging_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#logging_info MskChannel#logging_info}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#region MskChannel#region}
+        :param s3_destination: s3_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#s3_destination MskChannel#s3_destination}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#tags MskChannel#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#timeouts MskChannel#timeouts}
+        :param topic_configuration: topic_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#topic_configuration MskChannel#topic_configuration}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -134,7 +134,7 @@ class MskChannel(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the MskChannel to import.
-        :param import_from_id: The id of the existing MskChannel that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing MskChannel that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the MskChannel to import is found.
         '''
         if __debug__:
@@ -206,9 +206,9 @@ class MskChannel(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#create MskChannel#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#delete MskChannel#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#update MskChannel#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#create MskChannel#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#delete MskChannel#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#update MskChannel#update}
         '''
         value = MskChannelTimeouts(create=create, delete=delete, update=update)
 
@@ -482,16 +482,16 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#channel_name MskChannel#channel_name}.
-        :param cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#cluster_arn MskChannel#cluster_arn}.
-        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#encryption_configuration MskChannel#encryption_configuration}
-        :param iceberg_destination: iceberg_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#iceberg_destination MskChannel#iceberg_destination}
-        :param logging_info: logging_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#logging_info MskChannel#logging_info}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#region MskChannel#region}
-        :param s3_destination: s3_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#s3_destination MskChannel#s3_destination}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#tags MskChannel#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#timeouts MskChannel#timeouts}
-        :param topic_configuration: topic_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#topic_configuration MskChannel#topic_configuration}
+        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#channel_name MskChannel#channel_name}.
+        :param cluster_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#cluster_arn MskChannel#cluster_arn}.
+        :param encryption_configuration: encryption_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#encryption_configuration MskChannel#encryption_configuration}
+        :param iceberg_destination: iceberg_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#iceberg_destination MskChannel#iceberg_destination}
+        :param logging_info: logging_info block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#logging_info MskChannel#logging_info}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#region MskChannel#region}
+        :param s3_destination: s3_destination block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#s3_destination MskChannel#s3_destination}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#tags MskChannel#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#timeouts MskChannel#timeouts}
+        :param topic_configuration: topic_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#topic_configuration MskChannel#topic_configuration}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -619,14 +619,14 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def channel_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#channel_name MskChannel#channel_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#channel_name MskChannel#channel_name}.'''
         result = self._values.get("channel_name")
         assert result is not None, "Required property 'channel_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def cluster_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#cluster_arn MskChannel#cluster_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#cluster_arn MskChannel#cluster_arn}.'''
         result = self._values.get("cluster_arn")
         assert result is not None, "Required property 'cluster_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -637,7 +637,7 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelEncryptionConfiguration"]]]:
         '''encryption_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#encryption_configuration MskChannel#encryption_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#encryption_configuration MskChannel#encryption_configuration}
         '''
         result = self._values.get("encryption_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelEncryptionConfiguration"]]], result)
@@ -648,7 +648,7 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestination"]]]:
         '''iceberg_destination block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#iceberg_destination MskChannel#iceberg_destination}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#iceberg_destination MskChannel#iceberg_destination}
         '''
         result = self._values.get("iceberg_destination")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestination"]]], result)
@@ -659,7 +659,7 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelLoggingInfo"]]]:
         '''logging_info block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#logging_info MskChannel#logging_info}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#logging_info MskChannel#logging_info}
         '''
         result = self._values.get("logging_info")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelLoggingInfo"]]], result)
@@ -668,7 +668,7 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#region MskChannel#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#region MskChannel#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -679,14 +679,14 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelS3Destination"]]]:
         '''s3_destination block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#s3_destination MskChannel#s3_destination}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#s3_destination MskChannel#s3_destination}
         '''
         result = self._values.get("s3_destination")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelS3Destination"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#tags MskChannel#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#tags MskChannel#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -694,7 +694,7 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["MskChannelTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#timeouts MskChannel#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#timeouts MskChannel#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["MskChannelTimeouts"], result)
@@ -705,7 +705,7 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelTopicConfiguration"]]]:
         '''topic_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#topic_configuration MskChannel#topic_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#topic_configuration MskChannel#topic_configuration}
         '''
         result = self._values.get("topic_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelTopicConfiguration"]]], result)
@@ -730,7 +730,7 @@ class MskChannelConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class MskChannelEncryptionConfiguration:
     def __init__(self, *, kms_key_arn: builtins.str) -> None:
         '''
-        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#kms_key_arn MskChannel#kms_key_arn}.
+        :param kms_key_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#kms_key_arn MskChannel#kms_key_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1ad4f14cb4f102cce6bfe49760ca1dda136d6322efad2c0bf942641fe4ab5ab2)
@@ -741,7 +741,7 @@ class MskChannelEncryptionConfiguration:
 
     @builtins.property
     def kms_key_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#kms_key_arn MskChannel#kms_key_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#kms_key_arn MskChannel#kms_key_arn}.'''
         result = self._values.get("kms_key_arn")
         assert result is not None, "Required property 'kms_key_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -903,15 +903,15 @@ class MskChannelIcebergDestination:
         table_creation: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MskChannelIcebergDestinationTableCreation", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param append_only: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#append_only MskChannel#append_only}.
-        :param service_execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#service_execution_role_arn MskChannel#service_execution_role_arn}.
-        :param catalog: catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#catalog MskChannel#catalog}
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#compression_type MskChannel#compression_type}.
-        :param data_freshness_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#data_freshness_in_seconds MskChannel#data_freshness_in_seconds}.
-        :param dead_letter_queue_s3: dead_letter_queue_s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#dead_letter_queue_s3 MskChannel#dead_letter_queue_s3}
-        :param destination_table: destination_table block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#destination_table MskChannel#destination_table}
-        :param schema_evolution: schema_evolution block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#schema_evolution MskChannel#schema_evolution}
-        :param table_creation: table_creation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#table_creation MskChannel#table_creation}
+        :param append_only: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#append_only MskChannel#append_only}.
+        :param service_execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#service_execution_role_arn MskChannel#service_execution_role_arn}.
+        :param catalog: catalog block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#catalog MskChannel#catalog}
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#compression_type MskChannel#compression_type}.
+        :param data_freshness_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#data_freshness_in_seconds MskChannel#data_freshness_in_seconds}.
+        :param dead_letter_queue_s3: dead_letter_queue_s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#dead_letter_queue_s3 MskChannel#dead_letter_queue_s3}
+        :param destination_table: destination_table block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#destination_table MskChannel#destination_table}
+        :param schema_evolution: schema_evolution block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#schema_evolution MskChannel#schema_evolution}
+        :param table_creation: table_creation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#table_creation MskChannel#table_creation}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__46f8d812dc6c0ef42d2ec11d788d672ac5a7f61c73426b5e942415342ac39961)
@@ -945,14 +945,14 @@ class MskChannelIcebergDestination:
 
     @builtins.property
     def append_only(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#append_only MskChannel#append_only}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#append_only MskChannel#append_only}.'''
         result = self._values.get("append_only")
         assert result is not None, "Required property 'append_only' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def service_execution_role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#service_execution_role_arn MskChannel#service_execution_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#service_execution_role_arn MskChannel#service_execution_role_arn}.'''
         result = self._values.get("service_execution_role_arn")
         assert result is not None, "Required property 'service_execution_role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -963,20 +963,20 @@ class MskChannelIcebergDestination:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationCatalog"]]]:
         '''catalog block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#catalog MskChannel#catalog}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#catalog MskChannel#catalog}
         '''
         result = self._values.get("catalog")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationCatalog"]]], result)
 
     @builtins.property
     def compression_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#compression_type MskChannel#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#compression_type MskChannel#compression_type}.'''
         result = self._values.get("compression_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def data_freshness_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#data_freshness_in_seconds MskChannel#data_freshness_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#data_freshness_in_seconds MskChannel#data_freshness_in_seconds}.'''
         result = self._values.get("data_freshness_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -986,7 +986,7 @@ class MskChannelIcebergDestination:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDeadLetterQueueS3"]]]:
         '''dead_letter_queue_s3 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#dead_letter_queue_s3 MskChannel#dead_letter_queue_s3}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#dead_letter_queue_s3 MskChannel#dead_letter_queue_s3}
         '''
         result = self._values.get("dead_letter_queue_s3")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDeadLetterQueueS3"]]], result)
@@ -997,7 +997,7 @@ class MskChannelIcebergDestination:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDestinationTable"]]]:
         '''destination_table block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#destination_table MskChannel#destination_table}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#destination_table MskChannel#destination_table}
         '''
         result = self._values.get("destination_table")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDestinationTable"]]], result)
@@ -1008,7 +1008,7 @@ class MskChannelIcebergDestination:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationSchemaEvolution"]]]:
         '''schema_evolution block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#schema_evolution MskChannel#schema_evolution}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#schema_evolution MskChannel#schema_evolution}
         '''
         result = self._values.get("schema_evolution")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationSchemaEvolution"]]], result)
@@ -1019,7 +1019,7 @@ class MskChannelIcebergDestination:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationTableCreation"]]]:
         '''table_creation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#table_creation MskChannel#table_creation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#table_creation MskChannel#table_creation}
         '''
         result = self._values.get("table_creation")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationTableCreation"]]], result)
@@ -1052,8 +1052,8 @@ class MskChannelIcebergDestinationCatalog:
         warehouse_location: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param catalog_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#catalog_arn MskChannel#catalog_arn}.
-        :param warehouse_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#warehouse_location MskChannel#warehouse_location}.
+        :param catalog_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#catalog_arn MskChannel#catalog_arn}.
+        :param warehouse_location: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#warehouse_location MskChannel#warehouse_location}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__68672d669af55bc1af51bd209e9b5f0047650132d6bd823caa2cca87c31511ed)
@@ -1067,13 +1067,13 @@ class MskChannelIcebergDestinationCatalog:
 
     @builtins.property
     def catalog_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#catalog_arn MskChannel#catalog_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#catalog_arn MskChannel#catalog_arn}.'''
         result = self._values.get("catalog_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def warehouse_location(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#warehouse_location MskChannel#warehouse_location}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#warehouse_location MskChannel#warehouse_location}.'''
         result = self._values.get("warehouse_location")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1247,9 +1247,9 @@ class MskChannelIcebergDestinationDeadLetterQueueS3:
         expected_bucket_owner: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.
-        :param error_output_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#error_output_prefix MskChannel#error_output_prefix}.
-        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.
+        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.
+        :param error_output_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#error_output_prefix MskChannel#error_output_prefix}.
+        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0d98aeb8572e0b461bfabd409f26ba11780b1fc381a6c279f4c889069867c8b0)
@@ -1266,20 +1266,20 @@ class MskChannelIcebergDestinationDeadLetterQueueS3:
 
     @builtins.property
     def bucket_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.'''
         result = self._values.get("bucket_arn")
         assert result is not None, "Required property 'bucket_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def error_output_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#error_output_prefix MskChannel#error_output_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#error_output_prefix MskChannel#error_output_prefix}.'''
         result = self._values.get("error_output_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def expected_bucket_owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.'''
         result = self._values.get("expected_bucket_owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1293,163 +1293,6 @@ class MskChannelIcebergDestinationDeadLetterQueueS3:
         return "MskChannelIcebergDestinationDeadLetterQueueS3(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class MskChannelIcebergDestinationDeadLetterQueueS3List(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mskChannel.MskChannelIcebergDestinationDeadLetterQueueS3List",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7de4bcb4829f8186f5d2e0556bff3aefd2fe3e797ef6d2ef7def80cb6fa032f1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "MskChannelIcebergDestinationDeadLetterQueueS3OutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bacc5cbb298e4a20194c4e30f38666045df46d51f9d5b209dca3775a2174c5fb)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("MskChannelIcebergDestinationDeadLetterQueueS3OutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDeadLetterQueueS3"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDeadLetterQueueS3"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDeadLetterQueueS3"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__971e3d918bf6303e035a009a0249722f69bc7fa415d4dcf0fe3e0e6e19b76a99)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class MskChannelIcebergDestinationDeadLetterQueueS3OutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mskChannel.MskChannelIcebergDestinationDeadLetterQueueS3OutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b86482811e59edb0fa37de64cdd0002c81c88b01c7ac63316e0789d0c3f62fdc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetErrorOutputPrefix")
-    def reset_error_output_prefix(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetErrorOutputPrefix", []))
-
-    @jsii.member(jsii_name="resetExpectedBucketOwner")
-    def reset_expected_bucket_owner(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExpectedBucketOwner", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="bucketArnInput")
-    def bucket_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "bucketArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="errorOutputPrefixInput")
-    def error_output_prefix_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "errorOutputPrefixInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="expectedBucketOwnerInput")
-    def expected_bucket_owner_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "expectedBucketOwnerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="bucketArn")
-    def bucket_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "bucketArn"))
-
-    @bucket_arn.setter
-    def bucket_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d63f86d652db0c1e20204fe5ba5ca198a349d924b8f0ef5819ee13f05ae865f9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "bucketArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="errorOutputPrefix")
-    def error_output_prefix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "errorOutputPrefix"))
-
-    @error_output_prefix.setter
-    def error_output_prefix(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__878786889ac8dfbdb12d0e37889dfe7b4d0cd988e68aa222e27cb258c14f2556)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "errorOutputPrefix", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="expectedBucketOwner")
-    def expected_bucket_owner(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "expectedBucketOwner"))
-
-    @expected_bucket_owner.setter
-    def expected_bucket_owner(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9d50953e6ce3886269819ac026ce2be85e90cd24fa37844969942192b180d59d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "expectedBucketOwner", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MskChannelIcebergDestinationDeadLetterQueueS3"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MskChannelIcebergDestinationDeadLetterQueueS3"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "MskChannelIcebergDestinationDeadLetterQueueS3"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__25e00fded2fb2277cc9ad6ab6637c6e5459f76d6da395d0b538e3c3d3f7ac48c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1470,9 +1313,9 @@ class MskChannelIcebergDestinationDestinationTable:
         partition_spec: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MskChannelIcebergDestinationDestinationTablePartitionSpec", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param destination_database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#destination_database_name MskChannel#destination_database_name}.
-        :param destination_table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#destination_table_name MskChannel#destination_table_name}.
-        :param partition_spec: partition_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#partition_spec MskChannel#partition_spec}
+        :param destination_database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#destination_database_name MskChannel#destination_database_name}.
+        :param destination_table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#destination_table_name MskChannel#destination_table_name}.
+        :param partition_spec: partition_spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#partition_spec MskChannel#partition_spec}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e115818f302f1dace1e11178d0de4b2199f94fab047a61869da73d208f149e9a)
@@ -1489,13 +1332,13 @@ class MskChannelIcebergDestinationDestinationTable:
 
     @builtins.property
     def destination_database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#destination_database_name MskChannel#destination_database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#destination_database_name MskChannel#destination_database_name}.'''
         result = self._values.get("destination_database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def destination_table_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#destination_table_name MskChannel#destination_table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#destination_table_name MskChannel#destination_table_name}.'''
         result = self._values.get("destination_table_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1505,7 +1348,7 @@ class MskChannelIcebergDestinationDestinationTable:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDestinationTablePartitionSpec"]]]:
         '''partition_spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#partition_spec MskChannel#partition_spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#partition_spec MskChannel#partition_spec}
         '''
         result = self._values.get("partition_spec")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDestinationTablePartitionSpec"]]], result)
@@ -1706,8 +1549,8 @@ class MskChannelIcebergDestinationDestinationTablePartitionSpec:
         source: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MskChannelIcebergDestinationDestinationTablePartitionSpecSource", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param partition_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#partition_strategy MskChannel#partition_strategy}.
-        :param source: source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#source MskChannel#source}
+        :param partition_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#partition_strategy MskChannel#partition_strategy}.
+        :param source: source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#source MskChannel#source}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a7c1750ed9a248a3eedd2fc257140460be3e7785e1003f822b8244c494130aa4)
@@ -1721,7 +1564,7 @@ class MskChannelIcebergDestinationDestinationTablePartitionSpec:
 
     @builtins.property
     def partition_strategy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#partition_strategy MskChannel#partition_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#partition_strategy MskChannel#partition_strategy}.'''
         result = self._values.get("partition_strategy")
         assert result is not None, "Required property 'partition_strategy' is missing"
         return typing.cast(builtins.str, result)
@@ -1732,7 +1575,7 @@ class MskChannelIcebergDestinationDestinationTablePartitionSpec:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDestinationTablePartitionSpecSource"]]]:
         '''source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#source MskChannel#source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#source MskChannel#source}
         '''
         result = self._values.get("source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelIcebergDestinationDestinationTablePartitionSpecSource"]]], result)
@@ -1903,7 +1746,7 @@ class MskChannelIcebergDestinationDestinationTablePartitionSpecOutputReference(
 class MskChannelIcebergDestinationDestinationTablePartitionSpecSource:
     def __init__(self, *, source_name: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#source_name MskChannel#source_name}.
+        :param source_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#source_name MskChannel#source_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a3f3114b0a9e3d941a146b854c01df8c951ed8a3df67a67827bf406fafa1e8d6)
@@ -1914,7 +1757,7 @@ class MskChannelIcebergDestinationDestinationTablePartitionSpecSource:
 
     @builtins.property
     def source_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#source_name MskChannel#source_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#source_name MskChannel#source_name}.'''
         result = self._values.get("source_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2226,10 +2069,8 @@ class MskChannelIcebergDestinationOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="deadLetterQueueS3")
-    def dead_letter_queue_s3(
-        self,
-    ) -> "MskChannelIcebergDestinationDeadLetterQueueS3List":
-        return typing.cast("MskChannelIcebergDestinationDeadLetterQueueS3List", jsii.get(self, "deadLetterQueueS3"))
+    def dead_letter_queue_s3(self) -> "MskChannelS3DestinationDeadLetterQueueS3List":
+        return typing.cast("MskChannelS3DestinationDeadLetterQueueS3List", jsii.get(self, "deadLetterQueueS3"))
 
     @builtins.property
     @jsii.member(jsii_name="destinationTable")
@@ -2384,7 +2225,7 @@ class MskChannelIcebergDestinationSchemaEvolution:
         enable_schema_evolution: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enable_schema_evolution: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enable_schema_evolution MskChannel#enable_schema_evolution}.
+        :param enable_schema_evolution: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enable_schema_evolution MskChannel#enable_schema_evolution}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8c192d8b6b702040c42844817df61211464961ea84079dc98adb972a313e8540)
@@ -2397,7 +2238,7 @@ class MskChannelIcebergDestinationSchemaEvolution:
     def enable_schema_evolution(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enable_schema_evolution MskChannel#enable_schema_evolution}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enable_schema_evolution MskChannel#enable_schema_evolution}.'''
         result = self._values.get("enable_schema_evolution")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2551,7 +2392,7 @@ class MskChannelIcebergDestinationTableCreation:
         enable_table_creation: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param enable_table_creation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enable_table_creation MskChannel#enable_table_creation}.
+        :param enable_table_creation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enable_table_creation MskChannel#enable_table_creation}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__83f25016da4249a3104efaa6477affcbf888ce555832a2dec1c2bbeb3dddd04b)
@@ -2564,7 +2405,7 @@ class MskChannelIcebergDestinationTableCreation:
     def enable_table_creation(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enable_table_creation MskChannel#enable_table_creation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enable_table_creation MskChannel#enable_table_creation}.'''
         result = self._values.get("enable_table_creation")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2724,9 +2565,9 @@ class MskChannelLoggingInfo:
         s3: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MskChannelLoggingInfoS3", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#cloudwatch_logs MskChannel#cloudwatch_logs}
-        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#firehose MskChannel#firehose}
-        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#s3 MskChannel#s3}
+        :param cloudwatch_logs: cloudwatch_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#cloudwatch_logs MskChannel#cloudwatch_logs}
+        :param firehose: firehose block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#firehose MskChannel#firehose}
+        :param s3: s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#s3 MskChannel#s3}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__31f4f2caba729471b5202e643633823fbdf7e34871b2aa7552bf8f0b04fc21a5)
@@ -2747,7 +2588,7 @@ class MskChannelLoggingInfo:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelLoggingInfoCloudwatchLogs"]]]:
         '''cloudwatch_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#cloudwatch_logs MskChannel#cloudwatch_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#cloudwatch_logs MskChannel#cloudwatch_logs}
         '''
         result = self._values.get("cloudwatch_logs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelLoggingInfoCloudwatchLogs"]]], result)
@@ -2758,7 +2599,7 @@ class MskChannelLoggingInfo:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelLoggingInfoFirehose"]]]:
         '''firehose block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#firehose MskChannel#firehose}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#firehose MskChannel#firehose}
         '''
         result = self._values.get("firehose")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelLoggingInfoFirehose"]]], result)
@@ -2769,7 +2610,7 @@ class MskChannelLoggingInfo:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelLoggingInfoS3"]]]:
         '''s3 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#s3 MskChannel#s3}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#s3 MskChannel#s3}
         '''
         result = self._values.get("s3")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelLoggingInfoS3"]]], result)
@@ -2799,8 +2640,8 @@ class MskChannelLoggingInfoCloudwatchLogs:
         log_group: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enabled MskChannel#enabled}.
-        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#log_group MskChannel#log_group}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enabled MskChannel#enabled}.
+        :param log_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#log_group MskChannel#log_group}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dfe7a3a268ee06793f6bf653f974db50dbf44dfa5c605e684c62387daa2623f2)
@@ -2814,14 +2655,14 @@ class MskChannelLoggingInfoCloudwatchLogs:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enabled MskChannel#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enabled MskChannel#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def log_group(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#log_group MskChannel#log_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#log_group MskChannel#log_group}.'''
         result = self._values.get("log_group")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2991,8 +2832,8 @@ class MskChannelLoggingInfoFirehose:
         delivery_stream: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enabled MskChannel#enabled}.
-        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#delivery_stream MskChannel#delivery_stream}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enabled MskChannel#enabled}.
+        :param delivery_stream: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#delivery_stream MskChannel#delivery_stream}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__63f8b4d2801b468b548c64a63de2bef90d11766751bd3f18ed3c520a1eddac07)
@@ -3006,14 +2847,14 @@ class MskChannelLoggingInfoFirehose:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enabled MskChannel#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enabled MskChannel#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def delivery_stream(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#delivery_stream MskChannel#delivery_stream}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#delivery_stream MskChannel#delivery_stream}.'''
         result = self._values.get("delivery_stream")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3363,9 +3204,9 @@ class MskChannelLoggingInfoS3:
         prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enabled MskChannel#enabled}.
-        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#bucket MskChannel#bucket}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#prefix MskChannel#prefix}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enabled MskChannel#enabled}.
+        :param bucket: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#bucket MskChannel#bucket}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#prefix MskChannel#prefix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ee818029f5fdd9f2081169fe28066f90192bcafcb98998fd6e6d6f581c17244a)
@@ -3382,20 +3223,20 @@ class MskChannelLoggingInfoS3:
 
     @builtins.property
     def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#enabled MskChannel#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#enabled MskChannel#enabled}.'''
         result = self._values.get("enabled")
         assert result is not None, "Required property 'enabled' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def bucket(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#bucket MskChannel#bucket}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#bucket MskChannel#bucket}.'''
         result = self._values.get("bucket")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#prefix MskChannel#prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#prefix MskChannel#prefix}.'''
         result = self._values.get("prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3590,10 +3431,10 @@ class MskChannelS3Destination:
         storage: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MskChannelS3DestinationStorage", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param service_execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#service_execution_role_arn MskChannel#service_execution_role_arn}.
-        :param data_freshness_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#data_freshness_in_seconds MskChannel#data_freshness_in_seconds}.
-        :param dead_letter_queue_s3: dead_letter_queue_s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#dead_letter_queue_s3 MskChannel#dead_letter_queue_s3}
-        :param storage: storage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#storage MskChannel#storage}
+        :param service_execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#service_execution_role_arn MskChannel#service_execution_role_arn}.
+        :param data_freshness_in_seconds: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#data_freshness_in_seconds MskChannel#data_freshness_in_seconds}.
+        :param dead_letter_queue_s3: dead_letter_queue_s3 block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#dead_letter_queue_s3 MskChannel#dead_letter_queue_s3}
+        :param storage: storage block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#storage MskChannel#storage}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2ecd72eb076ab6afb6644ce7bb67a5898e6c3b87a43e6c22a6d09dec03c2bf56)
@@ -3613,14 +3454,14 @@ class MskChannelS3Destination:
 
     @builtins.property
     def service_execution_role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#service_execution_role_arn MskChannel#service_execution_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#service_execution_role_arn MskChannel#service_execution_role_arn}.'''
         result = self._values.get("service_execution_role_arn")
         assert result is not None, "Required property 'service_execution_role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def data_freshness_in_seconds(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#data_freshness_in_seconds MskChannel#data_freshness_in_seconds}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#data_freshness_in_seconds MskChannel#data_freshness_in_seconds}.'''
         result = self._values.get("data_freshness_in_seconds")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3630,7 +3471,7 @@ class MskChannelS3Destination:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelS3DestinationDeadLetterQueueS3"]]]:
         '''dead_letter_queue_s3 block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#dead_letter_queue_s3 MskChannel#dead_letter_queue_s3}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#dead_letter_queue_s3 MskChannel#dead_letter_queue_s3}
         '''
         result = self._values.get("dead_letter_queue_s3")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelS3DestinationDeadLetterQueueS3"]]], result)
@@ -3641,7 +3482,7 @@ class MskChannelS3Destination:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelS3DestinationStorage"]]]:
         '''storage block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#storage MskChannel#storage}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#storage MskChannel#storage}
         '''
         result = self._values.get("storage")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelS3DestinationStorage"]]], result)
@@ -3676,9 +3517,9 @@ class MskChannelS3DestinationDeadLetterQueueS3:
         expected_bucket_owner: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.
-        :param error_output_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#error_output_prefix MskChannel#error_output_prefix}.
-        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.
+        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.
+        :param error_output_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#error_output_prefix MskChannel#error_output_prefix}.
+        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__afcadc80265cabaf12e2378076e32f94236239e62d53ea65cdb927d7303a0357)
@@ -3695,20 +3536,20 @@ class MskChannelS3DestinationDeadLetterQueueS3:
 
     @builtins.property
     def bucket_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.'''
         result = self._values.get("bucket_arn")
         assert result is not None, "Required property 'bucket_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def error_output_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#error_output_prefix MskChannel#error_output_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#error_output_prefix MskChannel#error_output_prefix}.'''
         result = self._values.get("error_output_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def expected_bucket_owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.'''
         result = self._values.get("expected_bucket_owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4096,12 +3937,12 @@ class MskChannelS3DestinationStorage:
         output_prefix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#compression_type MskChannel#compression_type}.
-        :param storage_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#storage_class MskChannel#storage_class}.
-        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.
-        :param output_key_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#output_key_template MskChannel#output_key_template}.
-        :param output_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#output_prefix MskChannel#output_prefix}.
+        :param bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#compression_type MskChannel#compression_type}.
+        :param storage_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#storage_class MskChannel#storage_class}.
+        :param expected_bucket_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.
+        :param output_key_template: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#output_key_template MskChannel#output_key_template}.
+        :param output_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#output_prefix MskChannel#output_prefix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__60782f1834d3c7f9dca29da59413069676044c4fa4a02813731bd73007799858)
@@ -4125,40 +3966,40 @@ class MskChannelS3DestinationStorage:
 
     @builtins.property
     def bucket_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#bucket_arn MskChannel#bucket_arn}.'''
         result = self._values.get("bucket_arn")
         assert result is not None, "Required property 'bucket_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def compression_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#compression_type MskChannel#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#compression_type MskChannel#compression_type}.'''
         result = self._values.get("compression_type")
         assert result is not None, "Required property 'compression_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def storage_class(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#storage_class MskChannel#storage_class}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#storage_class MskChannel#storage_class}.'''
         result = self._values.get("storage_class")
         assert result is not None, "Required property 'storage_class' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def expected_bucket_owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#expected_bucket_owner MskChannel#expected_bucket_owner}.'''
         result = self._values.get("expected_bucket_owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def output_key_template(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#output_key_template MskChannel#output_key_template}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#output_key_template MskChannel#output_key_template}.'''
         result = self._values.get("output_key_template")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def output_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#output_prefix MskChannel#output_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#output_prefix MskChannel#output_prefix}.'''
         result = self._values.get("output_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4400,9 +4241,9 @@ class MskChannelTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#create MskChannel#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#delete MskChannel#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#update MskChannel#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#create MskChannel#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#delete MskChannel#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#update MskChannel#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__526f8b45fc4056fcada8f341bd85fb20c2d6fd9236bd4d781006cc288f72fd53)
@@ -4421,7 +4262,7 @@ class MskChannelTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#create MskChannel#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#create MskChannel#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4430,7 +4271,7 @@ class MskChannelTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#delete MskChannel#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#delete MskChannel#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4439,7 +4280,7 @@ class MskChannelTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#update MskChannel#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#update MskChannel#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -4575,9 +4416,9 @@ class MskChannelTopicConfiguration:
         record_schema: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["MskChannelTopicConfigurationRecordSchema", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param topic_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#topic_arn MskChannel#topic_arn}.
-        :param record_converter: record_converter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#record_converter MskChannel#record_converter}
-        :param record_schema: record_schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#record_schema MskChannel#record_schema}
+        :param topic_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#topic_arn MskChannel#topic_arn}.
+        :param record_converter: record_converter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#record_converter MskChannel#record_converter}
+        :param record_schema: record_schema block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#record_schema MskChannel#record_schema}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cdf30d4b388c921c0ba50b56620fd5c18f63b693b11b336c0b94db2943a8c5de)
@@ -4594,7 +4435,7 @@ class MskChannelTopicConfiguration:
 
     @builtins.property
     def topic_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#topic_arn MskChannel#topic_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#topic_arn MskChannel#topic_arn}.'''
         result = self._values.get("topic_arn")
         assert result is not None, "Required property 'topic_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -4605,7 +4446,7 @@ class MskChannelTopicConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelTopicConfigurationRecordConverter"]]]:
         '''record_converter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#record_converter MskChannel#record_converter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#record_converter MskChannel#record_converter}
         '''
         result = self._values.get("record_converter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelTopicConfigurationRecordConverter"]]], result)
@@ -4616,7 +4457,7 @@ class MskChannelTopicConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelTopicConfigurationRecordSchema"]]]:
         '''record_schema block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#record_schema MskChannel#record_schema}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#record_schema MskChannel#record_schema}
         '''
         result = self._values.get("record_schema")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["MskChannelTopicConfigurationRecordSchema"]]], result)
@@ -4811,7 +4652,7 @@ class MskChannelTopicConfigurationOutputReference(
 class MskChannelTopicConfigurationRecordConverter:
     def __init__(self, *, value_converter: builtins.str) -> None:
         '''
-        :param value_converter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#value_converter MskChannel#value_converter}.
+        :param value_converter: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#value_converter MskChannel#value_converter}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__529b5bd82c2984226c854f0c964e512e474d3302fa6febf3a5f8b39093a47711)
@@ -4822,7 +4663,7 @@ class MskChannelTopicConfigurationRecordConverter:
 
     @builtins.property
     def value_converter(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#value_converter MskChannel#value_converter}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#value_converter MskChannel#value_converter}.'''
         result = self._values.get("value_converter")
         assert result is not None, "Required property 'value_converter' is missing"
         return typing.cast(builtins.str, result)
@@ -4962,7 +4803,7 @@ class MskChannelTopicConfigurationRecordConverterOutputReference(
 class MskChannelTopicConfigurationRecordSchema:
     def __init__(self, *, gsr_arn: builtins.str) -> None:
         '''
-        :param gsr_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#gsr_arn MskChannel#gsr_arn}.
+        :param gsr_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#gsr_arn MskChannel#gsr_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6fea6fbff912345786781a4ce3cf504cf397b2b9e54f1dc16fee3599dfbf6db0)
@@ -4973,7 +4814,7 @@ class MskChannelTopicConfigurationRecordSchema:
 
     @builtins.property
     def gsr_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/msk_channel#gsr_arn MskChannel#gsr_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/msk_channel#gsr_arn MskChannel#gsr_arn}.'''
         result = self._values.get("gsr_arn")
         assert result is not None, "Required property 'gsr_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -5116,8 +4957,6 @@ __all__ = [
     "MskChannelIcebergDestinationCatalogList",
     "MskChannelIcebergDestinationCatalogOutputReference",
     "MskChannelIcebergDestinationDeadLetterQueueS3",
-    "MskChannelIcebergDestinationDeadLetterQueueS3List",
-    "MskChannelIcebergDestinationDeadLetterQueueS3OutputReference",
     "MskChannelIcebergDestinationDestinationTable",
     "MskChannelIcebergDestinationDestinationTableList",
     "MskChannelIcebergDestinationDestinationTableOutputReference",
@@ -5405,59 +5244,6 @@ def _typecheckingstub__0d98aeb8572e0b461bfabd409f26ba11780b1fc381a6c279f4c889069
     bucket_arn: builtins.str,
     error_output_prefix: typing.Optional[builtins.str] = None,
     expected_bucket_owner: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7de4bcb4829f8186f5d2e0556bff3aefd2fe3e797ef6d2ef7def80cb6fa032f1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bacc5cbb298e4a20194c4e30f38666045df46d51f9d5b209dca3775a2174c5fb(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__971e3d918bf6303e035a009a0249722f69bc7fa415d4dcf0fe3e0e6e19b76a99(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[MskChannelIcebergDestinationDeadLetterQueueS3]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b86482811e59edb0fa37de64cdd0002c81c88b01c7ac63316e0789d0c3f62fdc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d63f86d652db0c1e20204fe5ba5ca198a349d924b8f0ef5819ee13f05ae865f9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__878786889ac8dfbdb12d0e37889dfe7b4d0cd988e68aa222e27cb258c14f2556(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9d50953e6ce3886269819ac026ce2be85e90cd24fa37844969942192b180d59d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__25e00fded2fb2277cc9ad6ab6637c6e5459f76d6da395d0b538e3c3d3f7ac48c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, MskChannelIcebergDestinationDeadLetterQueueS3]],
 ) -> None:
     """Type checking stubs"""
     pass

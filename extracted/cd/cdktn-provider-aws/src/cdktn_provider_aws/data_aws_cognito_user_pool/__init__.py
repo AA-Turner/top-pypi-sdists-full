@@ -1,7 +1,7 @@
 r'''
 # `data_aws_cognito_user_pool`
 
-Refer to the Terraform Registry for docs: [`data_aws_cognito_user_pool`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool).
+Refer to the Terraform Registry for docs: [`data_aws_cognito_user_pool`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsCognitoUserPool(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsCognitoUserPool.DataAwsCognitoUserPool",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool aws_cognito_user_pool}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool aws_cognito_user_pool}.'''
 
     def __init__(
         self,
@@ -65,12 +65,12 @@ class DataAwsCognitoUserPool(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool aws_cognito_user_pool} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool aws_cognito_user_pool} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool#user_pool_id DataAwsCognitoUserPool#user_pool_id}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool#region DataAwsCognitoUserPool#region}
+        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool#user_pool_id DataAwsCognitoUserPool#user_pool_id}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool#region DataAwsCognitoUserPool#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -110,7 +110,7 @@ class DataAwsCognitoUserPool(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsCognitoUserPool to import.
-        :param import_from_id: The id of the existing DataAwsCognitoUserPool that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsCognitoUserPool that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsCognitoUserPool to import is found.
         '''
         if __debug__:
@@ -792,8 +792,8 @@ class DataAwsCognitoUserPoolConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool#user_pool_id DataAwsCognitoUserPool#user_pool_id}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool#region DataAwsCognitoUserPool#region}
+        :param user_pool_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool#user_pool_id DataAwsCognitoUserPool#user_pool_id}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool#region DataAwsCognitoUserPool#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -896,7 +896,7 @@ class DataAwsCognitoUserPoolConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def user_pool_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool#user_pool_id DataAwsCognitoUserPool#user_pool_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool#user_pool_id DataAwsCognitoUserPool#user_pool_id}.'''
         result = self._values.get("user_pool_id")
         assert result is not None, "Required property 'user_pool_id' is missing"
         return typing.cast(builtins.str, result)
@@ -905,7 +905,7 @@ class DataAwsCognitoUserPoolConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/cognito_user_pool#region DataAwsCognitoUserPool#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/cognito_user_pool#region DataAwsCognitoUserPool#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1203,97 +1203,6 @@ class DataAwsCognitoUserPoolLambdaConfigCustomEmailSender:
         )
 
 
-class DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsCognitoUserPool.DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__09a3e7122f4aa3e7da35cd0873260c374c0bc34f93d1cfb994283f0f5be7ad9f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__679850de10b9a8f2648045e30c45563026db0bec3e8a6ae5d697c67c51c8993b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsCognitoUserPool.DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4afb69d77d815b947091d6dc5090e0b2aefd92a204634c539ee3e3a606e543ee)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="lambdaArn")
-    def lambda_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lambdaArn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lambdaVersion")
-    def lambda_version(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lambdaVersion"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsCognitoUserPoolLambdaConfigCustomEmailSender"]:
-        return typing.cast(typing.Optional["DataAwsCognitoUserPoolLambdaConfigCustomEmailSender"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsCognitoUserPoolLambdaConfigCustomEmailSender"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ed489c1d6a33fb118b400fb55e01021fa95aa0c89cf7759993017693030c6273)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsCognitoUserPool.DataAwsCognitoUserPoolLambdaConfigCustomSmsSender",
     jsii_struct_bases=[],
@@ -1478,8 +1387,8 @@ class DataAwsCognitoUserPoolLambdaConfigOutputReference(
     @jsii.member(jsii_name="customEmailSender")
     def custom_email_sender(
         self,
-    ) -> "DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderList":
-        return typing.cast("DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderList", jsii.get(self, "customEmailSender"))
+    ) -> "DataAwsCognitoUserPoolLambdaConfigCustomSmsSenderList":
+        return typing.cast("DataAwsCognitoUserPoolLambdaConfigCustomSmsSenderList", jsii.get(self, "customEmailSender"))
 
     @builtins.property
     @jsii.member(jsii_name="customMessage")
@@ -1532,8 +1441,8 @@ class DataAwsCognitoUserPoolLambdaConfigOutputReference(
     @jsii.member(jsii_name="preTokenGenerationConfig")
     def pre_token_generation_config(
         self,
-    ) -> "DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigList":
-        return typing.cast("DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigList", jsii.get(self, "preTokenGenerationConfig"))
+    ) -> "DataAwsCognitoUserPoolLambdaConfigCustomSmsSenderList":
+        return typing.cast("DataAwsCognitoUserPoolLambdaConfigCustomSmsSenderList", jsii.get(self, "preTokenGenerationConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="userMigration")
@@ -1580,97 +1489,6 @@ class DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfig:
         return "DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsCognitoUserPool.DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__76b2a77dfd9f61e6bb3cf1c0b78ec01be028fb86c943f742a095c334a3c66c31)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5908427f5e827645e8a6015f04fdd3184b657682c9a415f8b37c5a34a2e83f6f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsCognitoUserPool.DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5e6c8b754933b0f7790bf422e1645a620ff7f1d18e5001d9bf56f902d10febd1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="lambdaArn")
-    def lambda_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lambdaArn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lambdaVersion")
-    def lambda_version(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "lambdaVersion"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfig"]:
-        return typing.cast(typing.Optional["DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b9033b790cc3a15f81a1d6819c58b29578ff6824e7dd0d4e4125b6981dbda856)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2280,16 +2098,12 @@ __all__ = [
     "DataAwsCognitoUserPoolEmailConfigurationOutputReference",
     "DataAwsCognitoUserPoolLambdaConfig",
     "DataAwsCognitoUserPoolLambdaConfigCustomEmailSender",
-    "DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderList",
-    "DataAwsCognitoUserPoolLambdaConfigCustomEmailSenderOutputReference",
     "DataAwsCognitoUserPoolLambdaConfigCustomSmsSender",
     "DataAwsCognitoUserPoolLambdaConfigCustomSmsSenderList",
     "DataAwsCognitoUserPoolLambdaConfigCustomSmsSenderOutputReference",
     "DataAwsCognitoUserPoolLambdaConfigList",
     "DataAwsCognitoUserPoolLambdaConfigOutputReference",
     "DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfig",
-    "DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigList",
-    "DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfigOutputReference",
     "DataAwsCognitoUserPoolSchemaAttributes",
     "DataAwsCognitoUserPoolSchemaAttributesList",
     "DataAwsCognitoUserPoolSchemaAttributesNumberAttributeConstraints",
@@ -2536,35 +2350,6 @@ def _typecheckingstub__3ab53862053003794a50e7a8172c791d6b352cf885e01e91979bb0f2a
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__09a3e7122f4aa3e7da35cd0873260c374c0bc34f93d1cfb994283f0f5be7ad9f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__679850de10b9a8f2648045e30c45563026db0bec3e8a6ae5d697c67c51c8993b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4afb69d77d815b947091d6dc5090e0b2aefd92a204634c539ee3e3a606e543ee(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ed489c1d6a33fb118b400fb55e01021fa95aa0c89cf7759993017693030c6273(
-    value: typing.Optional[DataAwsCognitoUserPoolLambdaConfigCustomEmailSender],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__85e041072b40b80f18333842c8f6d44e8359ab341d9738455ed608589af3a63d(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -2619,35 +2404,6 @@ def _typecheckingstub__3f6378580e318d2624b2cd6e4326743f63b25ce9f5a60642ffbd7fca9
 
 def _typecheckingstub__cb5c1a104801d2d09566d3d1482f4777bba78a1d98b2946088e0cc9d57ee9ce4(
     value: typing.Optional[DataAwsCognitoUserPoolLambdaConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__76b2a77dfd9f61e6bb3cf1c0b78ec01be028fb86c943f742a095c334a3c66c31(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5908427f5e827645e8a6015f04fdd3184b657682c9a415f8b37c5a34a2e83f6f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5e6c8b754933b0f7790bf422e1645a620ff7f1d18e5001d9bf56f902d10febd1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b9033b790cc3a15f81a1d6819c58b29578ff6824e7dd0d4e4125b6981dbda856(
-    value: typing.Optional[DataAwsCognitoUserPoolLambdaConfigPreTokenGenerationConfig],
 ) -> None:
     """Type checking stubs"""
     pass

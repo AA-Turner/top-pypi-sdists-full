@@ -2,10 +2,12 @@ from cpython.buffer cimport PyBUF_SIMPLE, PyBuffer_Release, PyObject_GetBuffer
 from cpython.bytes cimport PyBytes_AS_STRING, PyBytes_FromStringAndSize, PyBytes_GET_SIZE
 from cpython.list cimport PyList_AsTuple
 from cpython.sequence cimport PySequence_Fast, PySequence_Fast_GET_ITEM, PySequence_Fast_GET_SIZE
-from cpython.unicode cimport PyUnicode_AsEncodedString, PyUnicode_DecodeASCII
+from cpython.unicode cimport PyUnicode_AsEncodedString
 from cython.parallel cimport prange
 from libc.stddef cimport size_t
 from libc.string cimport memcpy
+
+from os import environ
 
 from eth_typing import AnyAddress, ChecksumAddress
 
@@ -34,7 +36,19 @@ cdef extern from "Python.h":
 cdef extern from "_keccak.h":
     void keccak_256_40(const unsigned char* data, unsigned char* out) nogil
     const unsigned char CKSUM_HEX_LOWER_MAP[256]
-    const unsigned char CKSUM_HEX_UPPER_MAP[256]
+
+
+cdef extern from "_cache.h":
+    # Not declared nogil, on purpose. In a regular build the GIL is the only thing that
+    # protects the cache, and this way Cython refuses to compile a call from a nogil block.
+    void cchecksum_address_hash(const unsigned char* norm, unsigned char* hash_out)
+    unsigned int cchecksum_cache_position(const unsigned char* norm) nogil
+    int cchecksum_cache_on
+
+
+# to_checksum_address remembers the hash of recently seen addresses (see _cache.h).
+# Setting CCHECKSUM_CACHE to 0, false, off or no before the import turns that off.
+cchecksum_cache_on = environ.get("CCHECKSUM_CACHE", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 cpdef unicode to_checksum_address(value: Union[AnyAddress, str, bytes]):
@@ -70,6 +84,7 @@ cpdef unicode to_checksum_address(value: Union[AnyAddress, str, bytes]):
     cdef unsigned char hash_out[32]
     cdef unsigned char normalized[40]
     cdef unicode result
+    cdef char* result_data
 
     # Create a buffer for our result
     # 2 for "0x" prefix and 40 for the address itself
@@ -80,11 +95,15 @@ cpdef unicode to_checksum_address(value: Union[AnyAddress, str, bytes]):
     # Well-formed input in a common form is read straight from the object it arrived in.
     # Everything else, including every input that has to raise, takes the general path below.
     if normalize_directly(value, normalized):
-        keccak_256_40(normalized, hash_out)
-        populate_result_buffer(result_buffer, normalized, hash_out)
+        # The hash comes from the cache when this address was seen recently. The GIL is
+        # held from here to the return, which the cache relies on in regular builds.
+        cchecksum_address_hash(normalized, hash_out)
         # A new str is filled in here before anything else can hold a reference to it.
         result = PyUnicode_New(42, 127)
-        memcpy(PyUnicode_DATA(result), result_buffer, 42)
+        result_data = <char*>PyUnicode_DATA(result)
+        result_data[0] = 48  # '0'
+        result_data[1] = 120  # 'x'
+        apply_checksum_case(result_data + 2, normalized, hash_out)
         return result
 
     if isinstance(value, str):
@@ -129,6 +148,9 @@ cpdef list to_checksum_address_many(object values):
 
     Accepts a sequence of address-like inputs (str/bytes/bytearray) or a packed
     bytes-like object containing concatenated 20-byte addresses.
+
+    Every address is hashed. The cache that :func:`to_checksum_address` keeps of recently
+    seen addresses is not used here, because the hashing runs without the GIL.
     """
     cdef Py_ssize_t i, n, packed_len
     cdef bytes hex_address_bytes
@@ -144,6 +166,7 @@ cpdef list to_checksum_address_many(object values):
     cdef bytearray hashes
     cdef bytearray results
     cdef list output
+    cdef unicode result
 
     if isinstance(values, (bytes, bytearray, memoryview)):
         packed_view = values
@@ -192,7 +215,10 @@ cpdef list to_checksum_address_many(object values):
 
         output = [None] * n
         for i in range(n):
-            output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)
+            # A new str is filled in here before anything else can hold a reference to it.
+            result = PyUnicode_New(42, 127)
+            memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)
+            output[i] = result
         return output
 
     if isinstance(values, str):
@@ -219,6 +245,11 @@ cpdef list to_checksum_address_many(object values):
 
     for i in range(n):
         item = <object>PySequence_Fast_GET_ITEM(seq, i)
+
+        # Well-formed items are read straight from the object, as in to_checksum_address.
+        # This does not release the GIL. Everything else takes the general path below.
+        if normalize_directly(item, norm_ptr + (i * 40)):
+            continue
 
         if isinstance(item, str):
             hex_address_bytes = lowercase_ascii_and_validate(PyUnicode_AsEncodedString(item, b"ascii", NULL))
@@ -260,8 +291,51 @@ cpdef list to_checksum_address_many(object values):
 
     output = [None] * n
     for i in range(n):
-        output[i] = PyUnicode_DecodeASCII(result_ptr + (i * 42), 42, NULL)
+        # A new str is filled in here before anything else can hold a reference to it.
+        result = PyUnicode_New(42, 127)
+        memcpy(PyUnicode_DATA(result), result_ptr + (i * 42), 42)
+        output[i] = result
     return output
+
+
+def _cache_enabled() -> bool:
+    """Whether to_checksum_address is remembering the hashes of recently seen addresses."""
+    return cchecksum_cache_on != 0
+
+
+def _set_cache_enabled(bint enabled) -> None:
+    """
+    Turn the remembering of hashes on or off after import.
+
+    For the benchmarks and tests, which have to measure and check both states in one
+    process. Programs should set the ``CCHECKSUM_CACHE`` environment variable before the
+    import instead. Entries stored earlier are kept, and are used again once it is back on.
+    Do not call this while another thread is checksumming.
+    """
+    global cchecksum_cache_on
+    cchecksum_cache_on = 1 if enabled else 0
+
+
+def _cache_slot(bytes normalized) -> tuple:
+    """
+    Where the cache keeps an address: its slot number and its one-byte tag.
+
+    ``normalized`` is the address as the cache sees it: 40 lowercase hex characters, as
+    ``bytes``. Two addresses with the same slot number replace each other in the cache. If
+    their tags match as well, telling them apart is left to the comparison of the whole
+    address. This exists so the tests can find such addresses; it reads nothing from the
+    cache and changes nothing.
+
+    It deliberately does not accept every form of address. That would make it one more
+    caller of normalize_directly, and with one more caller the compiler stops inlining that
+    function into to_checksum_address, which slows every call down.
+    """
+    cdef unsigned int position
+
+    if PyBytes_GET_SIZE(normalized) != 40:
+        raise ValueError(f"Expected 40 lowercase hex characters, got {repr(normalized)}")
+    position = cchecksum_cache_position(<const unsigned char*>PyBytes_AS_STRING(normalized))
+    return position >> 8, position & 0xFF
 
 
 cdef inline bint normalize_directly(object value, unsigned char* normalized) except -1:
@@ -356,30 +430,48 @@ cdef inline void hexlify_c_string_to_buffer(
         result_buffer[2*i+1] = hexdigits[c & 0x0F]
 
 
+cdef inline void apply_checksum_case(
+    char* out,
+    const unsigned char* norm_address_no_0x,
+    const unsigned char* address_hash,
+) noexcept nogil:
+    """
+    Write the 40 characters of the EIP-55 checksum address to ``out``, without the ``0x``.
+
+    ``norm_address_no_0x`` must be 40 lowercase hex characters and ``address_hash`` the raw
+    Keccak-256 hash of those characters. Only the first 20 hash bytes are read: character
+    ``i`` is uppercased when it is a letter and hex digit ``i`` of the hash is 8 or more.
+
+    There is no ``if`` per character. Hash digits are as good as random, so the processor
+    cannot predict such a branch, and a wrong guess costs more than the arithmetic below.
+    The arithmetic relies on ASCII: the letters ``a``-``f`` (0x61-0x66) have bit 6 set and
+    the digits ``0``-``9`` (0x30-0x39) do not, and a lowercase letter minus 32 is the same
+    letter in uppercase.
+    """
+    cdef Py_ssize_t i
+    cdef unsigned char hash_byte
+    cdef unsigned char high_char
+    cdef unsigned char low_char
+
+    for i in range(20):
+        hash_byte = address_hash[i]
+        high_char = norm_address_no_0x[2 * i]
+        low_char = norm_address_no_0x[2 * i + 1]
+        # (hash_byte >> 7) is 1 when the high hex digit of the hash byte is 8 or more.
+        out[2 * i] = high_char - (((hash_byte >> 7) & (high_char >> 6)) << 5)
+        # ((hash_byte >> 3) & 1) is 1 when its low hex digit is 8 or more.
+        out[2 * i + 1] = low_char - ((((hash_byte >> 3) & 1) & (low_char >> 6)) << 5)
+
+
 cdef inline void checksum_address_to_buffer(
     char* buffer,
     const unsigned char* norm_address_no_0x,
     const unsigned char* address_hash_bytes,
 ) noexcept nogil:
-    cdef Py_ssize_t i
-    cdef unsigned char hash_byte
-    cdef unsigned char hash_nibble
-    cdef unsigned char c
-
+    """Write the 42 characters of the checksum address, ``0x`` included, to ``buffer``."""
     buffer[0] = 48  # '0'
     buffer[1] = 120  # 'x'
-
-    for i in range(40):
-        c = norm_address_no_0x[i]
-        hash_byte = address_hash_bytes[i >> 1]
-        if i & 1:
-            hash_nibble = hash_byte & 0x0F
-        else:
-            hash_nibble = hash_byte >> 4
-        if hash_nibble < 8:
-            buffer[i + 2] = c
-        else:
-            buffer[i + 2] = get_char(c)
+    apply_checksum_case(buffer + 2, norm_address_no_0x, address_hash_bytes)
 
 
 cdef void populate_result_buffer(
@@ -404,34 +496,7 @@ cdef void populate_result_buffer(
     See Also:
         - :func:`eth_utils.to_checksum_address`: A utility function for converting addresses to their checksummed form.
     """
-    cdef Py_ssize_t i
-    cdef Py_ssize_t address_index
-    cdef Py_ssize_t buffer_index
-    cdef unsigned char hash_byte
-    cdef unsigned char high_nibble
-    cdef unsigned char low_nibble
-
-    for i in range(20):
-        hash_byte = address_hash[i]
-        high_nibble = hash_byte >> 4
-        low_nibble = hash_byte & 0x0F
-        address_index = i * 2
-        buffer_index = address_index + 2
-
-        if high_nibble < 8:
-            buffer[buffer_index] = norm_address_no_0x[address_index]
-        else:
-            buffer[buffer_index] = get_char(norm_address_no_0x[address_index])
-
-        if low_nibble < 8:
-            buffer[buffer_index + 1] = norm_address_no_0x[address_index + 1]
-        else:
-            buffer[buffer_index + 1] = get_char(norm_address_no_0x[address_index + 1])
-
-
-cdef inline unsigned char get_char(unsigned char c) noexcept nogil:
-    """Uppercase lowercase hex characters via lookup table; digits pass through."""
-    return CKSUM_HEX_UPPER_MAP[c]
+    apply_checksum_case(buffer + 2, norm_address_no_0x, address_hash)
 
 
 cdef inline bint is_hex_lower(unsigned char c) noexcept nogil:
@@ -479,4 +544,4 @@ cdef bytes lowercase_ascii_and_validate(bytes src):
     return result
 
 
-del AnyAddress, ChecksumAddress
+del AnyAddress, ChecksumAddress, environ

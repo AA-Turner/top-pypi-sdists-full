@@ -1,5 +1,6 @@
 import re
 import types
+from contextlib import contextmanager
 from copy import copy
 from django.template import Library, Node, TemplateSyntaxError
 
@@ -23,45 +24,102 @@ def _process_field_attributes(field, attr, process):
     # attribute = params[0]
     attribute = params[0].replace("::", ":")
     value = params[1] if len(params) == 2 else True
-    field = copy(field)
+    return _process_field_attribute_value(field, attribute, value, process)
 
+
+def _process_field_attribute_value(field, attribute, value, process):
+    # render_field calls this without the silence_without_field decorator
+    if not field:
+        return ""
     if not hasattr(field, "as_widget"):
-        old_tag = field.tag
+        return _tweak_choice(field, (process, attribute, value))
 
-        def tag(self, wrap_label=False):  # pylint: disable=unused-argument
-            attrs = self.data["attrs"]
-            process(self.parent_widget, attrs, attribute, value)
-            html = old_tag(wrap_label=False)
-            self.tag = old_tag
-            return html
-
-        field.tag = types.MethodType(tag, field)
-        return field
-
-    # decorate field.as_widget method with updated attributes
-    old_as_widget = field.as_widget
+    # Decorate field.as_widget method with updated attributes. The decorated
+    # function is called with the field that is rendered, which is a later
+    # copy of this one when filters are chained.
+    field = copy(field)
+    old_as_widget = field.as_widget.__func__
 
     def as_widget(self, widget=None, attrs=None, only_initial=False):
+        if only_initial:
+            # the hidden input for the initial value of the field stays as it is
+            return old_as_widget(self, widget, attrs, only_initial)
         attrs = attrs or {}
         process(widget or self.field.widget, attrs, attribute, value)
-        if attribute == "type":  # change the Input type
-            self.field.widget.input_type = value
-            del attrs["type"]
-        html = old_as_widget(widget, attrs, only_initial)
-        self.as_widget = old_as_widget
-        return html
+        if attribute != "type":
+            return old_as_widget(self, widget, attrs, only_initial)
+        del attrs["type"]
+        with _input_type(self.field.widget, value):
+            return old_as_widget(self, widget, attrs, only_initial)
 
     field.as_widget = types.MethodType(as_widget, field)
     return field
 
 
+@contextmanager
+def _input_type(widget, input_type):
+    """
+    Change the input type of a widget while a field is rendered.
+
+    The widget belongs to the form, so it gets its type back for the next
+    time the field is rendered.
+    """
+    missing = object()
+    old_input_type = vars(widget).get("input_type", missing)
+    widget.input_type = input_type
+    try:
+        yield
+    finally:
+        if old_input_type is missing:
+            del widget.input_type
+        else:
+            widget.input_type = old_input_type
+
+
+def _tweak_choice(choice, tweak):
+    """
+    Tweak one choice of a field (a BoundWidget), such as one radio button.
+
+    Django caches the choices of a field, so the attributes are changed in a
+    copy of the data of the choice. The tweaks start from the original data
+    and the latest one is applied first, as it is for a whole field.
+    """
+    choice = copy(choice)
+    choice.tweaks = [tweak, *getattr(choice, "tweaks", [])]
+    choice.untweaked_data = getattr(choice, "untweaked_data", choice.data)
+    attrs = dict(choice.untweaked_data["attrs"])
+    choice.data = {**choice.untweaked_data, "attrs": attrs}
+    for process, attribute, value in choice.tweaks:
+        process(choice.parent_widget, attrs, attribute, value)
+        if attribute == "type":
+            choice.data["type"] = attrs.pop("type")
+
+    def tag(wrap_label=False):  # pylint: disable=unused-argument
+        return type(choice).tag(choice, wrap_label=False)
+
+    choice.tag = tag
+    return choice
+
+
+def _set_attr_process(
+    widget, attrs, attribute, value
+):  # pylint: disable=unused-argument
+    attrs[attribute] = value
+
+
+def _append_attr_process(widget, attrs, attribute, value):
+    if attrs.get(attribute):
+        attrs[attribute] += " " + value
+    elif widget.attrs.get(attribute):
+        attrs[attribute] = widget.attrs[attribute] + " " + value
+    else:
+        attrs[attribute] = value
+
+
 @register.filter("attr")
 @silence_without_field
 def set_attr(field, attr):
-    def process(widget, attrs, attribute, value):  # pylint: disable=unused-argument
-        attrs[attribute] = value
-
-    return _process_field_attributes(field, attr, process)
+    return _process_field_attributes(field, attr, _set_attr_process)
 
 
 @register.filter("add_error_attr")
@@ -75,15 +133,7 @@ def add_error_attr(field, attr):
 @register.filter("append_attr")
 @silence_without_field
 def append_attr(field, attr):
-    def process(widget, attrs, attribute, value):
-        if attrs.get(attribute):
-            attrs[attribute] += " " + value
-        elif widget.attrs.get(attribute):
-            attrs[attribute] = widget.attrs[attribute] + " " + value
-        else:
-            attrs[attribute] = value
-
-    return _process_field_attributes(field, attr, process)
+    return _process_field_attributes(field, attr, _append_attr_process)
 
 
 @register.filter("add_class")
@@ -159,12 +209,10 @@ ATTRIBUTE_RE = re.compile(
         \+?=
     )
     (?P<value>
-    ['"]? # start quote
-        [^"']*
-    ['"]? # end quote
+        .*  # anything else in the tag argument: the template engine parses it
     )
 """,
-    re.VERBOSE | re.UNICODE,
+    re.VERBOSE | re.UNICODE | re.DOTALL,
 )
 
 
@@ -230,10 +278,17 @@ class FieldAttributeNode(Node):
                 bounded_field, f"class:{context['WIDGET_REQUIRED_CLASS']}"
             )
         for k, v in self.set_attrs:
-            if k == "type":
-                bounded_field.field.widget.input_type = v.resolve(context)
+            value = v.resolve(context)
+            if isinstance(value, bool):
+                # Django renders True as the bare attribute and leaves the
+                # attribute out for False.
+                bounded_field = _process_field_attribute_value(
+                    bounded_field, k.replace("::", ":"), value, _set_attr_process
+                )
             else:
-                bounded_field = set_attr(bounded_field, f"{k}:{v.resolve(context)}")
+                # Formatting gives a plain string, which is escaped when the
+                # widget is rendered, even if the value is marked safe.
+                bounded_field = set_attr(bounded_field, f"{k}:{value}")
         for k, v in self.append_attrs:
             bounded_field = append_attr(bounded_field, f"{k}:{v.resolve(context)}")
         return str(bounded_field)
@@ -245,6 +300,25 @@ class FieldAttributeNode(Node):
 @register.filter("remove_attr")
 @silence_without_field
 def remove_attr(field, attr):
-    if attr in field.field.widget.attrs:
-        del field.field.widget.attrs[attr]
+    def process(widget, attrs, attribute, value):  # pylint: disable=unused-argument
+        attrs.pop(attribute, None)
+
+    if not hasattr(field, "as_widget"):
+        return _tweak_choice(field, (process, attr, None))
+
+    # Render the field with a copy of its widget that does not have the
+    # attribute, so that the form keeps its widget as it is. The filters that
+    # are applied after this one read the attributes of the copy as well.
+    widget = copy(field.field.widget)
+    widget.attrs = {k: v for k, v in widget.attrs.items() if k != attr}
+    if attr == "required":
+        # Django adds this attribute itself when it renders a required field.
+        widget.use_required_attribute = lambda initial: False
+    field = copy(field)
+    field.field = copy(field.field)
+    field.field.widget = widget
+    if "as_widget" in vars(field):
+        # A filter that was applied before this one decorated as_widget for
+        # the field as it was then.
+        field.as_widget = types.MethodType(field.as_widget.__func__, field)
     return field

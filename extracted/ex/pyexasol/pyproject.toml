@@ -1,12 +1,12 @@
 [project]
 name = "pyexasol"
-version = "4.1.0"
+version = "4.2.0"
 description = "Exasol python driver with extra features"
 authors = [
     { name = "Vitaly Markov", email = "wild.desu@gmail.com" },
     { name = "Exasol AG", email = "opensource@exasol.com" },
 ]
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.11.5,<3.15"
 readme = "README.md"
 license = "MIT"
 keywords = [
@@ -84,7 +84,7 @@ dev = [
     "docutils>=0.21.2,<0.22",
     "exasol-integration-test-docker-environment>=6.4.1,<7",
     "faker>=24.14.1,<25",
-    "exasol-toolbox>=12.0.0,<13",
+    "exasol-toolbox>=13.0.0,<14",
     "types-ujson>=5.10.0.20250326,<6",
     "pytest-repeat>=0.9.4, <1.0.0",
     "pandas-stubs>=2.3.3.251219,<3",
@@ -116,7 +116,7 @@ profile = "black"
 force_grid_wrap = 2
 
 [tool.pylint.master]
-fail-under = 6.0
+fail-under = 7.5
 
 [tool.pylint.format]
 max-line-length = 88
@@ -173,6 +173,7 @@ markers = [
     "misc: miscellaneous tests which did not fit in the other categories.",
     "pandas: tests related to support of pandas library.",
     "parquet: tests related to support of pyarrow.parquet library.",
+    "parquet_csv_streaming_only: parquet tests of a feature only the CSV streaming import supports, so they use native=False on every database version.",
     "parquet_slow: slow parquet integration tests.",
     "polars: tests related to support of polars library.",
     "smoke: smoke tests which always should pass.",

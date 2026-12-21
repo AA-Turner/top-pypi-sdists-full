@@ -1,7 +1,7 @@
 r'''
 # `aws_networksecuritymanager_scope`
 
-Refer to the Terraform Registry for docs: [`aws_networksecuritymanager_scope`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope).
+Refer to the Terraform Registry for docs: [`aws_networksecuritymanager_scope`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class NetworksecuritymanagerScope(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScope",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope aws_networksecuritymanager_scope}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope aws_networksecuritymanager_scope}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class NetworksecuritymanagerScope(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope aws_networksecuritymanager_scope} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope aws_networksecuritymanager_scope} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#name NetworksecuritymanagerScope#name}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#description NetworksecuritymanagerScope#description}.
-        :param is_published: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#is_published NetworksecuritymanagerScope#is_published}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#region NetworksecuritymanagerScope#region}
-        :param scope_configuration: scope_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scope_configuration NetworksecuritymanagerScope#scope_configuration}
-        :param specialized_scope_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#specialized_scope_type NetworksecuritymanagerScope#specialized_scope_type}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#name NetworksecuritymanagerScope#name}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#description NetworksecuritymanagerScope#description}.
+        :param is_published: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#is_published NetworksecuritymanagerScope#is_published}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#region NetworksecuritymanagerScope#region}
+        :param scope_configuration: scope_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scope_configuration NetworksecuritymanagerScope#scope_configuration}
+        :param specialized_scope_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#specialized_scope_type NetworksecuritymanagerScope#specialized_scope_type}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class NetworksecuritymanagerScope(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the NetworksecuritymanagerScope to import.
-        :param import_from_id: The id of the existing NetworksecuritymanagerScope that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing NetworksecuritymanagerScope that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the NetworksecuritymanagerScope to import is found.
         '''
         if __debug__:
@@ -368,13 +368,13 @@ class NetworksecuritymanagerScopeConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#name NetworksecuritymanagerScope#name}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#description NetworksecuritymanagerScope#description}.
-        :param is_published: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#is_published NetworksecuritymanagerScope#is_published}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#region NetworksecuritymanagerScope#region}
-        :param scope_configuration: scope_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scope_configuration NetworksecuritymanagerScope#scope_configuration}
-        :param specialized_scope_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#specialized_scope_type NetworksecuritymanagerScope#specialized_scope_type}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#name NetworksecuritymanagerScope#name}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#description NetworksecuritymanagerScope#description}.
+        :param is_published: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#is_published NetworksecuritymanagerScope#is_published}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#region NetworksecuritymanagerScope#region}
+        :param scope_configuration: scope_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scope_configuration NetworksecuritymanagerScope#scope_configuration}
+        :param specialized_scope_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#specialized_scope_type NetworksecuritymanagerScope#specialized_scope_type}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -492,14 +492,14 @@ class NetworksecuritymanagerScopeConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#name NetworksecuritymanagerScope#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#name NetworksecuritymanagerScope#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#description NetworksecuritymanagerScope#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#description NetworksecuritymanagerScope#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -507,7 +507,7 @@ class NetworksecuritymanagerScopeConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def is_published(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#is_published NetworksecuritymanagerScope#is_published}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#is_published NetworksecuritymanagerScope#is_published}.'''
         result = self._values.get("is_published")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -515,7 +515,7 @@ class NetworksecuritymanagerScopeConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#region NetworksecuritymanagerScope#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#region NetworksecuritymanagerScope#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -526,20 +526,20 @@ class NetworksecuritymanagerScopeConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfiguration"]]]:
         '''scope_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scope_configuration NetworksecuritymanagerScope#scope_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scope_configuration NetworksecuritymanagerScope#scope_configuration}
         '''
         result = self._values.get("scope_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfiguration"]]], result)
 
     @builtins.property
     def specialized_scope_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#specialized_scope_type NetworksecuritymanagerScope#specialized_scope_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#specialized_scope_type NetworksecuritymanagerScope#specialized_scope_type}.'''
         result = self._values.get("specialized_scope_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -571,8 +571,8 @@ class NetworksecuritymanagerScopeScopeConfiguration:
         resource_scope: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScope", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param account_filter: account_filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#account_filter NetworksecuritymanagerScope#account_filter}
-        :param resource_scope: resource_scope block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#resource_scope NetworksecuritymanagerScope#resource_scope}
+        :param account_filter: account_filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#account_filter NetworksecuritymanagerScope#account_filter}
+        :param resource_scope: resource_scope block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#resource_scope NetworksecuritymanagerScope#resource_scope}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7b34981def494035b7b2443e1d5be943fd9c95c8a6b82d07ba3e4fc19774ca67)
@@ -590,7 +590,7 @@ class NetworksecuritymanagerScopeScopeConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationAccountFilter"]]]:
         '''account_filter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#account_filter NetworksecuritymanagerScope#account_filter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#account_filter NetworksecuritymanagerScope#account_filter}
         '''
         result = self._values.get("account_filter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationAccountFilter"]]], result)
@@ -601,7 +601,7 @@ class NetworksecuritymanagerScopeScopeConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScope"]]]:
         '''resource_scope block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#resource_scope NetworksecuritymanagerScope#resource_scope}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#resource_scope NetworksecuritymanagerScope#resource_scope}
         '''
         result = self._values.get("resource_scope")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScope"]]], result)
@@ -636,9 +636,9 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilter:
         include_all: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param exclude: exclude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#exclude NetworksecuritymanagerScope#exclude}
-        :param include: include block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#include NetworksecuritymanagerScope#include}
-        :param include_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#include_all NetworksecuritymanagerScope#include_all}.
+        :param exclude: exclude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#exclude NetworksecuritymanagerScope#exclude}
+        :param include: include block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#include NetworksecuritymanagerScope#include}
+        :param include_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#include_all NetworksecuritymanagerScope#include_all}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c96f589b1e46e19642d3dd5c7c30599770b30c31448a1af2721e48ea764330f9)
@@ -659,7 +659,7 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilter:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationAccountFilterExclude"]]]:
         '''exclude block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#exclude NetworksecuritymanagerScope#exclude}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#exclude NetworksecuritymanagerScope#exclude}
         '''
         result = self._values.get("exclude")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationAccountFilterExclude"]]], result)
@@ -670,7 +670,7 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilter:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude"]]]:
         '''include block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#include NetworksecuritymanagerScope#include}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#include NetworksecuritymanagerScope#include}
         '''
         result = self._values.get("include")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude"]]], result)
@@ -679,7 +679,7 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilter:
     def include_all(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#include_all NetworksecuritymanagerScope#include_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#include_all NetworksecuritymanagerScope#include_all}.'''
         result = self._values.get("include_all")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -711,8 +711,8 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilterExclude:
         organizational_units: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param account_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#account_ids NetworksecuritymanagerScope#account_ids}.
-        :param organizational_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#organizational_units NetworksecuritymanagerScope#organizational_units}.
+        :param account_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#account_ids NetworksecuritymanagerScope#account_ids}.
+        :param organizational_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#organizational_units NetworksecuritymanagerScope#organizational_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d945de4620f33160d2ed437c051e3dc3b8bd085487d4cd7b473b2f41b4c45f96)
@@ -726,13 +726,13 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilterExclude:
 
     @builtins.property
     def account_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#account_ids NetworksecuritymanagerScope#account_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#account_ids NetworksecuritymanagerScope#account_ids}.'''
         result = self._values.get("account_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def organizational_units(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#organizational_units NetworksecuritymanagerScope#organizational_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#organizational_units NetworksecuritymanagerScope#organizational_units}.'''
         result = self._values.get("organizational_units")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -904,8 +904,8 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude:
         organizational_units: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param account_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#account_ids NetworksecuritymanagerScope#account_ids}.
-        :param organizational_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#organizational_units NetworksecuritymanagerScope#organizational_units}.
+        :param account_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#account_ids NetworksecuritymanagerScope#account_ids}.
+        :param organizational_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#organizational_units NetworksecuritymanagerScope#organizational_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d006d8aad0fd1bd075664731172f77b1f0ba667221273f855dab80021c4b9e73)
@@ -919,13 +919,13 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude:
 
     @builtins.property
     def account_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#account_ids NetworksecuritymanagerScope#account_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#account_ids NetworksecuritymanagerScope#account_ids}.'''
         result = self._values.get("account_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def organizational_units(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#organizational_units NetworksecuritymanagerScope#organizational_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#organizational_units NetworksecuritymanagerScope#organizational_units}.'''
         result = self._values.get("organizational_units")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -939,146 +939,6 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude:
         return "NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aeead1e4f721d1589bee9f77837eb7f74ce3d9a3674b16b0efb641364eedafb8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7c28446b49c0fbb783d3737686ed2e8b3bcb3374515c135387fd83f7585a0ecc)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__04b99aad69d8aa2aa5e6d1c66e57051f81defe55b13fa2ee786aa914c19caabd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b8ef3d8ad391c46bc8f95c4d163b6cec8ce2af4ca380fac8f7e93930b45c789)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetAccountIds")
-    def reset_account_ids(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAccountIds", []))
-
-    @jsii.member(jsii_name="resetOrganizationalUnits")
-    def reset_organizational_units(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOrganizationalUnits", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="accountIdsInput")
-    def account_ids_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "accountIdsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="organizationalUnitsInput")
-    def organizational_units_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "organizationalUnitsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="accountIds")
-    def account_ids(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "accountIds"))
-
-    @account_ids.setter
-    def account_ids(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__75800138de6271c2a10c5e873ac5a2468e762854b3d1376c1bfbd30594dae915)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "accountIds", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="organizationalUnits")
-    def organizational_units(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "organizationalUnits"))
-
-    @organizational_units.setter
-    def organizational_units(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9453a2e0c7d5d5d70cc383023c96f32050d2fef40b05676a2d7d59b39a4384ee)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "organizationalUnits", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__670cdbdbcdb9f943e08413f443fd8f7400057a4d9c4f7c4034d765234581268c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class NetworksecuritymanagerScopeScopeConfigurationAccountFilterList(
@@ -1210,8 +1070,8 @@ class NetworksecuritymanagerScopeScopeConfigurationAccountFilterOutputReference(
     @jsii.member(jsii_name="include")
     def include(
         self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeList", jsii.get(self, "include"))
+    ) -> "NetworksecuritymanagerScopeScopeConfigurationAccountFilterExcludeList":
+        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationAccountFilterExcludeList", jsii.get(self, "include"))
 
     @builtins.property
     @jsii.member(jsii_name="excludeInput")
@@ -1447,10 +1307,10 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScope:
         include_all: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param resource_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#resource_type NetworksecuritymanagerScope#resource_type}.
-        :param exclude: exclude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#exclude NetworksecuritymanagerScope#exclude}
-        :param include: include block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#include NetworksecuritymanagerScope#include}
-        :param include_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#include_all NetworksecuritymanagerScope#include_all}.
+        :param resource_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#resource_type NetworksecuritymanagerScope#resource_type}.
+        :param exclude: exclude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#exclude NetworksecuritymanagerScope#exclude}
+        :param include: include block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#include NetworksecuritymanagerScope#include}
+        :param include_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#include_all NetworksecuritymanagerScope#include_all}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ccc81b8c45a80f8fd30b8d8de3bf1a6183a63f9fd817b669cc970757539cf30e)
@@ -1470,7 +1330,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScope:
 
     @builtins.property
     def resource_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#resource_type NetworksecuritymanagerScope#resource_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#resource_type NetworksecuritymanagerScope#resource_type}.'''
         result = self._values.get("resource_type")
         assert result is not None, "Required property 'resource_type' is missing"
         return typing.cast(builtins.str, result)
@@ -1481,7 +1341,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScope:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExclude"]]]:
         '''exclude block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#exclude NetworksecuritymanagerScope#exclude}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#exclude NetworksecuritymanagerScope#exclude}
         '''
         result = self._values.get("exclude")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExclude"]]], result)
@@ -1492,7 +1352,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScope:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude"]]]:
         '''include block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#include NetworksecuritymanagerScope#include}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#include NetworksecuritymanagerScope#include}
         '''
         result = self._values.get("include")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude"]]], result)
@@ -1501,7 +1361,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScope:
     def include_all(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#include_all NetworksecuritymanagerScope#include_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#include_all NetworksecuritymanagerScope#include_all}.'''
         result = self._values.get("include_all")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1530,8 +1390,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExclude:
         expression: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpression", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param explicit_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#explicit_arns NetworksecuritymanagerScope#explicit_arns}.
-        :param expression: expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#expression NetworksecuritymanagerScope#expression}
+        :param explicit_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#explicit_arns NetworksecuritymanagerScope#explicit_arns}.
+        :param expression: expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#expression NetworksecuritymanagerScope#expression}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f650c0d61eb590289ad364ce3f2058ab82bc29712142dc85b134e5eae6f55070)
@@ -1545,7 +1405,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExclude:
 
     @builtins.property
     def explicit_arns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#explicit_arns NetworksecuritymanagerScope#explicit_arns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#explicit_arns NetworksecuritymanagerScope#explicit_arns}.'''
         result = self._values.get("explicit_arns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1555,7 +1415,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExclude:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpression"]]]:
         '''expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#expression NetworksecuritymanagerScope#expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#expression NetworksecuritymanagerScope#expression}
         '''
         result = self._values.get("expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpression"]]], result)
@@ -1587,10 +1447,10 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         or_: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOr", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param and_: and block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#and NetworksecuritymanagerScope#and}
-        :param criteria: criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#criteria NetworksecuritymanagerScope#criteria}
-        :param not_: not block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#not NetworksecuritymanagerScope#not}
-        :param or_: or block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#or NetworksecuritymanagerScope#or}
+        :param and_: and block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#and NetworksecuritymanagerScope#and}
+        :param criteria: criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#criteria NetworksecuritymanagerScope#criteria}
+        :param not_: not block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#not NetworksecuritymanagerScope#not}
+        :param or_: or block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#or NetworksecuritymanagerScope#or}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5b8e3e2e8a36b5f9d81e50c8e9ddeed5ccae9b8f24b92e0c4fb31b47bd13a5dc)
@@ -1614,7 +1474,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd"]]]:
         '''and block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#and NetworksecuritymanagerScope#and}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#and NetworksecuritymanagerScope#and}
         '''
         result = self._values.get("and_")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd"]]], result)
@@ -1625,7 +1485,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria"]]]:
         '''criteria block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#criteria NetworksecuritymanagerScope#criteria}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#criteria NetworksecuritymanagerScope#criteria}
         '''
         result = self._values.get("criteria")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria"]]], result)
@@ -1636,7 +1496,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot"]]]:
         '''not block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#not NetworksecuritymanagerScope#not}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#not NetworksecuritymanagerScope#not}
         '''
         result = self._values.get("not_")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot"]]], result)
@@ -1647,7 +1507,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOr"]]]:
         '''or block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#or NetworksecuritymanagerScope#or}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#or NetworksecuritymanagerScope#or}
         '''
         result = self._values.get("or_")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOr"]]], result)
@@ -1677,8 +1537,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5df42a73302a6092d7aa32dba2ace54be8904ee87eaa2678635abd1701e3366c)
@@ -1696,14 +1556,14 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]]]:
         '''alb_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
         '''
         result = self._values.get("alb_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1732,8 +1592,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         scheme: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
-        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
+        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4b3658524d31d99eb71c08fa5ac4455709edda7071b15871b77321285eb6307c)
@@ -1747,13 +1607,13 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def scheme(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
         result = self._values.get("scheme")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1769,296 +1629,6 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         )
 
 
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__48b14c0587b35841925d88c2be31ec48c42fdb5448c59da16f56f3145850e49d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2c9c34921e6dfbc2e10716138fca06cdb2a46efe13017b5c9ea2137f5850af87)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be683e18747e4b28377401b839337384de59a1bb4e7ee15e05b0230b8a68c938)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__93c3df95ff1744bdcc9f380e336ea2369f007f7732767318381accc5cc343fba)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIpAddressType")
-    def reset_ip_address_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIpAddressType", []))
-
-    @jsii.member(jsii_name="resetScheme")
-    def reset_scheme(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScheme", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressTypeInput")
-    def ip_address_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ipAddressTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="schemeInput")
-    def scheme_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "schemeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressType")
-    def ip_address_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ipAddressType"))
-
-    @ip_address_type.setter
-    def ip_address_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__60821449f48274649cac8eb8bbc26d041f77dd150e8644c5ff84282c3cfefb74)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ipAddressType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scheme")
-    def scheme(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scheme"))
-
-    @scheme.setter
-    def scheme(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0542a3ad168b106f836a7a197744cb3c375129a784a222ed937d6eaedf285bdf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scheme", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eb7ee2052072c645f6c9f948db71734fe97e9dc934271e641eae2f48709b088f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e145784a13ec51bc9071e3025b58f0805c5ad7c1cbcb9499f5af9a2f7c4f8911)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8133a9a714e071ab0f25329a4dfc8c141ed5ddb541bbb92227a5a49bc86cfa8e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__087cfabd806923b9f8651bd43482fe2c9081825e9ab6ef2700ea82dd46d4dd5e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7805a7862fff17278673c9227ee72f04a7e6eb9801b222f3fddd4bf3a5318101)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAlbConfig")
-    def put_alb_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__74c80945ec0a4619d0e2f3578cab96ff44b6ed4ae428db0ded8323c3f77db25f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAlbConfig", [value]))
-
-    @jsii.member(jsii_name="resetAlbConfig")
-    def reset_alb_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAlbConfig", []))
-
-    @jsii.member(jsii_name="resetTags")
-    def reset_tags(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTags", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfig")
-    def alb_config(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigList", jsii.get(self, "albConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfigInput")
-    def alb_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig"]]], jsii.get(self, "albConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagsInput")
-    def tags_input(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "tagsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tags")
-    def tags(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "tags"))
-
-    @tags.setter
-    def tags(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0ab2732da96a1648b6018888915462ec3f0999dea95ed32fb2b6848b444261a8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "tags", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__379decba96780914e92a8727397faf5bd2207fcb7a89e37f0acd5b5b567c0228)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria",
     jsii_struct_bases=[],
@@ -2072,8 +1642,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__06f8cbd3fb6703e19f946c0973e24fe98604f2dd661a57799ad51cdf62345f90)
@@ -2091,14 +1661,14 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]]]:
         '''alb_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
         '''
         result = self._values.get("alb_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2127,8 +1697,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         scheme: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
-        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
+        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c53935ae31c7e91cd1948f6d1bb5faf3f63fb6a4150c2c9c7b4a4257ec8741f0)
@@ -2142,13 +1712,13 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def scheme(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
         result = self._values.get("scheme")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2162,296 +1732,6 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         return "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e4cfe68ee85b9615bc0d4e03518f9aa269da0c5520590aa22f71337b40f99f42)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8a8d1af6d8d6508809bd9342ed64be5bb69a75240b469e24d6afdf310942dd18)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__223dacd24ac503a21d10640e900af220611d6a5c2d53a794389e17cdf6f934fe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0d14ada5462678a1e192c8efbf29aaf85446ce5703a351b6829d575efd6e3d16)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIpAddressType")
-    def reset_ip_address_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIpAddressType", []))
-
-    @jsii.member(jsii_name="resetScheme")
-    def reset_scheme(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScheme", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressTypeInput")
-    def ip_address_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ipAddressTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="schemeInput")
-    def scheme_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "schemeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressType")
-    def ip_address_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ipAddressType"))
-
-    @ip_address_type.setter
-    def ip_address_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db8b1bc96305d7e5e94c37bc13774ec128d025c68c9c09247981a49ff770cb2d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ipAddressType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scheme")
-    def scheme(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scheme"))
-
-    @scheme.setter
-    def scheme(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc43ba297b91a541e306afd53ea55325b4f486e23b56f2dcae6974f33740bed2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scheme", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ef3726c365d6e26b5f02fb298001333e8fb3c545c7efb0ca67a5298fe553d7f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78dfe88af54c418c4132507b0331ad17b04971195ffefea88696440f1ad1586d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__45de958c8666ccfc1226d6313486087d68ba21d12e5cb17a41d4687d2c71de95)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0df552efd28c372701de23b3ed3b8ed8b6acb16bfd9674bd5529e4716ebe8987)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d705373a5cef941a1b80793c7ed7bf1aa06992d57d02b4dcb6670786023cbb1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAlbConfig")
-    def put_alb_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__98a7017089a01b7aa135195849023623b9637b31885750c12bc3da3bea9c487e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAlbConfig", [value]))
-
-    @jsii.member(jsii_name="resetAlbConfig")
-    def reset_alb_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAlbConfig", []))
-
-    @jsii.member(jsii_name="resetTags")
-    def reset_tags(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTags", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfig")
-    def alb_config(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigList", jsii.get(self, "albConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfigInput")
-    def alb_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig"]]], jsii.get(self, "albConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagsInput")
-    def tags_input(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "tagsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tags")
-    def tags(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "tags"))
-
-    @tags.setter
-    def tags(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ff17b8a3b5b34309c8eb2d7411bf5d9260f975de588dabdd6eac80fec0ca6d1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "tags", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1591252c52f35eacc2ae4f532e8e8a2039d99235a6c544219728e02edf543d7a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionList(
@@ -2521,8 +1801,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e2a2596ff78d35c439f13a7c774bb5ddc288498a4c239f42de7162bc82446f1b)
@@ -2540,14 +1820,14 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]]]:
         '''alb_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
         '''
         result = self._values.get("alb_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2576,8 +1856,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         scheme: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
-        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
+        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__acf38189ae09d05ced026d3b51d094465eaf7dbad201a494bc85784878b2f6d5)
@@ -2591,13 +1871,13 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def scheme(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
         result = self._values.get("scheme")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2613,296 +1893,6 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         )
 
 
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6beb003b60717d1ba2eecc6b18accff6811e52b94845a3e088fd45cc1dcb9ca9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a8ae6efe8a75b2f02ccd420ed570e8fb88588cf8de4964637f31b1ec9ed1c74c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3521eba9fe24b2e736d4376c7027af922dd146e366e760a9f2794da0a9f56713)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab2462fd23bc7866ad4ad639591ae92e5f33a808a7bf955722ea5e1368af3ff8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIpAddressType")
-    def reset_ip_address_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIpAddressType", []))
-
-    @jsii.member(jsii_name="resetScheme")
-    def reset_scheme(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScheme", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressTypeInput")
-    def ip_address_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ipAddressTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="schemeInput")
-    def scheme_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "schemeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressType")
-    def ip_address_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ipAddressType"))
-
-    @ip_address_type.setter
-    def ip_address_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3c38b86127404476886c3f27fb6ad520fe42dfbd7b142dcdfba8bf601e7ca28b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ipAddressType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scheme")
-    def scheme(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scheme"))
-
-    @scheme.setter
-    def scheme(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__17e7c83d138bf561edb8cf19c1ef2d7428802efaef3b1f5dee5c45ad644ffebb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scheme", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__166b921eb3bb418121f10103d3f38a4aea22def0f6c012a9d66bd13476d4f95f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__702b171c838a6f1cf389cb67d2fc5f532d067f8fe11580fd6254dad7766c50d6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__43ba554a0fbdaca8fc8abbd6c6602993b519669a35cf21a38ddc9b29b07d2f1b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__416b2d2b93a3cd6cdf86b5d1f94890e1332eaffa1b33665e9692d9c082e5b489)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5cce0a22de05e4a5d0175ef7d341abe131782e12ee547c0abd64a091fac8756b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAlbConfig")
-    def put_alb_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6e4bd6ba85c4b8b3b95b4682c609215dfe42eaaa50ff21fd9906cd4ea894beff)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAlbConfig", [value]))
-
-    @jsii.member(jsii_name="resetAlbConfig")
-    def reset_alb_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAlbConfig", []))
-
-    @jsii.member(jsii_name="resetTags")
-    def reset_tags(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTags", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfig")
-    def alb_config(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigList", jsii.get(self, "albConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfigInput")
-    def alb_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig"]]], jsii.get(self, "albConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagsInput")
-    def tags_input(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "tagsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tags")
-    def tags(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "tags"))
-
-    @tags.setter
-    def tags(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cf3974fa12de9d039c77465a459b927c02753f0b06c2c68c6ee1d5408a2a9977)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "tags", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf77d4b5b0dce243cfceac673262cb56987398722454b81b08816088608d65aa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOr",
     jsii_struct_bases=[],
@@ -2916,8 +1906,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d0c6552e1fdc6a6f487ad6e1c108486d64be5a31babc55fdefd5baadf5186a6d)
@@ -2935,14 +1925,14 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrAlbConfig"]]]:
         '''alb_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
         '''
         result = self._values.get("alb_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrAlbConfig"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2971,8 +1961,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
         scheme: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
-        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
+        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__47057c97ff593ac52e4da3e3f367c31f685533782a0a82104b7d3d9d8f950381)
@@ -2986,13 +1976,13 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def scheme(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
         result = self._values.get("scheme")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3396,22 +2386,22 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressio
     @jsii.member(jsii_name="and")
     def and_(
         self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndList", jsii.get(self, "and"))
+    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrList":
+        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrList", jsii.get(self, "and"))
 
     @builtins.property
     @jsii.member(jsii_name="criteria")
     def criteria(
         self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaList", jsii.get(self, "criteria"))
+    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrList":
+        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrList", jsii.get(self, "criteria"))
 
     @builtins.property
     @jsii.member(jsii_name="not")
     def not_(
         self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotList", jsii.get(self, "not"))
+    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrList":
+        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrList", jsii.get(self, "not"))
 
     @builtins.property
     @jsii.member(jsii_name="or")
@@ -3629,8 +2619,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude:
         expression: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param explicit_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#explicit_arns NetworksecuritymanagerScope#explicit_arns}.
-        :param expression: expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#expression NetworksecuritymanagerScope#expression}
+        :param explicit_arns: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#explicit_arns NetworksecuritymanagerScope#explicit_arns}.
+        :param expression: expression block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#expression NetworksecuritymanagerScope#expression}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__33ddc56e330bfe4cee9f0a0fbd9fddd8e1e65853c1830018c757ed0ddee82e8b)
@@ -3644,7 +2634,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude:
 
     @builtins.property
     def explicit_arns(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#explicit_arns NetworksecuritymanagerScope#explicit_arns}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#explicit_arns NetworksecuritymanagerScope#explicit_arns}.'''
         result = self._values.get("explicit_arns")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -3654,7 +2644,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]]]:
         '''expression block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#expression NetworksecuritymanagerScope#expression}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#expression NetworksecuritymanagerScope#expression}
         '''
         result = self._values.get("expression")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]]], result)
@@ -3686,10 +2676,10 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         or_: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param and_: and block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#and NetworksecuritymanagerScope#and}
-        :param criteria: criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#criteria NetworksecuritymanagerScope#criteria}
-        :param not_: not block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#not NetworksecuritymanagerScope#not}
-        :param or_: or block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#or NetworksecuritymanagerScope#or}
+        :param and_: and block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#and NetworksecuritymanagerScope#and}
+        :param criteria: criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#criteria NetworksecuritymanagerScope#criteria}
+        :param not_: not block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#not NetworksecuritymanagerScope#not}
+        :param or_: or block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#or NetworksecuritymanagerScope#or}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__729c6e7018fd2221b734ba5395e412e5df52d0a7b9099246808a291c62e5f504)
@@ -3713,7 +2703,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]]]:
         '''and block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#and NetworksecuritymanagerScope#and}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#and NetworksecuritymanagerScope#and}
         '''
         result = self._values.get("and_")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]]], result)
@@ -3724,7 +2714,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]]]:
         '''criteria block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#criteria NetworksecuritymanagerScope#criteria}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#criteria NetworksecuritymanagerScope#criteria}
         '''
         result = self._values.get("criteria")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]]], result)
@@ -3735,7 +2725,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]]]:
         '''not block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#not NetworksecuritymanagerScope#not}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#not NetworksecuritymanagerScope#not}
         '''
         result = self._values.get("not_")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]]], result)
@@ -3746,7 +2736,7 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]]]:
         '''or block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#or NetworksecuritymanagerScope#or}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#or NetworksecuritymanagerScope#or}
         '''
         result = self._values.get("or_")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]]], result)
@@ -3776,8 +2766,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b0bf5da437163545598f82c2fddac2663c59ccb1df54d9988aa0faec55b50aa6)
@@ -3795,14 +2785,14 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]]]:
         '''alb_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
         '''
         result = self._values.get("alb_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -3831,8 +2821,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         scheme: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
-        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
+        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7f3f918b3f967867e1362ebd6c0d8e5c53b859917e9e265218b4c5d4daa70cb6)
@@ -3846,13 +2836,13 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def scheme(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
         result = self._values.get("scheme")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3868,296 +2858,6 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         )
 
 
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a8cdec74b0935a1388c5646d003f8d639cda2a7c4585f0f780b4b28ce78b0297)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eea058d6e2be0e285c16ba70fe776857a81ceec5fe59aa00c4513463cb0ba3fb)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e406fbed1c336ce9e9a095cb8e48b642500e44c754a8a74aa0475e8c2be52989)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7db8d9a38308fe53a2c88a5a6d898ea5cfc81315c2053fd40bc38094be909263)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIpAddressType")
-    def reset_ip_address_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIpAddressType", []))
-
-    @jsii.member(jsii_name="resetScheme")
-    def reset_scheme(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScheme", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressTypeInput")
-    def ip_address_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ipAddressTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="schemeInput")
-    def scheme_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "schemeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressType")
-    def ip_address_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ipAddressType"))
-
-    @ip_address_type.setter
-    def ip_address_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4cef19ca8df0c02682f93e005588ac506b73e43e21d67c3878df6c185ed52a4d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ipAddressType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scheme")
-    def scheme(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scheme"))
-
-    @scheme.setter
-    def scheme(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__226016528d4922cdfa310441484cd4adb84951df74a5f080b352f1db5917af61)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scheme", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e6bda7886ea7d4869d230d77ee547529eca78d8b7915e3670bd90a0dcbf24c18)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a5490299d874bcd14d242cf6e314e70e1a8a5bc5618d7fa1a7997de120f08e57)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c921d0422ff8a682c0db699d82d254d6a2ceb6ab4b25d64a047f45ba901dadcc)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8898f231d306736cd2769da003e5f05e246198b6992bba15a4be2e8ee141d4fc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__82d378dc40165ec05ff34930f125d7ef8d7fc9994bdd02a87510ed2726e26cc4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAlbConfig")
-    def put_alb_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f0f62b2dbaad34adf5fa142ee1ad867d10486e7ca995daad6ee20c4c2de132f6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAlbConfig", [value]))
-
-    @jsii.member(jsii_name="resetAlbConfig")
-    def reset_alb_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAlbConfig", []))
-
-    @jsii.member(jsii_name="resetTags")
-    def reset_tags(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTags", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfig")
-    def alb_config(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigList", jsii.get(self, "albConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfigInput")
-    def alb_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig"]]], jsii.get(self, "albConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagsInput")
-    def tags_input(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "tagsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tags")
-    def tags(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "tags"))
-
-    @tags.setter
-    def tags(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a04b3e033d4274b66b34cfe945b9c70f2f14319eb836dc1b506d5f71ed24ed74)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "tags", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__52a2a3b9dbf90ce3e367dd49c18902e992b1907139ea47413b81e0279c55d400)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria",
     jsii_struct_bases=[],
@@ -4171,8 +2871,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1b107cbd504287d2cc28559d54085205a51b1f65fa87149046aee94618e51919)
@@ -4190,14 +2890,14 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]]]:
         '''alb_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
         '''
         result = self._values.get("alb_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -4226,8 +2926,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         scheme: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
-        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
+        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e38c10f19de8d762a2a7abe3cbe872f6734f5cce97b186faeefab2ead0e037f8)
@@ -4241,13 +2941,13 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def scheme(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
         result = self._values.get("scheme")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4263,350 +2963,6 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         )
 
 
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f377766c810c77bbb4955e17ef101e45a44714c3ad9b7a00706d7b86f1a6999)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6c7ae876f26f2ee616bd6c9ca7e0f51e6434477a7df65ef80955911a9c710914)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7db8db45e57d3c288cb7d8a0c024539662d7860f9198dadb67c069c2d125ab87)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bab02ec019cb769546f71a1b68b27756bd7b64ca98b4dbf1bca4148ab06f2734)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIpAddressType")
-    def reset_ip_address_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIpAddressType", []))
-
-    @jsii.member(jsii_name="resetScheme")
-    def reset_scheme(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScheme", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressTypeInput")
-    def ip_address_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ipAddressTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="schemeInput")
-    def scheme_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "schemeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressType")
-    def ip_address_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ipAddressType"))
-
-    @ip_address_type.setter
-    def ip_address_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1b3eeb59d014ef422d5d02282658320556dd39dd5326696fcdc83b98a58aae75)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ipAddressType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scheme")
-    def scheme(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scheme"))
-
-    @scheme.setter
-    def scheme(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf357b4259a35347214de5f2e37e14f7418bdb4623938c88473dcf57c8c04b9e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scheme", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__337e3717add31f8427fc5f7e28815d52742fa1ecbf19eb7f3283bb53211753a0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__eb313c18f7a0d36f98b285d7188b5df69e3d9c8173e24214a7ca8d444e31399a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9414ff39a8f187302cff1c7fed1cce1d89acc5aff79a212eeed1fa926cd619d0)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a98e14fda598e38525c8be6c0df307cc74d3d99413511353393e908a9489937c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__79bc1b76677798c46d7d65e1c73e85e84db845b05c8bbe5bf3f8e8f701aeeb8a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAlbConfig")
-    def put_alb_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dd957f11f51d3a693f15909b5a9803a467c8ae87b636c5e1c72852a165dada24)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAlbConfig", [value]))
-
-    @jsii.member(jsii_name="resetAlbConfig")
-    def reset_alb_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAlbConfig", []))
-
-    @jsii.member(jsii_name="resetTags")
-    def reset_tags(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTags", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfig")
-    def alb_config(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigList", jsii.get(self, "albConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfigInput")
-    def alb_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig"]]], jsii.get(self, "albConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagsInput")
-    def tags_input(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "tagsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tags")
-    def tags(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "tags"))
-
-    @tags.setter
-    def tags(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e165573bf70fc9ad89869af854fb0674ff208d285355e666bb1c104bfb6ddc25)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "tags", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3880ecdf1665073c58299779334f238927837906d5862906b2e8af3ee9407f5c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__97ed918f47ee74c772a2309b179fdf3a523b848721d7fd7a0c217927cf5a0daa)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b70ae9e8229e6f35d07ef7031b28195020c62f3a9366dbfe86271499e8727d4)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ecad5bfffdfc0ab94bfd9cc666eebab294c63e670c7a14e0e0fcb6d38eaa8d6b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot",
     jsii_struct_bases=[],
@@ -4620,8 +2976,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8907c2839cff28becf951e0a104468d0e427026a10a06428f455ec850e63f07e)
@@ -4639,14 +2995,14 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]]]:
         '''alb_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
         '''
         result = self._values.get("alb_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -4675,8 +3031,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         scheme: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
-        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
+        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__65bb79fd5b67786377af4d550c97c56e1eab9c672fa6707ee3649930fb56fc0a)
@@ -4690,13 +3046,13 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def scheme(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
         result = self._values.get("scheme")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4712,296 +3068,6 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         )
 
 
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f6ffbb05ddf4a6e4d37dcda87f504ba98ad86edd48ccaefa14a19f119b44ae8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c1c4bdd3e645f870e878cb2a31e602b59553de581160d355d0cafc1e3cfb45f4)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6f9fc4f191bc53878afb025a675b372ecbfb442a7c129ba566d6c8fa889f0fdb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78608486741a92ae87e99d2203cd3104dc08388fa7ba6c94fa34a4bbf4bae78d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIpAddressType")
-    def reset_ip_address_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIpAddressType", []))
-
-    @jsii.member(jsii_name="resetScheme")
-    def reset_scheme(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScheme", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressTypeInput")
-    def ip_address_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ipAddressTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="schemeInput")
-    def scheme_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "schemeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressType")
-    def ip_address_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ipAddressType"))
-
-    @ip_address_type.setter
-    def ip_address_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aaf5e697b6d79e9eec1fcfd4bc5276d96d4e628aee1c2b369ffe5e220cd179d4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ipAddressType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scheme")
-    def scheme(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scheme"))
-
-    @scheme.setter
-    def scheme(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5a06531ee52c7280398bb0051bbbd941da6dd31e841f93d1aa37cff9367dc6ca)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scheme", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9edafd6bc1d68055271ed270054c2c919a268b2d2af36716bf255d36869daf7b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9fa80176874be2733ceeaf0de1262077e3e9683211691040870c7ebcd888c5f8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b0b549cfbce766674e2fb536d53970be6d6be36c6319a1aedf800d3f2ea05c9)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6b3db6e67c9a4870586bb61a12d3bcfb6f596797da4e389ee8e4d3c4077ea732)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4e505229e3427ac721c490543d076acae8d0036f84768a5cb82d4577f8621e9a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAlbConfig")
-    def put_alb_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b6b4d199959b7edd0a1c0732afc4f0900ee5a98853548b5bdfc62da25f250bfb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAlbConfig", [value]))
-
-    @jsii.member(jsii_name="resetAlbConfig")
-    def reset_alb_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAlbConfig", []))
-
-    @jsii.member(jsii_name="resetTags")
-    def reset_tags(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTags", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfig")
-    def alb_config(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigList", jsii.get(self, "albConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfigInput")
-    def alb_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig"]]], jsii.get(self, "albConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagsInput")
-    def tags_input(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "tagsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tags")
-    def tags(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "tags"))
-
-    @tags.setter
-    def tags(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__44574f75aec1faa3a16a98fa959d94ed46ee0c1d0bb8d86b0826f365f26abf84)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "tags", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f4a20524b7bad58bc123693cbe0949b57623dc895c1598a01868212c1b197c3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr",
     jsii_struct_bases=[],
@@ -5015,8 +3081,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
+        :param alb_config: alb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f3990eaf537af46718c0e89856367b44041b88705bbac41d7251c38b60581205)
@@ -5034,14 +3100,14 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]]]:
         '''alb_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#alb_config NetworksecuritymanagerScope#alb_config}
         '''
         result = self._values.get("alb_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#tags NetworksecuritymanagerScope#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -5070,8 +3136,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         scheme: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
-        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
+        :param ip_address_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.
+        :param scheme: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b37cfe1e424e4aef4010d9bcbe896a3ca3277edca206cf717f12d306bb278399)
@@ -5085,13 +3151,13 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
 
     @builtins.property
     def ip_address_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#ip_address_type NetworksecuritymanagerScope#ip_address_type}.'''
         result = self._values.get("ip_address_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def scheme(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/networksecuritymanager_scope#scheme NetworksecuritymanagerScope#scheme}.'''
         result = self._values.get("scheme")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5105,614 +3171,6 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressio
         return "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e7470c17194a235db2c77ccd02be1294971052fc9953e6508169d6584067048d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fc14f9f2097730729b6265679f3da66981d3af14ff13ccf4d6a8435d5441e67e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8223781cef03034e7d03e7e4df3cd77bb152c65b161e1b553389119ad2c3d2fe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2f165425ff0ebe1bd6d501a0034c14986e74287f81e79b51d0cb652999f96971)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIpAddressType")
-    def reset_ip_address_type(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIpAddressType", []))
-
-    @jsii.member(jsii_name="resetScheme")
-    def reset_scheme(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetScheme", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressTypeInput")
-    def ip_address_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "ipAddressTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="schemeInput")
-    def scheme_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "schemeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ipAddressType")
-    def ip_address_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "ipAddressType"))
-
-    @ip_address_type.setter
-    def ip_address_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__020ec47546dde4549e23de6c379b5bfed0c1bfc226142cd932a7fb3c9475b45b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "ipAddressType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="scheme")
-    def scheme(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "scheme"))
-
-    @scheme.setter
-    def scheme(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd36ace30a707107762890665edbd0182aa401bcd14565bba58980e2db67c422)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "scheme", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db358bce61b0ba6a22b0860fc1741f7ad57bb7ac6a5766e4b11added7d2adf49)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4c80f1027bbf6d26d0a2dd093698ad3bb4e007f43aa648f0e7807e80b584b594)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__23db493faa2242c6f831f9238f8d66fadead4d4930493c3cd6613005960e95cf)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5e286bdab1fd98bc663290a2ab311b4d44553b1c6f978a1f287811d0bbee93a8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__95d8811ab8b9e5083123e8fe87a41bdd52fbd2232fc48b7751602a1703dc0acd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAlbConfig")
-    def put_alb_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6dd9189453d7acea740a1b15991600b03d5f389751041c33fc0362c1477901c3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAlbConfig", [value]))
-
-    @jsii.member(jsii_name="resetAlbConfig")
-    def reset_alb_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAlbConfig", []))
-
-    @jsii.member(jsii_name="resetTags")
-    def reset_tags(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTags", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfig")
-    def alb_config(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigList", jsii.get(self, "albConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="albConfigInput")
-    def alb_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig"]]], jsii.get(self, "albConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tagsInput")
-    def tags_input(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "tagsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="tags")
-    def tags(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "tags"))
-
-    @tags.setter
-    def tags(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__21415c8ab64791a43d3994dee86f1b350ea6c6e3f75a2eaa14733baf6f72a059)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "tags", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0397864f5037d008e58002b45504ba67803791e7be2bbf054efa22560168c2ea)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1eecffaa7da99ff3c7f1f584db209de51a5472c0e7d5411fedd42b72d393ac2b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putAnd")
-    def put_and(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b65f311a4bf233b779f688fb0a10c65293e391854a951b197f76c17c7782699a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putAnd", [value]))
-
-    @jsii.member(jsii_name="putCriteria")
-    def put_criteria(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af5a6a4197b79b0a282924dd724d229dfef485c8e8bb37dc760a58ae7b7a253b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putCriteria", [value]))
-
-    @jsii.member(jsii_name="putNot")
-    def put_not(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__16a6df2f529cf9379dfaaa1aeecd1ce320c494c16901b159a03457009e1eeeba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putNot", [value]))
-
-    @jsii.member(jsii_name="putOr")
-    def put_or(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2449f21a3f561889fe1f776bcb6fe83a74e0b60a95828ffb9707d34dc7593296)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putOr", [value]))
-
-    @jsii.member(jsii_name="resetAnd")
-    def reset_and(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetAnd", []))
-
-    @jsii.member(jsii_name="resetCriteria")
-    def reset_criteria(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetCriteria", []))
-
-    @jsii.member(jsii_name="resetNot")
-    def reset_not(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetNot", []))
-
-    @jsii.member(jsii_name="resetOr")
-    def reset_or(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOr", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="and")
-    def and_(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndList", jsii.get(self, "and"))
-
-    @builtins.property
-    @jsii.member(jsii_name="criteria")
-    def criteria(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaList", jsii.get(self, "criteria"))
-
-    @builtins.property
-    @jsii.member(jsii_name="not")
-    def not_(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotList", jsii.get(self, "not"))
-
-    @builtins.property
-    @jsii.member(jsii_name="or")
-    def or_(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrList", jsii.get(self, "or"))
-
-    @builtins.property
-    @jsii.member(jsii_name="andInput")
-    def and_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd"]]], jsii.get(self, "andInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="criteriaInput")
-    def criteria_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria"]]], jsii.get(self, "criteriaInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="notInput")
-    def not_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot"]]], jsii.get(self, "notInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="orInput")
-    def or_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr"]]], jsii.get(self, "orInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ad8f19ac929f3e2d4c05c73ecd0fae5538f1432a38c653e43873544c812cfeba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__268c3febda9e10b311e7f4a54a0e98578b51a4fba68ea32e9e0dfe2ee6d9e70a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a36f8ed13fce9fe9f4530a0e1929feef62207ee97fedf7a7c9446a24a7c86227)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__81a5d39948226e0038cbd670ade5955ed1f3f2d79fcbeeb0f9bb546942cbcfce)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.networksecuritymanagerScope.NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dd25ab0baad35f72344fcaacd2d30d1bc1dd98dbd52d64ec28de5ab6cc4ec5e2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putExpression")
-    def put_expression(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ef3f26c22e54cd2067c004b0b26092195ac945158ecac511346207b333ccefd6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putExpression", [value]))
-
-    @jsii.member(jsii_name="resetExplicitArns")
-    def reset_explicit_arns(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExplicitArns", []))
-
-    @jsii.member(jsii_name="resetExpression")
-    def reset_expression(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExpression", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="expression")
-    def expression(
-        self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionList", jsii.get(self, "expression"))
-
-    @builtins.property
-    @jsii.member(jsii_name="explicitArnsInput")
-    def explicit_arns_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "explicitArnsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="expressionInput")
-    def expression_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression"]]], jsii.get(self, "expressionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="explicitArns")
-    def explicit_arns(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "explicitArns"))
-
-    @explicit_arns.setter
-    def explicit_arns(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fe46511e38108b25ebb929ef51282620d295142b7e404dcf518d6eff0700f54a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "explicitArns", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d4de88a254f8bc4a538584883b1c6c8789779c8f059e2e05979c0b0a1f6e9d5d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class NetworksecuritymanagerScopeScopeConfigurationResourceScopeList(
@@ -5844,8 +3302,8 @@ class NetworksecuritymanagerScopeScopeConfigurationResourceScopeOutputReference(
     @jsii.member(jsii_name="include")
     def include(
         self,
-    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeList":
-        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeList", jsii.get(self, "include"))
+    ) -> "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeList":
+        return typing.cast("NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeList", jsii.get(self, "include"))
 
     @builtins.property
     @jsii.member(jsii_name="excludeInput")
@@ -5927,8 +3385,6 @@ __all__ = [
     "NetworksecuritymanagerScopeScopeConfigurationAccountFilterExcludeList",
     "NetworksecuritymanagerScopeScopeConfigurationAccountFilterExcludeOutputReference",
     "NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude",
-    "NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeList",
-    "NetworksecuritymanagerScopeScopeConfigurationAccountFilterIncludeOutputReference",
     "NetworksecuritymanagerScopeScopeConfigurationAccountFilterList",
     "NetworksecuritymanagerScopeScopeConfigurationAccountFilterOutputReference",
     "NetworksecuritymanagerScopeScopeConfigurationList",
@@ -5938,23 +3394,11 @@ __all__ = [
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpression",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfigOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndOutputReference",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfigOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaOutputReference",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionList",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfigOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotOutputReference",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOr",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrAlbConfig",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionOrAlbConfigList",
@@ -5968,32 +3412,12 @@ __all__ = [
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfigOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndOutputReference",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfigOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionList",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfigOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotOutputReference",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfigOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOutputReference",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeList",
-    "NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeOutputReference",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeList",
     "NetworksecuritymanagerScopeScopeConfigurationResourceScopeOutputReference",
 ]
@@ -6173,53 +3597,6 @@ def _typecheckingstub__d006d8aad0fd1bd075664731172f77b1f0ba667221273f855dab80021
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__aeead1e4f721d1589bee9f77837eb7f74ce3d9a3674b16b0efb641364eedafb8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7c28446b49c0fbb783d3737686ed2e8b3bcb3374515c135387fd83f7585a0ecc(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__04b99aad69d8aa2aa5e6d1c66e57051f81defe55b13fa2ee786aa914c19caabd(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b8ef3d8ad391c46bc8f95c4d163b6cec8ce2af4ca380fac8f7e93930b45c789(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__75800138de6271c2a10c5e873ac5a2468e762854b3d1376c1bfbd30594dae915(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9453a2e0c7d5d5d70cc383023c96f32050d2fef40b05676a2d7d59b39a4384ee(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__670cdbdbcdb9f943e08413f443fd8f7400057a4d9c4f7c4034d765234581268c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationAccountFilterInclude]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__0993807af362efb62c163dd8bf338c35042d892c762dbf01b9ebf5060a4791cc(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -6364,100 +3741,6 @@ def _typecheckingstub__4b3658524d31d99eb71c08fa5ac4455709edda7071b15871b77321285
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__48b14c0587b35841925d88c2be31ec48c42fdb5448c59da16f56f3145850e49d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2c9c34921e6dfbc2e10716138fca06cdb2a46efe13017b5c9ea2137f5850af87(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be683e18747e4b28377401b839337384de59a1bb4e7ee15e05b0230b8a68c938(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__93c3df95ff1744bdcc9f380e336ea2369f007f7732767318381accc5cc343fba(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__60821449f48274649cac8eb8bbc26d041f77dd150e8644c5ff84282c3cfefb74(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0542a3ad168b106f836a7a197744cb3c375129a784a222ed937d6eaedf285bdf(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eb7ee2052072c645f6c9f948db71734fe97e9dc934271e641eae2f48709b088f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e145784a13ec51bc9071e3025b58f0805c5ad7c1cbcb9499f5af9a2f7c4f8911(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8133a9a714e071ab0f25329a4dfc8c141ed5ddb541bbb92227a5a49bc86cfa8e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__087cfabd806923b9f8651bd43482fe2c9081825e9ab6ef2700ea82dd46d4dd5e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7805a7862fff17278673c9227ee72f04a7e6eb9801b222f3fddd4bf3a5318101(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__74c80945ec0a4619d0e2f3578cab96ff44b6ed4ae428db0ded8323c3f77db25f(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAndAlbConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0ab2732da96a1648b6018888915462ec3f0999dea95ed32fb2b6848b444261a8(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__379decba96780914e92a8727397faf5bd2207fcb7a89e37f0acd5b5b567c0228(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionAnd]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__06f8cbd3fb6703e19f946c0973e24fe98604f2dd661a57799ad51cdf62345f90(
     *,
     alb_config: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig, typing.Dict[builtins.str, typing.Any]]]]] = None,
@@ -6470,100 +3753,6 @@ def _typecheckingstub__c53935ae31c7e91cd1948f6d1bb5faf3f63fb6a4150c2c9c7b4a4257e
     *,
     ip_address_type: typing.Optional[builtins.str] = None,
     scheme: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e4cfe68ee85b9615bc0d4e03518f9aa269da0c5520590aa22f71337b40f99f42(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8a8d1af6d8d6508809bd9342ed64be5bb69a75240b469e24d6afdf310942dd18(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__223dacd24ac503a21d10640e900af220611d6a5c2d53a794389e17cdf6f934fe(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0d14ada5462678a1e192c8efbf29aaf85446ce5703a351b6829d575efd6e3d16(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db8b1bc96305d7e5e94c37bc13774ec128d025c68c9c09247981a49ff770cb2d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dc43ba297b91a541e306afd53ea55325b4f486e23b56f2dcae6974f33740bed2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ef3726c365d6e26b5f02fb298001333e8fb3c545c7efb0ca67a5298fe553d7f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__78dfe88af54c418c4132507b0331ad17b04971195ffefea88696440f1ad1586d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__45de958c8666ccfc1226d6313486087d68ba21d12e5cb17a41d4687d2c71de95(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0df552efd28c372701de23b3ed3b8ed8b6acb16bfd9674bd5529e4716ebe8987(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4d705373a5cef941a1b80793c7ed7bf1aa06992d57d02b4dcb6670786023cbb1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__98a7017089a01b7aa135195849023623b9637b31885750c12bc3da3bea9c487e(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteriaAlbConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ff17b8a3b5b34309c8eb2d7411bf5d9260f975de588dabdd6eac80fec0ca6d1(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1591252c52f35eacc2ae4f532e8e8a2039d99235a6c544219728e02edf543d7a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionCriteria]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6600,100 +3789,6 @@ def _typecheckingstub__acf38189ae09d05ced026d3b51d094465eaf7dbad201a494bc8578487
     *,
     ip_address_type: typing.Optional[builtins.str] = None,
     scheme: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6beb003b60717d1ba2eecc6b18accff6811e52b94845a3e088fd45cc1dcb9ca9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a8ae6efe8a75b2f02ccd420ed570e8fb88588cf8de4964637f31b1ec9ed1c74c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3521eba9fe24b2e736d4376c7027af922dd146e366e760a9f2794da0a9f56713(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ab2462fd23bc7866ad4ad639591ae92e5f33a808a7bf955722ea5e1368af3ff8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3c38b86127404476886c3f27fb6ad520fe42dfbd7b142dcdfba8bf601e7ca28b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__17e7c83d138bf561edb8cf19c1ef2d7428802efaef3b1f5dee5c45ad644ffebb(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__166b921eb3bb418121f10103d3f38a4aea22def0f6c012a9d66bd13476d4f95f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__702b171c838a6f1cf389cb67d2fc5f532d067f8fe11580fd6254dad7766c50d6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__43ba554a0fbdaca8fc8abbd6c6602993b519669a35cf21a38ddc9b29b07d2f1b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__416b2d2b93a3cd6cdf86b5d1f94890e1332eaffa1b33665e9692d9c082e5b489(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5cce0a22de05e4a5d0175ef7d341abe131782e12ee547c0abd64a091fac8756b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6e4bd6ba85c4b8b3b95b4682c609215dfe42eaaa50ff21fd9906cd4ea894beff(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNotAlbConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cf3974fa12de9d039c77465a459b927c02753f0b06c2c68c6ee1d5408a2a9977(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf77d4b5b0dce243cfceac673262cb56987398722454b81b08816088608d65aa(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeExcludeExpressionNot]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6928,100 +4023,6 @@ def _typecheckingstub__7f3f918b3f967867e1362ebd6c0d8e5c53b859917e9e265218b4c5d4d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a8cdec74b0935a1388c5646d003f8d639cda2a7c4585f0f780b4b28ce78b0297(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eea058d6e2be0e285c16ba70fe776857a81ceec5fe59aa00c4513463cb0ba3fb(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e406fbed1c336ce9e9a095cb8e48b642500e44c754a8a74aa0475e8c2be52989(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7db8d9a38308fe53a2c88a5a6d898ea5cfc81315c2053fd40bc38094be909263(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4cef19ca8df0c02682f93e005588ac506b73e43e21d67c3878df6c185ed52a4d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__226016528d4922cdfa310441484cd4adb84951df74a5f080b352f1db5917af61(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e6bda7886ea7d4869d230d77ee547529eca78d8b7915e3670bd90a0dcbf24c18(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a5490299d874bcd14d242cf6e314e70e1a8a5bc5618d7fa1a7997de120f08e57(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c921d0422ff8a682c0db699d82d254d6a2ceb6ab4b25d64a047f45ba901dadcc(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8898f231d306736cd2769da003e5f05e246198b6992bba15a4be2e8ee141d4fc(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__82d378dc40165ec05ff34930f125d7ef8d7fc9994bdd02a87510ed2726e26cc4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f0f62b2dbaad34adf5fa142ee1ad867d10486e7ca995daad6ee20c4c2de132f6(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAndAlbConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a04b3e033d4274b66b34cfe945b9c70f2f14319eb836dc1b506d5f71ed24ed74(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__52a2a3b9dbf90ce3e367dd49c18902e992b1907139ea47413b81e0279c55d400(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__1b107cbd504287d2cc28559d54085205a51b1f65fa87149046aee94618e51919(
     *,
     alb_config: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig, typing.Dict[builtins.str, typing.Any]]]]] = None,
@@ -7034,120 +4035,6 @@ def _typecheckingstub__e38c10f19de8d762a2a7abe3cbe872f6734f5cce97b186faeefab2ead
     *,
     ip_address_type: typing.Optional[builtins.str] = None,
     scheme: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f377766c810c77bbb4955e17ef101e45a44714c3ad9b7a00706d7b86f1a6999(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6c7ae876f26f2ee616bd6c9ca7e0f51e6434477a7df65ef80955911a9c710914(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7db8db45e57d3c288cb7d8a0c024539662d7860f9198dadb67c069c2d125ab87(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bab02ec019cb769546f71a1b68b27756bd7b64ca98b4dbf1bca4148ab06f2734(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1b3eeb59d014ef422d5d02282658320556dd39dd5326696fcdc83b98a58aae75(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf357b4259a35347214de5f2e37e14f7418bdb4623938c88473dcf57c8c04b9e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__337e3717add31f8427fc5f7e28815d52742fa1ecbf19eb7f3283bb53211753a0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__eb313c18f7a0d36f98b285d7188b5df69e3d9c8173e24214a7ca8d444e31399a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9414ff39a8f187302cff1c7fed1cce1d89acc5aff79a212eeed1fa926cd619d0(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a98e14fda598e38525c8be6c0df307cc74d3d99413511353393e908a9489937c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__79bc1b76677798c46d7d65e1c73e85e84db845b05c8bbe5bf3f8e8f701aeeb8a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dd957f11f51d3a693f15909b5a9803a467c8ae87b636c5e1c72852a165dada24(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteriaAlbConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e165573bf70fc9ad89869af854fb0674ff208d285355e666bb1c104bfb6ddc25(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3880ecdf1665073c58299779334f238927837906d5862906b2e8af3ee9407f5c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__97ed918f47ee74c772a2309b179fdf3a523b848721d7fd7a0c217927cf5a0daa(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b70ae9e8229e6f35d07ef7031b28195020c62f3a9366dbfe86271499e8727d4(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ecad5bfffdfc0ab94bfd9cc666eebab294c63e670c7a14e0e0fcb6d38eaa8d6b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression]]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -7168,100 +4055,6 @@ def _typecheckingstub__65bb79fd5b67786377af4d550c97c56e1eab9c672fa6707ee3649930f
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__3f6ffbb05ddf4a6e4d37dcda87f504ba98ad86edd48ccaefa14a19f119b44ae8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c1c4bdd3e645f870e878cb2a31e602b59553de581160d355d0cafc1e3cfb45f4(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6f9fc4f191bc53878afb025a675b372ecbfb442a7c129ba566d6c8fa889f0fdb(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__78608486741a92ae87e99d2203cd3104dc08388fa7ba6c94fa34a4bbf4bae78d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aaf5e697b6d79e9eec1fcfd4bc5276d96d4e628aee1c2b369ffe5e220cd179d4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5a06531ee52c7280398bb0051bbbd941da6dd31e841f93d1aa37cff9367dc6ca(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9edafd6bc1d68055271ed270054c2c919a268b2d2af36716bf255d36869daf7b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9fa80176874be2733ceeaf0de1262077e3e9683211691040870c7ebcd888c5f8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b0b549cfbce766674e2fb536d53970be6d6be36c6319a1aedf800d3f2ea05c9(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6b3db6e67c9a4870586bb61a12d3bcfb6f596797da4e389ee8e4d3c4077ea732(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4e505229e3427ac721c490543d076acae8d0036f84768a5cb82d4577f8621e9a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b6b4d199959b7edd0a1c0732afc4f0900ee5a98853548b5bdfc62da25f250bfb(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNotAlbConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__44574f75aec1faa3a16a98fa959d94ed46ee0c1d0bb8d86b0826f365f26abf84(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f4a20524b7bad58bc123693cbe0949b57623dc895c1598a01868212c1b197c3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f3990eaf537af46718c0e89856367b44041b88705bbac41d7251c38b60581205(
     *,
     alb_config: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig, typing.Dict[builtins.str, typing.Any]]]]] = None,
@@ -7274,186 +4067,6 @@ def _typecheckingstub__b37cfe1e424e4aef4010d9bcbe896a3ca3277edca206cf717f12d306b
     *,
     ip_address_type: typing.Optional[builtins.str] = None,
     scheme: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e7470c17194a235db2c77ccd02be1294971052fc9953e6508169d6584067048d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fc14f9f2097730729b6265679f3da66981d3af14ff13ccf4d6a8435d5441e67e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8223781cef03034e7d03e7e4df3cd77bb152c65b161e1b553389119ad2c3d2fe(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2f165425ff0ebe1bd6d501a0034c14986e74287f81e79b51d0cb652999f96971(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__020ec47546dde4549e23de6c379b5bfed0c1bfc226142cd932a7fb3c9475b45b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd36ace30a707107762890665edbd0182aa401bcd14565bba58980e2db67c422(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db358bce61b0ba6a22b0860fc1741f7ad57bb7ac6a5766e4b11added7d2adf49(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4c80f1027bbf6d26d0a2dd093698ad3bb4e007f43aa648f0e7807e80b584b594(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__23db493faa2242c6f831f9238f8d66fadead4d4930493c3cd6613005960e95cf(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5e286bdab1fd98bc663290a2ab311b4d44553b1c6f978a1f287811d0bbee93a8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__95d8811ab8b9e5083123e8fe87a41bdd52fbd2232fc48b7751602a1703dc0acd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6dd9189453d7acea740a1b15991600b03d5f389751041c33fc0362c1477901c3(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOrAlbConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__21415c8ab64791a43d3994dee86f1b350ea6c6e3f75a2eaa14733baf6f72a059(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0397864f5037d008e58002b45504ba67803791e7be2bbf054efa22560168c2ea(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1eecffaa7da99ff3c7f1f584db209de51a5472c0e7d5411fedd42b72d393ac2b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b65f311a4bf233b779f688fb0a10c65293e391854a951b197f76c17c7782699a(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionAnd, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__af5a6a4197b79b0a282924dd724d229dfef485c8e8bb37dc760a58ae7b7a253b(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionCriteria, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__16a6df2f529cf9379dfaaa1aeecd1ce320c494c16901b159a03457009e1eeeba(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionNot, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2449f21a3f561889fe1f776bcb6fe83a74e0b60a95828ffb9707d34dc7593296(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpressionOr, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ad8f19ac929f3e2d4c05c73ecd0fae5538f1432a38c653e43873544c812cfeba(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__268c3febda9e10b311e7f4a54a0e98578b51a4fba68ea32e9e0dfe2ee6d9e70a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a36f8ed13fce9fe9f4530a0e1929feef62207ee97fedf7a7c9446a24a7c86227(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__81a5d39948226e0038cbd670ade5955ed1f3f2d79fcbeeb0f9bb546942cbcfce(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dd25ab0baad35f72344fcaacd2d30d1bc1dd98dbd52d64ec28de5ab6cc4ec5e2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ef3f26c22e54cd2067c004b0b26092195ac945158ecac511346207b333ccefd6(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[NetworksecuritymanagerScopeScopeConfigurationResourceScopeIncludeExpression, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fe46511e38108b25ebb929ef51282620d295142b7e404dcf518d6eff0700f54a(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d4de88a254f8bc4a538584883b1c6c8789779c8f059e2e05979c0b0a1f6e9d5d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, NetworksecuritymanagerScopeScopeConfigurationResourceScopeInclude]],
 ) -> None:
     """Type checking stubs"""
     pass

@@ -1,3 +1,4 @@
+import re
 import time
 import pytest
 
@@ -296,4 +297,220 @@ def test_chat_area_disabled_enter_keeps_text_and_focus(page):
     widget.disabled_enter = False
     textarea.press("Enter")
     wait_until(lambda: sent == ["Hello"], page)
+    expect(textarea).to_have_value("")
+
+
+def _send(textarea, *messages):
+    for message in messages:
+        textarea.fill(message)
+        textarea.press("Enter")
+        expect(textarea).to_have_value("")
+
+
+def _caret(textarea):
+    return textarea.evaluate("el => [el.selectionStart, el.selectionEnd]")
+
+
+def test_chat_area_history_recall(page):
+    widget = ChatAreaInput()
+    serve_component(page, widget)
+
+    textarea = page.locator("textarea").first
+    textarea.press("ArrowUp")
+    textarea.press("ArrowDown")
+    expect(textarea).to_have_value("")
+
+    _send(textarea, "first", "second", "second", "   ")
+
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("second")
+    assert _caret(textarea) == [6, 6]
+    wait_until(lambda: widget.value_input == "second", page)
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("first")
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("first")
+    textarea.press("ArrowDown")
+    expect(textarea).to_have_value("second")
+    textarea.press("ArrowDown")
+    expect(textarea).to_have_value("")
+    wait_until(lambda: widget.value_input == "", page)
+
+
+def test_chat_area_history_ignores_modifiers_and_selection(page):
+    widget = ChatAreaInput()
+    serve_component(page, widget)
+
+    textarea = page.locator("textarea").first
+    _send(textarea, "first", "second")
+
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("second")
+    for key in ("Shift+ArrowUp", "Control+ArrowUp", "Alt+ArrowUp", "Meta+ArrowUp"):
+        textarea.press("End")
+        textarea.press(key)
+        expect(textarea).to_have_value("second")
+
+    textarea.evaluate("el => el.setSelectionRange(0, 3)")
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("second")
+
+
+def test_chat_area_history_editing_stops_navigation(page):
+    widget = ChatAreaInput()
+    serve_component(page, widget)
+
+    textarea = page.locator("textarea").first
+    _send(textarea, "first", "second")
+
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("second")
+    textarea.press("End")
+    textarea.press_sequentially(" edited")
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("second edited")
+    textarea.press("ArrowDown")
+    expect(textarea).to_have_value("second edited")
+
+
+def test_chat_area_history_restarts_after_clearing(page):
+    widget = ChatAreaInput()
+    serve_component(page, widget)
+
+    textarea = page.locator("textarea").first
+    _send(textarea, "a", "b", "c")
+
+    for _ in range(3):
+        textarea.press("ArrowUp")
+    expect(textarea).to_have_value("a")
+    textarea.press("Backspace")
+    expect(textarea).to_have_value("")
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("c")
+
+
+def test_chat_area_history_multiline(page):
+    widget = ChatAreaInput()
+    serve_component(page, widget)
+
+    textarea = page.locator("textarea").first
+    _send(textarea, "old", "line1\nline2")
+
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("line1\nline2")
+    assert _caret(textarea) == [11, 11]
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("line1\nline2")
+    assert _caret(textarea)[0] <= 5
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("old")
+    textarea.press("ArrowDown")
+    expect(textarea).to_have_value("line1\nline2")
+    textarea.press("ArrowDown")
+    expect(textarea).to_have_value("")
+
+
+def test_chat_area_history_records_send_button(page):
+    widget = ChatAreaInput()
+    serve_component(page, widget)
+
+    textarea = page.locator("textarea").first
+    _send(textarea, "typed")
+    textarea.fill("clicked")
+    page.get_by_role("button", name="Send message").click()
+    expect(textarea).to_have_value("")
+
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("clicked")
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("typed")
+
+
+def test_chat_area_history_survives_rerender(page):
+    widget = ChatAreaInput()
+    serve_component(page, widget)
+
+    textarea = page.locator("textarea").first
+    _send(textarea, "a", "b")
+
+    model_id = next(iter(widget._models.values()))[0].ref["id"]
+    textarea.evaluate("el => { el.dataset.stale = 'true' }")
+    page.evaluate(f"() => Bokeh.index.find_one_by_id({model_id!r}).invalidate_render()")
+    expect(page.locator("textarea[data-stale]")).to_have_count(0)
+
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("b")
+    textarea.press("ArrowUp")
+    expect(textarea).to_have_value("a")
+
+
+def test_chat_area_enter_key_hint(page):
+    widget = ChatAreaInput(enter_key_hint="send")
+    serve_component(page, widget)
+
+    textarea = page.locator("textarea:not([aria-hidden=true])").first
+    expect(textarea).to_have_attribute("enterkeyhint", "send")
+    widget.enter_key_hint = None
+    expect(textarea).not_to_have_attribute("enterkeyhint", re.compile(".*"))
+
+
+def test_chat_area_upload_rejected_by_server_then_retried(page):
+    widget = ChatAreaInput()
+    # Only enforced on the server, so the browser sends the upload
+    widget._max_upload_files = 1
+    serve_component(page, widget)
+
+    sent = []
+    widget.param.watch(lambda event: sent.append(event.new), 'enter_pressed')
+
+    page.locator('input[type="file"]').set_input_files([
+        {"name": "a.txt", "mimeType": "text/plain", "buffer": b"a"},
+        {"name": "b.txt", "mimeType": "text/plain", "buffer": b"b"},
+    ])
+    textarea = page.locator('textarea').first
+    textarea.fill("with files")
+    page.get_by_role("button", name="Send message").click()
+
+    expect(page.get_by_role("alert")).to_contain_text("at most 1 file(s)", timeout=5000)
+    expect(page.locator('.MuiChip-label')).to_have_count(2)
+    expect(textarea).to_have_value("with files")
+    expect(page.get_by_role("button", name="Send message")).to_be_visible()
+    assert widget.value_uploaded == {}
+    assert sent == []
+
+    widget._max_upload_files = 2
+    page.get_by_role("button", name="Send message").click()
+
+    wait_until(lambda: set(widget.value_uploaded) == {"a.txt", "b.txt"}, page)
+    wait_until(lambda: len(sent) == 1, page)
+    expect(page.get_by_role("alert")).to_have_count(0)
+    expect(page.locator('.MuiChip-label')).to_have_count(0)
+    expect(textarea).to_have_value("")
+
+
+def test_chat_area_declined_message_keeps_draft(page):
+    widget = ChatAreaInput()
+    serve_component(page, widget)
+
+    sent = []
+
+    def on_enter(event):
+        if not sent:
+            sent.append(None)
+            raise ValueError("Message declined")
+        sent.append(widget.value)
+
+    widget.param.watch(on_enter, 'enter_pressed')
+
+    textarea = page.locator('textarea').first
+    textarea.fill("draft")
+    page.get_by_role("button", name="Send message").click()
+
+    expect(page.get_by_role("alert")).to_contain_text("Message declined", timeout=5000)
+    expect(textarea).to_have_value("draft")
+
+    page.get_by_role("button", name="Send message").click()
+
+    wait_until(lambda: sent == [None, "draft"], page)
+    expect(page.get_by_role("alert")).to_have_count(0)
     expect(textarea).to_have_value("")

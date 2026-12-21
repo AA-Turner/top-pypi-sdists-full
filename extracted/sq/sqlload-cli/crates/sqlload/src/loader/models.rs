@@ -272,6 +272,13 @@ impl TableSpec {
         }
     }
 
+    /// Whether the table reads through a caller's session (a `session` source).
+    pub fn session_source(&self) -> bool {
+        self.warehouse_source
+            .as_ref()
+            .is_some_and(|source| source.session)
+    }
+
     /// The query whose rows are the table, for a warehouse source's query table.
     pub fn query_sql(&self) -> Option<&str> {
         self.warehouse_source
@@ -327,6 +334,8 @@ pub struct WarehouseSource {
     /// The query whose rows are the table; `None` reads the table itself.
     pub sql: Option<String>,
     pub route: WarehouseRoute,
+    /// Read through a caller's session (a `session` source), whose read is checked against its client's row count, and for an empty result, before any of it publishes.
+    pub session: bool,
 }
 
 /// How a warehouse source's rows leave the warehouse; each warehouse chooses its own.
@@ -879,6 +888,10 @@ pub struct PlanOptions {
     pub fail_fast: bool,
     /// `--memory-per-table` (Linux): one table at a time, each table's peak memory measured.
     pub memory_per_table: bool,
+    /// A memory budget this process's concurrent loads share: the run reserves its plan from it, waiting while it doesn't fit, and the budget's one watchdog keeps all of them under it. Setting `memory_limit` (here or in the project) too fails the plan.
+    pub shared_budget: Option<crate::memory_budget::models::SharedBudget>,
+    /// Called when the run starts waiting for memory from `shared_budget`, and when it resumes.
+    pub on_memory_wait: Option<crate::memory_budget::models::MemoryWaitCallback>,
 }
 
 /// The typed cursor range flags, as given.
@@ -1172,6 +1185,8 @@ pub enum WholeReason {
     Blocked,
     /// `delete_insert` by `replace_key`: a commit deletes every row of its key values, so a value's rows must commit together.
     ReplaceKey,
+    /// A `session` source: its read is checked against its client's row count, and for an empty result, before any of it publishes.
+    SessionCount,
 }
 
 /// What the rows of one commit replace under `delete_insert`.
@@ -1238,6 +1253,8 @@ pub struct Publisher {
     pub child: bool,
     /// Rows staged so far, the next row's `_sqlload_row` when a merge dedupes by source order.
     pub staged_ordinal: i64,
+    /// Rows the source gave the load so far, staged or written to files; what an empty session read is told by.
+    pub read_rows: u64,
     /// Rows in `staging` not committed yet, and what they replace.
     pub waiting_rows: u64,
     pub waiting_range: Option<CommitRange>,

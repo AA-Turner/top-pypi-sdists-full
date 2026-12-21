@@ -34,7 +34,8 @@ from .protocol import (
     DEFAULT_OUTPUT_PAGE_BYTES,
     MAX_FRAME_BYTES,
     MAX_OUTPUT_PAGE_BYTES,
-    PROCESS_FINALIZE_SECONDS,
+    PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS,
+    PROCESS_RESPONSE_MARGIN_SECONDS,
     PROCESS_SERVER_HOST,
     PROCESS_SERVER_MARKER,
     PROCESS_SERVER_TOKEN_ENV,
@@ -55,6 +56,8 @@ from .protocol import (
     optional_process_stdio,
     optional_str,
     process_id_belongs_to,
+    process_shutdown_response_timeout_seconds,
+    process_stop_response_timeout_seconds,
     require_bool,
     require_command_environment,
     require_int,
@@ -69,6 +72,9 @@ from .store import ProcessStore, atomic_write_json, read_json, resolve_state_dir
 _REQUEST_IO_TIMEOUT_SECONDS = 10.0
 # How often the drain reads stderr while it waits for a process whose output ended.
 _STDERR_READ_SECONDS = 0.05
+# Why a disposal did not finalize a handle whose group ended, or whose stop failed.
+_GROUP_NOT_TERMINAL = "owned process group did not become terminal"
+_DRAIN_NOT_FINALIZED = "owned process group ended but its output drain did not finish in time"
 # Finished pipes processes whose stderr tail the server keeps in memory. A restarted
 # server has no tails: they are diagnostics, not recovery state.
 _FINISHED_STDERR_TAILS = 64
@@ -92,6 +98,7 @@ class ProcessServer:
         process_limit: int = 8,
         idle_timeout_seconds: float | None = None,
         idle_clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if process_limit < 1:
             raise ValueError("process_limit must be positive")
@@ -109,12 +116,17 @@ class ProcessServer:
         self.idle_timeout_seconds = idle_timeout_seconds
         self._condition = threading.Condition(threading.RLock())
         self._handles: dict[str, ProcessHandle] = {}
+        # Handles whose drain read the end of the output, but did not finalize them yet.
+        self._ended_outputs: dict[str, ProcessHandle] = {}
         self._finished_stderr_tails: collections.OrderedDict[str, bytes] = collections.OrderedDict()
         self._starting_processes = 0
         self._active_operations = 0
         self._idle_clock = idle_clock
         self._idle_since: float | None = idle_clock()
+        # The clock of the deadlines of stops and disposals.
+        self._clock = clock
         self._shutting_down = False
+        self._shutdown_started_at: float | None = None
         self._shutdown_complete = threading.Event()
 
     @property
@@ -205,6 +217,7 @@ class ProcessServer:
                     "process server is already shutting down",
                 )
             self._shutting_down = True
+            self._shutdown_started_at = self._clock()
             self._condition.notify_all()
 
     def reset_idle_timer(self) -> None:
@@ -221,6 +234,7 @@ class ProcessServer:
             if self._idle_clock() - self._idle_since < self.idle_timeout_seconds:
                 return False
             self._shutting_down = True
+            self._shutdown_started_at = self._clock()
             self._condition.notify_all()
             return True
 
@@ -236,7 +250,7 @@ class ProcessServer:
         with self._condition:
             while self._active_operations:
                 self._condition.wait()
-        self.dispose()
+        self.dispose(started_at=self._shutdown_started_at)
         self.store.confirm_shutdown(self.start_nonce)
         return {"startNonce": self.start_nonce, "shutdown": True}
 
@@ -578,6 +592,12 @@ class ProcessServer:
         return page
 
     def stop(self, payload: JsonObject) -> JsonObject:
+        # The client waits for the answer from when it sent the request.
+        deadline = (
+            self._clock()
+            + process_stop_response_timeout_seconds(PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS)
+            - PROCESS_RESPONSE_MARGIN_SECONDS
+        )
         operation_id = require_str(payload, "operationId")
         process_id = require_str(payload, "processId")
         self._check_process_session(process_id)
@@ -606,7 +626,11 @@ class ProcessServer:
                     raise self._leave_indeterminate_operation_unresolved(
                         operation_id, process_id
                     ) from None
-            if not self._wait_for_handle_finalization(process_id, handle):
+            group_ended_at = self._clock()
+            if (
+                self._wait_for_handle_finalization(process_id, handle, group_ended_at, deadline)
+                is not None
+            ):
                 with self._condition:
                     raise self._leave_indeterminate_operation_unresolved(operation_id, process_id)
             with self._condition:
@@ -649,8 +673,20 @@ class ProcessServer:
                 self._condition.wait(remaining)
             return {"changeCursor": self.store.change_cursor}
 
-    def dispose(self) -> None:
+    def dispose(self, *, started_at: float | None = None) -> None:
+        """Stop every process and wait for its record to be final.
+
+        A shutdown's client waits for the answer from `started_at`, when the shutdown began.
+        """
+        deadline = (
+            (self._clock() if started_at is None else started_at)
+            + process_shutdown_response_timeout_seconds(
+                self.process_limit, PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS
+            )
+            - PROCESS_RESPONSE_MARGIN_SECONDS
+        )
         stop_errors: dict[str, str] = {}
+        groups_ended_at: dict[str, float] = {}
         with self._condition:
             handles = list(self._handles.items())
         for process_id, handle in handles:
@@ -658,17 +694,29 @@ class ProcessServer:
                 handle.stop(PROCESS_STOP_GRACE_SECONDS)
             except (OSError, subprocess.SubprocessError) as error:
                 stop_errors[process_id] = str(error)
+                if not _group_ended(handle):
+                    continue
+            groups_ended_at[process_id] = self._clock()
 
+        # The drains run at once, so each has until the one deadline, however long the
+        # waits for the others before it took.
         failures: list[JsonValue] = []
         for process_id, handle in handles:
-            if not self._wait_for_handle_finalization(process_id, handle):
+            if process_id in groups_ended_at:
+                failure = self._wait_for_handle_finalization(
+                    process_id, handle, groups_ended_at[process_id], deadline
+                )
+            else:
+                # The stop failed and the group lives on, so its drain does not end, unless
+                # it already has.
+                with self._condition:
+                    finalized = self._handles.get(process_id) is not handle
+                failure = None if finalized else _GROUP_NOT_TERMINAL
+            if failure is not None:
                 failures.append(
                     {
                         "processId": process_id,
-                        "message": stop_errors.get(
-                            process_id,
-                            "owned process group did not become terminal",
-                        ),
+                        "message": stop_errors.get(process_id, failure),
                     }
                 )
         with self._condition:
@@ -680,15 +728,32 @@ class ProcessServer:
                 details={"failures": failures},
             )
 
-    def _wait_for_handle_finalization(self, process_id: str, handle: ProcessHandle) -> bool:
+    def _wait_for_handle_finalization(
+        self, process_id: str, handle: ProcessHandle, group_ended_at: float, deadline: float
+    ) -> str | None:
+        """Wait for the drain of a handle whose group ended to finalize its record. Return
+        None once it has, or why it has not by the `deadline`, on the server's clock.
+
+        The group ended, so its output ends once the drain reads what the pipe or the terminal
+        still holds, and once a process outside the group, one that left it, closes it. The
+        record then becomes final: only the drain decides, never an empty read or an amount
+        of output. The `deadline` is the end of the caller's budget for the answer, less
+        `PROCESS_RESPONSE_MARGIN_SECONDS`, so the caller still gets the failure. Whether the
+        output was still open then is the diagnostic. A drain blocked on a store write holds
+        the server lock, and so blocks every operation, this one included.
+        """
         with self._condition:
-            deadline = time.monotonic() + PROCESS_FINALIZE_SECONDS
             while self._handles.get(process_id) is handle:
-                remaining = deadline - time.monotonic()
+                remaining = deadline - self._clock()
                 if remaining <= 0:
-                    return False
+                    if self._ended_outputs.get(process_id) is handle:
+                        return _DRAIN_NOT_FINALIZED
+                    return (
+                        f"{_GROUP_NOT_TERMINAL}: its output was still open "
+                        f"{self._clock() - group_ended_at:.1f} s after the group ended"
+                    )
                 self._condition.wait(remaining)
-            return True
+            return None
 
     def _drain_process(self, process_id: str, handle: ProcessHandle) -> None:
         drain_error: BaseException | None = None
@@ -698,6 +763,8 @@ class ProcessServer:
                 if output is None:
                     continue
                 if not output:
+                    with self._condition:
+                        self._ended_outputs[process_id] = handle
                     break
                 with self._condition:
                     self.store.append_output(process_id, output)
@@ -741,6 +808,8 @@ class ProcessServer:
                 close_error = error
             if self._handles.get(process_id) is handle:
                 self._handles.pop(process_id)
+            if self._ended_outputs.get(process_id) is handle:
+                self._ended_outputs.pop(process_id)
             self._update_idle_since_locked()
             with contextlib.suppress(OSError, ProcessProtocolError):
                 self.store.prune_terminal_output(self._handles.keys())
@@ -1146,6 +1215,14 @@ def _validate_subprocess_text(command: str, cwd: str, env: dict[str, str]) -> No
             "invalid_request",
             "command, cwd, and env must contain valid Unicode",
         ) from None
+
+
+def _group_ended(handle: ProcessHandle) -> bool:
+    """Whether a handle whose stop failed has no process left in its group."""
+    try:
+        return not handle.group_is_alive()
+    except OSError:
+        return False
 
 
 def _whole_characters(page: bytes, *, skip_partial_start: bool, keep_end: bool) -> slice:

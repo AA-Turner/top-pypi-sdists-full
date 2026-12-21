@@ -6,24 +6,42 @@
 the asyncio DatagramProtocol.
 
 This implementation strives to be correct and complete behavior while still
-only using a single socket; that is, to be usable for all kinds of multicast
+only using a single socket (or a few, if distinct addresses are configured);
+that is, to be usable for all kinds of multicast
 traffic, to support server and client behavior at the same time, and to work
 correctly even when multiple IPv6 and IPv4 (using V4MAPPED style addresses)
 interfaces are present, and any of the interfaces has multiple addresses.
 
-This requires using some standardized but not necessarily widely ported
-features: ``IPV6_RECVPKTINFO`` to determine
-incoming packages' destination addresses (was it multicast) and to return
-packages from the same address, ``IPV6_JOIN_GROUP`` for multicast
-membership management and ``recvmsg`` to obtain data configured with the above
-options. The need for ``AI_V4MAPPED`` and ``AI_ADDRCONFIG`` is not manifest
+Configuration
+-------------
+
+This transport is configured in the ``transports.udp`` item of an
+:mod:`aiocoap.config`, a :class:`Udp6Parameters
+<aiocoap.config.Udp6Parameters>` instance.
+
+Implementation
+--------------
+
+This requires using some standardized and (as of 2025) widely supported
+features:
+
+* ``IPV6_JOIN_GROUP`` for multicast membership management.
+
+* ``IPV6_RECVPKTINFO`` to determine incoming packages' destination addresses
+  (was it multicast) and to return packages from the same address,
+
+* ``recvmsg`` to obtain that data (and, see below, also data from the error queue).
+
+The need for ``AI_V4MAPPED`` and ``AI_ADDRCONFIG`` is not manifest
 in the code because the latter on its own is insufficient to enable seamless
 interoperability with IPv4+IPv6 servers on IPv4-only hosts; instead,
-short-lived sockets are created to assess which addresses are routable. This
-should correctly deal with situations in which a client has an IPv6 ULA
+short-lived sockets are created to assess which addresses are routable. (Those
+are created in the :mod:`aiocoap.util.asyncio.getaddrinfo_addrconfig` module).
+This should correctly deal with situations in which a client has an IPv6 ULA
 assigned but no route, no matter whether the server advertises global IPv6
 addresses or addresses inside that ULA. It can not deal with situations in
-which the host has a default IPv6 route, but that route is not actually usable.
+which the host has a default IPv6 route, but that route is not actually usable:
+There is no Happy Eyeballs mechanism implemented.
 
 To the author's knowledge, there is no standardized mechanism for receiving
 ICMP errors in such a setup. On Linux, ``IPV6_RECVERR`` and ``MSG_ERRQUEUE``
@@ -43,28 +61,25 @@ and the options can not be added easily to your platform, consider using the
 import asyncio
 import contextvars
 import errno
+import ipaddress
 import os
 import socket
-import ipaddress
 import struct
 import weakref
 from collections import namedtuple
 
-from ..message import Message, Direction
-from ..numbers import constants
-from .. import defaults
-from .. import error
-from .. import interfaces
-from ..numbers import COAP_PORT
+from .. import defaults, error, interfaces
+from ..config import TransportParameters
+from ..message import Direction, Message
+from ..numbers import COAP_PORT, constants
+from ..util import hostportjoin, hostportsplit, socknumbers
+from ..util.asyncio.getaddrinfo_addrconfig import (
+    getaddrinfo_routechecked as getaddrinfo,
+)
 from ..util.asyncio.recvmsg import (
     RecvmsgDatagramProtocol,
     create_recvmsg_datagram_endpoint,
 )
-from ..util.asyncio.getaddrinfo_addrconfig import (
-    getaddrinfo_routechecked as getaddrinfo,
-)
-from ..util import hostportjoin, hostportsplit
-from ..util import socknumbers
 
 """The `struct in6_pktinfo` from RFC3542"""
 _in6_pktinfo = struct.Struct("16sI")
@@ -158,7 +173,7 @@ class UDP6EndpointAddress(interfaces.EndpointAddress):
         if self.sockaddr[3] != 0:
             try:
                 scopepart = "%" + socket.if_indextoname(self.sockaddr[3])
-            except Exception:  # could be an OS error, could just be that there is no function of this name, as it is on Android
+            except (OSError, NameError):  # NameError on Android
                 scopepart = "%" + str(self.sockaddr[3])
         else:
             scopepart = ""
@@ -176,7 +191,7 @@ class UDP6EndpointAddress(interfaces.EndpointAddress):
         else:
             try:
                 interface = "%" + socket.if_indextoname(interface)
-            except Exception as e:
+            except (OSError, NameError) as e:  # NameError on Android
                 interface = "%%%d(%s)" % (interface, e)
 
         return "%s%s" % (self._strip_v4mapped(addr), interface)
@@ -260,8 +275,11 @@ class SockExtendedErr(
 
 
 class MessageInterfaceUDP6(RecvmsgDatagramProtocol, interfaces.MessageInterface):
-    def __init__(self, ctx: interfaces.MessageManager, log, loop):
-        self._ctx = ctx
+    # Set between prepare_transport_endpoints and start_transport_endpoint
+    _ctx: interfaces.MessageManager
+
+    def __init__(self, bind, log, loop):
+        self.__bind = bind
         self.log = log
         self.loop = loop
 
@@ -283,6 +301,10 @@ class MessageInterfaceUDP6(RecvmsgDatagramProtocol, interfaces.MessageInterface)
             "_remote_being_sent_to", default=None
         )
 
+    def __repr__(self):
+        socket = self.transport.get_extra_info("socket")
+        return f"<{type(self).__name__} at {id(self):#x} bound to {socket.getsockname() if socket else '(nothing)'}>"
+
     def _local_port(self):
         # FIXME: either raise an error if this is 0, or send a message to self
         # to force the OS to decide on a port. Right now, this reports wrong
@@ -290,132 +312,166 @@ class MessageInterfaceUDP6(RecvmsgDatagramProtocol, interfaces.MessageInterface)
         return self.transport.get_extra_info("socket").getsockname()[1]
 
     @classmethod
-    async def _create_transport_endpoint(
-        cls, sock, ctx: interfaces.MessageManager, log, loop, multicast=[]
+    async def prepare_transport_endpoints(
+        cls,
+        *,
+        params: TransportParameters,
+        log,
+        loop,
     ):
-        try:
-            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVPKTINFO, 1)
-        except NameError:
-            raise RuntimeError(
-                "RFC3542 PKTINFO flags are unavailable, unable to create a udp6 transport."
-            )
-        if socknumbers.HAS_RECVERR:
-            sock.setsockopt(socket.IPPROTO_IPV6, socknumbers.IPV6_RECVERR, 1)
-            # i'm curious why this is required; didn't IPV6_V6ONLY=0 already make
-            # it clear that i don't care about the ip version as long as everything looks the same?
-            sock.setsockopt(socket.IPPROTO_IP, socknumbers.IP_RECVERR, 1)
-        else:
-            log.warning(
-                "Transport udp6 set up on platform without RECVERR capability. ICMP errors will be ignored."
-            )
+        """Produces instances that do *not* accept messages yet.
 
-        for address_string, interface_string in sum(
-            map(
-                # Expand shortcut of "interface name means default CoAP all-nodes addresses"
-                lambda i: [(a, i) for a in constants.MCAST_ALL]
-                if isinstance(i, str)
-                else [i],
-                multicast,
-            ),
-            [],
-        ):
-            address = ipaddress.ip_address(address_string)
-            interface = socket.if_nametoindex(interface_string)
+        After this, interconnect the instance with a message manager, and then
+        call start_transport_endpoint() to receive messages.
 
-            if isinstance(address, ipaddress.IPv4Address):
-                s = struct.pack(
-                    "4s4si", address.packed, socket.inet_aton("0.0.0.0"), interface
-                )
-                try:
-                    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, s)
-                except OSError:
-                    log.warning("Could not join IPv4 multicast group")
+        This split setup is needed because UDP sockets do not have TCP's
+        separation between bind() and accept(); were this not split, there is a
+        danger of receiving datagrams that are not trigger ICMP errors, but can
+        still not be processed fully because the token and message manager are
+        not fully set up."""
 
-            elif isinstance(address, ipaddress.IPv6Address):
-                s = struct.pack("16si", address.packed, interface)
-                try:
-                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, s)
-                except OSError:
-                    log.warning("Could not join IPv6 multicast group")
-
-            else:
-                raise RuntimeError("Unknown address format")
-
-        transport, protocol = await create_recvmsg_datagram_endpoint(
-            loop, lambda: cls(ctx, log=log, loop=loop), sock=sock
+        assert params.udp6 is not None, (
+            "Transport initiated without actual configuration"
         )
 
-        await protocol.ready
+        bind = params.udp6.bind
+        if bind is None and params._legacy_bind is not None:
+            bind = [hostportjoin(*params._legacy_bind)]
+        if bind is None:
+            if params.is_server:
+                bind = ["[::]"]
+            else:
+                bind = ["[::]:0"]
 
-        return protocol
+        reuseport = params.udp6.reuse_port
+        if reuseport is None:
+            reuseport = defaults.has_reuse_port()
 
-    @classmethod
-    async def create_client_transport_endpoint(
-        cls, ctx: interfaces.MessageManager, log, loop
-    ):
-        sock = socket.socket(family=socket.AF_INET6, type=socket.SOCK_DGRAM)
-        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        for joined in bind:
+            (host, port) = hostportsplit(joined)
+            if port is None:
+                port = COAP_PORT
 
-        return await cls._create_transport_endpoint(sock, ctx, log, loop)
+            log.debug("Resolving address for %r (port %r) to bind to.", host, port)
 
-    @classmethod
-    async def create_server_transport_endpoint(
-        cls, ctx: interfaces.MessageManager, log, loop, bind, multicast
-    ):
-        bind = bind or ("::", None)
-        # Interpret None as 'default port', but still allow to bind to 0 for
-        # servers that want a random port (eg. when the service URLs are
-        # advertised out-of-band anyway, or in LwM2M clients)
-        bind = (bind[0], COAP_PORT if bind[1] is None else bind[1])
-
-        # The later bind() does most of what getaddr info usually does
-        # (including resolving names), but is missing out subtly: It does not
-        # populate the zone identifier of an IPv6 address, making it impossible
-        # without a getaddrinfo (or manual mapping of the name to a number) to
-        # bind to a specific link-local interface
-        try:
-            addriter = getaddrinfo(
-                loop,
-                log,
-                bind[0],
-                bind[1],
-            )
+            # Using getaddrinfo before bind for multiple reasons:
+            #
+            # * getaddrinfo might produce multiple addresses, typical example
+            #   is `localhost`.
+            #
+            # * bind does not populate the zone identifier of an IPv6 address
+            #   from a %-suffix, making it impossible without a getaddrinfo (or
+            #   manual parsing into the tuple) to bind to a specific link-local
+            #   address.
             try:
-                bind = await addriter.__anext__()
-            except StopAsyncIteration:
-                raise RuntimeError(
-                    "getaddrinfo returned zero-length list rather than erring out"
+                async for address in getaddrinfo(
+                    loop,
+                    log,
+                    host,
+                    port,
+                ):
+                    log.debug("Found address %r, preparing transport for it.", address)
+                    # FIXME:
+                    #
+                    # * Should we tolerate not being able to bind to all addresses,
+                    #   eg. so that an anycast server can still use its name?
+                    # * If so, can we find out before we yield and later bind, or
+                    #   do we need to back down later?
+                    #
+                    # For the time being the resolution is that setup will fail
+                    # if not all; users of anycast / DNS-switched domains
+                    # better have an "this-instance-only" name, or give
+                    # addresses explicitly.
+
+                    sock = socket.socket(family=socket.AF_INET6, type=socket.SOCK_DGRAM)
+                    if reuseport:
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+
+                    try:
+                        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVPKTINFO, 1)
+                    except NameError:
+                        raise RuntimeError(
+                            "RFC3542 PKTINFO flags are unavailable, unable to create a udp6 transport."
+                        )
+                    if socknumbers.HAS_RECVERR:
+                        sock.setsockopt(
+                            socket.IPPROTO_IPV6, socknumbers.IPV6_RECVERR, 1
+                        )
+                        # i'm curious why this is required; didn't IPV6_V6ONLY=0 already make
+                        # it clear that i don't care about the ip version as long as everything looks the same?
+                        sock.setsockopt(socket.IPPROTO_IP, socknumbers.IP_RECVERR, 1)
+                    else:
+                        log.warning(
+                            "Transport udp6 set up on platform without RECVERR capability. ICMP errors will be ignored."
+                        )
+
+                    interface_string: str
+                    for address_string, interface_string in sum(
+                        map(
+                            # Expand shortcut of "interface name means default CoAP all-nodes addresses"
+                            lambda i: (
+                                [(a, i) for a in constants.MCAST_ALL]
+                                if isinstance(i, str)
+                                else [i]
+                            ),
+                            params._legacy_multicast or [],
+                        ),
+                        [],
+                    ):
+                        mcaddress = ipaddress.ip_address(address_string)
+                        interface = socket.if_nametoindex(interface_string)
+
+                        if isinstance(mcaddress, ipaddress.IPv4Address):
+                            s = struct.pack(
+                                "4s4si",
+                                mcaddress.packed,
+                                socket.inet_aton("0.0.0.0"),
+                                interface,
+                            )
+                            try:
+                                sock.setsockopt(
+                                    socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, s
+                                )
+                            except OSError:
+                                log.warning("Could not join IPv4 multicast group")
+
+                        elif isinstance(mcaddress, ipaddress.IPv6Address):
+                            s = struct.pack("16si", mcaddress.packed, interface)
+                            try:
+                                sock.setsockopt(
+                                    socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, s
+                                )
+                            except OSError:
+                                log.warning("Could not join IPv6 multicast group")
+
+                        else:
+                            raise RuntimeError("Unknown address format")  # noqa: TRY004 (breaking change)
+
+                    transport, protocol = await create_recvmsg_datagram_endpoint(
+                        loop,
+                        lambda address=address: cls(bind=address, log=log, loop=loop),
+                        sock=sock,
+                    )
+
+                    await protocol.ready
+
+                    yield protocol
+            except socket.gaierror:
+                raise error.ResolutionError(
+                    "No local bindable address found for %s" % bind[0]
                 )
-        except socket.gaierror:
-            raise error.ResolutionError(
-                "No local bindable address found for %s" % bind[0]
-            )
 
-        try:
-            additional = await addriter.__anext__()
-        except StopAsyncIteration:
-            pass
-        except Exception as e:
-            log.error(
-                "Ignoring exception raised when checking for additional addresses that match the bind address",
-                exc_info=e,
-            )
-        else:
-            log.warning(
-                "Multiple addresses to bind to, only selecting %r and discarding %r and any later",
-                bind,
-                additional,
-            )
+    async def start_transport_endpoint(self):
+        """Run the last phase of transport startup: actually binding.
 
-        sock = socket.socket(family=socket.AF_INET6, type=socket.SOCK_DGRAM)
-        if defaults.has_reuse_port():
-            # I doubt that there is any platform that supports RECVPKTINFO but
-            # not REUSEPORT, but why take chances.
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-        sock.bind(bind)
-
-        return await cls._create_transport_endpoint(sock, ctx, log, loop, multicast)
+        This is done in a 2nd phase for reasons outlined in
+        :meth:`MessageInterfaceUDP6.prepare_transport_endpoints`."""
+        self.log.debug(
+            "Starting transport endpoint %r binding to %r", self, self.__bind
+        )
+        # Should we special-case '[::]:0' here and just not call? Does it make any difference?
+        self.transport.get_extra_info("socket").bind(self.__bind)
 
     async def shutdown(self):
         self._shutting_down = asyncio.get_running_loop().create_future()
@@ -527,8 +583,9 @@ class MessageInterfaceUDP6(RecvmsgDatagramProtocol, interfaces.MessageInterface)
 
         sockaddr = ip, port, flowinfo, scopeid
         result = UDP6EndpointAddress(sockaddr, self, pktinfo=local)
-        if request.remote.maximum_block_size_exp < result.maximum_block_size_exp:
-            result.maximum_block_size_exp = request.remote.maximum_block_size_exp
+        result.maximum_block_size_exp = min(
+            result.maximum_block_size_exp, request.remote.maximum_block_size_exp
+        )
         return result
 
     #
@@ -638,6 +695,11 @@ class MessageInterfaceUDP6(RecvmsgDatagramProtocol, interfaces.MessageInterface)
                 exc,
             )
             return
+
+        if exc.errno == errno.ENETUNREACH and self.__bind[0] != "::":
+            self.log.warning(
+                "Forwarding ENETUNREACH from a UDP6 connection that is not bound to [::]. Consider having a `[::]:0` binding at the start of the list to initiate requests as a client on both IP families."
+            )
 
         try:
             self._ctx.dispatch_error(exc, remote)

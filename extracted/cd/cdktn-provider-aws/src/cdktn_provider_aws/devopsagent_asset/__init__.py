@@ -1,7 +1,7 @@
 r'''
 # `aws_devopsagent_asset`
 
-Refer to the Terraform Registry for docs: [`aws_devopsagent_asset`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset).
+Refer to the Terraform Registry for docs: [`aws_devopsagent_asset`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DevopsagentAsset(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.devopsagentAsset.DevopsagentAsset",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset aws_devopsagent_asset}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset aws_devopsagent_asset}.'''
 
     def __init__(
         self,
@@ -68,15 +68,15 @@ class DevopsagentAsset(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset aws_devopsagent_asset} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset aws_devopsagent_asset} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param agent_space_id: Identifier of the Agent Space containing the asset. Changing this value requires replacement. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#agent_space_id DevopsagentAsset#agent_space_id}
-        :param asset_type: Type of asset. Changing this value requires replacement. See https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-managing-assets.html for supported types and their metadata requirements. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#asset_type DevopsagentAsset#asset_type}
-        :param content: content block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#content DevopsagentAsset#content}
-        :param metadata: JSON document describing the asset. Required metadata fields depend on asset_type. Updates replace supplied top-level fields and retain omitted fields in AWS; removing a field from this document does not delete it from AWS. Changes to metadata alone do not re-upload content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#region DevopsagentAsset#region}
+        :param agent_space_id: Identifier of the Agent Space containing the asset. Changing this value requires replacement. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#agent_space_id DevopsagentAsset#agent_space_id}
+        :param asset_type: Type of asset. Changing this value requires replacement. See https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-managing-assets.html for supported types and their metadata requirements. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#asset_type DevopsagentAsset#asset_type}
+        :param content: content block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#content DevopsagentAsset#content}
+        :param metadata: JSON document describing the asset. Required metadata fields depend on asset_type. Updates replace supplied top-level fields and retain omitted fields in AWS; removing a field from this document does not delete it from AWS. Changes to metadata alone do not re-upload content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#region DevopsagentAsset#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -119,7 +119,7 @@ class DevopsagentAsset(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DevopsagentAsset to import.
-        :param import_from_id: The id of the existing DevopsagentAsset that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DevopsagentAsset that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DevopsagentAsset to import is found.
         '''
         if __debug__:
@@ -318,11 +318,11 @@ class DevopsagentAssetConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param agent_space_id: Identifier of the Agent Space containing the asset. Changing this value requires replacement. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#agent_space_id DevopsagentAsset#agent_space_id}
-        :param asset_type: Type of asset. Changing this value requires replacement. See https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-managing-assets.html for supported types and their metadata requirements. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#asset_type DevopsagentAsset#asset_type}
-        :param content: content block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#content DevopsagentAsset#content}
-        :param metadata: JSON document describing the asset. Required metadata fields depend on asset_type. Updates replace supplied top-level fields and retain omitted fields in AWS; removing a field from this document does not delete it from AWS. Changes to metadata alone do not re-upload content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#region DevopsagentAsset#region}
+        :param agent_space_id: Identifier of the Agent Space containing the asset. Changing this value requires replacement. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#agent_space_id DevopsagentAsset#agent_space_id}
+        :param asset_type: Type of asset. Changing this value requires replacement. See https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-managing-assets.html for supported types and their metadata requirements. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#asset_type DevopsagentAsset#asset_type}
+        :param content: content block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#content DevopsagentAsset#content}
+        :param metadata: JSON document describing the asset. Required metadata fields depend on asset_type. Updates replace supplied top-level fields and retain omitted fields in AWS; removing a field from this document does not delete it from AWS. Changes to metadata alone do not re-upload content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#region DevopsagentAsset#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -435,7 +435,7 @@ class DevopsagentAssetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def agent_space_id(self) -> builtins.str:
         '''Identifier of the Agent Space containing the asset. Changing this value requires replacement.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#agent_space_id DevopsagentAsset#agent_space_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#agent_space_id DevopsagentAsset#agent_space_id}
         '''
         result = self._values.get("agent_space_id")
         assert result is not None, "Required property 'agent_space_id' is missing"
@@ -445,7 +445,7 @@ class DevopsagentAssetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def asset_type(self) -> builtins.str:
         '''Type of asset. Changing this value requires replacement. See https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-managing-assets.html for supported types and their metadata requirements.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#asset_type DevopsagentAsset#asset_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#asset_type DevopsagentAsset#asset_type}
         '''
         result = self._values.get("asset_type")
         assert result is not None, "Required property 'asset_type' is missing"
@@ -457,7 +457,7 @@ class DevopsagentAssetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContent"]]]:
         '''content block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#content DevopsagentAsset#content}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#content DevopsagentAsset#content}
         '''
         result = self._values.get("content")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContent"]]], result)
@@ -468,7 +468,7 @@ class DevopsagentAssetConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
         Required metadata fields depend on asset_type. Updates replace supplied top-level fields and retain omitted fields in AWS; removing a field from this document does not delete it from AWS. Changes to metadata alone do not re-upload content.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
         '''
         result = self._values.get("metadata")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -477,7 +477,7 @@ class DevopsagentAssetConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#region DevopsagentAsset#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#region DevopsagentAsset#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -508,9 +508,9 @@ class DevopsagentAssetContent:
         zip: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["DevopsagentAssetContentZip", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#file DevopsagentAsset#file}
-        :param source_url: source_url block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#source_url DevopsagentAsset#source_url}
-        :param zip: zip block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#zip DevopsagentAsset#zip}
+        :param file: file block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#file DevopsagentAsset#file}
+        :param source_url: source_url block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#source_url DevopsagentAsset#source_url}
+        :param zip: zip block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#zip DevopsagentAsset#zip}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f60d39c912a06f551ecc7a387cd8714be1a8521fe8ab064b2b27867cdfd839dd)
@@ -531,7 +531,7 @@ class DevopsagentAssetContent:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContentFile"]]]:
         '''file block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#file DevopsagentAsset#file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#file DevopsagentAsset#file}
         '''
         result = self._values.get("file")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContentFile"]]], result)
@@ -542,7 +542,7 @@ class DevopsagentAssetContent:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContentSourceUrl"]]]:
         '''source_url block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#source_url DevopsagentAsset#source_url}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#source_url DevopsagentAsset#source_url}
         '''
         result = self._values.get("source_url")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContentSourceUrl"]]], result)
@@ -553,7 +553,7 @@ class DevopsagentAssetContent:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContentZip"]]]:
         '''zip block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#zip DevopsagentAsset#zip}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#zip DevopsagentAsset#zip}
         '''
         result = self._values.get("zip")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContentZip"]]], result)
@@ -584,9 +584,9 @@ class DevopsagentAssetContentFile:
         metadata: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param path: Path of the file within the asset. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#path DevopsagentAsset#path}
-        :param body: body block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#body DevopsagentAsset#body}
-        :param metadata: JSON metadata for the file. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
+        :param path: Path of the file within the asset. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#path DevopsagentAsset#path}
+        :param body: body block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#body DevopsagentAsset#body}
+        :param metadata: JSON metadata for the file. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__288b49e375bbecf317daaf4f3e025386290361292543fb8f59213568160534c4)
@@ -605,7 +605,7 @@ class DevopsagentAssetContentFile:
     def path(self) -> builtins.str:
         '''Path of the file within the asset.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#path DevopsagentAsset#path}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#path DevopsagentAsset#path}
         '''
         result = self._values.get("path")
         assert result is not None, "Required property 'path' is missing"
@@ -617,7 +617,7 @@ class DevopsagentAssetContentFile:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContentFileBody"]]]:
         '''body block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#body DevopsagentAsset#body}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#body DevopsagentAsset#body}
         '''
         result = self._values.get("body")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DevopsagentAssetContentFileBody"]]], result)
@@ -626,7 +626,7 @@ class DevopsagentAssetContentFile:
     def metadata(self) -> typing.Optional[builtins.str]:
         '''JSON metadata for the file.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#metadata DevopsagentAsset#metadata}
         '''
         result = self._values.get("metadata")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -656,8 +656,8 @@ class DevopsagentAssetContentFileBody:
         text: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param bytes: Base64-encoded binary file content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#bytes DevopsagentAsset#bytes}
-        :param text: Text file content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#text DevopsagentAsset#text}
+        :param bytes: Base64-encoded binary file content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#bytes DevopsagentAsset#bytes}
+        :param text: Text file content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#text DevopsagentAsset#text}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0b3618a90ca10ce88e9648f2b5eb0b5c2afc15fb77b7f7e5564c94dfbd679fa6)
@@ -673,7 +673,7 @@ class DevopsagentAssetContentFileBody:
     def bytes(self) -> typing.Optional[builtins.str]:
         '''Base64-encoded binary file content.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#bytes DevopsagentAsset#bytes}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#bytes DevopsagentAsset#bytes}
         '''
         result = self._values.get("bytes")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -682,7 +682,7 @@ class DevopsagentAssetContentFileBody:
     def text(self) -> typing.Optional[builtins.str]:
         '''Text file content.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#text DevopsagentAsset#text}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#text DevopsagentAsset#text}
         '''
         result = self._values.get("text")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1191,7 +1191,7 @@ class DevopsagentAssetContentOutputReference(
 class DevopsagentAssetContentSourceUrl:
     def __init__(self, *, url: builtins.str) -> None:
         '''
-        :param url: Source URL from which to import asset content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#url DevopsagentAsset#url}
+        :param url: Source URL from which to import asset content. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#url DevopsagentAsset#url}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a93b5602e2cb747c697248937278b5fa3f2fd5a14063871265a756db9e806952)
@@ -1204,7 +1204,7 @@ class DevopsagentAssetContentSourceUrl:
     def url(self) -> builtins.str:
         '''Source URL from which to import asset content.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#url DevopsagentAsset#url}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#url DevopsagentAsset#url}
         '''
         result = self._values.get("url")
         assert result is not None, "Required property 'url' is missing"
@@ -1345,7 +1345,7 @@ class DevopsagentAssetContentSourceUrlOutputReference(
 class DevopsagentAssetContentZip:
     def __init__(self, *, zip_file: builtins.str) -> None:
         '''
-        :param zip_file: Base64-encoded ZIP archive. Use filebase64() to load a local ZIP file. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#zip_file DevopsagentAsset#zip_file}
+        :param zip_file: Base64-encoded ZIP archive. Use filebase64() to load a local ZIP file. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#zip_file DevopsagentAsset#zip_file}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e1463e24858ac95be8fc6f3c73995433da95c1f8b3519dc9b1758fe19429bfaa)
@@ -1358,7 +1358,7 @@ class DevopsagentAssetContentZip:
     def zip_file(self) -> builtins.str:
         '''Base64-encoded ZIP archive. Use filebase64() to load a local ZIP file.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/devopsagent_asset#zip_file DevopsagentAsset#zip_file}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/devopsagent_asset#zip_file DevopsagentAsset#zip_file}
         '''
         result = self._values.get("zip_file")
         assert result is not None, "Required property 'zip_file' is missing"

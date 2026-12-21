@@ -1,7 +1,7 @@
 r'''
 # `aws_appsync_datasource`
 
-Refer to the Terraform Registry for docs: [`aws_appsync_datasource`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource).
+Refer to the Terraform Registry for docs: [`aws_appsync_datasource`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class AppsyncDatasource(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.appsyncDatasource.AppsyncDatasource",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource aws_appsync_datasource}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource aws_appsync_datasource}.'''
 
     def __init__(
         self,
@@ -77,24 +77,24 @@ class AppsyncDatasource(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource aws_appsync_datasource} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource aws_appsync_datasource} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#api_id AppsyncDatasource#api_id}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#name AppsyncDatasource#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#type AppsyncDatasource#type}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#description AppsyncDatasource#description}.
-        :param dynamodb_config: dynamodb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#dynamodb_config AppsyncDatasource#dynamodb_config}
-        :param elasticsearch_config: elasticsearch_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#elasticsearch_config AppsyncDatasource#elasticsearch_config}
-        :param event_bridge_config: event_bridge_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#event_bridge_config AppsyncDatasource#event_bridge_config}
-        :param http_config: http_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#http_config AppsyncDatasource#http_config}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#id AppsyncDatasource#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param lambda_config: lambda_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#lambda_config AppsyncDatasource#lambda_config}
-        :param opensearchservice_config: opensearchservice_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#opensearchservice_config AppsyncDatasource#opensearchservice_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}
-        :param relational_database_config: relational_database_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#relational_database_config AppsyncDatasource#relational_database_config}
-        :param service_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#service_role_arn AppsyncDatasource#service_role_arn}.
+        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#api_id AppsyncDatasource#api_id}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#name AppsyncDatasource#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#type AppsyncDatasource#type}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#description AppsyncDatasource#description}.
+        :param dynamodb_config: dynamodb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#dynamodb_config AppsyncDatasource#dynamodb_config}
+        :param elasticsearch_config: elasticsearch_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#elasticsearch_config AppsyncDatasource#elasticsearch_config}
+        :param event_bridge_config: event_bridge_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#event_bridge_config AppsyncDatasource#event_bridge_config}
+        :param http_config: http_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#http_config AppsyncDatasource#http_config}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#id AppsyncDatasource#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param lambda_config: lambda_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#lambda_config AppsyncDatasource#lambda_config}
+        :param opensearchservice_config: opensearchservice_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#opensearchservice_config AppsyncDatasource#opensearchservice_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}
+        :param relational_database_config: relational_database_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#relational_database_config AppsyncDatasource#relational_database_config}
+        :param service_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#service_role_arn AppsyncDatasource#service_role_arn}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -146,7 +146,7 @@ class AppsyncDatasource(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the AppsyncDatasource to import.
-        :param import_from_id: The id of the existing AppsyncDatasource that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing AppsyncDatasource that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the AppsyncDatasource to import is found.
         '''
         if __debug__:
@@ -168,11 +168,11 @@ class AppsyncDatasource(
         versioned: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#table_name AppsyncDatasource#table_name}.
-        :param delta_sync_config: delta_sync_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#delta_sync_config AppsyncDatasource#delta_sync_config}
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
-        :param use_caller_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#use_caller_credentials AppsyncDatasource#use_caller_credentials}.
-        :param versioned: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#versioned AppsyncDatasource#versioned}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#table_name AppsyncDatasource#table_name}.
+        :param delta_sync_config: delta_sync_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#delta_sync_config AppsyncDatasource#delta_sync_config}
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
+        :param use_caller_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#use_caller_credentials AppsyncDatasource#use_caller_credentials}.
+        :param versioned: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#versioned AppsyncDatasource#versioned}.
         '''
         value = AppsyncDatasourceDynamodbConfig(
             table_name=table_name,
@@ -192,8 +192,8 @@ class AppsyncDatasource(
         region: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
+        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
         '''
         value = AppsyncDatasourceElasticsearchConfig(endpoint=endpoint, region=region)
 
@@ -202,7 +202,7 @@ class AppsyncDatasource(
     @jsii.member(jsii_name="putEventBridgeConfig")
     def put_event_bridge_config(self, *, event_bus_arn: builtins.str) -> None:
         '''
-        :param event_bus_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#event_bus_arn AppsyncDatasource#event_bus_arn}.
+        :param event_bus_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#event_bus_arn AppsyncDatasource#event_bus_arn}.
         '''
         value = AppsyncDatasourceEventBridgeConfig(event_bus_arn=event_bus_arn)
 
@@ -216,8 +216,8 @@ class AppsyncDatasource(
         authorization_config: typing.Optional[typing.Union["AppsyncDatasourceHttpConfigAuthorizationConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
-        :param authorization_config: authorization_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#authorization_config AppsyncDatasource#authorization_config}
+        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
+        :param authorization_config: authorization_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#authorization_config AppsyncDatasource#authorization_config}
         '''
         value = AppsyncDatasourceHttpConfig(
             endpoint=endpoint, authorization_config=authorization_config
@@ -228,7 +228,7 @@ class AppsyncDatasource(
     @jsii.member(jsii_name="putLambdaConfig")
     def put_lambda_config(self, *, function_arn: builtins.str) -> None:
         '''
-        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#function_arn AppsyncDatasource#function_arn}.
+        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#function_arn AppsyncDatasource#function_arn}.
         '''
         value = AppsyncDatasourceLambdaConfig(function_arn=function_arn)
 
@@ -242,8 +242,8 @@ class AppsyncDatasource(
         region: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
+        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
         '''
         value = AppsyncDatasourceOpensearchserviceConfig(
             endpoint=endpoint, region=region
@@ -259,8 +259,8 @@ class AppsyncDatasource(
         source_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param http_endpoint_config: http_endpoint_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#http_endpoint_config AppsyncDatasource#http_endpoint_config}
-        :param source_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#source_type AppsyncDatasource#source_type}.
+        :param http_endpoint_config: http_endpoint_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#http_endpoint_config AppsyncDatasource#http_endpoint_config}
+        :param source_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#source_type AppsyncDatasource#source_type}.
         '''
         value = AppsyncDatasourceRelationalDatabaseConfig(
             http_endpoint_config=http_endpoint_config, source_type=source_type
@@ -364,8 +364,8 @@ class AppsyncDatasource(
     @jsii.member(jsii_name="opensearchserviceConfig")
     def opensearchservice_config(
         self,
-    ) -> "AppsyncDatasourceOpensearchserviceConfigOutputReference":
-        return typing.cast("AppsyncDatasourceOpensearchserviceConfigOutputReference", jsii.get(self, "opensearchserviceConfig"))
+    ) -> "AppsyncDatasourceElasticsearchConfigOutputReference":
+        return typing.cast("AppsyncDatasourceElasticsearchConfigOutputReference", jsii.get(self, "opensearchserviceConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="relationalDatabaseConfig")
@@ -600,20 +600,20 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#api_id AppsyncDatasource#api_id}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#name AppsyncDatasource#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#type AppsyncDatasource#type}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#description AppsyncDatasource#description}.
-        :param dynamodb_config: dynamodb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#dynamodb_config AppsyncDatasource#dynamodb_config}
-        :param elasticsearch_config: elasticsearch_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#elasticsearch_config AppsyncDatasource#elasticsearch_config}
-        :param event_bridge_config: event_bridge_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#event_bridge_config AppsyncDatasource#event_bridge_config}
-        :param http_config: http_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#http_config AppsyncDatasource#http_config}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#id AppsyncDatasource#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param lambda_config: lambda_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#lambda_config AppsyncDatasource#lambda_config}
-        :param opensearchservice_config: opensearchservice_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#opensearchservice_config AppsyncDatasource#opensearchservice_config}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}
-        :param relational_database_config: relational_database_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#relational_database_config AppsyncDatasource#relational_database_config}
-        :param service_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#service_role_arn AppsyncDatasource#service_role_arn}.
+        :param api_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#api_id AppsyncDatasource#api_id}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#name AppsyncDatasource#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#type AppsyncDatasource#type}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#description AppsyncDatasource#description}.
+        :param dynamodb_config: dynamodb_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#dynamodb_config AppsyncDatasource#dynamodb_config}
+        :param elasticsearch_config: elasticsearch_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#elasticsearch_config AppsyncDatasource#elasticsearch_config}
+        :param event_bridge_config: event_bridge_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#event_bridge_config AppsyncDatasource#event_bridge_config}
+        :param http_config: http_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#http_config AppsyncDatasource#http_config}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#id AppsyncDatasource#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param lambda_config: lambda_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#lambda_config AppsyncDatasource#lambda_config}
+        :param opensearchservice_config: opensearchservice_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#opensearchservice_config AppsyncDatasource#opensearchservice_config}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}
+        :param relational_database_config: relational_database_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#relational_database_config AppsyncDatasource#relational_database_config}
+        :param service_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#service_role_arn AppsyncDatasource#service_role_arn}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -764,28 +764,28 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def api_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#api_id AppsyncDatasource#api_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#api_id AppsyncDatasource#api_id}.'''
         result = self._values.get("api_id")
         assert result is not None, "Required property 'api_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#name AppsyncDatasource#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#name AppsyncDatasource#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#type AppsyncDatasource#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#type AppsyncDatasource#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#description AppsyncDatasource#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#description AppsyncDatasource#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -793,7 +793,7 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def dynamodb_config(self) -> typing.Optional["AppsyncDatasourceDynamodbConfig"]:
         '''dynamodb_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#dynamodb_config AppsyncDatasource#dynamodb_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#dynamodb_config AppsyncDatasource#dynamodb_config}
         '''
         result = self._values.get("dynamodb_config")
         return typing.cast(typing.Optional["AppsyncDatasourceDynamodbConfig"], result)
@@ -804,7 +804,7 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["AppsyncDatasourceElasticsearchConfig"]:
         '''elasticsearch_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#elasticsearch_config AppsyncDatasource#elasticsearch_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#elasticsearch_config AppsyncDatasource#elasticsearch_config}
         '''
         result = self._values.get("elasticsearch_config")
         return typing.cast(typing.Optional["AppsyncDatasourceElasticsearchConfig"], result)
@@ -815,7 +815,7 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["AppsyncDatasourceEventBridgeConfig"]:
         '''event_bridge_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#event_bridge_config AppsyncDatasource#event_bridge_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#event_bridge_config AppsyncDatasource#event_bridge_config}
         '''
         result = self._values.get("event_bridge_config")
         return typing.cast(typing.Optional["AppsyncDatasourceEventBridgeConfig"], result)
@@ -824,14 +824,14 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def http_config(self) -> typing.Optional["AppsyncDatasourceHttpConfig"]:
         '''http_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#http_config AppsyncDatasource#http_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#http_config AppsyncDatasource#http_config}
         '''
         result = self._values.get("http_config")
         return typing.cast(typing.Optional["AppsyncDatasourceHttpConfig"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#id AppsyncDatasource#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#id AppsyncDatasource#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -843,7 +843,7 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def lambda_config(self) -> typing.Optional["AppsyncDatasourceLambdaConfig"]:
         '''lambda_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#lambda_config AppsyncDatasource#lambda_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#lambda_config AppsyncDatasource#lambda_config}
         '''
         result = self._values.get("lambda_config")
         return typing.cast(typing.Optional["AppsyncDatasourceLambdaConfig"], result)
@@ -854,7 +854,7 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["AppsyncDatasourceOpensearchserviceConfig"]:
         '''opensearchservice_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#opensearchservice_config AppsyncDatasource#opensearchservice_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#opensearchservice_config AppsyncDatasource#opensearchservice_config}
         '''
         result = self._values.get("opensearchservice_config")
         return typing.cast(typing.Optional["AppsyncDatasourceOpensearchserviceConfig"], result)
@@ -863,7 +863,7 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -874,14 +874,14 @@ class AppsyncDatasourceConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["AppsyncDatasourceRelationalDatabaseConfig"]:
         '''relational_database_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#relational_database_config AppsyncDatasource#relational_database_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#relational_database_config AppsyncDatasource#relational_database_config}
         '''
         result = self._values.get("relational_database_config")
         return typing.cast(typing.Optional["AppsyncDatasourceRelationalDatabaseConfig"], result)
 
     @builtins.property
     def service_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#service_role_arn AppsyncDatasource#service_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#service_role_arn AppsyncDatasource#service_role_arn}.'''
         result = self._values.get("service_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -919,11 +919,11 @@ class AppsyncDatasourceDynamodbConfig:
         versioned: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#table_name AppsyncDatasource#table_name}.
-        :param delta_sync_config: delta_sync_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#delta_sync_config AppsyncDatasource#delta_sync_config}
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
-        :param use_caller_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#use_caller_credentials AppsyncDatasource#use_caller_credentials}.
-        :param versioned: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#versioned AppsyncDatasource#versioned}.
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#table_name AppsyncDatasource#table_name}.
+        :param delta_sync_config: delta_sync_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#delta_sync_config AppsyncDatasource#delta_sync_config}
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
+        :param use_caller_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#use_caller_credentials AppsyncDatasource#use_caller_credentials}.
+        :param versioned: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#versioned AppsyncDatasource#versioned}.
         '''
         if isinstance(delta_sync_config, dict):
             delta_sync_config = AppsyncDatasourceDynamodbConfigDeltaSyncConfig(**delta_sync_config)
@@ -948,7 +948,7 @@ class AppsyncDatasourceDynamodbConfig:
 
     @builtins.property
     def table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#table_name AppsyncDatasource#table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#table_name AppsyncDatasource#table_name}.'''
         result = self._values.get("table_name")
         assert result is not None, "Required property 'table_name' is missing"
         return typing.cast(builtins.str, result)
@@ -959,14 +959,14 @@ class AppsyncDatasourceDynamodbConfig:
     ) -> typing.Optional["AppsyncDatasourceDynamodbConfigDeltaSyncConfig"]:
         '''delta_sync_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#delta_sync_config AppsyncDatasource#delta_sync_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#delta_sync_config AppsyncDatasource#delta_sync_config}
         '''
         result = self._values.get("delta_sync_config")
         return typing.cast(typing.Optional["AppsyncDatasourceDynamodbConfigDeltaSyncConfig"], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -974,7 +974,7 @@ class AppsyncDatasourceDynamodbConfig:
     def use_caller_credentials(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#use_caller_credentials AppsyncDatasource#use_caller_credentials}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#use_caller_credentials AppsyncDatasource#use_caller_credentials}.'''
         result = self._values.get("use_caller_credentials")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -982,7 +982,7 @@ class AppsyncDatasourceDynamodbConfig:
     def versioned(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#versioned AppsyncDatasource#versioned}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#versioned AppsyncDatasource#versioned}.'''
         result = self._values.get("versioned")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1016,9 +1016,9 @@ class AppsyncDatasourceDynamodbConfigDeltaSyncConfig:
         delta_sync_table_ttl: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param delta_sync_table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#delta_sync_table_name AppsyncDatasource#delta_sync_table_name}.
-        :param base_table_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#base_table_ttl AppsyncDatasource#base_table_ttl}.
-        :param delta_sync_table_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#delta_sync_table_ttl AppsyncDatasource#delta_sync_table_ttl}.
+        :param delta_sync_table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#delta_sync_table_name AppsyncDatasource#delta_sync_table_name}.
+        :param base_table_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#base_table_ttl AppsyncDatasource#base_table_ttl}.
+        :param delta_sync_table_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#delta_sync_table_ttl AppsyncDatasource#delta_sync_table_ttl}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__02bcc0211e287a281072f62f9ca90386ccae950d1b6d435c598958d39481feeb)
@@ -1035,20 +1035,20 @@ class AppsyncDatasourceDynamodbConfigDeltaSyncConfig:
 
     @builtins.property
     def delta_sync_table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#delta_sync_table_name AppsyncDatasource#delta_sync_table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#delta_sync_table_name AppsyncDatasource#delta_sync_table_name}.'''
         result = self._values.get("delta_sync_table_name")
         assert result is not None, "Required property 'delta_sync_table_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def base_table_ttl(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#base_table_ttl AppsyncDatasource#base_table_ttl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#base_table_ttl AppsyncDatasource#base_table_ttl}.'''
         result = self._values.get("base_table_ttl")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def delta_sync_table_ttl(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#delta_sync_table_ttl AppsyncDatasource#delta_sync_table_ttl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#delta_sync_table_ttl AppsyncDatasource#delta_sync_table_ttl}.'''
         result = self._values.get("delta_sync_table_ttl")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1190,9 +1190,9 @@ class AppsyncDatasourceDynamodbConfigOutputReference(
         delta_sync_table_ttl: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param delta_sync_table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#delta_sync_table_name AppsyncDatasource#delta_sync_table_name}.
-        :param base_table_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#base_table_ttl AppsyncDatasource#base_table_ttl}.
-        :param delta_sync_table_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#delta_sync_table_ttl AppsyncDatasource#delta_sync_table_ttl}.
+        :param delta_sync_table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#delta_sync_table_name AppsyncDatasource#delta_sync_table_name}.
+        :param base_table_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#base_table_ttl AppsyncDatasource#base_table_ttl}.
+        :param delta_sync_table_ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#delta_sync_table_ttl AppsyncDatasource#delta_sync_table_ttl}.
         '''
         value = AppsyncDatasourceDynamodbConfigDeltaSyncConfig(
             delta_sync_table_name=delta_sync_table_name,
@@ -1341,8 +1341,8 @@ class AppsyncDatasourceElasticsearchConfig:
         region: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
+        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6a4ff13bed46e453356b2d290a280e10ca156ca453a18ecbda71bc4a4b9eff55)
@@ -1356,14 +1356,14 @@ class AppsyncDatasourceElasticsearchConfig:
 
     @builtins.property
     def endpoint(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.'''
         result = self._values.get("endpoint")
         assert result is not None, "Required property 'endpoint' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1461,7 +1461,7 @@ class AppsyncDatasourceElasticsearchConfigOutputReference(
 class AppsyncDatasourceEventBridgeConfig:
     def __init__(self, *, event_bus_arn: builtins.str) -> None:
         '''
-        :param event_bus_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#event_bus_arn AppsyncDatasource#event_bus_arn}.
+        :param event_bus_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#event_bus_arn AppsyncDatasource#event_bus_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__44e49201929c3765b348a0285e14c0075524a0772036203a3a331cf11ef0f818)
@@ -1472,7 +1472,7 @@ class AppsyncDatasourceEventBridgeConfig:
 
     @builtins.property
     def event_bus_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#event_bus_arn AppsyncDatasource#event_bus_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#event_bus_arn AppsyncDatasource#event_bus_arn}.'''
         result = self._values.get("event_bus_arn")
         assert result is not None, "Required property 'event_bus_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1558,8 +1558,8 @@ class AppsyncDatasourceHttpConfig:
         authorization_config: typing.Optional[typing.Union["AppsyncDatasourceHttpConfigAuthorizationConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
-        :param authorization_config: authorization_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#authorization_config AppsyncDatasource#authorization_config}
+        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
+        :param authorization_config: authorization_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#authorization_config AppsyncDatasource#authorization_config}
         '''
         if isinstance(authorization_config, dict):
             authorization_config = AppsyncDatasourceHttpConfigAuthorizationConfig(**authorization_config)
@@ -1575,7 +1575,7 @@ class AppsyncDatasourceHttpConfig:
 
     @builtins.property
     def endpoint(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.'''
         result = self._values.get("endpoint")
         assert result is not None, "Required property 'endpoint' is missing"
         return typing.cast(builtins.str, result)
@@ -1586,7 +1586,7 @@ class AppsyncDatasourceHttpConfig:
     ) -> typing.Optional["AppsyncDatasourceHttpConfigAuthorizationConfig"]:
         '''authorization_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#authorization_config AppsyncDatasource#authorization_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#authorization_config AppsyncDatasource#authorization_config}
         '''
         result = self._values.get("authorization_config")
         return typing.cast(typing.Optional["AppsyncDatasourceHttpConfigAuthorizationConfig"], result)
@@ -1619,8 +1619,8 @@ class AppsyncDatasourceHttpConfigAuthorizationConfig:
         aws_iam_config: typing.Optional[typing.Union["AppsyncDatasourceHttpConfigAuthorizationConfigAwsIamConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param authorization_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#authorization_type AppsyncDatasource#authorization_type}.
-        :param aws_iam_config: aws_iam_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#aws_iam_config AppsyncDatasource#aws_iam_config}
+        :param authorization_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#authorization_type AppsyncDatasource#authorization_type}.
+        :param aws_iam_config: aws_iam_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#aws_iam_config AppsyncDatasource#aws_iam_config}
         '''
         if isinstance(aws_iam_config, dict):
             aws_iam_config = AppsyncDatasourceHttpConfigAuthorizationConfigAwsIamConfig(**aws_iam_config)
@@ -1636,7 +1636,7 @@ class AppsyncDatasourceHttpConfigAuthorizationConfig:
 
     @builtins.property
     def authorization_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#authorization_type AppsyncDatasource#authorization_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#authorization_type AppsyncDatasource#authorization_type}.'''
         result = self._values.get("authorization_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1646,7 +1646,7 @@ class AppsyncDatasourceHttpConfigAuthorizationConfig:
     ) -> typing.Optional["AppsyncDatasourceHttpConfigAuthorizationConfigAwsIamConfig"]:
         '''aws_iam_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#aws_iam_config AppsyncDatasource#aws_iam_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#aws_iam_config AppsyncDatasource#aws_iam_config}
         '''
         result = self._values.get("aws_iam_config")
         return typing.cast(typing.Optional["AppsyncDatasourceHttpConfigAuthorizationConfigAwsIamConfig"], result)
@@ -1679,8 +1679,8 @@ class AppsyncDatasourceHttpConfigAuthorizationConfigAwsIamConfig:
         signing_service_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param signing_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#signing_region AppsyncDatasource#signing_region}.
-        :param signing_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#signing_service_name AppsyncDatasource#signing_service_name}.
+        :param signing_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#signing_region AppsyncDatasource#signing_region}.
+        :param signing_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#signing_service_name AppsyncDatasource#signing_service_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7ad33b63ebac1255bdc1181d10dbd7359a1ff461351d913bf008e7e1acca8bec)
@@ -1694,13 +1694,13 @@ class AppsyncDatasourceHttpConfigAuthorizationConfigAwsIamConfig:
 
     @builtins.property
     def signing_region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#signing_region AppsyncDatasource#signing_region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#signing_region AppsyncDatasource#signing_region}.'''
         result = self._values.get("signing_region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def signing_service_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#signing_service_name AppsyncDatasource#signing_service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#signing_service_name AppsyncDatasource#signing_service_name}.'''
         result = self._values.get("signing_service_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1824,8 +1824,8 @@ class AppsyncDatasourceHttpConfigAuthorizationConfigOutputReference(
         signing_service_name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param signing_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#signing_region AppsyncDatasource#signing_region}.
-        :param signing_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#signing_service_name AppsyncDatasource#signing_service_name}.
+        :param signing_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#signing_region AppsyncDatasource#signing_region}.
+        :param signing_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#signing_service_name AppsyncDatasource#signing_service_name}.
         '''
         value = AppsyncDatasourceHttpConfigAuthorizationConfigAwsIamConfig(
             signing_region=signing_region, signing_service_name=signing_service_name
@@ -1918,8 +1918,8 @@ class AppsyncDatasourceHttpConfigOutputReference(
         aws_iam_config: typing.Optional[typing.Union["AppsyncDatasourceHttpConfigAuthorizationConfigAwsIamConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param authorization_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#authorization_type AppsyncDatasource#authorization_type}.
-        :param aws_iam_config: aws_iam_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#aws_iam_config AppsyncDatasource#aws_iam_config}
+        :param authorization_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#authorization_type AppsyncDatasource#authorization_type}.
+        :param aws_iam_config: aws_iam_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#aws_iam_config AppsyncDatasource#aws_iam_config}
         '''
         value = AppsyncDatasourceHttpConfigAuthorizationConfig(
             authorization_type=authorization_type, aws_iam_config=aws_iam_config
@@ -1986,7 +1986,7 @@ class AppsyncDatasourceHttpConfigOutputReference(
 class AppsyncDatasourceLambdaConfig:
     def __init__(self, *, function_arn: builtins.str) -> None:
         '''
-        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#function_arn AppsyncDatasource#function_arn}.
+        :param function_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#function_arn AppsyncDatasource#function_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8d02a773440f72d058280bc8cb1d85579f5440fdfc3fcf07796428d40cd99e83)
@@ -1997,7 +1997,7 @@ class AppsyncDatasourceLambdaConfig:
 
     @builtins.property
     def function_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#function_arn AppsyncDatasource#function_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#function_arn AppsyncDatasource#function_arn}.'''
         result = self._values.get("function_arn")
         assert result is not None, "Required property 'function_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -2080,8 +2080,8 @@ class AppsyncDatasourceOpensearchserviceConfig:
         region: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
+        :param endpoint: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8e9f8eeef5eada0f9dbdef14da03431b5636f97f64c4b2f613f4ce3a40dc8431)
@@ -2095,14 +2095,14 @@ class AppsyncDatasourceOpensearchserviceConfig:
 
     @builtins.property
     def endpoint(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#endpoint AppsyncDatasource#endpoint}.'''
         result = self._values.get("endpoint")
         assert result is not None, "Required property 'endpoint' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2116,82 +2116,6 @@ class AppsyncDatasourceOpensearchserviceConfig:
         return "AppsyncDatasourceOpensearchserviceConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppsyncDatasourceOpensearchserviceConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appsyncDatasource.AppsyncDatasourceOpensearchserviceConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d1a59d72849c17ab844ceef07b404a024aa35fd8e23cda0b4d0b1606c2df9ed1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetRegion")
-    def reset_region(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRegion", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="endpointInput")
-    def endpoint_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "endpointInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="regionInput")
-    def region_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "regionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="endpoint")
-    def endpoint(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "endpoint"))
-
-    @endpoint.setter
-    def endpoint(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1228fab383ccdad2cbcceccad9828d7dd24000ce4035ff9da81a82012dc581c3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "endpoint", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="region")
-    def region(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "region"))
-
-    @region.setter
-    def region(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d8c9c6c432e014aeb2ab91531bba2c514684909dee108938d9a3048efa9e65d9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "region", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppsyncDatasourceOpensearchserviceConfig"]:
-        return typing.cast(typing.Optional["AppsyncDatasourceOpensearchserviceConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppsyncDatasourceOpensearchserviceConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a8598d19c0a0135a75a5fe1c366da787e76d462a3dfcc4747929b96aa1d03b2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2210,8 +2134,8 @@ class AppsyncDatasourceRelationalDatabaseConfig:
         source_type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param http_endpoint_config: http_endpoint_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#http_endpoint_config AppsyncDatasource#http_endpoint_config}
-        :param source_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#source_type AppsyncDatasource#source_type}.
+        :param http_endpoint_config: http_endpoint_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#http_endpoint_config AppsyncDatasource#http_endpoint_config}
+        :param source_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#source_type AppsyncDatasource#source_type}.
         '''
         if isinstance(http_endpoint_config, dict):
             http_endpoint_config = AppsyncDatasourceRelationalDatabaseConfigHttpEndpointConfig(**http_endpoint_config)
@@ -2231,14 +2155,14 @@ class AppsyncDatasourceRelationalDatabaseConfig:
     ) -> typing.Optional["AppsyncDatasourceRelationalDatabaseConfigHttpEndpointConfig"]:
         '''http_endpoint_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#http_endpoint_config AppsyncDatasource#http_endpoint_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#http_endpoint_config AppsyncDatasource#http_endpoint_config}
         '''
         result = self._values.get("http_endpoint_config")
         return typing.cast(typing.Optional["AppsyncDatasourceRelationalDatabaseConfigHttpEndpointConfig"], result)
 
     @builtins.property
     def source_type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#source_type AppsyncDatasource#source_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#source_type AppsyncDatasource#source_type}.'''
         result = self._values.get("source_type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2276,11 +2200,11 @@ class AppsyncDatasourceRelationalDatabaseConfigHttpEndpointConfig:
         schema: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param aws_secret_store_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#aws_secret_store_arn AppsyncDatasource#aws_secret_store_arn}.
-        :param db_cluster_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#db_cluster_identifier AppsyncDatasource#db_cluster_identifier}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#database_name AppsyncDatasource#database_name}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
-        :param schema: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#schema AppsyncDatasource#schema}.
+        :param aws_secret_store_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#aws_secret_store_arn AppsyncDatasource#aws_secret_store_arn}.
+        :param db_cluster_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#db_cluster_identifier AppsyncDatasource#db_cluster_identifier}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#database_name AppsyncDatasource#database_name}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
+        :param schema: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#schema AppsyncDatasource#schema}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c75df746886a6076554700e4b10925a9f7d0bba556e70c3f96a5e2a10394ac98)
@@ -2302,33 +2226,33 @@ class AppsyncDatasourceRelationalDatabaseConfigHttpEndpointConfig:
 
     @builtins.property
     def aws_secret_store_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#aws_secret_store_arn AppsyncDatasource#aws_secret_store_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#aws_secret_store_arn AppsyncDatasource#aws_secret_store_arn}.'''
         result = self._values.get("aws_secret_store_arn")
         assert result is not None, "Required property 'aws_secret_store_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def db_cluster_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#db_cluster_identifier AppsyncDatasource#db_cluster_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#db_cluster_identifier AppsyncDatasource#db_cluster_identifier}.'''
         result = self._values.get("db_cluster_identifier")
         assert result is not None, "Required property 'db_cluster_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def database_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#database_name AppsyncDatasource#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#database_name AppsyncDatasource#database_name}.'''
         result = self._values.get("database_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def schema(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#schema AppsyncDatasource#schema}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#schema AppsyncDatasource#schema}.'''
         result = self._values.get("schema")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2510,11 +2434,11 @@ class AppsyncDatasourceRelationalDatabaseConfigOutputReference(
         schema: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param aws_secret_store_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#aws_secret_store_arn AppsyncDatasource#aws_secret_store_arn}.
-        :param db_cluster_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#db_cluster_identifier AppsyncDatasource#db_cluster_identifier}.
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#database_name AppsyncDatasource#database_name}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
-        :param schema: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appsync_datasource#schema AppsyncDatasource#schema}.
+        :param aws_secret_store_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#aws_secret_store_arn AppsyncDatasource#aws_secret_store_arn}.
+        :param db_cluster_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#db_cluster_identifier AppsyncDatasource#db_cluster_identifier}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#database_name AppsyncDatasource#database_name}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#region AppsyncDatasource#region}.
+        :param schema: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appsync_datasource#schema AppsyncDatasource#schema}.
         '''
         value = AppsyncDatasourceRelationalDatabaseConfigHttpEndpointConfig(
             aws_secret_store_arn=aws_secret_store_arn,
@@ -2603,7 +2527,6 @@ __all__ = [
     "AppsyncDatasourceLambdaConfig",
     "AppsyncDatasourceLambdaConfigOutputReference",
     "AppsyncDatasourceOpensearchserviceConfig",
-    "AppsyncDatasourceOpensearchserviceConfigOutputReference",
     "AppsyncDatasourceRelationalDatabaseConfig",
     "AppsyncDatasourceRelationalDatabaseConfigHttpEndpointConfig",
     "AppsyncDatasourceRelationalDatabaseConfigHttpEndpointConfigOutputReference",
@@ -2983,31 +2906,6 @@ def _typecheckingstub__8e9f8eeef5eada0f9dbdef14da03431b5636f97f64c4b2f613f4ce3a4
     *,
     endpoint: builtins.str,
     region: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d1a59d72849c17ab844ceef07b404a024aa35fd8e23cda0b4d0b1606c2df9ed1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1228fab383ccdad2cbcceccad9828d7dd24000ce4035ff9da81a82012dc581c3(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d8c9c6c432e014aeb2ab91531bba2c514684909dee108938d9a3048efa9e65d9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9a8598d19c0a0135a75a5fe1c366da787e76d462a3dfcc4747929b96aa1d03b2(
-    value: typing.Optional[AppsyncDatasourceOpensearchserviceConfig],
 ) -> None:
     """Type checking stubs"""
     pass

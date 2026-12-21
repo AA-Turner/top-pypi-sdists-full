@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Annotated, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Literal, Self, assert_never
 
 from pydantic import (
     AfterValidator,
@@ -1009,6 +1009,16 @@ class PreLlmCallHookInvocation(HookInvocationBase):
     type: Literal["pre_llm_call_hook"] = "pre_llm_call_hook"
 
 
+class PostCompactionHookInvocation(HookInvocationBase):
+    type: Literal["post_compaction_hook"] = "post_compaction_hook"
+    input: core_protocol.PostCompactionHookInput
+
+
+class PostCompactionHookContinue(RuntimeModel):
+    type: Literal["post_compaction_continue"] = "post_compaction_continue"
+    additional_context: Annotated[str, Field(min_length=1)] | None = None
+
+
 class PostLlmCallHookInvocation(HookInvocationBase):
     type: Literal["post_llm_call_hook"] = "post_llm_call_hook"
     candidate: core_protocol.CompletionCandidate
@@ -1062,6 +1072,7 @@ type CapabilityInvocation = Annotated[
     ProvidedToolInvocation
     | PreAgentTurnHookInvocation
     | PreLlmCallHookInvocation
+    | PostCompactionHookInvocation
     | PostLlmCallHookInvocation
     | PostAgentTurnHookInvocation
     | PreToolCallHookInvocation
@@ -1341,6 +1352,44 @@ class PostToolCallHookContinue(RuntimeModel):
     """The result the model sees, in place of the tool's."""
 
 
+class HookNotRun:
+    """Marks the result of a Hook that was not called, which writes no Hook run."""
+
+    __slots__ = ()
+
+
+class PreAgentTurnHookNotRun(PreAgentTurnHookContinue, HookNotRun):
+    pass
+
+
+class PreLlmCallHookNotRun(PreLlmCallHookContinue, HookNotRun):
+    pass
+
+
+class PostCompactionHookNotRun(PostCompactionHookContinue, HookNotRun):
+    pass
+
+
+class PostLlmCallHookNotRun(PostLlmCallHookAccept, HookNotRun):
+    pass
+
+
+class PostAgentTurnHookNotRun(PostAgentTurnHookAccept, HookNotRun):
+    pass
+
+
+class PreToolCallHookNotRun(PreToolCallHookContinue, HookNotRun):
+    pass
+
+
+class PreToolCallHookSkipNotRun(PreToolCallHookSkip, HookNotRun):
+    pass
+
+
+class PostToolCallHookNotRun(PostToolCallHookContinue, HookNotRun):
+    pass
+
+
 type CapabilityInvocationResult = Annotated[
     ProvidedToolInvocationSucceeded
     | ProvidedToolInvocationFailed
@@ -1349,6 +1398,7 @@ type CapabilityInvocationResult = Annotated[
     | PreAgentTurnHookSkip
     | PreLlmCallHookContinue
     | PreLlmCallHookSkip
+    | PostCompactionHookContinue
     | PostLlmCallHookAccept
     | PostLlmCallHookRetry
     | PostLlmCallHookReject
@@ -1360,6 +1410,39 @@ type CapabilityInvocationResult = Annotated[
     | PostToolCallHookContinue,
     Field(discriminator="type"),
 ]
+
+
+type HookInvocation = (
+    PreAgentTurnHookInvocation
+    | PreLlmCallHookInvocation
+    | PostCompactionHookInvocation
+    | PostLlmCallHookInvocation
+    | PostAgentTurnHookInvocation
+    | PreToolCallHookInvocation
+    | PostToolCallHookInvocation
+)
+
+
+def hook_not_run_result(invocation: HookInvocation) -> CapabilityInvocationResult:
+    """The result of a Hook not called for ``invocation``, which writes no Hook run."""
+
+    match invocation:
+        case PreAgentTurnHookInvocation(user_content=user_content):
+            return PreAgentTurnHookNotRun(user_content=user_content)
+        case PreLlmCallHookInvocation():
+            return PreLlmCallHookNotRun()
+        case PostCompactionHookInvocation():
+            return PostCompactionHookNotRun()
+        case PostLlmCallHookInvocation():
+            return PostLlmCallHookNotRun()
+        case PostAgentTurnHookInvocation():
+            return PostAgentTurnHookNotRun()
+        case PreToolCallHookInvocation(tool_call=tool_call):
+            return PreToolCallHookNotRun(effective_arguments=tool_call.call.arguments)
+        case PostToolCallHookInvocation(tool_result=tool_result):
+            return PostToolCallHookNotRun(tool_result=tool_result)
+        case _:
+            assert_never(invocation)
 
 
 __all__ = [
@@ -1383,9 +1466,11 @@ __all__ = [
     "HarnessHookDefinition",
     "HarnessHookMatcher",
     "HookExecutionRoute",
+    "HookInvocation",
     "HookInvocationBase",
     "HookContextCategory",
     "HookContextUsage",
+    "HookNotRun",
     "HookNotice",
     "ModelAccess",
     "McpHostSourceConfiguration",
@@ -1415,7 +1500,9 @@ __all__ = [
     "PostAgentTurnHookInvocation",
     "PostAgentTurnHookReject",
     "PostAgentTurnHookRetry",
+    "PostCompactionHookContinue",
     "PostLlmCallHookAccept",
+    "PostCompactionHookInvocation",
     "PostLlmCallHookInvocation",
     "PostLlmCallHookReject",
     "PostLlmCallHookRetry",
@@ -1431,6 +1518,8 @@ __all__ = [
     "PreToolCallHookContinue",
     "PreToolCallHookInvocation",
     "PreToolCallHookSkip",
+    "PreToolCallHookSkipNotRun",
     "SessionMaterialization",
     "ToolNameHookMatcher",
+    "hook_not_run_result",
 ]

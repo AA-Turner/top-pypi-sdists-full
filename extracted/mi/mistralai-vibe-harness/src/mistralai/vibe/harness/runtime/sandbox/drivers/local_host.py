@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol, cast
@@ -40,9 +41,13 @@ from ..definitions import (
 )
 from ..files import (
     FileSource,
+    HostFolderRefusedError,
+    ResolvedFile,
     SandboxWriteFilesRequest,
     SandboxWriteFilesResult,
+    make_private_host_folder,
     normalized_sandbox_root,
+    private_host_folders,
     remove_file_root,
     remove_tree,
     resolve_file_source,
@@ -50,7 +55,7 @@ from ..files import (
 )
 from ..in_process import InProcessRetry, call_in_process
 from ..partial_results import SandboxPartialResults, command_partial_results_target
-from ..paths import new_local_sandbox_id, resolve_host_workspace_path
+from ..paths import new_local_sandbox_id, read_host_workspace_file
 from ..port import (
     SandboxExecuteRequest,
     SandboxExecuteResult,
@@ -374,7 +379,10 @@ async def run_local_host_command(
 ) -> SandboxExecuteResult:
     """Run the command on the host, feeding its stderr to ``partial_results`` as it arrives.
 
-    The local host does not redact its output, partial or final.
+    The local host does not redact its output, partial or final. The command's process groups are
+    recorded in a folder of their own in the folder of written files, once
+    ``make_private_host_folder`` makes both private to the user. When it refuses either, the
+    command runs without records, as when they cannot be written.
     """
 
     env = {**os.environ, **request.env} if request.env else None
@@ -383,11 +391,13 @@ async def run_local_host_command(
     command_groups = _owned_command_groups(request.command_groups)
     if command_groups is not None:
         try:
-            await asyncio.to_thread(command_groups.mkdir, parents=True, exist_ok=True)
-        except OSError as error:
+            await asyncio.to_thread(make_private_host_folder, _files_parent())
+            await asyncio.to_thread(make_private_host_folder, command_groups)
+        except (OSError, HostFolderRefusedError) as error:
             logger.warning(
                 "The local host sandbox cannot record its command's process groups",
                 error_type=type(error).__name__,
+                error=str(error),
             )
             command_groups = None
     if command_groups is not None:
@@ -832,21 +842,8 @@ def _returncode(process: asyncio.subprocess.Process) -> int:
 async def read_local_host_file(request: LocalHostReadFileRequest) -> SandboxReadFileResult:
     """Read a file of the workspace, or of a folder the sandbox wrote files to."""
 
-    file_root = next(
-        (
-            root
-            for root in request.file_roots
-            if request.path == root or request.path.startswith(f"{root}/")
-        ),
-        None,
-    )
-    path = (
-        resolve_host_workspace_path(_owned_file_folder(file_root), file_root, request.path)
-        if file_root is not None
-        else resolve_host_workspace_path(request.host_workspace, request.workspace, request.path)
-    )
     try:
-        content = await asyncio.to_thread(path.read_bytes)
+        content = await asyncio.to_thread(_read_file, request)
     except FileNotFoundError:
         raise SandboxFileNotFoundError(request.path) from None
     if len(content) > request.max_bytes:
@@ -857,12 +854,43 @@ async def read_local_host_file(request: LocalHostReadFileRequest) -> SandboxRead
     )
 
 
+def _read_file(request: LocalHostReadFileRequest) -> bytes:
+    """Read the file, after the checks of a folder of written files, in the same call, so no
+    wait comes between them."""
+
+    file_root = next(
+        (
+            root
+            for root in request.file_roots
+            if request.path == root or request.path.startswith(f"{root}/")
+        ),
+        None,
+    )
+    if file_root is None:
+        host_folder, sandbox_folder = Path(request.host_workspace), request.workspace
+    else:
+        host_folder, sandbox_folder = _private_file_folder(file_root), file_root
+    return read_host_workspace_file(host_folder, sandbox_folder, request.path, request.max_bytes)
+
+
 async def delete_local_host(request: LocalHostDeleteRequest) -> None:
     """Stop what the sandbox's commands left running, then delete the workspace, when the sandbox
-    owns it, and the folders it wrote files to."""
+    owns it, and the folders it wrote files to.
+
+    What the commands left running is read from records in a folder of their own in the folder of
+    written files. When either folder is refused, a record may name a process group that is not
+    the sandbox's, so the delete stops no group, and leaves the refused folder with what it holds.
+    The same rule applies to every folder of written files below the files parent.
+    """
 
     command_groups = _owned_command_groups(request.command_groups)
-    if command_groups is not None:
+    file_folders = [_owned_file_folder(folder) for folder in request.file_roots]
+    refused: set[Path] = set()
+    if (
+        command_groups is not None
+        and os.path.isdir(command_groups)
+        and private_host_folders((_files_parent(), command_groups), refused)
+    ):
         await _stop_command_groups(command_groups)
     if request.delete_workspace:
         workspace = _deletable_workspace(request.host_workspace, request.workspace)
@@ -873,20 +901,39 @@ async def delete_local_host(request: LocalHostDeleteRequest) -> None:
     # The file roots sit outside the workspace and belong to the sandbox, so a kept workspace
     # does not keep them. The agent's commands run on the host and can leave there what the worker
     # cannot delete, so a leftover is logged rather than failing the Session at teardown.
-    for folder in request.file_roots:
-        await asyncio.to_thread(remove_file_root, _owned_file_folder(folder))
+    await asyncio.to_thread(_remove_file_folders, file_folders, refused)
+
+
+def _remove_file_folders(folders: Sequence[Path], refused: set[Path]) -> None:
+    """Remove each folder of written files once it and the folders above it are private, checked
+    right before its removal, in the same call."""
+
+    for folder in dict.fromkeys(folders):
+        if private_host_folders((folder.parent.parent, folder.parent, folder), refused):
+            remove_file_root(folder)
 
 
 async def write_local_host_files(request: LocalHostWriteFilesRequest) -> LocalHostWriteFilesResult:
     """Write files into a folder the sandbox owns."""
 
+    _owned_file_folder(request.host_folder)
     resolved = await resolve_file_source(request.source)
-    folder = _owned_file_folder(request.host_folder)
-    if request.replace:
-        # A file left behind would mix stale content into the new root, so a failure propagates.
-        await asyncio.to_thread(remove_tree, folder)
-    await asyncio.to_thread(write_files_to_folder, folder, resolved.files)
+    await asyncio.to_thread(
+        _write_file_folder, request.host_folder, resolved.files, replace=request.replace
+    )
     return LocalHostWriteFilesResult(source_result=resolved.result)
+
+
+def _write_file_folder(host_folder: str, files: Sequence[ResolvedFile], *, replace: bool) -> None:
+    """Write ``files`` in the folder of written files once it and the folders above it are
+    private, checked in the same call as the write, so no wait comes between them."""
+
+    folder = _private_file_folder(host_folder)
+    if replace:
+        # A file left behind would mix stale content into the new root, so a failure propagates.
+        remove_tree(folder)
+        make_private_host_folder(folder)
+    write_files_to_folder(folder, files)
 
 
 def _files_parent() -> Path:
@@ -934,8 +981,19 @@ def _owned_file_folder(host_folder: str) -> Path:
     """Refuse a folder this driver did not create: a restored state must not redirect a delete."""
 
     folder = Path(host_folder)
-    if folder.parent.parent != _files_parent():
+    if folder.parent.parent != _files_parent() or ".." in (folder.parent.name, folder.name):
         raise RuntimeError(f"refusing to use unexpected local host file folder {folder}")
+    return folder
+
+
+def _private_file_folder(host_folder: str) -> Path:
+    """Refuse a folder of written files this driver did not create, or one that cannot be made
+    private at any level below the files parent: a read or a write must not use a folder another
+    user could have made or changed."""
+
+    folder = _owned_file_folder(host_folder)
+    for level in (folder.parent.parent, folder.parent, folder):
+        make_private_host_folder(level)
     return folder
 
 

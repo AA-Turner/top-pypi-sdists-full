@@ -420,6 +420,80 @@ def interpreter_identity() -> list[str]:
     return elements
 
 
+def build_identity(package_dir: str | None = None) -> list[str]:
+    """``["build=<digest>"]`` naming THIS build's compiled accelerators, else
+    nothing (momwire#2443).
+
+    A server keeps the code it imported, and ``dist_version`` is only
+    (major, minor), so a tree rebuilt within one minor version (a bisect, a
+    builder, a nightly probe) used to reach the server of the build before it
+    and get that build's answers. The accelerator ``.so``/``.pyd`` files in
+    the package directory are what ``make build`` rewrites, so their names,
+    sizes and mtimes are the identity: rebuilt means a fresh key and a fresh
+    server; an untouched install keeps one key for its whole life (an
+    installed wheel's files do not change). Stat only, no import and no
+    hashing of file contents, so a warm client launch stays cheap.
+
+    Nothing in a frozen bundle: its files are fixed with its baked version,
+    and the native C launcher spells that key itself without this element.
+    Nothing, too, when the directory has no accelerators (pure Python).
+    """
+    if _frozen():
+        return []
+    base = package_dir or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "momwire"
+    )
+    try:
+        names = sorted(
+            n for n in os.listdir(base) if n.endswith((".so", ".pyd", ".dylib"))
+        )
+    except OSError:
+        return []
+    parts = []
+    for name in names:
+        try:
+            st = os.stat(os.path.join(base, name))
+        except OSError:
+            continue
+        parts.append(f"{name}:{st.st_size}:{st.st_mtime_ns}")
+    if not _installed_tree(base):
+        # An editable dev checkout: a .py edit is the common change, and a
+        # server holds the Python it imported, so the sources join the key.
+        parts += _source_stats(base)
+    return [f"build={digest(parts)}"] if parts else []
+
+
+def _installed_tree(base: str) -> bool:
+    """True when ``base`` sits inside a site-packages / dist-packages tree
+    (a wheel install), whose files only change with a reinstall."""
+    real = os.path.realpath(base).replace(os.sep, "/").split("/")
+    return "site-packages" in real or "dist-packages" in real
+
+
+def _source_stats(base: str) -> list[str]:
+    """``rel:size:mtime_ns`` for every ``.py`` under ``base``, sorted."""
+    out: list[str] = []
+    stack = [base]
+    while stack:
+        top = stack.pop()
+        try:
+            entries = list(os.scandir(top))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name != "__pycache__":
+                        stack.append(entry.path)
+                elif entry.name.endswith(".py"):
+                    st = entry.stat()
+                    rel = os.path.relpath(entry.path, base)
+                    out.append(f"{rel}:{st.st_size}:{st.st_mtime_ns}")
+            except OSError:
+                continue
+    return sorted(out)
+
+
 def junction_rule_identity() -> list[str]:
     """``["junction_rule=<value>"]`` when ``MOMWIRE_JUNCTION_RULE`` is set,
     else nothing -- so every key without the override is the key it was."""

@@ -89,6 +89,8 @@ mod md097_no_formatting_in_table_headers;
 mod md098_blanket_disable;
 mod md099_literal_unicode;
 mod md100_unnecessary_escape;
+mod md101_closing_fence_indent;
+mod md102_link_boundaries;
 mod prose_guard;
 
 pub use code_fence_utils::CodeFenceStyle;
@@ -178,6 +180,8 @@ pub use md097_no_formatting_in_table_headers::MD097NoFormattingInTableHeaders;
 pub use md098_blanket_disable::MD098BlanketDisable;
 pub use md099_literal_unicode::MD099LiteralUnicode;
 pub use md100_unnecessary_escape::MD100UnnecessaryEscape;
+pub use md101_closing_fence_indent::MD101ClosingFenceIndent;
+pub use md102_link_boundaries::{BoundaryConfig, MD102Config, MD102LinkBoundaries};
 
 mod md012_no_multiple_blanks;
 pub use md012_no_multiple_blanks::MD012NoMultipleBlanks;
@@ -790,6 +794,18 @@ const RULES: &[RuleEntry] = &[
         ctor: MD100UnnecessaryEscape::from_config,
         opt_in: true,
     },
+    RuleEntry {
+        name: "MD101",
+        primary_alias: "closing-fence-indent",
+        ctor: MD101ClosingFenceIndent::from_config,
+        opt_in: false,
+    },
+    RuleEntry {
+        name: "MD102",
+        primary_alias: "link-boundaries",
+        ctor: MD102LinkBoundaries::from_config,
+        opt_in: true,
+    },
 ];
 
 /// Returns all rule instances (including opt-in) for config validation and CLI
@@ -843,13 +859,24 @@ pub fn rules_reconfigured_by_document(
     config: &crate::config::Config,
     content: &str,
 ) -> Vec<Box<dyn Rule>> {
+    rules_reconfigured_by_document_at_path(rules, config, content, None)
+}
+
+/// Resolve the same per-file flavor as linting before interpreting directives.
+pub fn rules_reconfigured_by_document_at_path(
+    rules: &[Box<dyn Rule>],
+    config: &crate::config::Config,
+    content: &str,
+    path: Option<&std::path::Path>,
+) -> Vec<Box<dyn Rule>> {
     // Other inline directives only enable or disable rules. Avoid parsing the
     // document's code ranges when it cannot contain a settings override.
     if !content.contains("configure-file") {
         return Vec::new();
     }
 
-    let inline_config = crate::inline_config::InlineConfig::from_content(content);
+    let flavor = path.map_or_else(|| config.markdown_flavor(), |path| config.get_flavor_for_file(path));
+    let inline_config = crate::inline_config::InlineConfig::from_content_with_flavor(content, flavor);
     if inline_config.get_all_rule_configs().is_empty() {
         return Vec::new();
     }

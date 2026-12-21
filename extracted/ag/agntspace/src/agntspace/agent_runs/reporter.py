@@ -53,6 +53,7 @@ class AgentRunReporter:
         self._headers = headers or {}
         self._client = client or httpx.Client(timeout=timeout, verify=verify)
         self.cancel_requested: set[str] = set()
+        self.guidance: list[dict] = []
 
     def send(self, events: list[dict[str, Any]]) -> dict:
         """Post a batch; remember which runs a person asked to cancel."""
@@ -88,6 +89,7 @@ class AgentRunReporter:
         if title:
             event["title"] = title
         data = self.send([event])
+        self.guidance = data["results"][0].get("guidance", [])
         return data["results"][0]["run_id"]
 
     def start_step(self, run_id: str, step_id: str, name: str = "") -> dict:

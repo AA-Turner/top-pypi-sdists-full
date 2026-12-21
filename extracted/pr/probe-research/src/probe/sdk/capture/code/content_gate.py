@@ -37,6 +37,8 @@ SNAPSHOT_SCAN_BUDGET_SEC = 15.0
 FILE_SCAN_BUDGET_ENV = "PROBE_SNAPSHOT_FILE_SCAN_BUDGET_SEC"
 SNAPSHOT_SCAN_BUDGET_ENV = "PROBE_SNAPSHOT_SCAN_BUDGET_SEC"
 SCAN_BUDGET_REASON = "scan_budget"
+#: ``allowed[].how`` for a file released at capture by its `.probeallow` line.
+ALLOWED_BY_FILE = ".probeallow"
 
 
 def _budget_seconds(env: str, default: float) -> float:
@@ -249,6 +251,7 @@ class _Queued:
     fixed_threshold: int | None
     is_tracked: bool
     extra: dict[str, Any]
+    is_name_hold: bool = False
 
     def get_limit(self, threshold: int) -> int:
         """The size over which this file is recorded where it lives: its own threshold (a lockfile) or the
@@ -306,6 +309,7 @@ class _ContentGate:
         is_threshold_chosen: bool = True,
         is_uploading: bool = True,
         root: str = ".",
+        allow_list: AllowList | None = None,
     ) -> None:
         self.scan = scan
         self.budget = budget
@@ -317,6 +321,9 @@ class _ContentGate:
         self._planned: int | None = None
         self._absorbed = 0
         self.skipped: list[dict[str, Any]] = []
+        #: `.probeallow` (D14 d): a held file whose bytes match its line uploads, listed in ``allowed``.
+        self.allow_list = allow_list
+        self.allowed: list[dict[str, Any]] = []
         self.file_budget = _budget_seconds(FILE_SCAN_BUDGET_ENV, FILE_SCAN_BUDGET_SEC)
         self.total_budget = _budget_seconds(SNAPSHOT_SCAN_BUDGET_ENV, SNAPSHOT_SCAN_BUDGET_SEC)
         self.seconds = 0.0
@@ -330,18 +337,24 @@ class _ContentGate:
         *,
         reference_over_bytes: int | None = None,
         tracked: bool = False,
+        is_name_hold: bool = False,
         **extra: Any,
     ) -> dict[str, Any]:
         """Queue one regular file (a stat, no read) and return its manifest entry: ``{"path"}`` until
         ``read_queued`` fills it in. ``reference_over_bytes`` fixes this file's threshold (a lockfile);
-        else the gate's applies."""
+        else the gate's applies. ``is_name_hold``: held by its name, read only because `.probeallow` names it
+        (`should_read_name_hold`); its entry is emptied unless its bytes match."""
         try:
             size = os.path.getsize(full)
         except OSError:
             size = 0
         entry: dict[str, Any] = {"path": rel}
-        self._queued.append(_Queued(entry, full, rel, size, reference_over_bytes, tracked, extra))
+        self._queued.append(_Queued(entry, full, rel, size, reference_over_bytes, tracked, extra, is_name_hold))
         return entry
+
+    def should_read_name_hold(self, rel: str) -> bool:
+        """Does `.probeallow` name this file held by its name, so its bytes are read and maybe released?"""
+        return self.allow_list is not None and self.allow_list.has_path(rel)
 
     def read_queued(self) -> None:
         """Pick the threshold from the queued sizes, then read every queued file into its entry. A file
@@ -354,15 +367,20 @@ class _ContentGate:
         try:
             for item in queued:
                 try:
-                    item.entry.update(self._read_entry(
+                    read = self._read_entry(
                         item.full,
                         item.rel,
                         reference_over_bytes=item.get_limit(threshold),
                         reserved=item.get_reserved(threshold),
                         is_tracked=item.is_tracked,
+                        is_name_hold=item.is_name_hold,
                         **item.extra,
-                    ))
+                    )
                 except FileNotFoundError:
+                    read = {}
+                if read:
+                    item.entry.update(read)
+                else:
                     item.entry.clear()
         finally:
             if self._verdicts is not None:
@@ -485,11 +503,14 @@ class _ContentGate:
         reference_over_bytes: int,
         reserved: int,
         is_tracked: bool = False,
+        is_name_hold: bool = False,
         **extra: Any,
     ) -> dict[str, Any]:
         """The manifest entry for one regular file: ``blob``, ``reference``, or
         ``withheld`` when its content holds a credential (reason ``secret``) or
-        its scan ran out of time (reason ``scan_budget``).
+        its scan ran out of time (reason ``scan_budget``). A held file whose bytes
+        match its `.probeallow` line is released as it is (``allowed``); a name hold
+        that does not match comes back empty (reported in ``skipped``, no entry).
 
         The size limit does not depend on ``scan``: which files are copied, and so
         the tree's identity, must not change with whether a scan ran."""
@@ -514,25 +535,37 @@ class _ContentGate:
         mode = "100755" if os.access(full, os.X_OK) else "100644"
         entry: dict[str, Any] = {"path": rel, "mode": mode, "sha256": sha, "size": size, **extra}
         _classify_by_size(entry, full, reference_over_bytes=limit)
-        if entry["source"] != "blob" or not (rules or out_of_time):
+        is_held = entry["source"] == "blob" and bool(rules or out_of_time)
+        if not is_held and not is_name_hold:
             return entry
         # A finding decides; a scan cut short by the clock only when none was found.
-        if not rules:
+        if not is_held:
+            reason = "secret"
+        elif not rules:
             reason = SCAN_BUDGET_REASON
         elif set(rules) <= {"inspection-failed", _UNREADABLE_ARCHIVE}:
             reason = "uninspectable"
         else:
             reason = "secret"
-        self.skipped.append(
-            {
-                "path": rel,
-                "reason": reason,
+        skip: dict[str, Any] = {"path": rel, "reason": reason, **({"tracked": True} if is_tracked else {})}
+        if is_held and not is_name_hold:
+            skip.update({
                 "found_in": "content" if rules else "scan_time",
                 **({"rules": list(rules)} if rules else {"seconds": round(seconds, 2)}),
                 **({"lines": sorted(lines)[:WITHHELD_LINES_MAX]} if rules and lines else {}),
-                **({"tracked": True} if is_tracked else {}),
-            }
-        )
+            })
+        if self.allow_list is not None and self.allow_list.is_allowed(rel, sha):
+            # D14 rev 2: an explicit allow uploads whatever fired; listed so every release shows on the run. A name
+            # hold too large to copy is recorded as a reference and uploads nothing: not listed as let through.
+            if entry["source"] == "blob":
+                found = {k: v for k, v in skip.items() if k in ("found_in", "rules", "lines")} or {"found_in": "name"}
+                self.allowed.append({"path": rel, **found, "how": ALLOWED_BY_FILE})
+            return entry
+        if self.allow_list is not None and self.allow_list.has_path(rel):
+            skip["allowed_earlier"] = True  # its line pins other bytes: the warning says allow it again
+        self.skipped.append(skip)
+        if is_name_hold:
+            return {}
         withheld: dict[str, Any] = {
             "path": rel, "mode": mode, "size": size, "source": "withheld", "reason": reason, **extra,
         }
@@ -563,3 +596,4 @@ from probe.sdk.capture.code.scanners.source_code import (  # noqa: E402 -- piece
     credential_rules,
 )
 from probe.sdk.capture.code.scanners.verdicts import CleanVerdicts, make_key  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.code.allow_list import AllowList  # noqa: E402 -- pieces need each other; the front door loads this one first

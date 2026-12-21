@@ -45,7 +45,13 @@ _DEADLINE_ORIGINS: frozenset[str] = frozenset(get_args(DeadlineOrigin))
 
 
 class ExecutionDeadlineExceeded(TimeoutError):
-    """Execution reached its deadline; this does not attest external settlement."""
+    """Execution reached its deadline; this does not attest external settlement.
+
+    ``time_limit`` is the ``HandlerTimeLimit`` that raised it, or ``None`` for any
+    other deadline. ``run_task_worker`` records that limit on the task's failure.
+    """
+
+    time_limit: HandlerTimeLimit | None = None
 
     def __init__(self, deadline: ExecutionDeadline, stage: str) -> None:
         self.diagnostics = {**deadline.inspection(), "denied_stage": stage}
@@ -383,17 +389,27 @@ class HandlerTimeLimit:
     shorter. An explicit ``grace_s`` must be smaller than ``timeout_s`` (or
     zero); otherwise the constructor raises ``ValueError``.
 
-    The limit does not change the deadline stored on sessions. Runs started in
-    the block without their own deadline take ``run_deadline()`` as their
-    default (see ``default_run_deadline``), and a top-level one that pauses for
-    a person gets back, when the pause is settled, the time it had left when it
-    paused. A continuation consumed inside another bounded handler is still
+    The limit does not change the deadline stored on sessions, and entering it
+    sets no default deadline for runs. Only ``run_task_worker`` does that, with
+    the ``run_deadline()`` of its own limit (see ``default_run_deadline``); a
+    top-level run that took that default and pauses for a person gets back, when
+    the pause is settled, the time it had left when it paused. A run still in
+    flight at this block's ``timeout_s`` is cancelled with the block. A deadline
+    that passes earlier, the worker's default included, instead ends the run
+    ``session.interrupted``, and the block goes on without an exception: check a
+    run's outcome before you treat its work as done. To end a run as this block's
+    grace period starts, pass ``execution_deadline=limit.run_deadline()``; like any
+    explicit deadline it replaces the worker's default, even an earlier one.
+    A continuation consumed inside another bounded handler is still
     subject to that handler's limit.
     ``session_ids`` lists the sessions started inside the block (the most
     recent ones) and ``sessions_started`` counts all of them.
     ``run_task_worker(execution_timeout_s=..., execution_grace_s=...)`` wraps
     each handler call in one and settles the task when it is exceeded; a
     hand-written worker can wrap its own handler and fail its own task.
+    Inside such a worker, a handler can wrap its own work in a shorter limit, for
+    example one per task type. If that ends the handler, the task fails with the
+    same evidence as for the worker's limit.
     """
 
     def __init__(
@@ -486,6 +502,7 @@ class HandlerTimeLimit:
         """Build the error this limit raises, for code that settles it itself."""
         failure = ExecutionDeadlineExceeded(self.deadline, stage)
         failure.diagnostics["grace_seconds"] = self.grace_s
+        failure.time_limit = self
         return failure
 
     def inspection(self) -> dict[str, Any]:

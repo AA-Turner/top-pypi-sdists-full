@@ -1324,9 +1324,8 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
     """Check what the *Set Goal* card's fields only mean together.
 
     Each field is checked on its own by its kind; this is the part no single
-    field can say: which source needs what, and which time reference and mode
-    the hiding needs.  Stated here, a card that would raise at scenario setup
-    is a document error the editor shows instead.
+    field can say: which source needs what.  Stated here, a card that would
+    raise at scenario setup is a document error the editor shows instead.
     """
     params = node.params
     source = _value(node, "path_source")
@@ -2148,6 +2147,38 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
         )
 
 
+def _check_timeout_cards(
+    out: _Collector, document: ScenarioDocument, timeout: float
+) -> None:
+    """Warn about a top-level ``timeout`` FAIL card shorter than the document's.
+
+    Every top-level FAIL condition fails the run on its own, and the
+    document's ``timeout_seconds`` is registered next to them, so a shorter
+    ``timeout`` card ends the run first: raising the document's timeout, in
+    the editor or with ``scenario.timeout_seconds=...``, would then change
+    nothing (#3834).  A parameterised document is checked case by case,
+    with its expressions resolved, so a ``${t/2}`` card against a ``${t}``
+    timeout warns too.  A card nested in a composite is left alone, as it
+    need not end the run by itself.
+    """
+    for index, condition in enumerate(document.assertions.fail_conditions):
+        if condition.type != "timeout":
+            continue
+        limit = condition.params.get("timeout_seconds")
+        if isinstance(limit, bool) or not isinstance(limit, (int, float)):
+            continue
+        if math.isfinite(limit) and 0 < limit < timeout:
+            out.warn(
+                f"assertions.fail[{index}].timeout_seconds",
+                f"This Timeout card ends the run after {limit:g} s, before "
+                f"the scenario's own timeout of {timeout:g} s: raising "
+                "timeout_seconds (or scenario.timeout_seconds=...) has no "
+                "effect while it is here. Remove the card to let the "
+                "scenario's timeout decide.",
+                condition.id,
+            )
+
+
 def _plain_number(value: "float | str") -> float:
     """A number field that may hold an expression, as the concrete checks
     read it: an expression left unresolved (its own error is reported) is
@@ -2890,7 +2921,9 @@ def _check_id(out: _Collector, scenario_id: str) -> None:
         out.warn("id", f"{shared} {EXPORT_REFUSAL_NOTE}")
 
 
-def validate_document(document: ScenarioDocument) -> ValidationReport:
+def validate_document(
+    document: ScenarioDocument, *, chosen_kinds: frozenset[str] = frozenset()
+) -> ValidationReport:
     """Return every problem found in *document*.
 
     Errors block compilation and package export; warnings are advisory (an
@@ -2901,6 +2934,16 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     each expression -- and then as the concrete scenario it is at the
     parameters' defaults, at each point of its grid and at the draw points
     of each drawn parameter (:func:`_validate_parameterised`).
+
+    Args:
+        document: The scenario IR to check.
+        chosen_kinds: When *document* is one case of a written document
+            (:func:`~.parameters.resolve_document`), the ids of the entities
+            whose kind that document chooses for each case
+            (:class:`KindChoice`): a card the case leaves out on one is not
+            held to the kind it has in the case, as the written document's
+            cases are not (:attr:`_Refs.chosen_kinds`).  Read only for a
+            document with no parameter, sweep or expression.
     """
     if (
         document.parameters
@@ -2909,7 +2952,7 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     ):
         report = _validate_parameterised(document)
     else:
-        report = _validate_concrete(document)
+        report = _validate_concrete(document, chosen_kinds)
     # On the document as written: which ``enabled`` may be false, and which
     # entity's model a parameter chooses, are statements about every case,
     # which no one case's scenario holds.
@@ -2996,11 +3039,10 @@ def _validate_concrete(
             "assertions.pass",
             "The scenario needs at least one PASS condition, or it can never succeed.",
         )
-    if not document.assertions.fail_conditions:
-        out.warn(
-            "assertions.fail",
-            "No FAIL condition: without a timeout the scenario can run forever.",
-        )
+    # No warning for a document without FAIL conditions: the document's own
+    # ``timeout_seconds`` is always registered as a fail condition
+    # (``DeclarativeScenario``'s ``document_timeout``), so such a run still
+    # ends (#3834).
 
     timeout = _plain_number(document.timeout_seconds)
     if not math.isfinite(timeout) or timeout <= 0:
@@ -3008,6 +3050,8 @@ def _validate_concrete(
         out.error(
             "timeout_seconds", "The scenario timeout must be positive and finite."
         )
+    else:
+        _check_timeout_cards(out, document, timeout)
 
     _check_lanelet_slots(out, document)
     _check_required_lanelets(out, document)

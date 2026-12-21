@@ -1,7 +1,7 @@
 r'''
-# CDKTN prebuilt bindings for hashicorp/aws provider version 6.74.0
+# CDKTN prebuilt bindings for hashicorp/aws provider version 6.75.0
 
-This repo builds and publishes the [Terraform aws provider](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs) bindings for [CDK Terrain](https://cdktn.io).
+This repo builds and publishes the [Terraform aws provider](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs) bindings for [CDK Terrain](https://cdktn.io).
 
 ## Available Packages
 
@@ -44,6 +44,14 @@ The go package is generated into the [`github.com/cdktn-io/cdktn-provider-aws-go
 Where `<version>` is the version of the prebuilt provider you would like to use e.g. `v11`. The full module name can be found
 within the [go.mod](https://github.com/cdktn-io/cdktn-provider-aws-go/blob/main/aws/go.mod#L1) file.
 
+That module holds the provider itself. Resources and data sources are published as one module per group, each in its own top-level directory of the [Go repository](https://github.com/cdktn-io/cdktn-provider-aws-go):
+
+`go get github.com/cdktn-io/cdktn-provider-aws-go/<group>/<version>`
+
+and imported as `github.com/cdktn-io/cdktn-provider-aws-go/<group>/<version>/<resource>`.
+
+Keep the provider module and every group module you use on the same version. They share the provider's JavaScript assembly, which ships in the provider module, so a group module from another release may not match it at runtime.
+
 ## Docs
 
 Find auto-generated docs for this provider here:
@@ -63,7 +71,7 @@ This project is explicitly not tracking the Terraform aws provider version 1:1. 
 These are the upstream dependencies:
 
 * [CDK Terrain](https://cdktn.io) - Last official release
-* [Terraform aws provider](https://registry.terraform.io/providers/hashicorp/aws/6.74.0)
+* [Terraform aws provider](https://registry.terraform.io/providers/hashicorp/aws/6.75.0)
 * [Terraform Engine](https://terraform.io)
 
 If there are breaking changes (backward incompatible) in any of the above, the major version of this project will be bumped.
@@ -518,6 +526,8 @@ __all__ = [
     "connect_user_hierarchy_group",
     "connect_user_hierarchy_structure",
     "connect_vocabulary",
+    "continuum_collector",
+    "continuum_integration",
     "controltower_baseline",
     "controltower_control",
     "controltower_landing_zone",
@@ -1167,6 +1177,7 @@ __all__ = [
     "data_aws_subnets",
     "data_aws_synthetics_runtime_version",
     "data_aws_synthetics_runtime_versions",
+    "data_aws_timestreaminfluxdb_db_backups",
     "data_aws_timestreamwrite_database",
     "data_aws_timestreamwrite_table",
     "data_aws_transfer_connector",
@@ -1507,6 +1518,7 @@ __all__ = [
     "ephemeral_aws_secretsmanager_secret_version",
     "ephemeral_aws_ssm_parameter",
     "ephemeral_aws_sts_web_identity_token",
+    "eventbridgev2_event_bus",
     "evidently_feature",
     "evidently_launch",
     "evidently_project",
@@ -2421,6 +2433,7 @@ __all__ = [
     "synthetics_canary",
     "synthetics_group",
     "synthetics_group_association",
+    "timestreaminfluxdb_db_backup",
     "timestreaminfluxdb_db_cluster",
     "timestreaminfluxdb_db_instance",
     "timestreamquery_scheduled_query",
@@ -2997,6 +3010,8 @@ if typing.TYPE_CHECKING:
     from . import connect_user_hierarchy_group as connect_user_hierarchy_group
     from . import connect_user_hierarchy_structure as connect_user_hierarchy_structure
     from . import connect_vocabulary as connect_vocabulary
+    from . import continuum_collector as continuum_collector
+    from . import continuum_integration as continuum_integration
     from . import controltower_baseline as controltower_baseline
     from . import controltower_control as controltower_control
     from . import controltower_landing_zone as controltower_landing_zone
@@ -3646,6 +3661,7 @@ if typing.TYPE_CHECKING:
     from . import data_aws_subnets as data_aws_subnets
     from . import data_aws_synthetics_runtime_version as data_aws_synthetics_runtime_version
     from . import data_aws_synthetics_runtime_versions as data_aws_synthetics_runtime_versions
+    from . import data_aws_timestreaminfluxdb_db_backups as data_aws_timestreaminfluxdb_db_backups
     from . import data_aws_timestreamwrite_database as data_aws_timestreamwrite_database
     from . import data_aws_timestreamwrite_table as data_aws_timestreamwrite_table
     from . import data_aws_transfer_connector as data_aws_transfer_connector
@@ -3986,6 +4002,7 @@ if typing.TYPE_CHECKING:
     from . import ephemeral_aws_secretsmanager_secret_version as ephemeral_aws_secretsmanager_secret_version
     from . import ephemeral_aws_ssm_parameter as ephemeral_aws_ssm_parameter
     from . import ephemeral_aws_sts_web_identity_token as ephemeral_aws_sts_web_identity_token
+    from . import eventbridgev2_event_bus as eventbridgev2_event_bus
     from . import evidently_feature as evidently_feature
     from . import evidently_launch as evidently_launch
     from . import evidently_project as evidently_project
@@ -4900,6 +4917,7 @@ if typing.TYPE_CHECKING:
     from . import synthetics_canary as synthetics_canary
     from . import synthetics_group as synthetics_group
     from . import synthetics_group_association as synthetics_group_association
+    from . import timestreaminfluxdb_db_backup as timestreaminfluxdb_db_backup
     from . import timestreaminfluxdb_db_cluster as timestreaminfluxdb_db_cluster
     from . import timestreaminfluxdb_db_instance as timestreaminfluxdb_db_instance
     from . import timestreamquery_scheduled_query as timestreamquery_scheduled_query
@@ -5474,6 +5492,8 @@ _SUBMODULES = {
     "connect_user_hierarchy_group",
     "connect_user_hierarchy_structure",
     "connect_vocabulary",
+    "continuum_collector",
+    "continuum_integration",
     "controltower_baseline",
     "controltower_control",
     "controltower_landing_zone",
@@ -6123,6 +6143,7 @@ _SUBMODULES = {
     "data_aws_subnets",
     "data_aws_synthetics_runtime_version",
     "data_aws_synthetics_runtime_versions",
+    "data_aws_timestreaminfluxdb_db_backups",
     "data_aws_timestreamwrite_database",
     "data_aws_timestreamwrite_table",
     "data_aws_transfer_connector",
@@ -6463,6 +6484,7 @@ _SUBMODULES = {
     "ephemeral_aws_secretsmanager_secret_version",
     "ephemeral_aws_ssm_parameter",
     "ephemeral_aws_sts_web_identity_token",
+    "eventbridgev2_event_bus",
     "evidently_feature",
     "evidently_launch",
     "evidently_project",
@@ -7377,6 +7399,7 @@ _SUBMODULES = {
     "synthetics_canary",
     "synthetics_group",
     "synthetics_group_association",
+    "timestreaminfluxdb_db_backup",
     "timestreaminfluxdb_db_cluster",
     "timestreaminfluxdb_db_instance",
     "timestreamquery_scheduled_query",

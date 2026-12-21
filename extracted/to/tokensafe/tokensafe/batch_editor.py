@@ -19,6 +19,7 @@ Key capabilities:
 - Inline verify command execution (allowlisted runners, shell=False) with ANSI
   stripping and head/tail output folding.
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import os
 import re
@@ -342,6 +343,19 @@ def validate_verify_command(
         return (
             None,
             f"'{exe}' verify command only allows subcommands: {sorted(allowed_subs)}.",
+            "VERIFY_COMMAND_BLOCKED",
+        )
+
+    if exe in ("godot", "godot4"):
+        has_headless = "--headless" in args_rest
+        has_quit = "--quit" in args_rest
+        forbidden_godot = ("--script", "-s", "--eval", "--python", "--editor", "-e")
+        has_forbidden = any(a in forbidden_godot or a.startswith("--script=") for a in args_rest)
+        if has_headless and has_quit and not has_forbidden:
+            return argv, None, None
+        return (
+            None,
+            "'godot' verify command only allows headless '--headless ... --quit' without script execution flags.",
             "VERIFY_COMMAND_BLOCKED",
         )
 
@@ -1487,6 +1501,14 @@ def _execute_batch_edits_impl(
             "failed_files": []
         }
 
+    verify_off = isinstance(verify, str) and verify.strip().lower() in (
+        "off", "none", "skip", "false", "0",
+    )
+    if verify is True:
+        verify = "auto"
+    elif verify is False or verify_off:
+        verify = None
+
     verified_argv: Optional[List[str]] = None
     verify_cwd = real_base
     auto_verify_note = ""
@@ -1761,8 +1783,8 @@ def _execute_batch_edits_impl(
                         elif len(unique) > 1:
                             names = ", ".join(f"'{r}'" for _root, r in unique[:5])
                             hint = f" candidates: {names}"
-                    except Exception:
-                        pass
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('batch_editor', _ts_exc)
                 if resolved is None:
                     failed_files.append({
                         "path": rel_path,
@@ -1813,7 +1835,17 @@ def _execute_batch_edits_impl(
 
         for hunk_idx, hunk in enumerate(hunks):
             if not isinstance(hunk, dict):
-                failed_files.append({"path": rel_path, "error": f"Hunk #{hunk_idx+1} is not a valid dictionary."})
+                if hunk is None:
+                    msg = (
+                        f"Hunk #{hunk_idx+1} is not a valid dictionary "
+                        "(received null — host/JSON parse drop or malformed hunk). "
+                        "Next: resend this file with ONE hunk at a time using "
+                        "{target: 'exact line(s)', replacement: ['new line(s)']} "
+                        "and keep each hunk small."
+                    )
+                else:
+                    msg = f"Hunk #{hunk_idx+1} is not a valid dictionary (got {type(hunk).__name__})."
+                failed_files.append({"path": rel_path, "error": msg})
                 file_failed = True
                 break
 
@@ -2242,8 +2274,8 @@ def _execute_batch_edits_impl(
                 GraphEngine.invalidate_paths(cwd or ".", changed_paths)
             else:
                 GraphEngine.invalidate(cwd or ".")
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('batch_editor', _ts_exc)
     if not dry_run:
         # The bytes are on disk; an EOF drain may stop waiting for this call now.
         mark_write_phase_done()
@@ -2384,11 +2416,11 @@ def _execute_batch_edits_impl(
                     result['verify']['note'] = '; '.join(
                         part for part in (
                             _note,
-                            f'this verify takes ~{_slow:g} s; the verdict is reused while files stay unchanged',
+                            f"this verify takes ~{f'{_slow:.2f}'.rstrip('0').rstrip('.')} s; the verdict is reused while files stay unchanged",
                         ) if part
                     )
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('batch_editor', _ts_exc)
             missing = _verify_runner_missing(verified_argv, proc.returncode, raw_out)
             if proc.returncode == 5 and (_is_pytest_argv(verified_argv) or _is_unittest_argv(verified_argv)):
                 result["verify"]["passed"] = None

@@ -4,21 +4,11 @@ from ...core import protocol as core_protocol
 from .models import (
     CapabilityInvocation,
     CapabilityInvocationResult,
-    PostAgentTurnHookAccept,
-    PostAgentTurnHookInvocation,
-    PostLlmCallHookAccept,
-    PostLlmCallHookInvocation,
-    PostToolCallHookContinue,
-    PostToolCallHookInvocation,
-    PreAgentTurnHookContinue,
-    PreAgentTurnHookInvocation,
-    PreLlmCallHookContinue,
-    PreLlmCallHookInvocation,
-    PreToolCallHookContinue,
     PreToolCallHookInvocation,
-    PreToolCallHookSkip,
+    PreToolCallHookSkipNotRun,
     ProvidedToolInvocation,
     ProvidedToolInvocationFailed,
+    hook_not_run_result,
 )
 
 
@@ -28,8 +18,8 @@ class UnavailableCapabilityHandler:
     A Session restored on other code keeps the Tools and Hooks it saved (see
     `SessionRuntime.open`). Where the new code lost one, the Session goes on: a call of the
     Tool returns a tool error the model reads, and the Hook is skipped: it leaves its input as
-    it is, so a tool call a lost pre-tool-call Hook would check runs. A lost Hook never
-    blocks the Session's tool calls.
+    it is and records no Hook run, so a tool call a lost pre-tool-call Hook would check runs.
+    A lost Hook never blocks the Session's tool calls.
 
     One case refuses instead: a pre-tool-call Hook call that was already pending when the
     Session was restored (its checks waiting on an approval, say), named in
@@ -55,20 +45,11 @@ class UnavailableCapabilityHandler:
                 ),
                 content=[core_protocol.TextContentBlock(text=message)],
             )
-        if isinstance(invocation, PreAgentTurnHookInvocation):
-            return PreAgentTurnHookContinue(user_content=invocation.user_content)
-        if isinstance(invocation, PreLlmCallHookInvocation):
-            return PreLlmCallHookContinue()
-        if isinstance(invocation, PostLlmCallHookInvocation):
-            return PostLlmCallHookAccept()
-        if isinstance(invocation, PostAgentTurnHookInvocation):
-            return PostAgentTurnHookAccept()
-        if isinstance(invocation, PreToolCallHookInvocation):
-            if invocation.action_id not in self._pending_action_ids:
-                return PreToolCallHookContinue(
-                    effective_arguments=dict(invocation.tool_call.call.arguments)
-                )
-            return PreToolCallHookSkip(
+        if (
+            isinstance(invocation, PreToolCallHookInvocation)
+            and invocation.action_id in self._pending_action_ids
+        ):
+            return PreToolCallHookSkipNotRun(
                 reason=[
                     core_protocol.TextContentBlock(
                         text=(
@@ -79,9 +60,7 @@ class UnavailableCapabilityHandler:
                     )
                 ]
             )
-        if isinstance(invocation, PostToolCallHookInvocation):
-            return PostToolCallHookContinue(tool_result=invocation.tool_result)
-        raise TypeError(f"unknown capability invocation {type(invocation).__name__}")
+        return hook_not_run_result(invocation)
 
 
 __all__ = ["UnavailableCapabilityHandler"]

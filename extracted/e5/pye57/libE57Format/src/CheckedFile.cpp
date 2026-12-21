@@ -32,20 +32,33 @@
 
 #if defined( _WIN32 )
 #if defined( _MSC_VER )
-#include <codecvt>
+#include <codecvt> //  codecvt_utf8_utf16 is deprecated in C++17, removed in C++26
 #include <io.h>
+#define NOMINMAX // prevents <windows.h> to  #define min and max. Sigh ...
+// clang-format off: <windows.h> MUST be included before <stringapiset.h>
+#include <windows.h>
+#include <stringapiset.h> // Use WIN32 API to replace codecvt_utf8_utf16
+// clang-format on
 #elif defined( __GNUC__ )
+#ifndef _LARGEFILE64_SOURCE
 #define _LARGEFILE64_SOURCE
+#endif
+#ifndef __LARGE64_FILES
 #define __LARGE64_FILES
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 #else
 #error "no supported compiler defined"
 #endif
-#elif defined( __linux__ )
+#elif defined( __linux__ ) || defined( __EMSCRIPTEN__ )
+#ifndef _LARGEFILE64_SOURCE
 #define _LARGEFILE64_SOURCE
+#endif
+#ifndef __LARGE64_FILES
 #define __LARGE64_FILES
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -65,21 +78,15 @@
 #include <cstring>
 #include <fcntl.h>
 
-// This is fixed in a newer version of CRCpp.
-//    https://github.com/d-bahr/CRCpp/issues/17
-// TODO: Remove when new CRCpp is released.
-#if defined( _MSC_VER )
-// Disable warning about "conditional expression is constant".
-#pragma warning( push )
-#pragma warning( disable : 4127 )
-#endif
 #include "CRC.h"
-#if defined( _MSC_VER )
-#pragma warning( pop )
-#endif
 
 #include "CheckedFile.h"
 #include "StringFunctions.h"
+
+// Fallback
+#ifndef O_BINARY
+#define O_BINARY 0
+#endif
 
 // #define E57_CHECK_FILE_DEBUG
 #ifdef E57_CHECK_FILE_DEBUG
@@ -94,6 +101,7 @@ constexpr size_t CheckedFile::physicalPageSizeLog2;
 constexpr size_t CheckedFile::physicalPageSize;
 constexpr uint64_t CheckedFile::physicalPageSizeMask;
 constexpr size_t CheckedFile::logicalPageSize;
+constexpr size_t CheckedFile::cacheMaxPageCount;
 
 namespace
 {
@@ -165,6 +173,16 @@ public:
    void read( char *buffer, uint64_t count )
    {
       const uint64_t start = cursorStream_;
+
+      // Written as ( count > streamSize_ - start ) rather than ( start + count > streamSize_ )
+      // so the check itself cannot overflow.
+      if ( start > streamSize_ || count > streamSize_ - start )
+      {
+         throw E57_EXCEPTION2( ErrorReadFailed, "pos=" + toString( start ) +
+                                                   " count=" + toString( count ) +
+                                                   " bufferSize=" + toString( streamSize_ ) );
+      }
+
       for ( uint64_t i = 0; i < count; ++i )
       {
          buffer[i] = stream_[start + i];
@@ -185,20 +203,25 @@ CheckedFile::CheckedFile( const ustring &fileName, Mode mode, ReadChecksumPolicy
    {
       case Read:
       {
-#if defined( _MSC_VER )
          constexpr int readFlags = O_RDONLY | O_BINARY;
-#else
-         constexpr int readFlags = O_RDONLY;
-#endif
 
          fd_ = open64( fileName_, readFlags, 0 );
 
          readOnly_ = true;
 
          physicalLength_ = lseek64( 0LL, SEEK_END );
+
+         if ( physicalLength_ % 1024 != 0 )
+         {
+            throw E57_EXCEPTION2( ErrorBadInputDataSize,
+                                  "file length is " + toString( physicalLength_ ) + " bytes" );
+         }
+
          lseek64( 0, SEEK_SET );
 
          logicalLength_ = physicalToLogical( physicalLength_ );
+
+         cache_.resize( cacheMaxPageCount * physicalPageSize );
       }
       break;
 
@@ -206,11 +229,10 @@ CheckedFile::CheckedFile( const ustring &fileName, Mode mode, ReadChecksumPolicy
       {
          // File truncated to zero length if already exists
 
-#if defined( _MSC_VER )
          constexpr int writeFlags = O_RDWR | O_CREAT | O_TRUNC | O_BINARY;
+#if defined( _MSC_VER )
          constexpr int writeMode = S_IREAD | S_IWRITE;
 #else
-         constexpr int writeFlags = O_RDWR | O_CREAT | O_TRUNC;
          constexpr int writeMode = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
 #endif
 
@@ -223,6 +245,12 @@ CheckedFile::CheckedFile( const ustring &fileName, Mode mode, ReadChecksumPolicy
 CheckedFile::CheckedFile( const char *input, uint64_t size, ReadChecksumPolicy policy ) :
    fileName_( "<StreamBuffer>" ), checkSumPolicy_( policy )
 {
+   if ( size % 1024 != 0 )
+   {
+      throw E57_EXCEPTION2( ErrorBadInputDataSize,
+                            "buffer length is " + toString( size ) + " bytes" );
+   }
+
    bufView_ = new BufferView( input, size );
 
    readOnly_ = true;
@@ -236,12 +264,30 @@ CheckedFile::CheckedFile( const char *input, uint64_t size, ReadChecksumPolicy p
 int CheckedFile::open64( const ustring &fileName, int flags, int mode )
 {
 #if defined( _MSC_VER )
-   // Ref: https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/sopen-s-wsopen-s
-
    // Handle UTF-8 file names - Windows requires conversion to UTF-16
+#if ( ( defined( _MSVC_LANG ) && _MSVC_LANG >= 201703L ) || __cplusplus >= 201703L )
+   // Ref:
+   // https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-multibytetowidechar
+   std::wstring widePath;
+   int sizeUtf16 = ::MultiByteToWideChar( CP_UTF8, 0, fileName.c_str(), -1, NULL, 0 );
+   if ( sizeUtf16 > 0 )
+   {
+      widePath.resize( sizeUtf16 + 1 );
+      sizeUtf16 =
+         ::MultiByteToWideChar( CP_UTF8, 0, fileName.c_str(), -1, &widePath[0], sizeUtf16 );
+   }
+   if ( sizeUtf16 <= 0 )
+   {
+      throw E57_EXCEPTION2( ErrorOpenFailed,
+                            "Error in converting file name to UTF16. fileName=" + fileName );
+   }
+#else
+   // Until C++17
    std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
    std::wstring widePath = converter.from_bytes( fileName );
+#endif
 
+   // Ref: https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/sopen-s-wsopen-s
    int handle;
    errno_t err = _wsopen_s( &handle, widePath.c_str(), flags, _SH_DENYNO, mode );
    if ( err != 0 )
@@ -487,7 +533,7 @@ uint64_t CheckedFile::lseek64( int64_t offset, int whence )
 
 #if defined( _WIN32 )
    __int64 result = _lseeki64( fd_, offset, whence );
-#elif defined( __linux__ )
+#elif defined( __linux__ ) || defined( __EMSCRIPTEN__ )
    int64_t result = ::lseek64( fd_, offset, whence );
 #elif defined( __APPLE__ ) || defined( __BSD )
    int64_t result = ::lseek( fd_, offset, whence );
@@ -682,7 +728,7 @@ void CheckedFile::unlink()
       std::cout << "std::remove() failed, result=" << result << std::endl;
    }
 #else
-   UNUSED( result );
+   E57_UNUSED( result );
 #endif
 }
 
@@ -719,6 +765,32 @@ void CheckedFile::getCurrentPageAndOffset( uint64_t &page, size_t &pageOffset, O
    }
 }
 
+void CheckedFile::readPhysicalPagesFromFile( char *page_buffer, uint64_t page, uint64_t pageCount )
+{
+#ifdef E57_CHECK_FILE_DEBUG
+   assert( ( bufView_ == nullptr ) && ( fd >= 0 ) );
+#endif
+
+   unsigned int bytes = static_cast<unsigned int>( pageCount * physicalPageSize );
+
+   // Seek to start of physical page
+   seek( page * physicalPageSize, Physical );
+
+#if defined( _MSC_VER )
+   int result = ::_read( fd_, page_buffer, bytes );
+#elif defined( __GNUC__ )
+   ssize_t result = ::read( fd_, page_buffer, bytes );
+#else
+#error "no supported compiler defined"
+#endif
+
+   if ( result < 0 || static_cast<size_t>( result ) != bytes )
+   {
+      throw E57_EXCEPTION2( ErrorReadFailed,
+                            "fileName=" + fileName_ + " result=" + toString( result ) );
+   }
+}
+
 void CheckedFile::readPhysicalPage( char *page_buffer, uint64_t page )
 {
 #ifdef E57_VERBOSE
@@ -731,28 +803,33 @@ void CheckedFile::readPhysicalPage( char *page_buffer, uint64_t page )
    assert( page * physicalPageSize < physicalLength );
 #endif
 
-   // Seek to start of physical page
-   seek( page * physicalPageSize, Physical );
-
    if ( ( fd_ < 0 ) && ( bufView_ != nullptr ) )
    {
+      // Seek to start of physical page
+      seek( page * physicalPageSize, Physical );
       bufView_->read( page_buffer, physicalPageSize );
       return;
    }
 
-#if defined( _MSC_VER )
-   int result = ::_read( fd_, page_buffer, physicalPageSize );
-#elif defined( __GNUC__ )
-   ssize_t result = ::read( fd_, page_buffer, physicalPageSize );
-#else
-#error "no supported compiler defined"
-#endif
-
-   if ( result < 0 || static_cast<size_t>( result ) != physicalPageSize )
+   if ( readOnly_ )
    {
-      throw E57_EXCEPTION2( ErrorReadFailed,
-                            "fileName=" + fileName_ + " result=" + toString( result ) );
+      bool hit = page >= cacheFirstPage_ && page < cacheFirstPage_ + cachePageCount_;
+      if ( !hit )
+      {
+         uint64_t maxPage = physicalLength_ / physicalPageSize;
+         cacheFirstPage_ = page;
+         cachePageCount_ = page < maxPage
+                              ? std::min( cacheMaxPageCount, static_cast<size_t>( maxPage - page ) )
+                              : 1;
+
+         readPhysicalPagesFromFile( cache_.data(), cacheFirstPage_, cachePageCount_ );
+      }
+      memcpy( page_buffer, cache_.data() + ( page - cacheFirstPage_ ) * physicalPageSize,
+              physicalPageSize );
+      return;
    }
+
+   readPhysicalPagesFromFile( page_buffer, page, 1 );
 }
 
 void CheckedFile::writePhysicalPage( char *page_buffer, uint64_t page )

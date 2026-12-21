@@ -1,34 +1,78 @@
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+import { UserEvent, event, server_event } from "@bokehjs/core/bokeh_events";
+import { Signal } from "@bokehjs/core/signaling";
+import { assert } from "@bokehjs/core/util/assert";
 import { div } from "@bokehjs/core/dom";
 import { HTMLBox, HTMLBoxView } from "./layout";
 import { ID } from "./util";
 import ace_css from "styles/models/ace.css";
+const identifier = /[a-zA-Z_0-9$\u00A2-\u2000\u2070-\uFFFF]/;
+const word = new RegExp(`^${identifier.source}+$`);
+let AceCommand = class AceCommand extends UserEvent {
+};
+AceCommand = __decorate([
+    server_event("ace_command")
+], AceCommand);
+let AceEvent = class AceEvent extends UserEvent {
+};
+AceEvent = __decorate([
+    event("ace_event")
+], AceEvent);
 export class AcePlotView extends HTMLBoxView {
-    _editor;
+    _ace_editor = null;
     _langTools;
+    _default_completers;
+    _pending;
+    _editing = false;
     _modelist;
     _container;
     _marker_ids = [];
     _gutter_marks = [];
+    get _editor() {
+        assert(this._ace_editor != null, "the editor is only available once the view rendered");
+        return this._ace_editor;
+    }
     connect_signals() {
         super.connect_signals();
         const { code, theme, language, filename, print_margin, annotations, markers, soft_tabs, indent, readonly, keyboard_accessible, soft_wrap } = this.model.properties;
-        this.on_change(code, () => this._update_code_from_model());
-        this.on_change(theme, () => this._update_theme());
-        this.on_change(language, () => this._update_language());
-        this.on_change(filename, () => this._update_filename());
-        this.on_change(print_margin, () => this._update_print_margin());
-        this.on_change(annotations, () => this._add_annotations());
-        this.on_change(markers, () => this._update_markers());
-        this.on_change(indent, () => this._editor.setOptions({ tabSize: this.model.indent }));
-        this.on_change(soft_tabs, () => this._editor.setOptions({ useSoftTabs: this.model.soft_tabs }));
-        this.on_change(keyboard_accessible, () => this._editor.setOptions({ enableKeyboardAccessibility: this.model.keyboard_accessible }));
-        this.on_change(soft_wrap, () => this._editor.setOptions({ wrap: this.model.soft_wrap }));
-        this.on_change(readonly, () => this._update_readonly());
+        const { cursor, completions, run_key, format_key } = this.model.properties;
+        // A view that was built but never rendered has no editor to update.
+        const rendered = (fn) => (...args) => {
+            if (this._ace_editor != null) {
+                fn(...args);
+            }
+        };
+        this.connect(this.model.command, rendered((data) => this._command(data)));
+        this.on_change(cursor, rendered(() => this._update_cursor()));
+        this.on_change(completions, rendered(() => this._update_completions()));
+        this.on_change([run_key, format_key, this.model.properties.on_keyup], rendered(() => this._update_shortcuts()));
+        this.on_change(code, rendered(() => this._update_code_from_model()));
+        this.on_change(theme, rendered(() => this._update_theme()));
+        this.on_change(language, rendered(() => this._update_language()));
+        this.on_change(filename, rendered(() => this._update_filename()));
+        this.on_change(print_margin, rendered(() => this._update_print_margin()));
+        this.on_change(annotations, rendered(() => this._add_annotations()));
+        this.on_change(markers, rendered(() => this._update_markers()));
+        this.on_change(indent, rendered(() => this._editor.setOptions({ tabSize: this.model.indent })));
+        this.on_change(soft_tabs, rendered(() => this._editor.setOptions({ useSoftTabs: this.model.soft_tabs })));
+        this.on_change(keyboard_accessible, rendered(() => this._editor.setOptions({ enableKeyboardAccessibility: this.model.keyboard_accessible })));
+        this.on_change(soft_wrap, rendered(() => this._editor.setOptions({ wrap: this.model.soft_wrap })));
+        this.on_change(readonly, rendered(() => this._update_readonly()));
     }
     stylesheets() {
         return [...super.stylesheets(), ace_css];
     }
+    remove() {
+        this._ace_editor?.destroy();
+        super.remove();
+    }
     render() {
+        this._ace_editor?.destroy();
         super.render();
         this._container = div({
             id: ID(),
@@ -39,8 +83,16 @@ export class AcePlotView extends HTMLBoxView {
             },
         });
         this.shadow_el.append(this._container);
+        // ace.css transitions the background of the 'panel' theme, so that a
+        // change of the color scheme or the CSS variables, e.g. once a theme
+        // stylesheet loads, ends in a transition.
+        this._container.addEventListener("transitionend", (event) => {
+            if (event.target === this._container) {
+                this._update_dark();
+            }
+        });
         this._container.textContent = this.model.code;
-        this._editor = ace.edit(this._container);
+        this._ace_editor = ace.edit(this._container);
         this._editor.renderer.attachToShadowRoot();
         this._langTools = ace.require("ace/ext/language_tools");
         this._modelist = ace.require("ace/ext/modelist");
@@ -53,6 +105,8 @@ export class AcePlotView extends HTMLBoxView {
             enableSnippets: true,
             fontFamily: "monospace", //hack for cursor position
         });
+        this._default_completers = this._editor.completers;
+        this._update_completions();
         this._update_theme();
         this._update_filename();
         this._update_language();
@@ -61,48 +115,211 @@ export class AcePlotView extends HTMLBoxView {
         this._gutter_marks = [];
         this._update_markers();
         this._editor.setShowPrintMargin(this.model.print_margin);
-        const { on_keyup } = this.model;
+        this._update_cursor();
+        this._editor.selection.on("changeCursor", () => this._sync_cursor());
         this._editor.on("change", () => {
-            // code_input must reach the server before code: the server copies
-            // value into value_input, so a trailing code_input could overwrite
-            // a newer value_input set from Python.
-            this._update_code_input_from_editor();
-            if (on_keyup) {
-                this._update_code_from_editor();
+            if (!this._editing) {
+                this._sync_code(this.model.on_keyup);
             }
         });
-        if (!on_keyup) {
-            this._editor.on("blur", () => this._update_code_from_editor());
-            this._editor.commands.addCommand({
+        this._editor.on("blur", () => {
+            if (!this.model.on_keyup) {
+                this._sync_code(true);
+            }
+        });
+        this._update_shortcuts();
+    }
+    _update_shortcuts() {
+        const { commands } = this._editor;
+        commands.removeCommand("updateCodeFromEditor");
+        if (!this.model.on_keyup) {
+            commands.addCommand({
                 name: "updateCodeFromEditor",
                 bindKey: { win: "Ctrl-Enter", mac: "Command-Enter" },
-                exec: () => {
-                    this._update_code_from_editor();
-                },
+                exec: () => this._sync_code(true),
             });
+        }
+        for (const action of ["run", "format"]) {
+            const name = `panel-${action}`;
+            const bindKey = this.model[`${action}_key`];
+            commands.removeCommand(name);
+            if (bindKey != null && bindKey !== "") {
+                commands.addCommand({
+                    name, bindKey,
+                    exec: () => {
+                        this._editor.completer?.detach();
+                        this._sync_code(true);
+                        this.model.trigger_event(new AceEvent({ data: { action } }));
+                    },
+                });
+            }
+        }
+    }
+    _sync_completion = ({ command, editor }) => {
+        const completer = editor.completer;
+        // An open popup keeps filtering from its original start, even across operators.
+        if (command.name === "insertstring" && !identifier.test(editor.session.getPrecedingCharacter())) {
+            completer?.detach();
+        }
+        else if (completer?.activated === true && command.readOnly === true && !this._in_word(completer.base)) {
+            // Moving or selecting past the word must not restart completion on another one.
+            completer.detach();
+        }
+        else if (completer?.activated === true && completer.changeTimer.isPending()) {
+            // Ace refilters the popup on a timer, which queued key events run
+            // before, so Enter could insert the match over a stale prefix.
+            completer.changeTimer.cancel();
+            if (completer.completions == null) {
+                // Before the first results arrive the timer would gather again on a
+                // new anchor and never show the popup. The pending request shows it
+                // and asks again if the prefix has moved on.
+                return;
+            }
+            const { completions } = completer;
+            const pending = this._pending != null;
+            completer.updateCompletions(true);
+            // When the keywords run out Python may still match, but a sole exact
+            // match also closes the popup and must stay closed so Enter starts a
+            // new line and an accepted match is not reopened.
+            if (pending && completions.filtered.length === 0) {
+                this._restart_completion();
+            }
+        }
+    };
+    // Ace only handles Escape once the popup is open, so a completion still
+    // waiting for Python would open after it.
+    _escape_completion = {
+        handleKeyboard: (_data, hashId, keyString) => {
+            const { completer } = this._editor;
+            if (hashId === 0 && keyString === "esc" && completer?.activated === true) {
+                completer.detach();
+            }
+        },
+    };
+    _update_completions() {
+        const { completions } = this.model;
+        this._editor.commands.off("afterExec", this._sync_completion);
+        this._editor.keyBinding.removeKeyboardHandler(this._escape_completion);
+        this._editor.completer?.detach();
+        this._pending = undefined;
+        this._editor.setOptions({ enableLiveAutocompletion: completions != null });
+        if (completions == null) {
+            this._editor.completers = this._default_completers;
+            return;
+        }
+        this._editor.commands.on("afterExec", this._sync_completion);
+        this._editor.keyBinding.addKeyboardHandler(this._escape_completion);
+        const words = {
+            identifierRegexps: [identifier],
+            getCompletions: (_editor, _session, _position, prefix, callback) => {
+                if (Array.isArray(completions)) {
+                    callback(null, completions.map((item) => ({ ...item, score: 1000 })));
+                }
+                else {
+                    this._request_completions(prefix, callback);
+                }
+            },
+            cancel: () => { this._pending = undefined; },
+        };
+        this._editor.completers = [words, this._langTools.keyWordCompleter];
+    }
+    _request_completions(prefix, callback) {
+        const request = ID();
+        this._pending = { request, prefix, callback };
+        this.model.trigger_event(new AceEvent({ data: { action: "complete", prefix, request } }));
+    }
+    _in_word(base) {
+        const editor = this._editor;
+        const current = editor.session.getTextRange({ start: base, end: editor.getCursorPosition() });
+        return current === "" || word.test(current);
+    }
+    _restart_completion() {
+        const editor = this._editor;
+        const completer = editor.completer;
+        if (identifier.test(editor.session.getPrecedingCharacter()) && "showPopup" in completer) {
+            completer.showPopup(editor);
+        }
+        else {
+            completer.detach();
+        }
+    }
+    _command(data) {
+        const editor = this._editor;
+        if (data.command === "focus") {
+            editor.focus();
+            editor.renderer.scrollCursorIntoView();
+        }
+        else if (data.command === "complete") {
+            if (this._pending?.request !== data.request) {
+                return;
+            }
+            const { prefix, callback } = this._pending;
+            this._pending = undefined;
+            const { base } = editor.completer;
+            const current = editor.session.getTextRange({ start: base, end: editor.getCursorPosition() });
+            if (current === prefix) {
+                callback(null, data.items.map((item) => ({ ...item, score: 1000 })));
+            }
+            else if (word.test(current)) {
+                this._request_completions(current, callback);
+            }
+            else {
+                // Indenting or pasting moved the cursor past the anchored word.
+                this._restart_completion();
+            }
+        }
+        else {
+            this._replace(data.text, data.start, data.end);
+        }
+    }
+    _replace(text, start, end) {
+        const { session } = this._editor;
+        const last = session.getLength() - 1;
+        const [row, column] = start ?? [0, 0];
+        const [end_row, end_column] = end ?? [last, session.getLine(last).length];
+        const range = new ace.Range(row, column, end_row, end_column);
+        this._edit(() => {
+            session.markUndoGroup();
+            session.replace(range, text);
+            session.markUndoGroup();
+        }, start == null);
+        this._sync_code(true);
+    }
+    _edit(edit, preserve_cursor) {
+        const cursor = this._editor.getCursorPosition();
+        // Ace emits separate changes for removal and insertion.
+        this._editing = true;
+        try {
+            edit();
+            this._editor.clearSelection();
+            if (preserve_cursor) {
+                this._editor.moveCursorToPosition(cursor);
+            }
+        }
+        finally {
+            this._editing = false;
+        }
+        this._sync_cursor();
+    }
+    _sync_cursor() {
+        if (!this._editing) {
+            const { row, column } = this._editor.getCursorPosition();
+            this.model.cursor = [row, column];
+        }
+    }
+    _update_cursor() {
+        const [row, column] = this.model.cursor;
+        const pos = this._editor.getCursorPosition();
+        if (row !== pos.row || column !== pos.column) {
+            this._editor.gotoLine(row + 1, column, false);
+            this._sync_cursor();
         }
     }
     _update_code_from_model() {
-        if (this._editor && this._editor.getValue() != this.model.code) {
-            // Save the current cursor position
-            const cursorPosition = this._editor.getCursorPosition();
+        if (this._editor.getValue() != this.model.code) {
             const scrollTop = this._editor.session.getScrollTop();
             const scrollLeft = this._editor.session.getScrollLeft();
-            // Update the value without selecting all text
-            // The second parameter (-1) keeps cursor where it is
-            this._editor.setValue(this.model.code, -1);
-            // Restore cursor position only if it's valid in the new content
-            const newRowCount = this._editor.session.getLength();
-            if (cursorPosition.row < newRowCount) {
-                const newRowLength = this._editor.session.getLine(cursorPosition.row).length;
-                const newColumn = Math.min(cursorPosition.column, newRowLength);
-                this._editor.moveCursorToPosition({ row: cursorPosition.row, column: newColumn });
-            }
-            else {
-                // If the cursor was beyond the new document length, move to end
-                this._editor.moveCursorToPosition({ row: newRowCount - 1, column: this._editor.session.getLine(newRowCount - 1).length });
-            }
-            this._editor.clearSelection();
+            this._edit(() => this._editor.setValue(this.model.code, -1), true);
             this._editor.session.setScrollTop(scrollTop);
             this._editor.session.setScrollLeft(scrollLeft);
         }
@@ -155,20 +372,41 @@ export class AcePlotView extends HTMLBoxView {
     _update_print_margin() {
         this._editor.setShowPrintMargin(this.model.print_margin);
     }
-    _update_code_from_editor() {
-        if (this._editor.getValue() != this.model.code) {
-            this.model.code = this._editor.getValue();
-        }
-    }
-    _update_code_input_from_editor() {
-        if (this._editor.getValue() != this.model.code_input) {
-            this.model.code_input = this._editor.getValue();
+    _sync_code(commit) {
+        const code = this._editor.getValue();
+        // Python copies value into value_input, so send code_input first.
+        this.model.code_input = code;
+        if (commit) {
+            this.model.code = code;
         }
     }
     _update_theme() {
-        if (this._editor) {
+        if (this.model.theme === "panel") {
+            // ace.css, installed in the shadow root, styles the theme, so there
+            // is no CSS for Ace to inject.
+            const theme = { cssClass: "ace-panel", cssText: "", isDark: false };
+            this._editor.setTheme(theme, () => this._update_dark());
+        }
+        else {
             this._editor.setTheme(`ace/theme/${this.model.theme}`);
         }
+    }
+    _update_dark() {
+        // Whether the 'panel' theme is dark depends on the CSS variables and the
+        // color scheme, so Ace's dark styles follow the computed background.
+        const renderer = this._editor.renderer;
+        if (renderer.theme?.cssClass !== "ace-panel") {
+            return;
+        }
+        const bg = getComputedStyle(this._editor.container).backgroundColor;
+        const channels = (bg.match(/[\d.]+/g) ?? []).map(Number);
+        if (!bg.startsWith("rgb") || channels.length < 3 || channels[3] === 0) {
+            return;
+        }
+        const [r, g, b] = channels;
+        const dark = (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
+        renderer.theme.isDark = dark;
+        this._editor.container.classList.toggle("ace_dark", dark);
     }
     _update_filename() {
         if (this.model.filename) {
@@ -192,22 +430,29 @@ export class AcePlotView extends HTMLBoxView {
     }
     after_layout() {
         super.after_layout();
-        if (this._editor !== undefined) {
-            this._editor.resize();
+        if (this._ace_editor != null) {
+            this._ace_editor.resize();
+            this._update_dark();
         }
     }
 }
 export class AcePlot extends HTMLBox {
-    constructor(attrs) {
-        super(attrs);
+    command = new Signal(this, "command");
+    initialize() {
+        super.initialize();
+        this.on_event(AceCommand, (event) => this.command.emit(event.values.data));
     }
     static __module__ = "panel.models.ace";
     static {
         this.prototype.default_view = AcePlotView;
-        this.define(({ Any, Bool, Int, List, Str, Nullable }) => ({
+        this.define(({ Any, Bool, Enum, Int, List, Str, Nullable, Or, Tuple }) => ({
             annotations: [List(Any), []],
             code: [Str, ""],
             code_input: [Str, ""],
+            completions: [Nullable(Or(Enum("python"), List(Any))), null],
+            cursor: [Tuple(Int, Int), [0, 0]],
+            format_key: [Nullable(Str), null],
+            run_key: [Nullable(Str), null],
             filename: [Nullable(Str), null],
             indent: [Int, 4],
             keyboard_accessible: [Bool, false],

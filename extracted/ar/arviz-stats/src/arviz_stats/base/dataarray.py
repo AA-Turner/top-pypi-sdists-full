@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines
 """Class with dataarray functions.
 
 "dataarray" functions take :class:`xarray.DataArray` as inputs.
@@ -17,6 +18,7 @@ from arviz_stats.validate import (
     validate_dims,
     validate_dims_chain_draw_axis,
     validate_prob,
+    validate_tail_prob,
 )
 
 
@@ -74,12 +76,14 @@ class BaseDataArray:
             },
         ).assign_coords({"ci_bound": hdi_coord})
 
-    def ess(self, da, sample_dims=None, method="bulk", relative=False, prob=None):
+    def ess(self, da, sample_dims=None, method="bulk", relative=False, prob=None, circular=False):
         """Compute ess on DataArray input."""
         dims, chain_axis, draw_axis = validate_dims_chain_draw_axis(sample_dims)
         if method in ("tail", "local") and isinstance(prob, Sequence):
             prob = (validate_prob(prob[0], allow_0=True), validate_prob(prob[1]))
-        elif method in ("tail", "quantile"):
+        elif method == "tail":
+            prob = validate_tail_prob(prob)
+        elif method == "quantile":
             prob = validate_ci_prob(prob)
         return apply_ufunc(
             self.array_class.ess,
@@ -90,6 +94,7 @@ class BaseDataArray:
                 "method": method,
                 "relative": relative,
                 "prob": prob,
+                "circular": circular,
                 "chain_axis": chain_axis,
                 "draw_axis": draw_axis,
             },
@@ -106,7 +111,7 @@ class BaseDataArray:
             func_kwargs={"relative": relative},
         )
 
-    def rhat(self, da, sample_dims=None, method="bulk"):
+    def rhat(self, da, sample_dims=None, method="bulk", circular=False):
         """Compute rhat on DataArray input."""
         dims = validate_dims(sample_dims)
         if len(dims) != 2:
@@ -116,7 +121,7 @@ class BaseDataArray:
             da,
             input_core_dims=[dims],
             output_core_dims=[[]],
-            kwargs={"method": method, "chain_axis": -2, "draw_axis": -1},
+            kwargs={"method": method, "circular": circular, "chain_axis": -2, "draw_axis": -1},
         )
 
     def rhat_nested(self, da, superchain_ids, sample_dims=None, method="rank"):
@@ -349,8 +354,8 @@ class BaseDataArray:
         grid_len : int, default 512
             Number of points on the KDE grid.
         **kwargs : any, optional
-            Additional keyword arguments forwarded to the array or dataarray interface.
-            See :func:`arviz_stats.base.array_stats.kde` for the full list of supported arguments.
+            Additional keyword arguments forwarded to :meth:`arviz_stats.base.array_stats.kde`.
+            See that method for supported options such as ``bw`` and ``cumulative``.
 
         Returns
         -------
@@ -618,12 +623,12 @@ class BaseDataArray:
             warnings.warn("dims are ignored if factor is auto")
         if factor == "auto":
             factor = self.thin_factor(da)
-            sample_dims = "draw"
+            sample_dims = rcParams["data.sample_dims"][-1]
 
         elif isinstance(factor, (float | int)):
             if sample_dims is None:
-                sample_dims = rcParams["data.sample_dims"]
-            if not isinstance(sample_dims, str):
+                sample_dims = rcParams["data.sample_dims"][-1]
+            elif not isinstance(sample_dims, str):
                 if len(sample_dims) >= 2:
                     raise ValueError("dims must be of length 1")
                 if len(sample_dims) == 1:
@@ -637,15 +642,16 @@ class BaseDataArray:
 
         return da.sel({sample_dims: slice(None, None, factor)})
 
-    def pareto_min_ss(self, da, sample_dims=None):
+    def pareto_min_ss(self, da, sample_dims=None, prob=None):
         """Compute the minimum effective sample size."""
         dims, chain_axis, draw_axis = validate_dims_chain_draw_axis(sample_dims)
+        prob = validate_tail_prob(prob)
         return apply_ufunc(
             self.array_class.pareto_min_ss,
             da,
             input_core_dims=[dims],
             output_core_dims=[[]],
-            kwargs={"chain_axis": chain_axis, "draw_axis": draw_axis},
+            kwargs={"chain_axis": chain_axis, "draw_axis": draw_axis, "prob": prob},
         )
 
     def psislw(self, da, r_eff=1, dim=None):
@@ -667,16 +673,19 @@ class BaseDataArray:
             self.array_class.bfmi,
             da,
             input_core_dims=[dims],
-            output_core_dims=[[dims[chain_axis]]],
+            output_core_dims=[dims[:-1]],
             kwargs={
                 "chain_axis": chain_axis,
                 "draw_axis": draw_axis,
             },
         )
 
-    def pareto_khat(self, da, sample_dims=None, r_eff=None, tail="both", log_weights=False):
+    def pareto_khat(
+        self, da, sample_dims=None, r_eff=None, tail="both", log_weights=False, prob=None
+    ):
         """Compute Pareto k-hat diagnostic on DataArray input."""
         dims, chain_axis, draw_axis = validate_dims_chain_draw_axis(sample_dims)
+        prob = validate_tail_prob(prob)
         return apply_ufunc(
             self.array_class.pareto_khat,
             da,
@@ -688,6 +697,7 @@ class BaseDataArray:
                 "r_eff": r_eff,
                 "tail": tail,
                 "log_weights": log_weights,
+                "prob": prob,
             },
             dask="parallelized",
             output_dtypes=[float],
@@ -998,6 +1008,54 @@ class BaseDataArray:
         )
         return pit_values, pareto_k
 
+    def loo_resample(
+        self,
+        da,
+        log_weights,
+        sample_dims=None,
+        random_state=None,
+    ):
+        """Resample posterior or posterior predictive draws using PSIS-LOO weights.
+
+        Parameters
+        ----------
+        da : DataArray
+            Posterior or posterior predictive samples.
+        log_weights : DataArray
+            Pre-computed PSIS log weights with matching sample coordinates.
+            Dimensions of `da` absent from `log_weights` are resampled jointly.
+        sample_dims : str or sequence of str, optional
+            Sample dimensions. Defaults to ``rcParams["data.sample_dims"]``.
+        random_state : int or Generator, optional
+            Random seed or Generator for resampling. If None, uses seed 31247.
+
+        Returns
+        -------
+        resampled : DataArray
+            Resampled draws with dimensions ``(*sample_dims, *obs_dims)``. When
+            ``sample_dims`` has two dimensions, the first dimension has length 1 and the
+            second has length equal to the total number of input samples.
+        """
+        dims, chain_axis, draw_axis = validate_dims_chain_draw_axis(sample_dims)
+        draw_dim = dims[-1]
+        resampled = apply_ufunc(
+            self.array_class.loo_resample,
+            da,
+            log_weights,
+            input_core_dims=[dims, dims],
+            output_core_dims=[["__sample__"]],
+            kwargs={
+                "chain_axis": chain_axis,
+                "draw_axis": draw_axis,
+                "random_state": random_state,
+            },
+        ).rename({"__sample__": draw_dim})
+        n_draws = resampled.sizes[draw_dim]
+        if len(dims) == 2:
+            resampled = resampled.expand_dims({dims[0]: np.arange(1)})
+        resampled = resampled.assign_coords({draw_dim: np.arange(n_draws)}).transpose(*dims, ...)
+        return resampled.rename(da.name)
+
     def loo_expectation(
         self,
         da,
@@ -1184,16 +1242,91 @@ class BaseDataArray:
             random_state=random_state,
         )
 
-    def power_scale_lw(self, da, alpha=0, dim=None):
+    def log_lik_nonfactorized(
+        self,
+        da,
+        mean,
+        cov=None,
+        prec=None,
+        chol=None,
+        lower=True,
+        df=None,
+        dims=None,
+        sample_dims=None,
+    ):
+        """Compute pointwise conditional log-likelihoods on DataArray input.
+
+        Parameters
+        ----------
+        da : DataArray
+            Observed values.
+        mean : DataArray or scalar
+            Mean of the multivariate normal or Student-t.
+        cov : DataArray, optional
+            Covariance matrix of the multivariate normal or scale matrix of the
+            multivariate Student-t.
+        prec : DataArray, optional
+            Precision matrix, the inverse of cov.
+        chol : DataArray, optional
+            Cholesky factor of cov.
+        lower : bool, default True
+            Whether chol is the lower triangular factor. If False, it is the upper one.
+        df : DataArray or scalar, optional
+            Degrees of freedom of the multivariate Student-t. If None, the distribution
+            is multivariate normal.
+        dims : list of str, optional
+            The two matrix dimensions of cov, prec or chol. Defaults to its dimensions
+            that are not in sample_dims.
+        sample_dims : list of str, optional
+            Sample dimensions. Defaults to ["chain", "draw"].
+
+        Returns
+        -------
+        log_lik : DataArray
+            Log-likelihood of each observation given all the others.
+        """
+        matrices = [matrix for matrix in (cov, prec, chol) if matrix is not None]
+        if len(matrices) != 1:
+            raise ValueError("Exactly one of `cov`, `prec` and `chol` must be provided.")
+        sample_dims = validate_dims(sample_dims)
+        if dims is None:
+            dims = [dim for dim in matrices[0].dims if dim not in sample_dims]
+        if len(dims) != 2:
+            raise ValueError(f"`dims` must contain the two matrix dimensions, got {list(dims)}")
+        obs_dims = [dim for dim in da.dims if dim in dims] or list(da.dims)
+
+        resid = da - mean
+        extra_dims = [dim for dim in resid.dims if dim not in (*da.dims, *sample_dims)]
+        if extra_dims:
+            raise ValueError(
+                f"`mean` has dimensions {extra_dims} that are neither sample dimensions "
+                f"nor dimensions of the observed data {list(da.dims)}"
+            )
+
+        return apply_ufunc(
+            self.array_class.log_lik_nonfactorized,
+            resid,
+            0,
+            cov,
+            prec,
+            chol,
+            lower,
+            df,
+            input_core_dims=[obs_dims, [], list(dims), list(dims), list(dims), [], []],
+            output_core_dims=[obs_dims],
+        ).rename(da.name)
+
+    def power_scale_lw(self, da, alpha=0, dim=None, prob=None):
         """Compute log weights for power-scaling component by alpha."""
         dims = validate_dims(dim)
+        prob = validate_tail_prob(prob)
         return apply_ufunc(
             self.array_class.power_scale_lw,
             da,
             alpha,
             input_core_dims=[dims, []],
-            output_core_dims=[dims],
-            kwargs={"axis": np.arange(-len(dims), 0, 1)},
+            output_core_dims=[dims, []],
+            kwargs={"axis": np.arange(-len(dims), 0, 1), "prob": prob},
         )
 
     def power_scale_sense(self, da, lower_w, upper_w, lower_alpha, upper_alpha, sample_dims=None):
@@ -1217,6 +1350,41 @@ class BaseDataArray:
             da,
             input_core_dims=[dims],
             output_core_dims=[dims],
+        )
+
+    def bayesian_r2(self, da, scale, sample_dims=None, scale_kind="sd", circular=False):
+        """Compute Bayesian :math:`R^2` on DataArray input."""
+        dims = validate_dims(sample_dims)
+        obs_dims = [dim for dim in da.dims if dim not in dims]
+        return apply_ufunc(
+            self.array_class.bayesian_r2,
+            da,
+            scale,
+            input_core_dims=[obs_dims, []],
+            output_core_dims=[[]],
+            kwargs={
+                "scale_kind": scale_kind,
+                "circular": circular,
+                "axis": np.arange(-len(obs_dims), 0, 1),
+            },
+        )
+
+    def residual_r2(self, da, y_obs, sample_dims=None, circular=False):
+        """Compute residual :math:`R^2` on DataArray input."""
+        dims = validate_dims(sample_dims)
+        obs_dims = [dim for dim in da.dims if dim not in dims]
+        if set(y_obs.dims) != set(obs_dims):
+            raise ValueError(
+                f"Dimensions of the observed data {list(y_obs.dims)} must match "
+                f"the non-sample dimensions of the predictions {obs_dims}"
+            )
+        return apply_ufunc(
+            self.array_class.residual_r2,
+            y_obs,
+            da,
+            input_core_dims=[obs_dims, obs_dims],
+            output_core_dims=[[]],
+            kwargs={"circular": circular, "axis": np.arange(-len(obs_dims), 0, 1)},
         )
 
     def mean(self, da, round_to=None, skipna=False, dim=None):

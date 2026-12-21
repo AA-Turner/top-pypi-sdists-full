@@ -5,7 +5,7 @@ kwargs = json.loads(
     """
 {
     "name": "cdktn-provider-aws",
-    "version": "26.1.0",
+    "version": "27.0.0",
     "description": "Prebuilt aws Provider for CDK Terrain (cdktn)",
     "license": "MPL-2.0",
     "url": "https://github.com/cdktn-io/cdktn-provider-aws.git",
@@ -428,6 +428,8 @@ kwargs = json.loads(
         "cdktn_provider_aws.connect_user_hierarchy_group",
         "cdktn_provider_aws.connect_user_hierarchy_structure",
         "cdktn_provider_aws.connect_vocabulary",
+        "cdktn_provider_aws.continuum_collector",
+        "cdktn_provider_aws.continuum_integration",
         "cdktn_provider_aws.controltower_baseline",
         "cdktn_provider_aws.controltower_control",
         "cdktn_provider_aws.controltower_landing_zone",
@@ -1077,6 +1079,7 @@ kwargs = json.loads(
         "cdktn_provider_aws.data_aws_subnets",
         "cdktn_provider_aws.data_aws_synthetics_runtime_version",
         "cdktn_provider_aws.data_aws_synthetics_runtime_versions",
+        "cdktn_provider_aws.data_aws_timestreaminfluxdb_db_backups",
         "cdktn_provider_aws.data_aws_timestreamwrite_database",
         "cdktn_provider_aws.data_aws_timestreamwrite_table",
         "cdktn_provider_aws.data_aws_transfer_connector",
@@ -1417,6 +1420,7 @@ kwargs = json.loads(
         "cdktn_provider_aws.ephemeral_aws_secretsmanager_secret_version",
         "cdktn_provider_aws.ephemeral_aws_ssm_parameter",
         "cdktn_provider_aws.ephemeral_aws_sts_web_identity_token",
+        "cdktn_provider_aws.eventbridgev2_event_bus",
         "cdktn_provider_aws.evidently_feature",
         "cdktn_provider_aws.evidently_launch",
         "cdktn_provider_aws.evidently_project",
@@ -2331,6 +2335,7 @@ kwargs = json.loads(
         "cdktn_provider_aws.synthetics_canary",
         "cdktn_provider_aws.synthetics_group",
         "cdktn_provider_aws.synthetics_group_association",
+        "cdktn_provider_aws.timestreaminfluxdb_db_backup",
         "cdktn_provider_aws.timestreaminfluxdb_db_cluster",
         "cdktn_provider_aws.timestreaminfluxdb_db_instance",
         "cdktn_provider_aws.timestreamquery_scheduled_query",
@@ -2499,7 +2504,7 @@ kwargs = json.loads(
     ],
     "package_data": {
         "cdktn_provider_aws._jsii": [
-            "provider-aws@26.1.0.jsii.tgz"
+            "provider-aws@27.0.0.jsii.tgz"
         ],
         "cdktn_provider_aws": [
             "py.typed"
@@ -2507,7 +2512,7 @@ kwargs = json.loads(
     },
     "python_requires": ">=3.10",
     "install_requires": [
-        "cdktn>=0.25.0, <0.26.0",
+        "cdktn>=0.25.3, <0.26.0",
         "constructs>=10.6.0, <11.0.0",
         "jsii>=1.142.0, <2.0.0",
         "publication>=0.0.3"

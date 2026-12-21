@@ -198,6 +198,8 @@ __all__ = [
     "NotEnoughSpaceException",
     "TemplateException",
     "BuildException",
+    "RegistryAuthenticationException",
+    "InvalidImageReferenceException",
     "FileUploadException",
     "RateLimitException",
     "VolumeException",

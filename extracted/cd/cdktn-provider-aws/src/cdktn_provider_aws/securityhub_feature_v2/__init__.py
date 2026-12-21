@@ -1,7 +1,7 @@
 r'''
 # `aws_securityhub_feature_v2`
 
-Refer to the Terraform Registry for docs: [`aws_securityhub_feature_v2`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2).
+Refer to the Terraform Registry for docs: [`aws_securityhub_feature_v2`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SecurityhubFeatureV2(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.securityhubFeatureV2.SecurityhubFeatureV2",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2 aws_securityhub_feature_v2}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2 aws_securityhub_feature_v2}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class SecurityhubFeatureV2(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2 aws_securityhub_feature_v2} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2 aws_securityhub_feature_v2} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param feature_name: The name of the opt-in feature to enable. Valid values: NETWORK_SCANNING. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#feature_name SecurityhubFeatureV2#feature_name}
-        :param feature_status: The current enablement status of the feature. Valid values: ENABLED, DISABLED. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#feature_status SecurityhubFeatureV2#feature_status}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#region SecurityhubFeatureV2#region}
+        :param feature_name: The name of the opt-in feature to enable. Valid values: NETWORK_SCANNING. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#feature_name SecurityhubFeatureV2#feature_name}
+        :param feature_status: The current enablement status of the feature. Valid values: ENABLED, DISABLED. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#feature_status SecurityhubFeatureV2#feature_status}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#region SecurityhubFeatureV2#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class SecurityhubFeatureV2(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the SecurityhubFeatureV2 to import.
-        :param import_from_id: The id of the existing SecurityhubFeatureV2 that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing SecurityhubFeatureV2 that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the SecurityhubFeatureV2 to import is found.
         '''
         if __debug__:
@@ -233,9 +233,9 @@ class SecurityhubFeatureV2Config(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param feature_name: The name of the opt-in feature to enable. Valid values: NETWORK_SCANNING. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#feature_name SecurityhubFeatureV2#feature_name}
-        :param feature_status: The current enablement status of the feature. Valid values: ENABLED, DISABLED. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#feature_status SecurityhubFeatureV2#feature_status}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#region SecurityhubFeatureV2#region}
+        :param feature_name: The name of the opt-in feature to enable. Valid values: NETWORK_SCANNING. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#feature_name SecurityhubFeatureV2#feature_name}
+        :param feature_status: The current enablement status of the feature. Valid values: ENABLED, DISABLED. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#feature_status SecurityhubFeatureV2#feature_status}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#region SecurityhubFeatureV2#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -342,7 +342,7 @@ class SecurityhubFeatureV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     def feature_name(self) -> builtins.str:
         '''The name of the opt-in feature to enable. Valid values: NETWORK_SCANNING.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#feature_name SecurityhubFeatureV2#feature_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#feature_name SecurityhubFeatureV2#feature_name}
         '''
         result = self._values.get("feature_name")
         assert result is not None, "Required property 'feature_name' is missing"
@@ -352,7 +352,7 @@ class SecurityhubFeatureV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     def feature_status(self) -> builtins.str:
         '''The current enablement status of the feature. Valid values: ENABLED, DISABLED.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#feature_status SecurityhubFeatureV2#feature_status}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#feature_status SecurityhubFeatureV2#feature_status}
         '''
         result = self._values.get("feature_status")
         assert result is not None, "Required property 'feature_status' is missing"
@@ -362,7 +362,7 @@ class SecurityhubFeatureV2Config(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/securityhub_feature_v2#region SecurityhubFeatureV2#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/securityhub_feature_v2#region SecurityhubFeatureV2#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)

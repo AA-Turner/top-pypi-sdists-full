@@ -129,7 +129,8 @@ class _ListLabels:
     """Hancom's labels of numbered, outline and bullet paragraphs, counted in reading order.
 
     Each numbering keeps one counter per level. A paragraph at level L counts level L up
-    (from the level's ``start``) and resets the deeper levels; levels skipped on the way
+    (from the level's ``start``; a start of 0 or none is 1, and level 1 then takes the
+    numbering's own ``start`` when that is not 0) and resets the deeper levels; levels skipped on the way
     down count at their start value. The label is the level's ``hh:paraHead`` text with
     ``^k`` replaced by level k's counter in level k's number format, and ``^N`` by the
     counters of levels 1 to L in digits, each followed by a dot (``1.2.``). A numbering
@@ -151,7 +152,10 @@ class _ListLabels:
             heads = self._numberings.setdefault(numbering.get("id") or "", {})
             for head in numbering.iter(f"{_HH}paraHead"):
                 level = _int_attribute(head, "level") or 1
-                heads[level] = (head.text or "", head.get("numFormat") or "DIGIT", _int_attribute(head, "start") or 1)
+                # Hancom never draws a list from 0: a level whose start is 0 or missing starts at 1,
+                # and level 1 at the numbering's own start when that is not 0.
+                start = _int_attribute(head, "start") or (_int_attribute(numbering, "start") if level == 1 else 0) or 1
+                heads[level] = (head.text or "", head.get("numFormat") or "DIGIT", start)
         for bullet in header.iter(f"{_HH}bullet"):
             self._bullets[bullet.get("id") or ""] = bullet.get("char") or ""
         for para_pr in header.iter(f"{_HH}paraPr"):
@@ -862,36 +866,54 @@ _INLINE_ATOMS = frozenset({"tab", "lineBreak", "nbSpace", "fwSpace", "hyphen"})
 
 
 def _without_tracked_deletions(section: ET.Element) -> ET.Element:
-    """A copy of *section* without the text deleted with change tracking: what lies between a
-    ``hp:deleteBegin`` and its ``hp:deleteEnd`` (in one run, across runs or across paragraphs). Tables and
-    other objects in a deleted stretch stay, their text goes with it; the section itself is not touched."""
+    """A copy of *section* as it reads once its tracked deletions are accepted; the section itself is
+    not touched. The rule is that of ``doc.tracking.accept()``, which is how Hangul 2024 reads the marks
+    (measured, #1021): a ``hp:deleteBegin`` pairs with the first ``hp:deleteEnd`` after it in the same
+    paragraph with the same ``Id``, what lies between them goes, and an end with ``paraend="1"`` takes
+    the paragraph break too, so the next paragraph joins in. A mark that pairs with nothing deletes
+    nothing."""
 
     import copy
 
+    from .._document.tracked import _cut_between, _end_of, _merge_with_next, _own_marks
+
     root = copy.deepcopy(section)
-    open_changes: set[str] = set()
+    delete_begin = f"{_HP}deleteBegin"
 
-    def walk(element: ET.Element) -> None:
-        if open_changes:
-            element.text = None
-        for child in list(element):
-            name = child.tag.rsplit("}", 1)[-1] if isinstance(child.tag, str) else ""
-            key = child.get("TcId") or child.get("Id") or ""
-            if name == "deleteBegin":
-                open_changes.add(key)
-            elif name == "deleteEnd":
-                open_changes.discard(key)
-                if not key:
-                    open_changes.clear()
-            elif open_changes and name in _INLINE_ATOMS:
-                element.remove(child)  # a deleted tab or line break; its tail is deleted text too
-                continue
+    def drop_mark(parent: ET.Element, mark: ET.Element) -> None:
+        children = list(parent)
+        index = next(i for i, child in enumerate(children) if child is mark)
+        if mark.tail:
+            if index:
+                children[index - 1].tail = (children[index - 1].tail or "") + mark.tail
             else:
-                walk(child)
-            if open_changes:
-                child.tail = None
+                parent.text = (parent.text or "") + mark.tail
+        parent.remove(mark)
 
-    walk(root)
+    def resolve(paragraph: ET.Element, parent: ET.Element) -> bool:
+        """Cut the paired deletions of *paragraph*; whether it is still in *parent* afterwards."""
+
+        while True:
+            pair = next(
+                ((holder, mark, end) for holder, mark in _own_marks(paragraph)
+                 if mark.tag == delete_begin and (end := _end_of(paragraph, mark)) is not None),
+                None,
+            )
+            if pair is None:
+                return True
+            holder, begin, end = pair
+            joins = end.get("paraend") == "1"
+            _cut_between(paragraph, begin, end)
+            for owner, mark in _own_marks(paragraph):
+                if mark is begin or mark is end:
+                    drop_mark(owner, mark)
+            if joins and _merge_with_next(paragraph, parent) and not any(child is paragraph for child in parent):
+                return False
+
+    for parent in list(root.iter()):
+        for paragraph in [child for child in parent if child.tag == f"{_HP}p"]:
+            if any(child is paragraph for child in parent):  # not joined into the one before it
+                resolve(paragraph, parent)
     return root
 
 

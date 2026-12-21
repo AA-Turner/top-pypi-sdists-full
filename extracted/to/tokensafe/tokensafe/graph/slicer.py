@@ -596,20 +596,27 @@ class _GraphSlicerMixin:
                 sections.append((rel_path, sym_lines))
 
         # God-node files first (highest architectural value), then the rest.
+        # God-node files first (highest architectural value), then the rest.
+        # Adaptive budget: never let the API surface map exceed the source it summarizes.
+        effective_budget = self._SURFACE_BODY_BUDGET
+        total_source_bytes = sum(
+            sz for _, sz in getattr(self, "file_stats", {}).values() if isinstance(sz, int) and sz > 0
+        )
+        if total_source_bytes > 0:
+            effective_budget = max(1_500, min(effective_budget, int(total_source_bytes * 0.55)))
         ordered = ([s for s in sections if s[0] in god_files]
                    + [s for s in sections if s[0] not in god_files])
         omitted_files = 0
         used = 0
         for rel_path, sym_lines in ordered:
             block = len(rel_path) + sum(len(l) for l in sym_lines)
-            if used + block > self._SURFACE_BODY_BUDGET:
+            if used + block > effective_budget:
                 omitted_files += 1
                 continue
             used += block
             lines.append(f"### `{rel_path}`")
             lines.extend(sym_lines)
             lines.append("")
-
         if omitted_files:
             lines.append(f"*+ {omitted_files} more source files omitted (API surface budget)*")
 
@@ -1001,9 +1008,22 @@ class _GraphSlicerMixin:
             edge[5:] for edge in self.rev_edges.get(f"file:{raw}", set())
             if isinstance(edge, str) and edge.startswith("file:")
         })
+        _TEST_BOILERPLATE = frozenset({
+            "setUp", "tearDown", "setUpClass", "tearDownClass", "setUpModule", "tearDownModule",
+            "rows", "main", "run", "call", "get", "set", "helper", "read", "write",
+        })
+        _base = os.path.basename(raw)
+        _parts = raw.split("/")[:-1]
+        _is_test = (
+            _base.startswith("test_")
+            or _base.endswith(("_test.py", ".test.ts", ".test.tsx", ".test.js", ".spec.ts", ".spec.js"))
+            or any(p in ("tests", "test", "__tests__", "spec", "specs") for p in _parts)
+        )
         callers = set()
         for symbol_key in self.file_symbols.get(raw, []):
             name = str(symbol_key).split("::")[-1].split(".")[-1]
+            if _is_test and name in _TEST_BOILERPLATE:
+                continue
             for caller in self.rev_edges.get(f"call:{name}", set()):
                 if isinstance(caller, str) and "::" in caller:
                     callers.add(caller.split("::")[0])

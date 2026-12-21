@@ -54,9 +54,10 @@ from ..processes import (
     AbandonedProcessStart,
     ProcessRecord,
 )
-from .commands import ContextMessage, SessionCommandResult
+from .commands import ContextMessage, SessionCommandResult, TurnLineage
 from .definition import SessionDefinition
 from .events.state import CompletionEventState, EventProducerState, SessionEventBatch
+from .hook_runs import HookRun
 from .intake import PendingSessionCommand
 from .programs import DEFAULT_PROGRAM_EXECUTION_POLICY
 
@@ -118,6 +119,11 @@ class PendingHostAction(RuntimeModel):
     genai_tool_started_at_unix_ms: int | None = Field(
         default=None, exclude_if=lambda started_at: started_at is None
     )
+    # On a task or message to a child, the lineage of the child Turn it starts, so a retried
+    # delivery sends the same value. Unset when the calling Turn's lineage is unknown.
+    child_turn_lineage: TurnLineage | None = Field(
+        default=None, exclude_if=lambda lineage: lineage is None
+    )
     # How the approval Core asked before this tool call was resolved. Unset when the
     # call needed none, and omitted then so an older Harness can restore the state.
     tool_approval: ToolApprovalOutcome | None = Field(
@@ -163,6 +169,7 @@ class PendingCoreCommand(RuntimeModel):
         exclude_if=lambda approval: approval is None,
     )
     refresh_capabilities_requested: bool = False
+    hook_runs: list[HookRun] = Field(default_factory=list, exclude_if=lambda runs: not runs)
     # Why the command interrupts its Turn, when the Host names it: a spent completion budget.
     interruption_cause: CancelledCause | None = Field(
         default=None, exclude_if=lambda cause: cause is None
@@ -243,18 +250,21 @@ class ChildHold(RuntimeModel):
 
 
 class IdleStartsState(RuntimeModel):
-    """Whether a stop holds the Turns this Session would start on its own.
+    """Whether a stop holds the Turns this Session would start on its own, and how many it
+    started since its controller's last input.
 
-    Used under the experimental `SubagentPolicy.hold_after_stop` only. The Runtime starts a
-    Turn on its own for a child's message or result, or a background process's end. A stop by
-    a controller (the client, or the parent agent) holds those starts until that controller's
-    next input, and holds every child, which holds its own children in turn.
+    The Runtime starts a Turn on its own for a child's message or result, or a background
+    process's end. Under the experimental `SubagentPolicy.hold_after_stop`, a stop by a
+    controller (the client, or the parent agent) holds those starts until that controller's
+    next input, and holds every child, which holds its own children in turn. Past the
+    operator's `max_automatic_turns`, they wait until that input too.
     """
 
     # Whether the Runtime started the latest Turn on its own: a stop that names the Turn
     # before it raced that start, and holds the Turns after it.
     last_turn_automatic: bool = False
     held_by_interrupt: bool = False
+    automatic_turns: Annotated[int, Field(ge=0, exclude_if=lambda count: not count)] = 0
     # Oldest first: the children this Session's hold has still to reach.
     children_to_hold: list[ChildHold] = Field(
         default_factory=list, exclude_if=lambda children: not children
@@ -499,6 +509,11 @@ class RuntimeSessionState(RuntimeModel):
     # When each admitted, unended Turn was admitted, by its commit's determinism clock.
     turn_started_at_unix_ms: dict[str, int] = Field(
         default_factory=dict, exclude_if=lambda started: not started
+    )
+    # Each admitted, unended Turn's lineage among the Session Tree's Turns, for telemetry. None
+    # when a parent's task or message started it without one: a hop predates it.
+    turn_lineages: dict[str, TurnLineage | None] = Field(
+        default_factory=dict, exclude_if=lambda lineages: not lineages
     )
     # Keyed by `{turn_id}:{call_id}`; holds Core-executed tool calls until they end.
     genai_core_tool_operations: dict[str, GenAICoreToolOperation] = Field(

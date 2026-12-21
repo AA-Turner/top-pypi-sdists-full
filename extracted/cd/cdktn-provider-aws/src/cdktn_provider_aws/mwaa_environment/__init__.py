@@ -1,7 +1,7 @@
 r'''
 # `aws_mwaa_environment`
 
-Refer to the Terraform Registry for docs: [`aws_mwaa_environment`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment).
+Refer to the Terraform Registry for docs: [`aws_mwaa_environment`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class MwaaEnvironment(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.mwaaEnvironment.MwaaEnvironment",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment aws_mwaa_environment}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment aws_mwaa_environment}.'''
 
     def __init__(
         self,
@@ -93,40 +93,40 @@ class MwaaEnvironment(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment aws_mwaa_environment} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment aws_mwaa_environment} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param dag_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#dag_s3_path MwaaEnvironment#dag_s3_path}.
-        :param execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#execution_role_arn MwaaEnvironment#execution_role_arn}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#name MwaaEnvironment#name}.
-        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#network_configuration MwaaEnvironment#network_configuration}
-        :param source_bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#source_bucket_arn MwaaEnvironment#source_bucket_arn}.
-        :param airflow_configuration_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#airflow_configuration_options MwaaEnvironment#airflow_configuration_options}.
-        :param airflow_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#airflow_version MwaaEnvironment#airflow_version}.
-        :param endpoint_management: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#endpoint_management MwaaEnvironment#endpoint_management}.
-        :param environment_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#environment_class MwaaEnvironment#environment_class}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#id MwaaEnvironment#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#kms_key MwaaEnvironment#kms_key}.
-        :param logging_configuration: logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#logging_configuration MwaaEnvironment#logging_configuration}
-        :param max_webservers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#max_webservers MwaaEnvironment#max_webservers}.
-        :param max_workers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#max_workers MwaaEnvironment#max_workers}.
-        :param min_webservers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#min_webservers MwaaEnvironment#min_webservers}.
-        :param min_workers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#min_workers MwaaEnvironment#min_workers}.
-        :param plugins_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#plugins_s3_object_version MwaaEnvironment#plugins_s3_object_version}.
-        :param plugins_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#plugins_s3_path MwaaEnvironment#plugins_s3_path}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#region MwaaEnvironment#region}
-        :param requirements_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#requirements_s3_object_version MwaaEnvironment#requirements_s3_object_version}.
-        :param requirements_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#requirements_s3_path MwaaEnvironment#requirements_s3_path}.
-        :param schedulers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#schedulers MwaaEnvironment#schedulers}.
-        :param startup_script_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#startup_script_s3_object_version MwaaEnvironment#startup_script_s3_object_version}.
-        :param startup_script_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#startup_script_s3_path MwaaEnvironment#startup_script_s3_path}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#tags MwaaEnvironment#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#tags_all MwaaEnvironment#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#timeouts MwaaEnvironment#timeouts}
-        :param webserver_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#webserver_access_mode MwaaEnvironment#webserver_access_mode}.
-        :param weekly_maintenance_window_start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#weekly_maintenance_window_start MwaaEnvironment#weekly_maintenance_window_start}.
-        :param worker_replacement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#worker_replacement_strategy MwaaEnvironment#worker_replacement_strategy}.
+        :param dag_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#dag_s3_path MwaaEnvironment#dag_s3_path}.
+        :param execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#execution_role_arn MwaaEnvironment#execution_role_arn}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#name MwaaEnvironment#name}.
+        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#network_configuration MwaaEnvironment#network_configuration}
+        :param source_bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#source_bucket_arn MwaaEnvironment#source_bucket_arn}.
+        :param airflow_configuration_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#airflow_configuration_options MwaaEnvironment#airflow_configuration_options}.
+        :param airflow_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#airflow_version MwaaEnvironment#airflow_version}.
+        :param endpoint_management: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#endpoint_management MwaaEnvironment#endpoint_management}.
+        :param environment_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#environment_class MwaaEnvironment#environment_class}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#id MwaaEnvironment#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#kms_key MwaaEnvironment#kms_key}.
+        :param logging_configuration: logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#logging_configuration MwaaEnvironment#logging_configuration}
+        :param max_webservers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#max_webservers MwaaEnvironment#max_webservers}.
+        :param max_workers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#max_workers MwaaEnvironment#max_workers}.
+        :param min_webservers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#min_webservers MwaaEnvironment#min_webservers}.
+        :param min_workers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#min_workers MwaaEnvironment#min_workers}.
+        :param plugins_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#plugins_s3_object_version MwaaEnvironment#plugins_s3_object_version}.
+        :param plugins_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#plugins_s3_path MwaaEnvironment#plugins_s3_path}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#region MwaaEnvironment#region}
+        :param requirements_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#requirements_s3_object_version MwaaEnvironment#requirements_s3_object_version}.
+        :param requirements_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#requirements_s3_path MwaaEnvironment#requirements_s3_path}.
+        :param schedulers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#schedulers MwaaEnvironment#schedulers}.
+        :param startup_script_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#startup_script_s3_object_version MwaaEnvironment#startup_script_s3_object_version}.
+        :param startup_script_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#startup_script_s3_path MwaaEnvironment#startup_script_s3_path}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#tags MwaaEnvironment#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#tags_all MwaaEnvironment#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#timeouts MwaaEnvironment#timeouts}
+        :param webserver_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#webserver_access_mode MwaaEnvironment#webserver_access_mode}.
+        :param weekly_maintenance_window_start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#weekly_maintenance_window_start MwaaEnvironment#weekly_maintenance_window_start}.
+        :param worker_replacement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#worker_replacement_strategy MwaaEnvironment#worker_replacement_strategy}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -194,7 +194,7 @@ class MwaaEnvironment(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the MwaaEnvironment to import.
-        :param import_from_id: The id of the existing MwaaEnvironment that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing MwaaEnvironment that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the MwaaEnvironment to import is found.
         '''
         if __debug__:
@@ -216,11 +216,11 @@ class MwaaEnvironment(
         worker_logs: typing.Optional[typing.Union["MwaaEnvironmentLoggingConfigurationWorkerLogs", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param dag_processing_logs: dag_processing_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#dag_processing_logs MwaaEnvironment#dag_processing_logs}
-        :param scheduler_logs: scheduler_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#scheduler_logs MwaaEnvironment#scheduler_logs}
-        :param task_logs: task_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#task_logs MwaaEnvironment#task_logs}
-        :param webserver_logs: webserver_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#webserver_logs MwaaEnvironment#webserver_logs}
-        :param worker_logs: worker_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#worker_logs MwaaEnvironment#worker_logs}
+        :param dag_processing_logs: dag_processing_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#dag_processing_logs MwaaEnvironment#dag_processing_logs}
+        :param scheduler_logs: scheduler_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#scheduler_logs MwaaEnvironment#scheduler_logs}
+        :param task_logs: task_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#task_logs MwaaEnvironment#task_logs}
+        :param webserver_logs: webserver_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#webserver_logs MwaaEnvironment#webserver_logs}
+        :param worker_logs: worker_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#worker_logs MwaaEnvironment#worker_logs}
         '''
         value = MwaaEnvironmentLoggingConfiguration(
             dag_processing_logs=dag_processing_logs,
@@ -240,8 +240,8 @@ class MwaaEnvironment(
         subnet_ids: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#security_group_ids MwaaEnvironment#security_group_ids}.
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#subnet_ids MwaaEnvironment#subnet_ids}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#security_group_ids MwaaEnvironment#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#subnet_ids MwaaEnvironment#subnet_ids}.
         '''
         value = MwaaEnvironmentNetworkConfiguration(
             security_group_ids=security_group_ids, subnet_ids=subnet_ids
@@ -258,9 +258,9 @@ class MwaaEnvironment(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#create MwaaEnvironment#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#delete MwaaEnvironment#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#update MwaaEnvironment#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#create MwaaEnvironment#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#delete MwaaEnvironment#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#update MwaaEnvironment#update}.
         '''
         value = MwaaEnvironmentTimeouts(create=create, delete=delete, update=update)
 
@@ -1022,36 +1022,36 @@ class MwaaEnvironmentConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param dag_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#dag_s3_path MwaaEnvironment#dag_s3_path}.
-        :param execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#execution_role_arn MwaaEnvironment#execution_role_arn}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#name MwaaEnvironment#name}.
-        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#network_configuration MwaaEnvironment#network_configuration}
-        :param source_bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#source_bucket_arn MwaaEnvironment#source_bucket_arn}.
-        :param airflow_configuration_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#airflow_configuration_options MwaaEnvironment#airflow_configuration_options}.
-        :param airflow_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#airflow_version MwaaEnvironment#airflow_version}.
-        :param endpoint_management: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#endpoint_management MwaaEnvironment#endpoint_management}.
-        :param environment_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#environment_class MwaaEnvironment#environment_class}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#id MwaaEnvironment#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#kms_key MwaaEnvironment#kms_key}.
-        :param logging_configuration: logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#logging_configuration MwaaEnvironment#logging_configuration}
-        :param max_webservers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#max_webservers MwaaEnvironment#max_webservers}.
-        :param max_workers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#max_workers MwaaEnvironment#max_workers}.
-        :param min_webservers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#min_webservers MwaaEnvironment#min_webservers}.
-        :param min_workers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#min_workers MwaaEnvironment#min_workers}.
-        :param plugins_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#plugins_s3_object_version MwaaEnvironment#plugins_s3_object_version}.
-        :param plugins_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#plugins_s3_path MwaaEnvironment#plugins_s3_path}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#region MwaaEnvironment#region}
-        :param requirements_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#requirements_s3_object_version MwaaEnvironment#requirements_s3_object_version}.
-        :param requirements_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#requirements_s3_path MwaaEnvironment#requirements_s3_path}.
-        :param schedulers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#schedulers MwaaEnvironment#schedulers}.
-        :param startup_script_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#startup_script_s3_object_version MwaaEnvironment#startup_script_s3_object_version}.
-        :param startup_script_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#startup_script_s3_path MwaaEnvironment#startup_script_s3_path}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#tags MwaaEnvironment#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#tags_all MwaaEnvironment#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#timeouts MwaaEnvironment#timeouts}
-        :param webserver_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#webserver_access_mode MwaaEnvironment#webserver_access_mode}.
-        :param weekly_maintenance_window_start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#weekly_maintenance_window_start MwaaEnvironment#weekly_maintenance_window_start}.
-        :param worker_replacement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#worker_replacement_strategy MwaaEnvironment#worker_replacement_strategy}.
+        :param dag_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#dag_s3_path MwaaEnvironment#dag_s3_path}.
+        :param execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#execution_role_arn MwaaEnvironment#execution_role_arn}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#name MwaaEnvironment#name}.
+        :param network_configuration: network_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#network_configuration MwaaEnvironment#network_configuration}
+        :param source_bucket_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#source_bucket_arn MwaaEnvironment#source_bucket_arn}.
+        :param airflow_configuration_options: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#airflow_configuration_options MwaaEnvironment#airflow_configuration_options}.
+        :param airflow_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#airflow_version MwaaEnvironment#airflow_version}.
+        :param endpoint_management: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#endpoint_management MwaaEnvironment#endpoint_management}.
+        :param environment_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#environment_class MwaaEnvironment#environment_class}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#id MwaaEnvironment#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param kms_key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#kms_key MwaaEnvironment#kms_key}.
+        :param logging_configuration: logging_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#logging_configuration MwaaEnvironment#logging_configuration}
+        :param max_webservers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#max_webservers MwaaEnvironment#max_webservers}.
+        :param max_workers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#max_workers MwaaEnvironment#max_workers}.
+        :param min_webservers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#min_webservers MwaaEnvironment#min_webservers}.
+        :param min_workers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#min_workers MwaaEnvironment#min_workers}.
+        :param plugins_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#plugins_s3_object_version MwaaEnvironment#plugins_s3_object_version}.
+        :param plugins_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#plugins_s3_path MwaaEnvironment#plugins_s3_path}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#region MwaaEnvironment#region}
+        :param requirements_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#requirements_s3_object_version MwaaEnvironment#requirements_s3_object_version}.
+        :param requirements_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#requirements_s3_path MwaaEnvironment#requirements_s3_path}.
+        :param schedulers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#schedulers MwaaEnvironment#schedulers}.
+        :param startup_script_s3_object_version: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#startup_script_s3_object_version MwaaEnvironment#startup_script_s3_object_version}.
+        :param startup_script_s3_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#startup_script_s3_path MwaaEnvironment#startup_script_s3_path}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#tags MwaaEnvironment#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#tags_all MwaaEnvironment#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#timeouts MwaaEnvironment#timeouts}
+        :param webserver_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#webserver_access_mode MwaaEnvironment#webserver_access_mode}.
+        :param weekly_maintenance_window_start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#weekly_maintenance_window_start MwaaEnvironment#weekly_maintenance_window_start}.
+        :param worker_replacement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#worker_replacement_strategy MwaaEnvironment#worker_replacement_strategy}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1240,21 +1240,21 @@ class MwaaEnvironmentConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def dag_s3_path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#dag_s3_path MwaaEnvironment#dag_s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#dag_s3_path MwaaEnvironment#dag_s3_path}.'''
         result = self._values.get("dag_s3_path")
         assert result is not None, "Required property 'dag_s3_path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def execution_role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#execution_role_arn MwaaEnvironment#execution_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#execution_role_arn MwaaEnvironment#execution_role_arn}.'''
         result = self._values.get("execution_role_arn")
         assert result is not None, "Required property 'execution_role_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#name MwaaEnvironment#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#name MwaaEnvironment#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -1263,7 +1263,7 @@ class MwaaEnvironmentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def network_configuration(self) -> "MwaaEnvironmentNetworkConfiguration":
         '''network_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#network_configuration MwaaEnvironment#network_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#network_configuration MwaaEnvironment#network_configuration}
         '''
         result = self._values.get("network_configuration")
         assert result is not None, "Required property 'network_configuration' is missing"
@@ -1271,7 +1271,7 @@ class MwaaEnvironmentConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def source_bucket_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#source_bucket_arn MwaaEnvironment#source_bucket_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#source_bucket_arn MwaaEnvironment#source_bucket_arn}.'''
         result = self._values.get("source_bucket_arn")
         assert result is not None, "Required property 'source_bucket_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1280,31 +1280,31 @@ class MwaaEnvironmentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def airflow_configuration_options(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#airflow_configuration_options MwaaEnvironment#airflow_configuration_options}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#airflow_configuration_options MwaaEnvironment#airflow_configuration_options}.'''
         result = self._values.get("airflow_configuration_options")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def airflow_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#airflow_version MwaaEnvironment#airflow_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#airflow_version MwaaEnvironment#airflow_version}.'''
         result = self._values.get("airflow_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def endpoint_management(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#endpoint_management MwaaEnvironment#endpoint_management}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#endpoint_management MwaaEnvironment#endpoint_management}.'''
         result = self._values.get("endpoint_management")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def environment_class(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#environment_class MwaaEnvironment#environment_class}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#environment_class MwaaEnvironment#environment_class}.'''
         result = self._values.get("environment_class")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#id MwaaEnvironment#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#id MwaaEnvironment#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1314,7 +1314,7 @@ class MwaaEnvironmentConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def kms_key(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#kms_key MwaaEnvironment#kms_key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#kms_key MwaaEnvironment#kms_key}.'''
         result = self._values.get("kms_key")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1324,44 +1324,44 @@ class MwaaEnvironmentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["MwaaEnvironmentLoggingConfiguration"]:
         '''logging_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#logging_configuration MwaaEnvironment#logging_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#logging_configuration MwaaEnvironment#logging_configuration}
         '''
         result = self._values.get("logging_configuration")
         return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfiguration"], result)
 
     @builtins.property
     def max_webservers(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#max_webservers MwaaEnvironment#max_webservers}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#max_webservers MwaaEnvironment#max_webservers}.'''
         result = self._values.get("max_webservers")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def max_workers(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#max_workers MwaaEnvironment#max_workers}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#max_workers MwaaEnvironment#max_workers}.'''
         result = self._values.get("max_workers")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def min_webservers(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#min_webservers MwaaEnvironment#min_webservers}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#min_webservers MwaaEnvironment#min_webservers}.'''
         result = self._values.get("min_webservers")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def min_workers(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#min_workers MwaaEnvironment#min_workers}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#min_workers MwaaEnvironment#min_workers}.'''
         result = self._values.get("min_workers")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def plugins_s3_object_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#plugins_s3_object_version MwaaEnvironment#plugins_s3_object_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#plugins_s3_object_version MwaaEnvironment#plugins_s3_object_version}.'''
         result = self._values.get("plugins_s3_object_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def plugins_s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#plugins_s3_path MwaaEnvironment#plugins_s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#plugins_s3_path MwaaEnvironment#plugins_s3_path}.'''
         result = self._values.get("plugins_s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1369,50 +1369,50 @@ class MwaaEnvironmentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#region MwaaEnvironment#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#region MwaaEnvironment#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def requirements_s3_object_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#requirements_s3_object_version MwaaEnvironment#requirements_s3_object_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#requirements_s3_object_version MwaaEnvironment#requirements_s3_object_version}.'''
         result = self._values.get("requirements_s3_object_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def requirements_s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#requirements_s3_path MwaaEnvironment#requirements_s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#requirements_s3_path MwaaEnvironment#requirements_s3_path}.'''
         result = self._values.get("requirements_s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def schedulers(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#schedulers MwaaEnvironment#schedulers}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#schedulers MwaaEnvironment#schedulers}.'''
         result = self._values.get("schedulers")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def startup_script_s3_object_version(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#startup_script_s3_object_version MwaaEnvironment#startup_script_s3_object_version}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#startup_script_s3_object_version MwaaEnvironment#startup_script_s3_object_version}.'''
         result = self._values.get("startup_script_s3_object_version")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def startup_script_s3_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#startup_script_s3_path MwaaEnvironment#startup_script_s3_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#startup_script_s3_path MwaaEnvironment#startup_script_s3_path}.'''
         result = self._values.get("startup_script_s3_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#tags MwaaEnvironment#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#tags MwaaEnvironment#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#tags_all MwaaEnvironment#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#tags_all MwaaEnvironment#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1420,26 +1420,26 @@ class MwaaEnvironmentConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["MwaaEnvironmentTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#timeouts MwaaEnvironment#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#timeouts MwaaEnvironment#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["MwaaEnvironmentTimeouts"], result)
 
     @builtins.property
     def webserver_access_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#webserver_access_mode MwaaEnvironment#webserver_access_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#webserver_access_mode MwaaEnvironment#webserver_access_mode}.'''
         result = self._values.get("webserver_access_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def weekly_maintenance_window_start(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#weekly_maintenance_window_start MwaaEnvironment#weekly_maintenance_window_start}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#weekly_maintenance_window_start MwaaEnvironment#weekly_maintenance_window_start}.'''
         result = self._values.get("weekly_maintenance_window_start")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def worker_replacement_strategy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#worker_replacement_strategy MwaaEnvironment#worker_replacement_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#worker_replacement_strategy MwaaEnvironment#worker_replacement_strategy}.'''
         result = self._values.get("worker_replacement_strategy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1699,11 +1699,11 @@ class MwaaEnvironmentLoggingConfiguration:
         worker_logs: typing.Optional[typing.Union["MwaaEnvironmentLoggingConfigurationWorkerLogs", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param dag_processing_logs: dag_processing_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#dag_processing_logs MwaaEnvironment#dag_processing_logs}
-        :param scheduler_logs: scheduler_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#scheduler_logs MwaaEnvironment#scheduler_logs}
-        :param task_logs: task_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#task_logs MwaaEnvironment#task_logs}
-        :param webserver_logs: webserver_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#webserver_logs MwaaEnvironment#webserver_logs}
-        :param worker_logs: worker_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#worker_logs MwaaEnvironment#worker_logs}
+        :param dag_processing_logs: dag_processing_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#dag_processing_logs MwaaEnvironment#dag_processing_logs}
+        :param scheduler_logs: scheduler_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#scheduler_logs MwaaEnvironment#scheduler_logs}
+        :param task_logs: task_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#task_logs MwaaEnvironment#task_logs}
+        :param webserver_logs: webserver_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#webserver_logs MwaaEnvironment#webserver_logs}
+        :param worker_logs: worker_logs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#worker_logs MwaaEnvironment#worker_logs}
         '''
         if isinstance(dag_processing_logs, dict):
             dag_processing_logs = MwaaEnvironmentLoggingConfigurationDagProcessingLogs(**dag_processing_logs)
@@ -1740,7 +1740,7 @@ class MwaaEnvironmentLoggingConfiguration:
     ) -> typing.Optional["MwaaEnvironmentLoggingConfigurationDagProcessingLogs"]:
         '''dag_processing_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#dag_processing_logs MwaaEnvironment#dag_processing_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#dag_processing_logs MwaaEnvironment#dag_processing_logs}
         '''
         result = self._values.get("dag_processing_logs")
         return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfigurationDagProcessingLogs"], result)
@@ -1751,7 +1751,7 @@ class MwaaEnvironmentLoggingConfiguration:
     ) -> typing.Optional["MwaaEnvironmentLoggingConfigurationSchedulerLogs"]:
         '''scheduler_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#scheduler_logs MwaaEnvironment#scheduler_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#scheduler_logs MwaaEnvironment#scheduler_logs}
         '''
         result = self._values.get("scheduler_logs")
         return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfigurationSchedulerLogs"], result)
@@ -1762,7 +1762,7 @@ class MwaaEnvironmentLoggingConfiguration:
     ) -> typing.Optional["MwaaEnvironmentLoggingConfigurationTaskLogs"]:
         '''task_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#task_logs MwaaEnvironment#task_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#task_logs MwaaEnvironment#task_logs}
         '''
         result = self._values.get("task_logs")
         return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfigurationTaskLogs"], result)
@@ -1773,7 +1773,7 @@ class MwaaEnvironmentLoggingConfiguration:
     ) -> typing.Optional["MwaaEnvironmentLoggingConfigurationWebserverLogs"]:
         '''webserver_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#webserver_logs MwaaEnvironment#webserver_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#webserver_logs MwaaEnvironment#webserver_logs}
         '''
         result = self._values.get("webserver_logs")
         return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfigurationWebserverLogs"], result)
@@ -1784,7 +1784,7 @@ class MwaaEnvironmentLoggingConfiguration:
     ) -> typing.Optional["MwaaEnvironmentLoggingConfigurationWorkerLogs"]:
         '''worker_logs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#worker_logs MwaaEnvironment#worker_logs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#worker_logs MwaaEnvironment#worker_logs}
         '''
         result = self._values.get("worker_logs")
         return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfigurationWorkerLogs"], result)
@@ -1814,8 +1814,8 @@ class MwaaEnvironmentLoggingConfigurationDagProcessingLogs:
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__36a9b7d8d9377785f789f20ff4833862b07e8bc2e5c9305a63c3981b62eb20cd)
@@ -1831,13 +1831,13 @@ class MwaaEnvironmentLoggingConfigurationDagProcessingLogs:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def log_level(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
         result = self._values.get("log_level")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1851,96 +1851,6 @@ class MwaaEnvironmentLoggingConfigurationDagProcessingLogs:
         return "MwaaEnvironmentLoggingConfigurationDagProcessingLogs(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class MwaaEnvironmentLoggingConfigurationDagProcessingLogsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mwaaEnvironment.MwaaEnvironmentLoggingConfigurationDagProcessingLogsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a69dcedbf51c342a0939aa845b848da284aeb349f326267e947d383999ccd20a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetEnabled")
-    def reset_enabled(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnabled", []))
-
-    @jsii.member(jsii_name="resetLogLevel")
-    def reset_log_level(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLogLevel", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="cloudWatchLogGroupArn")
-    def cloud_watch_log_group_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "cloudWatchLogGroupArn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabledInput")
-    def enabled_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enabledInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="logLevelInput")
-    def log_level_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "logLevelInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabled")
-    def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enabled"))
-
-    @enabled.setter
-    def enabled(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78b2e75bc581442f8fd4e08c7a0aac90fff0afc1ce1cec1e91842388f4da4b29)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enabled", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="logLevel")
-    def log_level(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "logLevel"))
-
-    @log_level.setter
-    def log_level(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8dd95abd4ba13cffdb99cece961ec4d68d984bc40eb531e17f049c57d19717c9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "logLevel", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["MwaaEnvironmentLoggingConfigurationDagProcessingLogs"]:
-        return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfigurationDagProcessingLogs"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["MwaaEnvironmentLoggingConfigurationDagProcessingLogs"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d75c51b28a34cdb5bf65bb487f46201b9dc8b54e022071b611c94e8667385d92)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class MwaaEnvironmentLoggingConfigurationOutputReference(
@@ -1971,8 +1881,8 @@ class MwaaEnvironmentLoggingConfigurationOutputReference(
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         value = MwaaEnvironmentLoggingConfigurationDagProcessingLogs(
             enabled=enabled, log_level=log_level
@@ -1988,8 +1898,8 @@ class MwaaEnvironmentLoggingConfigurationOutputReference(
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         value = MwaaEnvironmentLoggingConfigurationSchedulerLogs(
             enabled=enabled, log_level=log_level
@@ -2005,8 +1915,8 @@ class MwaaEnvironmentLoggingConfigurationOutputReference(
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         value = MwaaEnvironmentLoggingConfigurationTaskLogs(
             enabled=enabled, log_level=log_level
@@ -2022,8 +1932,8 @@ class MwaaEnvironmentLoggingConfigurationOutputReference(
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         value = MwaaEnvironmentLoggingConfigurationWebserverLogs(
             enabled=enabled, log_level=log_level
@@ -2039,8 +1949,8 @@ class MwaaEnvironmentLoggingConfigurationOutputReference(
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         value = MwaaEnvironmentLoggingConfigurationWorkerLogs(
             enabled=enabled, log_level=log_level
@@ -2072,15 +1982,15 @@ class MwaaEnvironmentLoggingConfigurationOutputReference(
     @jsii.member(jsii_name="dagProcessingLogs")
     def dag_processing_logs(
         self,
-    ) -> "MwaaEnvironmentLoggingConfigurationDagProcessingLogsOutputReference":
-        return typing.cast("MwaaEnvironmentLoggingConfigurationDagProcessingLogsOutputReference", jsii.get(self, "dagProcessingLogs"))
+    ) -> "MwaaEnvironmentLoggingConfigurationTaskLogsOutputReference":
+        return typing.cast("MwaaEnvironmentLoggingConfigurationTaskLogsOutputReference", jsii.get(self, "dagProcessingLogs"))
 
     @builtins.property
     @jsii.member(jsii_name="schedulerLogs")
     def scheduler_logs(
         self,
-    ) -> "MwaaEnvironmentLoggingConfigurationSchedulerLogsOutputReference":
-        return typing.cast("MwaaEnvironmentLoggingConfigurationSchedulerLogsOutputReference", jsii.get(self, "schedulerLogs"))
+    ) -> "MwaaEnvironmentLoggingConfigurationTaskLogsOutputReference":
+        return typing.cast("MwaaEnvironmentLoggingConfigurationTaskLogsOutputReference", jsii.get(self, "schedulerLogs"))
 
     @builtins.property
     @jsii.member(jsii_name="taskLogs")
@@ -2091,15 +2001,15 @@ class MwaaEnvironmentLoggingConfigurationOutputReference(
     @jsii.member(jsii_name="webserverLogs")
     def webserver_logs(
         self,
-    ) -> "MwaaEnvironmentLoggingConfigurationWebserverLogsOutputReference":
-        return typing.cast("MwaaEnvironmentLoggingConfigurationWebserverLogsOutputReference", jsii.get(self, "webserverLogs"))
+    ) -> "MwaaEnvironmentLoggingConfigurationTaskLogsOutputReference":
+        return typing.cast("MwaaEnvironmentLoggingConfigurationTaskLogsOutputReference", jsii.get(self, "webserverLogs"))
 
     @builtins.property
     @jsii.member(jsii_name="workerLogs")
     def worker_logs(
         self,
-    ) -> "MwaaEnvironmentLoggingConfigurationWorkerLogsOutputReference":
-        return typing.cast("MwaaEnvironmentLoggingConfigurationWorkerLogsOutputReference", jsii.get(self, "workerLogs"))
+    ) -> "MwaaEnvironmentLoggingConfigurationTaskLogsOutputReference":
+        return typing.cast("MwaaEnvironmentLoggingConfigurationTaskLogsOutputReference", jsii.get(self, "workerLogs"))
 
     @builtins.property
     @jsii.member(jsii_name="dagProcessingLogsInput")
@@ -2165,8 +2075,8 @@ class MwaaEnvironmentLoggingConfigurationSchedulerLogs:
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4604e60cc0c04dd367277969f59c70c00cf43bf0da9da984df386a731ed765e8)
@@ -2182,13 +2092,13 @@ class MwaaEnvironmentLoggingConfigurationSchedulerLogs:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def log_level(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
         result = self._values.get("log_level")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2204,96 +2114,6 @@ class MwaaEnvironmentLoggingConfigurationSchedulerLogs:
         )
 
 
-class MwaaEnvironmentLoggingConfigurationSchedulerLogsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mwaaEnvironment.MwaaEnvironmentLoggingConfigurationSchedulerLogsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__890199f2c7ed4634490c42ec17b209602dfa9b2e8a3d866fe01dba0bf1f0f8cd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetEnabled")
-    def reset_enabled(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnabled", []))
-
-    @jsii.member(jsii_name="resetLogLevel")
-    def reset_log_level(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLogLevel", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="cloudWatchLogGroupArn")
-    def cloud_watch_log_group_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "cloudWatchLogGroupArn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabledInput")
-    def enabled_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enabledInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="logLevelInput")
-    def log_level_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "logLevelInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabled")
-    def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enabled"))
-
-    @enabled.setter
-    def enabled(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__52830e543af4ac26e9c07ae310fe306b6b7cc567adf6ef9cd66ad1a730bedd00)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enabled", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="logLevel")
-    def log_level(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "logLevel"))
-
-    @log_level.setter
-    def log_level(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7e55aacea128fbd2202f72c00600e081ac920553d28580d6dcd398683b1a1804)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "logLevel", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["MwaaEnvironmentLoggingConfigurationSchedulerLogs"]:
-        return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfigurationSchedulerLogs"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["MwaaEnvironmentLoggingConfigurationSchedulerLogs"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c80f9faba0157dc22a27c43664d912cf024001ad9363b8693d49f6a08a63b380)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mwaaEnvironment.MwaaEnvironmentLoggingConfigurationTaskLogs",
     jsii_struct_bases=[],
@@ -2307,8 +2127,8 @@ class MwaaEnvironmentLoggingConfigurationTaskLogs:
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__078a2dd053d20963e2c3c34edf77a0db8632d19f8d7186392fbe4d50dd52bc41)
@@ -2324,13 +2144,13 @@ class MwaaEnvironmentLoggingConfigurationTaskLogs:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def log_level(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
         result = self._values.get("log_level")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2449,8 +2269,8 @@ class MwaaEnvironmentLoggingConfigurationWebserverLogs:
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__97f80a613ddf0d1bbf30f76b4e8ac8a455cd15ea6da652b9dca923dbb41a7797)
@@ -2466,13 +2286,13 @@ class MwaaEnvironmentLoggingConfigurationWebserverLogs:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def log_level(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
         result = self._values.get("log_level")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2488,96 +2308,6 @@ class MwaaEnvironmentLoggingConfigurationWebserverLogs:
         )
 
 
-class MwaaEnvironmentLoggingConfigurationWebserverLogsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mwaaEnvironment.MwaaEnvironmentLoggingConfigurationWebserverLogsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__27fbbb9fe47fa170eab03b0f9ae7db9e50a7044d7329eb90b0a343c3f017ce18)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetEnabled")
-    def reset_enabled(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnabled", []))
-
-    @jsii.member(jsii_name="resetLogLevel")
-    def reset_log_level(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLogLevel", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="cloudWatchLogGroupArn")
-    def cloud_watch_log_group_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "cloudWatchLogGroupArn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabledInput")
-    def enabled_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enabledInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="logLevelInput")
-    def log_level_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "logLevelInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabled")
-    def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enabled"))
-
-    @enabled.setter
-    def enabled(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c7f81c3af08fc52d6009188dfcb7351c8e6e70a1bd26e9543352f8c70fc1f04a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enabled", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="logLevel")
-    def log_level(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "logLevel"))
-
-    @log_level.setter
-    def log_level(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f7ce1cce1033c48b51eb3d8a68402ae93000fbc2a9acebb476871e27667528b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "logLevel", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["MwaaEnvironmentLoggingConfigurationWebserverLogs"]:
-        return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfigurationWebserverLogs"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["MwaaEnvironmentLoggingConfigurationWebserverLogs"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__173b0bb4646bd10f2974925af55a7839c0bb9fbb9c650d350ff9a704074b7170)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mwaaEnvironment.MwaaEnvironmentLoggingConfigurationWorkerLogs",
     jsii_struct_bases=[],
@@ -2591,8 +2321,8 @@ class MwaaEnvironmentLoggingConfigurationWorkerLogs:
         log_level: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
-        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
+        :param enabled: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.
+        :param log_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a2154f661c47ba17d5118aff2de3386026433859186ac70a2bfa3f3308871734)
@@ -2608,13 +2338,13 @@ class MwaaEnvironmentLoggingConfigurationWorkerLogs:
     def enabled(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#enabled MwaaEnvironment#enabled}.'''
         result = self._values.get("enabled")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def log_level(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#log_level MwaaEnvironment#log_level}.'''
         result = self._values.get("log_level")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2630,96 +2360,6 @@ class MwaaEnvironmentLoggingConfigurationWorkerLogs:
         )
 
 
-class MwaaEnvironmentLoggingConfigurationWorkerLogsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.mwaaEnvironment.MwaaEnvironmentLoggingConfigurationWorkerLogsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__229a32de621984434d5b1768ca30a3d7d28e620c767958b2307fec0a7a81045a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetEnabled")
-    def reset_enabled(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEnabled", []))
-
-    @jsii.member(jsii_name="resetLogLevel")
-    def reset_log_level(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLogLevel", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="cloudWatchLogGroupArn")
-    def cloud_watch_log_group_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "cloudWatchLogGroupArn"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabledInput")
-    def enabled_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "enabledInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="logLevelInput")
-    def log_level_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "logLevelInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="enabled")
-    def enabled(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "enabled"))
-
-    @enabled.setter
-    def enabled(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d7e45de2745547420564847c024e7bc166c8fd7e8f91f85754e5c13fe025cd3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "enabled", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="logLevel")
-    def log_level(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "logLevel"))
-
-    @log_level.setter
-    def log_level(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__754022f404fd86a501254eea0d5c9abc9b6e51b8045a4a9c24c26951743c3fba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "logLevel", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["MwaaEnvironmentLoggingConfigurationWorkerLogs"]:
-        return typing.cast(typing.Optional["MwaaEnvironmentLoggingConfigurationWorkerLogs"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["MwaaEnvironmentLoggingConfigurationWorkerLogs"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6458981fcf2be9acb8406305f4ab181a5c0ea013e34f0a8c7a1c9bd28bb6190e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.mwaaEnvironment.MwaaEnvironmentNetworkConfiguration",
     jsii_struct_bases=[],
@@ -2733,8 +2373,8 @@ class MwaaEnvironmentNetworkConfiguration:
         subnet_ids: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#security_group_ids MwaaEnvironment#security_group_ids}.
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#subnet_ids MwaaEnvironment#subnet_ids}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#security_group_ids MwaaEnvironment#security_group_ids}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#subnet_ids MwaaEnvironment#subnet_ids}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9674372fc697f0cb6ae9ffa1126f2f209ea41d62fd0d7bcb0b40eccbb69b3c13)
@@ -2747,14 +2387,14 @@ class MwaaEnvironmentNetworkConfiguration:
 
     @builtins.property
     def security_group_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#security_group_ids MwaaEnvironment#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#security_group_ids MwaaEnvironment#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         assert result is not None, "Required property 'security_group_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def subnet_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#subnet_ids MwaaEnvironment#subnet_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#subnet_ids MwaaEnvironment#subnet_ids}.'''
         result = self._values.get("subnet_ids")
         assert result is not None, "Required property 'subnet_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2855,9 +2495,9 @@ class MwaaEnvironmentTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#create MwaaEnvironment#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#delete MwaaEnvironment#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#update MwaaEnvironment#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#create MwaaEnvironment#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#delete MwaaEnvironment#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#update MwaaEnvironment#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__27409c43b3ce697e81468fedb92d6a5b553d781e22f9386efb1d9e656d45ec4e)
@@ -2874,19 +2514,19 @@ class MwaaEnvironmentTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#create MwaaEnvironment#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#create MwaaEnvironment#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#delete MwaaEnvironment#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#delete MwaaEnvironment#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/mwaa_environment#update MwaaEnvironment#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/mwaa_environment#update MwaaEnvironment#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3014,16 +2654,12 @@ __all__ = [
     "MwaaEnvironmentLastUpdatedOutputReference",
     "MwaaEnvironmentLoggingConfiguration",
     "MwaaEnvironmentLoggingConfigurationDagProcessingLogs",
-    "MwaaEnvironmentLoggingConfigurationDagProcessingLogsOutputReference",
     "MwaaEnvironmentLoggingConfigurationOutputReference",
     "MwaaEnvironmentLoggingConfigurationSchedulerLogs",
-    "MwaaEnvironmentLoggingConfigurationSchedulerLogsOutputReference",
     "MwaaEnvironmentLoggingConfigurationTaskLogs",
     "MwaaEnvironmentLoggingConfigurationTaskLogsOutputReference",
     "MwaaEnvironmentLoggingConfigurationWebserverLogs",
-    "MwaaEnvironmentLoggingConfigurationWebserverLogsOutputReference",
     "MwaaEnvironmentLoggingConfigurationWorkerLogs",
-    "MwaaEnvironmentLoggingConfigurationWorkerLogsOutputReference",
     "MwaaEnvironmentNetworkConfiguration",
     "MwaaEnvironmentNetworkConfigurationOutputReference",
     "MwaaEnvironmentTimeouts",
@@ -3368,31 +3004,6 @@ def _typecheckingstub__36a9b7d8d9377785f789f20ff4833862b07e8bc2e5c9305a63c3981b6
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a69dcedbf51c342a0939aa845b848da284aeb349f326267e947d383999ccd20a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__78b2e75bc581442f8fd4e08c7a0aac90fff0afc1ce1cec1e91842388f4da4b29(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8dd95abd4ba13cffdb99cece961ec4d68d984bc40eb531e17f049c57d19717c9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d75c51b28a34cdb5bf65bb487f46201b9dc8b54e022071b611c94e8667385d92(
-    value: typing.Optional[MwaaEnvironmentLoggingConfigurationDagProcessingLogs],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2f4840cddb4d3dce405380aabe22fc6bede4e0e207eb745379f5031fa7f3c847(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -3410,31 +3021,6 @@ def _typecheckingstub__4604e60cc0c04dd367277969f59c70c00cf43bf0da9da984df386a731
     *,
     enabled: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
     log_level: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__890199f2c7ed4634490c42ec17b209602dfa9b2e8a3d866fe01dba0bf1f0f8cd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__52830e543af4ac26e9c07ae310fe306b6b7cc567adf6ef9cd66ad1a730bedd00(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7e55aacea128fbd2202f72c00600e081ac920553d28580d6dcd398683b1a1804(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c80f9faba0157dc22a27c43664d912cf024001ad9363b8693d49f6a08a63b380(
-    value: typing.Optional[MwaaEnvironmentLoggingConfigurationSchedulerLogs],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -3480,60 +3066,10 @@ def _typecheckingstub__97f80a613ddf0d1bbf30f76b4e8ac8a455cd15ea6da652b9dca923dbb
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__27fbbb9fe47fa170eab03b0f9ae7db9e50a7044d7329eb90b0a343c3f017ce18(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c7f81c3af08fc52d6009188dfcb7351c8e6e70a1bd26e9543352f8c70fc1f04a(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f7ce1cce1033c48b51eb3d8a68402ae93000fbc2a9acebb476871e27667528b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__173b0bb4646bd10f2974925af55a7839c0bb9fbb9c650d350ff9a704074b7170(
-    value: typing.Optional[MwaaEnvironmentLoggingConfigurationWebserverLogs],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__a2154f661c47ba17d5118aff2de3386026433859186ac70a2bfa3f3308871734(
     *,
     enabled: typing.Optional[typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable]] = None,
     log_level: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__229a32de621984434d5b1768ca30a3d7d28e620c767958b2307fec0a7a81045a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d7e45de2745547420564847c024e7bc166c8fd7e8f91f85754e5c13fe025cd3(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__754022f404fd86a501254eea0d5c9abc9b6e51b8045a4a9c24c26951743c3fba(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6458981fcf2be9acb8406305f4ab181a5c0ea013e34f0a8c7a1c9bd28bb6190e(
-    value: typing.Optional[MwaaEnvironmentLoggingConfigurationWorkerLogs],
 ) -> None:
     """Type checking stubs"""
     pass

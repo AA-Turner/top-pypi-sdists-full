@@ -34,6 +34,8 @@ from ...capture.code.code import is_inside_tree, tree_digest, wire_name
 #: A depth-1 fetch of one commit. Bounded for the same reason every other remote
 #: call here is: an audit of many runs must not wedge on one unreachable host.
 FETCH_TIMEOUT = 120.0
+#: A fetch's reason for a file the run holds no capture row for: a held file that keeps it stays ``withheld``.
+NO_CAPTURED_BYTES = "no captured bytes for this file"
 
 
 class RestoreError(RosError):
@@ -112,6 +114,17 @@ def _is_valid_manifest_entry(entry: Any) -> bool:
     return isinstance(sha, str)
 
 
+def get_name_holds(manifest: dict[str, Any]) -> list[str]:
+    """Paths held back by their name (a `.env`): in ``skipped`` with reason ``secret`` and no manifest entry, so
+    no size or sha256 was recorded. A `probe run allow-file` row lets one through after the run (D14 c rev)."""
+    has_entry = {e.get("path") for e in manifest.get("entries") or [] if isinstance(e, dict)}
+    return sorted({
+        s["path"] for s in manifest.get("skipped") or []
+        if isinstance(s, dict) and s.get("reason") == "secret" and isinstance(s.get("path"), str)
+        and s["path"] not in has_entry and is_inside_tree(s["path"])
+    })
+
+
 def restore_snapshot(
     manifest: dict[str, Any],
     dest: str,
@@ -139,10 +152,19 @@ def restore_snapshot(
     ``verify_only`` resolves and hashes everything without writing, which is how
     a fleet gets swept for "which of these can actually be rebuilt?".
 
+    A ``withheld`` entry (held back as a possible key) that ``blob_fetch`` has
+    bytes for was let through after the run (`probe run allow-file`, D14 c rev):
+    verified against the manifest's sha256 when it has one (1 MiB and up), else
+    written as ``restored_after_run`` with ``tree_matches`` False (the bytes
+    that ran are unproven). A withheld entry whose fetch failed (not "no row")
+    is ``unavailable``. A file held by its name (`get_name_holds`) is asked of
+    ``blob_fetch`` too, flagged ``is_name_hold``; one it has bytes for is
+    written ``restored_after_run``, one it has none for is left out as before.
+
     Returns ``{"files": [...], "n_restored", "n_unavailable", "tree_sha256",
     "tree_matches"}``. Each file carries ``path``, ``source``, ``status``
-    (``restored`` | ``verified`` | ``unavailable``) and, when unavailable, a
-    ``reason``.
+    (``restored`` | ``verified`` | ``restored_after_run`` | ``unavailable``) and,
+    when unavailable, a ``reason``.
     """
     entries = manifest.get("entries") or []
     if not entries:
@@ -163,14 +185,19 @@ def restore_snapshot(
         archived = {m.name: m for m in tar.getmembers()}
 
     fetched: Any = None
+    name_holds: list[dict[str, Any]] = []
     if blob_fetch is not None:
-        wanted = [e for e in entries if e.get("source") == "blob" and e.get("mode") != "120000"]
+        wanted = [e for e in entries if e.get("source") in ("blob", "withheld") and e.get("mode") != "120000"]
+        name_holds = [
+            {"path": p, "mode": "100644", "source": "withheld", "is_name_hold": True} for p in get_name_holds(manifest)
+        ]
         try:
-            fetched = blob_fetch(wanted)
+            fetched = blob_fetch([*wanted, *name_holds])
         except RosError as exc:
             # The store said no for the whole batch (retention lock, storage
             # down). Every captured file reads as unavailable with that reason
-            # instead of the restore dying with a traceback.
+            # instead of the restore dying with a traceback. A name hold may
+            # have no row at all, so it is left out as before.
             fetched = _Unavailable(f"download refused: {exc}", [e["path"] for e in wanted])
     tmp_repo: str | None = None
     have_git = False
@@ -186,7 +213,7 @@ def restore_snapshot(
         os.makedirs(dest, exist_ok=True)
 
     try:
-        for entry in sorted(entries, key=lambda e: str(e.get("path"))):
+        for entry in sorted([*entries, *name_holds], key=lambda e: str(e.get("path"))):
             path, source = entry.get("path"), entry.get("source")
             if not isinstance(path, str) or not is_inside_tree(path):
                 # A manifest is data from the server; a path that would land
@@ -242,6 +269,13 @@ def restore_snapshot(
                     }
                 )
                 continue
+            elif source == "withheld" and fetched is not None and fetched.get(path) is not None:
+                data = fetched[path]  # let through after the run: verified below when the record has a sha256
+            elif source == "withheld" and _get_fetch_reason(fetched, path) not in (None, NO_CAPTURED_BYTES):
+                # It has a row but the download failed: a failure, never "held back".
+                reason = _get_fetch_reason(fetched, path)
+            elif source == "withheld" and entry.get("is_name_hold"):
+                continue  # held by its name and never let through: not part of the tree, as before
             elif source == "withheld":
                 # Left out at capture because its content held a credential
                 # (snapshot._ContentGate): never uploaded, so nothing to fetch.
@@ -263,8 +297,7 @@ def restore_snapshot(
                     # as it loads. Never truth-test the mapping -- an empty one
                     # is still an answer. The rows were asked first, so their
                     # reason beats "not in the archive either".
-                    reasons = getattr(fetched, "reasons", None) if fetched is not None else None
-                    fetch_reason = reasons.get(path) if reasons is not None else None
+                    fetch_reason = _get_fetch_reason(fetched, path)
                     if fetched is None:
                         reason = (
                             "code-bytes archive unavailable"
@@ -272,7 +305,7 @@ def restore_snapshot(
                             else "not present in the code-bytes archive"
                         )
                     elif tar is None:
-                        reason = fetch_reason or "no captured bytes for this file"
+                        reason = fetch_reason or NO_CAPTURED_BYTES
                     else:
                         reason = fetch_reason or "not present in the code-bytes archive"
                 else:
@@ -293,7 +326,8 @@ def restore_snapshot(
             else:
                 reason = f"unknown source {source!r}"
 
-            if reason is None and link is None:
+            is_after_run = source == "withheld" and not entry.get("sha256")
+            if reason is None and link is None and not is_after_run:
                 got = hashlib.sha256(data or b"").hexdigest()
                 if got != entry.get("sha256"):
                     # Never write a file whose bytes disagree with the record.
@@ -317,7 +351,7 @@ def restore_snapshot(
                 {
                     "path": path,
                     "source": source,
-                    "status": "verified" if verify_only else "restored",
+                    "status": "restored_after_run" if is_after_run else ("verified" if verify_only else "restored"),
                 }
             )
     finally:
@@ -331,6 +365,7 @@ def restore_snapshot(
     unavailable = [r for r in results if r["status"] == "unavailable"]
     referenced = [r for r in results if r["status"] == "referenced"]
     withheld = [r for r in results if r["status"] == "withheld"]
+    after_run = [r["path"] for r in results if r["status"] == "restored_after_run"]
     # Recompute the tree identity over what we actually produced. It can only
     # match when every file resolved, which is precisely the claim being made.
     tree = tree_digest(entries)
@@ -342,6 +377,8 @@ def restore_snapshot(
         # Held a credential at capture and was never uploaded.
         "n_withheld": len(withheld),
         "withheld": [r["path"] for r in withheld],
+        # Held back at capture, uploaded after the run with no record of the bytes that ran: counted restored.
+        **({"restored_after_run": after_run} if after_run else {}),
         # Off-platform by design, so NOT counted as a failure -- but the tree on
         # disk is still incomplete, so `tree_matches` stays False. A reader has to
         # be able to tell "rebuilt" from "rebuilt except the 40GB checkpoint".
@@ -356,8 +393,15 @@ def restore_snapshot(
             and not unavailable
             and not referenced
             and not withheld
+            and not after_run
         ),
     }
+
+
+def _get_fetch_reason(fetched: Any, path: str) -> str | None:
+    """Why ``blob_fetch`` has no bytes for ``path``, or None. Read AFTER a ``get``: a lazy fetch records as it loads."""
+    reasons = getattr(fetched, "reasons", None) if fetched is not None else None
+    return reasons.get(path) if reasons is not None else None
 
 
 def verify_restored_tree(manifest: dict[str, Any], root: str) -> list[str]:
@@ -471,8 +515,20 @@ def capture_blob_fetch(client: Any, rows: list[dict[str, Any]], *, warn=None):
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     by_identity: dict[tuple[str, str], str] = {}
-    for row in rows:
+    by_name: dict[str, list[dict[str, Any]]] = {}  # name -> its rows, oldest first
+    for row in sorted(rows, key=lambda r: str(r.get("created_at") or "")):
         by_identity.setdefault((row.get("name"), row.get("content_hash")), row["id"])
+        by_name.setdefault(row.get("name"), []).append(row)
+
+    def _find_released(name: str, entry: dict[str, Any]) -> str | None:
+        """The newest row at ``name`` with the entry's recorded size: a withheld entry under 1 MiB has no sha256
+        (D14 c rev), and an earlier snapshot's row there may hold other bytes. A name hold records no size: any."""
+        for row in reversed(by_name.get(name, ())):
+            if entry.get("is_name_hold") or (
+                isinstance(entry.get("size"), int) and row.get("size_bytes") == entry["size"]
+            ):
+                return row["id"]
+        return None
 
     def _say(message: str) -> None:
         if warn is not None:
@@ -483,9 +539,12 @@ def capture_blob_fetch(client: Any, rows: list[dict[str, Any]], *, warn=None):
         blobs = _LazyBlobs([e["path"] for e in entries], lambda batch: _load(batch))
         for entry in entries:
             name = wire_name(entry.get("path") or "")
-            aid = by_identity.get((name, entry.get("sha256")))
+            if entry.get("source") == "withheld" and not entry.get("sha256"):
+                aid = _find_released(name, entry)
+            else:
+                aid = by_identity.get((name, entry.get("sha256")))
             if aid is None:
-                blobs.reasons[entry["path"]] = "no captured bytes for this file"
+                blobs.reasons[entry["path"]] = NO_CAPTURED_BYTES
             else:
                 # An NFC and an NFD spelling of one file with the same bytes share
                 # one row; both paths are restored from it.

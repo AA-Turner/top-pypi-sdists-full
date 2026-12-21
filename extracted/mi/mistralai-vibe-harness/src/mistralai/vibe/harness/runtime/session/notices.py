@@ -28,7 +28,10 @@ from ..capabilities.models import (
     MistralConnectorSourceSnapshot,
     SessionMaterialization,
 )
-from ..capabilities.plugins.mistral_connectors import MISTRAL_CONNECTORS_SOURCE_ID
+from ..capabilities.plugins.mistral_connectors import (
+    MISTRAL_CONNECTORS_SOURCE_ID,
+    connector_snapshot,
+)
 from ..completion.profile import IMAGES_REPLACED, CompletionWarning
 from ..content import is_image_media_type
 from .commands import ContextMessage
@@ -273,16 +276,7 @@ def _active_connector_snapshot(
     materialization = state.capability_materializations.get(state.active_capability_revision)
     if materialization is None:
         return None
-    return next(
-        (
-            snapshot
-            for snapshot in materialization.source_snapshots
-            if isinstance(
-                snapshot, MistralConnectorSourceSnapshot | FailedMistralConnectorSourceSnapshot
-            )
-        ),
-        None,
-    )
+    return connector_snapshot(materialization)
 
 
 def _context_text(message: ContextMessage) -> str:
@@ -555,6 +549,38 @@ def notice_held_idle_start(state: RuntimeSessionState, *, emitted_at: int) -> No
     )
 
 
+IDLE_START_BUDGET_NOTICE = "idle_start:budget"
+"""The key of the notice that input that would start a Turn on its own waits, because the agent
+has started as many as the operator allows. A controller's next input, or another automatic Turn
+starting under a raised budget, removes it, so the next spent budget can show it again."""
+
+
+def notice_idle_start_budget(state: RuntimeSessionState, *, emitted_at: int) -> None:
+    """Tell the user that input that would start this idle agent's Turn waits, once per spent
+    budget.
+
+    The agent has started `max_automatic_turns` Turns on its own since its controller's last
+    input. The notice is for readers only: the model never sees it.
+    """
+    if IDLE_START_BUDGET_NOTICE in state.shown_notices:
+        return
+    count = state.idle_starts.automatic_turns
+    noun = "turn" if count == 1 else "turns"
+    _publish_session_notices(
+        state,
+        [
+            (
+                IDLE_START_BUDGET_NOTICE,
+                f"The agent started {count} {noun} on its own since "
+                "the user's or its parent agent's last message. Input from its subagents and "
+                "background processes now waits for the next one.",
+                {"code": "idle_start_budget_reached"},
+            )
+        ],
+        emitted_at=emitted_at,
+    )
+
+
 def _publish_session_notices(
     state: RuntimeSessionState,
     notices: list[tuple[str, str, JsonValue]],
@@ -591,12 +617,14 @@ def _publish_session_notices(
 
 
 __all__ = [
+    "IDLE_START_BUDGET_NOTICE",
     "IDLE_START_HELD_NOTICE",
     "append_completion_warning_notices",
     "append_error_notices_once",
     "append_warning_notices_once",
     "holds_images",
     "notice_held_idle_start",
+    "notice_idle_start_budget",
     "replace_capability_notices",
     "warn_when_history_images_are_replaced",
     "warn_when_images_are_replaced",

@@ -586,6 +586,7 @@ const R_MODEL_PLAN_ENTRY: RecordSpec = RecordSpec {
         FieldSpec::new("cursor_column", FieldDefault::None),
         FieldSpec::new("cursor_type", FieldDefault::None),
         FieldSpec::new("cursor_grain", FieldDefault::None),
+        FieldSpec::new("append_cursor_inclusive", FieldDefault::True),
         FieldSpec::new("cursor_start", FieldDefault::None),
         FieldSpec::new("cursor_end", FieldDefault::None),
         FieldSpec::new("lookback", FieldDefault::None),
@@ -735,6 +736,7 @@ const R_SINK_PLAN_ENTRY: RecordSpec = RecordSpec {
         FieldSpec::new("full_refresh", FieldDefault::True),
         FieldSpec::new("reload", FieldDefault::False),
         FieldSpec::new("explicit", FieldDefault::False),
+        FieldSpec::new("privilege_refusal", FieldDefault::None),
     ],
 };
 const R_SOURCE_LOAD_PLAN_ENTRY: RecordSpec = RecordSpec {

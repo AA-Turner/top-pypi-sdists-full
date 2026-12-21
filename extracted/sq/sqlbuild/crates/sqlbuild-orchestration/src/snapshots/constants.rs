@@ -35,8 +35,10 @@ pub const JANITOR_DOCUMENT: &str = "janitor";
 pub const VARIABLES_DOCUMENT: &str = "variables";
 /// Each job's, group's and trigger's source as written, a `PublishedDeclarations`.
 pub const DECLARATIONS_DOCUMENT: &str = "declarations";
+/// The project's compiled semantic layer, the document `sqb compile --manifest` writes to `target/semantic.json`.
+pub const SEMANTIC_DOCUMENT: &str = "semantic";
 /// Snapshot document kinds: per-snapshot metadata that never changes a node hash or node change.
-pub(crate) const SNAPSHOT_DOCUMENT_KINDS: [&str; 13] = [
+pub(crate) const SNAPSHOT_DOCUMENT_KINDS: [&str; 14] = [
     JOBS_DOCUMENT,
     JANITOR_DOCUMENT,
     VARIABLES_DOCUMENT,
@@ -50,6 +52,7 @@ pub(crate) const SNAPSHOT_DOCUMENT_KINDS: [&str; 13] = [
     CONNECTION_DOCUMENT,
     DISCOVERED_DOCUMENT,
     DISCOVERED_ASSETS_DOCUMENT,
+    SEMANTIC_DOCUMENT,
 ];
 /// Connection keys that may name the signed-in user, in preference order.
 pub(crate) const USER_KEYS: [&str; 3] = ["user", "username", "login"];
@@ -120,16 +123,11 @@ pub(crate) const CONTENT: [((&str, &str), &str, &str); 3] = [
         "",
     ),
 ];
-/// The content-addressed tables a publication's bodies go in, with their hash columns: node definitions, source texts and documents, in the order `snapshot_bodies` lists them.
-pub(crate) const BODY_TABLES: [(&str, &str); 3] = [
-    ("sqb_node_definitions", "node_hash"),
-    ("sqb_source_texts", "text_hash"),
-    ("sqb_documents", "document_hash"),
-];
 /// Node kinds a build writes when they are selected.
 pub(crate) const WRITER_NODE_KINDS: [&str; 4] = ["model", "seed", "udf", "table_fn"];
-/// Graph kinds in the order the CLI builds its project graph: models, sources, seeds, functions, then loads.
-pub(crate) const GRAPH_KINDS: [&str; 6] = ["model", "source", "seed", "udf", "table_fn", "load"];
+/// Graph kinds in the order the CLI builds its project graph: models, sources, seeds, functions, loads, then model sinks.
+pub(crate) const GRAPH_KINDS: [&str; 7] =
+    ["model", "source", "seed", "udf", "table_fn", "load", "sink"];
 /// Node kinds every build of a node that calls one plans, as the planner adds them to each selection it resolves.
 pub(crate) const FUNCTION_NODE_KINDS: [&str; 2] = ["udf", "table_fn"];
 pub(crate) const MODEL_NODE_KIND: &str = "model";

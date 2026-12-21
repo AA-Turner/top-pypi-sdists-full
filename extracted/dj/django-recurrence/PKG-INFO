@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-recurrence
-Version: 1.15.1
+Version: 1.15.2
 Summary: Django utility wrapping dateutil.rrule
 Author-email: Tamas Kemenczy <tamas.kemenczy@gmail.com>, Lino Helms <lino@lino.io>
 License-Expression: BSD-3-Clause

@@ -8,11 +8,22 @@ from unittest import mock
 import pytest
 
 from urllib3._async.connection import AsyncHTTPConnection
+from urllib3._collections import HTTPHeaderDict
 from urllib3.backend import HttpVersion
 from urllib3.backend._async.hface import AsyncHfaceBackend
 
 
 class TestConnection:
+    @pytest.mark.asyncio
+    async def test_unix_peer_is_not_an_ip_destination(self) -> None:
+        conn = AsyncHTTPConnection("localhost")
+        sock = mock.Mock(spec=socket.socket, type=socket.SOCK_STREAM)
+        sock.getpeername.return_value = "/tmp/app.sock"
+        conn.sock = sock
+        await conn._post_conn()
+        assert conn.conn_info is not None
+        assert conn.conn_info.destination_address is None
+
     @pytest.mark.asyncio
     async def test_putheader_preserves_multiple_values(self) -> None:
         from urllib3.contrib.hface.protocols.http1._h11 import HTTP1ProtocolHyperImpl
@@ -86,3 +97,24 @@ class TestConnection:
             await conn._upgrade()
 
         probe.assert_called_once_with(svc="h2")
+
+    @pytest.mark.parametrize(
+        "alt_svc, expected",
+        (
+            ('h3="foo"', None),
+            ('h3="443"', None),
+            ('h3="example.com:1:443"', None),
+            ('h3="foo", h3=":443"', ("", 443)),
+            ('h3="example.com:1:443", h3="example.com:8443"', ("example.com", 8443)),
+            ('h3=":443"', ("", 443)),
+        ),
+    )
+    def test_async_alt_svc_probe_skips_malformed_authority(
+        self, alt_svc: str, expected: tuple[str, int] | None
+    ) -> None:
+        conn = AsyncHfaceBackend("example.com")
+        conn._response = SimpleNamespace(  # type: ignore[assignment]
+            msg=HTTPHeaderDict({"alt-svc": alt_svc})
+        )
+
+        assert conn._AsyncHfaceBackend__altsvc_probe(svc="h3") == expected  # type: ignore[attr-defined]

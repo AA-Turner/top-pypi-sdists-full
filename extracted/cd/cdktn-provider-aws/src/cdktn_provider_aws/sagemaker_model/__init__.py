@@ -1,7 +1,7 @@
 r'''
 # `aws_sagemaker_model`
 
-Refer to the Terraform Registry for docs: [`aws_sagemaker_model`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model).
+Refer to the Terraform Registry for docs: [`aws_sagemaker_model`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SagemakerModel(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModel",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model aws_sagemaker_model}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model aws_sagemaker_model}.'''
 
     def __init__(
         self,
@@ -74,21 +74,21 @@ class SagemakerModel(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model aws_sagemaker_model} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model aws_sagemaker_model} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#execution_role_arn SagemakerModel#execution_role_arn}.
-        :param container: container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#container SagemakerModel#container}
-        :param enable_network_isolation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#enable_network_isolation SagemakerModel#enable_network_isolation}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#id SagemakerModel#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param inference_execution_config: inference_execution_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#inference_execution_config SagemakerModel#inference_execution_config}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#name SagemakerModel#name}.
-        :param primary_container: primary_container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#primary_container SagemakerModel#primary_container}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#region SagemakerModel#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#tags SagemakerModel#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#tags_all SagemakerModel#tags_all}.
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#vpc_config SagemakerModel#vpc_config}
+        :param execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#execution_role_arn SagemakerModel#execution_role_arn}.
+        :param container: container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#container SagemakerModel#container}
+        :param enable_network_isolation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#enable_network_isolation SagemakerModel#enable_network_isolation}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#id SagemakerModel#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param inference_execution_config: inference_execution_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#inference_execution_config SagemakerModel#inference_execution_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#name SagemakerModel#name}.
+        :param primary_container: primary_container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#primary_container SagemakerModel#primary_container}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#region SagemakerModel#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#tags SagemakerModel#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#tags_all SagemakerModel#tags_all}.
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#vpc_config SagemakerModel#vpc_config}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -137,7 +137,7 @@ class SagemakerModel(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the SagemakerModel to import.
-        :param import_from_id: The id of the existing SagemakerModel that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing SagemakerModel that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the SagemakerModel to import is found.
         '''
         if __debug__:
@@ -164,7 +164,7 @@ class SagemakerModel(
     @jsii.member(jsii_name="putInferenceExecutionConfig")
     def put_inference_execution_config(self, *, mode: builtins.str) -> None:
         '''
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
         '''
         value = SagemakerModelInferenceExecutionConfig(mode=mode)
 
@@ -187,17 +187,17 @@ class SagemakerModel(
         multi_model_config: typing.Optional[typing.Union["SagemakerModelPrimaryContainerMultiModelConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param additional_model_data_source: additional_model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
-        :param container_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.
-        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.
-        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image SagemakerModel#image}.
-        :param image_config: image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
-        :param inference_specification_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
-        :param model_data_source: model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
-        :param model_data_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.
-        :param model_package_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.
-        :param multi_model_config: multi_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
+        :param additional_model_data_source: additional_model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
+        :param container_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.
+        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.
+        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image SagemakerModel#image}.
+        :param image_config: image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
+        :param inference_specification_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
+        :param model_data_source: model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
+        :param model_data_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.
+        :param model_package_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.
+        :param multi_model_config: multi_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
         '''
         value = SagemakerModelPrimaryContainer(
             additional_model_data_source=additional_model_data_source,
@@ -223,8 +223,8 @@ class SagemakerModel(
         subnets: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#security_group_ids SagemakerModel#security_group_ids}.
-        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#subnets SagemakerModel#subnets}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#security_group_ids SagemakerModel#security_group_ids}.
+        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#subnets SagemakerModel#subnets}.
         '''
         value = SagemakerModelVpcConfig(
             security_group_ids=security_group_ids, subnets=subnets
@@ -523,17 +523,17 @@ class SagemakerModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#execution_role_arn SagemakerModel#execution_role_arn}.
-        :param container: container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#container SagemakerModel#container}
-        :param enable_network_isolation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#enable_network_isolation SagemakerModel#enable_network_isolation}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#id SagemakerModel#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param inference_execution_config: inference_execution_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#inference_execution_config SagemakerModel#inference_execution_config}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#name SagemakerModel#name}.
-        :param primary_container: primary_container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#primary_container SagemakerModel#primary_container}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#region SagemakerModel#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#tags SagemakerModel#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#tags_all SagemakerModel#tags_all}.
-        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#vpc_config SagemakerModel#vpc_config}
+        :param execution_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#execution_role_arn SagemakerModel#execution_role_arn}.
+        :param container: container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#container SagemakerModel#container}
+        :param enable_network_isolation: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#enable_network_isolation SagemakerModel#enable_network_isolation}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#id SagemakerModel#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param inference_execution_config: inference_execution_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#inference_execution_config SagemakerModel#inference_execution_config}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#name SagemakerModel#name}.
+        :param primary_container: primary_container block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#primary_container SagemakerModel#primary_container}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#region SagemakerModel#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#tags SagemakerModel#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#tags_all SagemakerModel#tags_all}.
+        :param vpc_config: vpc_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#vpc_config SagemakerModel#vpc_config}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -669,7 +669,7 @@ class SagemakerModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def execution_role_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#execution_role_arn SagemakerModel#execution_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#execution_role_arn SagemakerModel#execution_role_arn}.'''
         result = self._values.get("execution_role_arn")
         assert result is not None, "Required property 'execution_role_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -680,7 +680,7 @@ class SagemakerModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelContainer"]]]:
         '''container block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#container SagemakerModel#container}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#container SagemakerModel#container}
         '''
         result = self._values.get("container")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelContainer"]]], result)
@@ -689,13 +689,13 @@ class SagemakerModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def enable_network_isolation(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#enable_network_isolation SagemakerModel#enable_network_isolation}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#enable_network_isolation SagemakerModel#enable_network_isolation}.'''
         result = self._values.get("enable_network_isolation")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#id SagemakerModel#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#id SagemakerModel#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -709,14 +709,14 @@ class SagemakerModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["SagemakerModelInferenceExecutionConfig"]:
         '''inference_execution_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#inference_execution_config SagemakerModel#inference_execution_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#inference_execution_config SagemakerModel#inference_execution_config}
         '''
         result = self._values.get("inference_execution_config")
         return typing.cast(typing.Optional["SagemakerModelInferenceExecutionConfig"], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#name SagemakerModel#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#name SagemakerModel#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -724,7 +724,7 @@ class SagemakerModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def primary_container(self) -> typing.Optional["SagemakerModelPrimaryContainer"]:
         '''primary_container block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#primary_container SagemakerModel#primary_container}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#primary_container SagemakerModel#primary_container}
         '''
         result = self._values.get("primary_container")
         return typing.cast(typing.Optional["SagemakerModelPrimaryContainer"], result)
@@ -733,20 +733,20 @@ class SagemakerModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#region SagemakerModel#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#region SagemakerModel#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#tags SagemakerModel#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#tags SagemakerModel#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#tags_all SagemakerModel#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#tags_all SagemakerModel#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -754,7 +754,7 @@ class SagemakerModelConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def vpc_config(self) -> typing.Optional["SagemakerModelVpcConfig"]:
         '''vpc_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#vpc_config SagemakerModel#vpc_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#vpc_config SagemakerModel#vpc_config}
         '''
         result = self._values.get("vpc_config")
         return typing.cast(typing.Optional["SagemakerModelVpcConfig"], result)
@@ -805,17 +805,17 @@ class SagemakerModelContainer:
         multi_model_config: typing.Optional[typing.Union["SagemakerModelContainerMultiModelConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param additional_model_data_source: additional_model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
-        :param container_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.
-        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.
-        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image SagemakerModel#image}.
-        :param image_config: image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
-        :param inference_specification_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
-        :param model_data_source: model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
-        :param model_data_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.
-        :param model_package_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.
-        :param multi_model_config: multi_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
+        :param additional_model_data_source: additional_model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
+        :param container_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.
+        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.
+        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image SagemakerModel#image}.
+        :param image_config: image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
+        :param inference_specification_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
+        :param model_data_source: model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
+        :param model_data_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.
+        :param model_package_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.
+        :param multi_model_config: multi_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
         '''
         if isinstance(image_config, dict):
             image_config = SagemakerModelContainerImageConfig(**image_config)
@@ -866,14 +866,14 @@ class SagemakerModelContainer:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelContainerAdditionalModelDataSource"]]]:
         '''additional_model_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
         '''
         result = self._values.get("additional_model_data_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelContainerAdditionalModelDataSource"]]], result)
 
     @builtins.property
     def container_hostname(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.'''
         result = self._values.get("container_hostname")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -881,13 +881,13 @@ class SagemakerModelContainer:
     def environment(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.'''
         result = self._values.get("environment")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def image(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image SagemakerModel#image}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image SagemakerModel#image}.'''
         result = self._values.get("image")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -895,20 +895,20 @@ class SagemakerModelContainer:
     def image_config(self) -> typing.Optional["SagemakerModelContainerImageConfig"]:
         '''image_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
         '''
         result = self._values.get("image_config")
         return typing.cast(typing.Optional["SagemakerModelContainerImageConfig"], result)
 
     @builtins.property
     def inference_specification_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.'''
         result = self._values.get("inference_specification_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.'''
         result = self._values.get("mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -918,20 +918,20 @@ class SagemakerModelContainer:
     ) -> typing.Optional["SagemakerModelContainerModelDataSource"]:
         '''model_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
         '''
         result = self._values.get("model_data_source")
         return typing.cast(typing.Optional["SagemakerModelContainerModelDataSource"], result)
 
     @builtins.property
     def model_data_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.'''
         result = self._values.get("model_data_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def model_package_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.'''
         result = self._values.get("model_package_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -941,7 +941,7 @@ class SagemakerModelContainer:
     ) -> typing.Optional["SagemakerModelContainerMultiModelConfig"]:
         '''multi_model_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
         '''
         result = self._values.get("multi_model_config")
         return typing.cast(typing.Optional["SagemakerModelContainerMultiModelConfig"], result)
@@ -971,8 +971,8 @@ class SagemakerModelContainerAdditionalModelDataSource:
         s3_data_source: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerModelContainerAdditionalModelDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#channel_name SagemakerModel#channel_name}.
-        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#channel_name SagemakerModel#channel_name}.
+        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__36232968630ac85fb8076b0a1a66c057974ee6988ffc53f4af1323cee7a4ae58)
@@ -985,7 +985,7 @@ class SagemakerModelContainerAdditionalModelDataSource:
 
     @builtins.property
     def channel_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#channel_name SagemakerModel#channel_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#channel_name SagemakerModel#channel_name}.'''
         result = self._values.get("channel_name")
         assert result is not None, "Required property 'channel_name' is missing"
         return typing.cast(builtins.str, result)
@@ -996,7 +996,7 @@ class SagemakerModelContainerAdditionalModelDataSource:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelContainerAdditionalModelDataSourceS3DataSource"]]:
         '''s3_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         result = self._values.get("s3_data_source")
         assert result is not None, "Required property 's3_data_source' is missing"
@@ -1111,8 +1111,8 @@ class SagemakerModelContainerAdditionalModelDataSourceOutputReference(
     @jsii.member(jsii_name="s3DataSource")
     def s3_data_source(
         self,
-    ) -> "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceList":
-        return typing.cast("SagemakerModelContainerAdditionalModelDataSourceS3DataSourceList", jsii.get(self, "s3DataSource"))
+    ) -> "SagemakerModelContainerModelDataSourceS3DataSourceList":
+        return typing.cast("SagemakerModelContainerModelDataSourceS3DataSourceList", jsii.get(self, "s3DataSource"))
 
     @builtins.property
     @jsii.member(jsii_name="channelNameInput")
@@ -1178,11 +1178,11 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSource:
         model_access_config: typing.Optional[typing.Union["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.
-        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.
-        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
-        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.
+        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.
+        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
+        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
         '''
         if isinstance(hub_access_config, dict):
             hub_access_config = SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig(**hub_access_config)
@@ -1207,21 +1207,21 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSource:
 
     @builtins.property
     def compression_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.'''
         result = self._values.get("compression_type")
         assert result is not None, "Required property 'compression_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_data_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.'''
         result = self._values.get("s3_data_type")
         assert result is not None, "Required property 's3_data_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -1232,7 +1232,7 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSource:
     ) -> typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"]:
         '''hub_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
         '''
         result = self._values.get("hub_access_config")
         return typing.cast(typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"], result)
@@ -1243,7 +1243,7 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSource:
     ) -> typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"]:
         '''model_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
         '''
         result = self._values.get("model_access_config")
         return typing.cast(typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"], result)
@@ -1268,7 +1268,7 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSource:
 class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig:
     def __init__(self, *, hub_content_arn: builtins.str) -> None:
         '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
+        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b92c48bd09be70195594f3cd237d74c8b23ed0ffb0c849d3ab6f2230a08ec13b)
@@ -1279,7 +1279,7 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfi
 
     @builtins.property
     def hub_content_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.'''
         result = self._values.get("hub_content_arn")
         assert result is not None, "Required property 'hub_content_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1296,115 +1296,6 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfi
         )
 
 
-class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__259e61dd5939a0f8c2bd0617d0d07ed4dc6cec843a7159f02c4adb42d9315050)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="hubContentArnInput")
-    def hub_content_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "hubContentArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubContentArn")
-    def hub_content_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "hubContentArn"))
-
-    @hub_content_arn.setter
-    def hub_content_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a4dafcd610c01f2637b2eaa5b8c06682851b81d561f822beb4ac627dafcdb70d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "hubContentArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f5bcaf6262e09dfc3ae6930e9864d03f69d864b12a41e4dce56bb53740f69f5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelContainerAdditionalModelDataSourceS3DataSourceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__97f4ca8b7f13fd43dfefd57d0bb0b248fe3d2d7b4c9d1ced59e894bcf71bffa0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__33412c2afa8256613465b69652e58dffe8eb337bc2eb05d38ddb50a139f561cf)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerModelContainerAdditionalModelDataSourceS3DataSourceOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelContainerAdditionalModelDataSourceS3DataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelContainerAdditionalModelDataSourceS3DataSource"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelContainerAdditionalModelDataSourceS3DataSource"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e2b63e0392b563612b4ac9ff9e814737c06eefbf7aedffdae33e4ecdc58f6315)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig",
     jsii_struct_bases=[],
@@ -1417,7 +1308,7 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessCon
         accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
+        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ac35ad7a151c870e46b632a8de2632b8004f53ba8569b2eba49b77390cccf3b9)
@@ -1428,7 +1319,7 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessCon
 
     @builtins.property
     def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.'''
         result = self._values.get("accept_eula")
         assert result is not None, "Required property 'accept_eula' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -1443,223 +1334,6 @@ class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessCon
         return "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4a25d74f00397ced13150e46cf1ab5327e30163ad0ce4246d24dcef81c0ee901)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="acceptEulaInput")
-    def accept_eula_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "acceptEulaInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="acceptEula")
-    def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "acceptEula"))
-
-    @accept_eula.setter
-    def accept_eula(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dcc08e3df3484b11e53534a8a4df7f511f9d65188ab14f314118d3e3a294df1e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "acceptEula", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__35236ff5db627b0bc168f30e7b9773722c83cb1eca2aeb5607de249a8f7af798)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerModelContainerAdditionalModelDataSourceS3DataSourceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelContainerAdditionalModelDataSourceS3DataSourceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8a9d64184d739d99d5f7848189081fc501ce69962cb63a4ae2ccb979408eca56)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putHubAccessConfig")
-    def put_hub_access_config(self, *, hub_content_arn: builtins.str) -> None:
-        '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
-        '''
-        value = SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig(
-            hub_content_arn=hub_content_arn
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putHubAccessConfig", [value]))
-
-    @jsii.member(jsii_name="putModelAccessConfig")
-    def put_model_access_config(
-        self,
-        *,
-        accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
-        '''
-        value = SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig(
-            accept_eula=accept_eula
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putModelAccessConfig", [value]))
-
-    @jsii.member(jsii_name="resetHubAccessConfig")
-    def reset_hub_access_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetHubAccessConfig", []))
-
-    @jsii.member(jsii_name="resetModelAccessConfig")
-    def reset_model_access_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetModelAccessConfig", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubAccessConfig")
-    def hub_access_config(
-        self,
-    ) -> "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference":
-        return typing.cast("SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference", jsii.get(self, "hubAccessConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelAccessConfig")
-    def model_access_config(
-        self,
-    ) -> "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference":
-        return typing.cast("SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference", jsii.get(self, "modelAccessConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionTypeInput")
-    def compression_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "compressionTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubAccessConfigInput")
-    def hub_access_config_input(
-        self,
-    ) -> typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"], jsii.get(self, "hubAccessConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelAccessConfigInput")
-    def model_access_config_input(
-        self,
-    ) -> typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"], jsii.get(self, "modelAccessConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataTypeInput")
-    def s3_data_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3DataTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3UriInput")
-    def s3_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3UriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionType")
-    def compression_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "compressionType"))
-
-    @compression_type.setter
-    def compression_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4899c4e6139dcb94cb7881ddbdace41e8ea9d53120ac485090d4d8814f578e12)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "compressionType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataType")
-    def s3_data_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3DataType"))
-
-    @s3_data_type.setter
-    def s3_data_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__79f22d18b1a2a8ce4240a27b0c50ff35db4a8b1fd680fee00f9c53447b447452)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3DataType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Uri")
-    def s3_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Uri"))
-
-    @s3_uri.setter
-    def s3_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b3378fea05dfa872d26bc185fb120f3487759d638c78543fd1b9a493ce9d59b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelContainerAdditionalModelDataSourceS3DataSource"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelContainerAdditionalModelDataSourceS3DataSource"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelContainerAdditionalModelDataSourceS3DataSource"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c96e6c349a26a48a899f12e8b5163339955b5d26fff29fda8db35cb2c8f4428c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1678,8 +1352,8 @@ class SagemakerModelContainerImageConfig:
         repository_auth_config: typing.Optional[typing.Union["SagemakerModelContainerImageConfigRepositoryAuthConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param repository_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.
-        :param repository_auth_config: repository_auth_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
+        :param repository_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.
+        :param repository_auth_config: repository_auth_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
         '''
         if isinstance(repository_auth_config, dict):
             repository_auth_config = SagemakerModelContainerImageConfigRepositoryAuthConfig(**repository_auth_config)
@@ -1695,7 +1369,7 @@ class SagemakerModelContainerImageConfig:
 
     @builtins.property
     def repository_access_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.'''
         result = self._values.get("repository_access_mode")
         assert result is not None, "Required property 'repository_access_mode' is missing"
         return typing.cast(builtins.str, result)
@@ -1706,7 +1380,7 @@ class SagemakerModelContainerImageConfig:
     ) -> typing.Optional["SagemakerModelContainerImageConfigRepositoryAuthConfig"]:
         '''repository_auth_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
         '''
         result = self._values.get("repository_auth_config")
         return typing.cast(typing.Optional["SagemakerModelContainerImageConfigRepositoryAuthConfig"], result)
@@ -1750,7 +1424,7 @@ class SagemakerModelContainerImageConfigOutputReference(
         repository_credentials_provider_arn: builtins.str,
     ) -> None:
         '''
-        :param repository_credentials_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.
+        :param repository_credentials_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.
         '''
         value = SagemakerModelContainerImageConfigRepositoryAuthConfig(
             repository_credentials_provider_arn=repository_credentials_provider_arn
@@ -1819,7 +1493,7 @@ class SagemakerModelContainerImageConfigOutputReference(
 class SagemakerModelContainerImageConfigRepositoryAuthConfig:
     def __init__(self, *, repository_credentials_provider_arn: builtins.str) -> None:
         '''
-        :param repository_credentials_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.
+        :param repository_credentials_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__48c7c4ccfbe3284ec37540bffa54e6cacc719b82b02d199d75a5e824f9d5e34a)
@@ -1830,7 +1504,7 @@ class SagemakerModelContainerImageConfigRepositoryAuthConfig:
 
     @builtins.property
     def repository_credentials_provider_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.'''
         result = self._values.get("repository_credentials_provider_arn")
         assert result is not None, "Required property 'repository_credentials_provider_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -1967,7 +1641,7 @@ class SagemakerModelContainerModelDataSource:
         s3_data_source: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerModelContainerModelDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__624c0fc420a6b78c0fc21d27c226fb683c3d781e15f54397b7865ad5f63ef8f0)
@@ -1982,7 +1656,7 @@ class SagemakerModelContainerModelDataSource:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelContainerModelDataSourceS3DataSource"]]:
         '''s3_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         result = self._values.get("s3_data_source")
         assert result is not None, "Required property 's3_data_source' is missing"
@@ -2087,11 +1761,11 @@ class SagemakerModelContainerModelDataSourceS3DataSource:
         model_access_config: typing.Optional[typing.Union["SagemakerModelContainerModelDataSourceS3DataSourceModelAccessConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.
-        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.
-        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
-        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.
+        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.
+        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
+        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
         '''
         if isinstance(hub_access_config, dict):
             hub_access_config = SagemakerModelContainerModelDataSourceS3DataSourceHubAccessConfig(**hub_access_config)
@@ -2116,21 +1790,21 @@ class SagemakerModelContainerModelDataSourceS3DataSource:
 
     @builtins.property
     def compression_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.'''
         result = self._values.get("compression_type")
         assert result is not None, "Required property 'compression_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_data_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.'''
         result = self._values.get("s3_data_type")
         assert result is not None, "Required property 's3_data_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -2141,7 +1815,7 @@ class SagemakerModelContainerModelDataSourceS3DataSource:
     ) -> typing.Optional["SagemakerModelContainerModelDataSourceS3DataSourceHubAccessConfig"]:
         '''hub_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
         '''
         result = self._values.get("hub_access_config")
         return typing.cast(typing.Optional["SagemakerModelContainerModelDataSourceS3DataSourceHubAccessConfig"], result)
@@ -2152,7 +1826,7 @@ class SagemakerModelContainerModelDataSourceS3DataSource:
     ) -> typing.Optional["SagemakerModelContainerModelDataSourceS3DataSourceModelAccessConfig"]:
         '''model_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
         '''
         result = self._values.get("model_access_config")
         return typing.cast(typing.Optional["SagemakerModelContainerModelDataSourceS3DataSourceModelAccessConfig"], result)
@@ -2177,7 +1851,7 @@ class SagemakerModelContainerModelDataSourceS3DataSource:
 class SagemakerModelContainerModelDataSourceS3DataSourceHubAccessConfig:
     def __init__(self, *, hub_content_arn: builtins.str) -> None:
         '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
+        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1f2d9ab4482e79ddde718e8c8105a4d33ecc1610d5bdbf1f14b395c64a3c531c)
@@ -2188,7 +1862,7 @@ class SagemakerModelContainerModelDataSourceS3DataSourceHubAccessConfig:
 
     @builtins.property
     def hub_content_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.'''
         result = self._values.get("hub_content_arn")
         assert result is not None, "Required property 'hub_content_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -2326,7 +2000,7 @@ class SagemakerModelContainerModelDataSourceS3DataSourceModelAccessConfig:
         accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
+        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__842f0ff5b11209edd2b179b3c84d6252886bcf5a7cd8a0bf492c6b7cd0a764f2)
@@ -2337,7 +2011,7 @@ class SagemakerModelContainerModelDataSourceS3DataSourceModelAccessConfig:
 
     @builtins.property
     def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.'''
         result = self._values.get("accept_eula")
         assert result is not None, "Required property 'accept_eula' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -2443,7 +2117,7 @@ class SagemakerModelContainerModelDataSourceS3DataSourceOutputReference(
     @jsii.member(jsii_name="putHubAccessConfig")
     def put_hub_access_config(self, *, hub_content_arn: builtins.str) -> None:
         '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
+        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
         '''
         value = SagemakerModelContainerModelDataSourceS3DataSourceHubAccessConfig(
             hub_content_arn=hub_content_arn
@@ -2458,7 +2132,7 @@ class SagemakerModelContainerModelDataSourceS3DataSourceOutputReference(
         accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
+        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
         '''
         value = SagemakerModelContainerModelDataSourceS3DataSourceModelAccessConfig(
             accept_eula=accept_eula
@@ -2583,7 +2257,7 @@ class SagemakerModelContainerMultiModelConfig:
         model_cache_setting: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param model_cache_setting: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.
+        :param model_cache_setting: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c91020eb18bd7446d96ad621c73a425fa7c00e6f49df266e4ea9d4f5b9223930)
@@ -2594,7 +2268,7 @@ class SagemakerModelContainerMultiModelConfig:
 
     @builtins.property
     def model_cache_setting(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.'''
         result = self._values.get("model_cache_setting")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2716,8 +2390,8 @@ class SagemakerModelContainerOutputReference(
         repository_auth_config: typing.Optional[typing.Union["SagemakerModelContainerImageConfigRepositoryAuthConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param repository_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.
-        :param repository_auth_config: repository_auth_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
+        :param repository_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.
+        :param repository_auth_config: repository_auth_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
         '''
         value = SagemakerModelContainerImageConfig(
             repository_access_mode=repository_access_mode,
@@ -2733,7 +2407,7 @@ class SagemakerModelContainerOutputReference(
         s3_data_source: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerModelContainerModelDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         value = SagemakerModelContainerModelDataSource(s3_data_source=s3_data_source)
 
@@ -2746,7 +2420,7 @@ class SagemakerModelContainerOutputReference(
         model_cache_setting: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param model_cache_setting: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.
+        :param model_cache_setting: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.
         '''
         value = SagemakerModelContainerMultiModelConfig(
             model_cache_setting=model_cache_setting
@@ -2999,7 +2673,7 @@ class SagemakerModelContainerOutputReference(
 class SagemakerModelInferenceExecutionConfig:
     def __init__(self, *, mode: builtins.str) -> None:
         '''
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__85a0764f69de895b19d113bc4402e50ad7aae2b46dc1d5cbfbf02e46d152b65e)
@@ -3010,7 +2684,7 @@ class SagemakerModelInferenceExecutionConfig:
 
     @builtins.property
     def mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.'''
         result = self._values.get("mode")
         assert result is not None, "Required property 'mode' is missing"
         return typing.cast(builtins.str, result)
@@ -3116,17 +2790,17 @@ class SagemakerModelPrimaryContainer:
         multi_model_config: typing.Optional[typing.Union["SagemakerModelPrimaryContainerMultiModelConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param additional_model_data_source: additional_model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
-        :param container_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.
-        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.
-        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image SagemakerModel#image}.
-        :param image_config: image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
-        :param inference_specification_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
-        :param model_data_source: model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
-        :param model_data_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.
-        :param model_package_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.
-        :param multi_model_config: multi_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
+        :param additional_model_data_source: additional_model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
+        :param container_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.
+        :param environment: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.
+        :param image: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image SagemakerModel#image}.
+        :param image_config: image_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
+        :param inference_specification_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.
+        :param model_data_source: model_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
+        :param model_data_url: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.
+        :param model_package_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.
+        :param multi_model_config: multi_model_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
         '''
         if isinstance(image_config, dict):
             image_config = SagemakerModelPrimaryContainerImageConfig(**image_config)
@@ -3177,14 +2851,14 @@ class SagemakerModelPrimaryContainer:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSource"]]]:
         '''additional_model_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#additional_model_data_source SagemakerModel#additional_model_data_source}
         '''
         result = self._values.get("additional_model_data_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSource"]]], result)
 
     @builtins.property
     def container_hostname(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#container_hostname SagemakerModel#container_hostname}.'''
         result = self._values.get("container_hostname")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3192,13 +2866,13 @@ class SagemakerModelPrimaryContainer:
     def environment(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#environment SagemakerModel#environment}.'''
         result = self._values.get("environment")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def image(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image SagemakerModel#image}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image SagemakerModel#image}.'''
         result = self._values.get("image")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3208,20 +2882,20 @@ class SagemakerModelPrimaryContainer:
     ) -> typing.Optional["SagemakerModelPrimaryContainerImageConfig"]:
         '''image_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#image_config SagemakerModel#image_config}
         '''
         result = self._values.get("image_config")
         return typing.cast(typing.Optional["SagemakerModelPrimaryContainerImageConfig"], result)
 
     @builtins.property
     def inference_specification_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#inference_specification_name SagemakerModel#inference_specification_name}.'''
         result = self._values.get("inference_specification_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#mode SagemakerModel#mode}.'''
         result = self._values.get("mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3231,20 +2905,20 @@ class SagemakerModelPrimaryContainer:
     ) -> typing.Optional["SagemakerModelPrimaryContainerModelDataSource"]:
         '''model_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_source SagemakerModel#model_data_source}
         '''
         result = self._values.get("model_data_source")
         return typing.cast(typing.Optional["SagemakerModelPrimaryContainerModelDataSource"], result)
 
     @builtins.property
     def model_data_url(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_data_url SagemakerModel#model_data_url}.'''
         result = self._values.get("model_data_url")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def model_package_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_package_name SagemakerModel#model_package_name}.'''
         result = self._values.get("model_package_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3254,7 +2928,7 @@ class SagemakerModelPrimaryContainer:
     ) -> typing.Optional["SagemakerModelPrimaryContainerMultiModelConfig"]:
         '''multi_model_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#multi_model_config SagemakerModel#multi_model_config}
         '''
         result = self._values.get("multi_model_config")
         return typing.cast(typing.Optional["SagemakerModelPrimaryContainerMultiModelConfig"], result)
@@ -3284,8 +2958,8 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSource:
         s3_data_source: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#channel_name SagemakerModel#channel_name}.
-        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        :param channel_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#channel_name SagemakerModel#channel_name}.
+        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3fb410a41441c77b78c65802c6687e11f036464f6295e3572eaf754b2e109022)
@@ -3298,7 +2972,7 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSource:
 
     @builtins.property
     def channel_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#channel_name SagemakerModel#channel_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#channel_name SagemakerModel#channel_name}.'''
         result = self._values.get("channel_name")
         assert result is not None, "Required property 'channel_name' is missing"
         return typing.cast(builtins.str, result)
@@ -3309,7 +2983,7 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSource:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource"]]:
         '''s3_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         result = self._values.get("s3_data_source")
         assert result is not None, "Required property 's3_data_source' is missing"
@@ -3325,148 +2999,6 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSource:
         return "SagemakerModelPrimaryContainerAdditionalModelDataSource(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerModelPrimaryContainerAdditionalModelDataSourceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerAdditionalModelDataSourceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ea487d46d462d08781f68052109c6a79d3a3dd70283270e5eae5fef7f13801f9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerModelPrimaryContainerAdditionalModelDataSourceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__518e19d83dd265b13cca2e52291f7ff5e959533f66c70b717628b084a04e78c6)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerModelPrimaryContainerAdditionalModelDataSourceOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSource"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSource"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8fed100656403c6ee0ce9e89a1046dd509aff799be7a09331ebd8cd453d74137)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerModelPrimaryContainerAdditionalModelDataSourceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerAdditionalModelDataSourceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c3955dd871526637ea9bb2d9d62f102eacbf4f1bbb774a7302fe97ebb361e820)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putS3DataSource")
-    def put_s3_data_source(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f6e03533c212748a827241c002b954d3b8d897fd981e6f2aa3089f2caaca0608)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putS3DataSource", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataSource")
-    def s3_data_source(
-        self,
-    ) -> "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceList":
-        return typing.cast("SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceList", jsii.get(self, "s3DataSource"))
-
-    @builtins.property
-    @jsii.member(jsii_name="channelNameInput")
-    def channel_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "channelNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataSourceInput")
-    def s3_data_source_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource"]]], jsii.get(self, "s3DataSourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="channelName")
-    def channel_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "channelName"))
-
-    @channel_name.setter
-    def channel_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a13b55f8e9d269e7d6f68364b7fb0f774febd60bdf9deb3c40151c79561e3575)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "channelName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelPrimaryContainerAdditionalModelDataSource"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelPrimaryContainerAdditionalModelDataSource"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelPrimaryContainerAdditionalModelDataSource"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ffa6bff2d4dc564ab3a3b343e1ea0bfc5bf2d1dbbbf326f8d3afedc263bb0252)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3491,11 +3023,11 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource:
         model_access_config: typing.Optional[typing.Union["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.
-        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.
-        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
-        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.
+        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.
+        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
+        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
         '''
         if isinstance(hub_access_config, dict):
             hub_access_config = SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig(**hub_access_config)
@@ -3520,21 +3052,21 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource:
 
     @builtins.property
     def compression_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.'''
         result = self._values.get("compression_type")
         assert result is not None, "Required property 'compression_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_data_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.'''
         result = self._values.get("s3_data_type")
         assert result is not None, "Required property 's3_data_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -3545,7 +3077,7 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource:
     ) -> typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"]:
         '''hub_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
         '''
         result = self._values.get("hub_access_config")
         return typing.cast(typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"], result)
@@ -3556,7 +3088,7 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource:
     ) -> typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"]:
         '''model_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
         '''
         result = self._values.get("model_access_config")
         return typing.cast(typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"], result)
@@ -3581,7 +3113,7 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource:
 class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig:
     def __init__(self, *, hub_content_arn: builtins.str) -> None:
         '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
+        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c4e73e8dfe887f5e82228d78cf5cbfda2fdea9ee7127b5394c2368ef81f82942)
@@ -3592,7 +3124,7 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAcce
 
     @builtins.property
     def hub_content_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.'''
         result = self._values.get("hub_content_arn")
         assert result is not None, "Required property 'hub_content_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -3609,115 +3141,6 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAcce
         )
 
 
-class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d4e5f839c9616e5d7a4f7ada7f1527484e9dbcfae7b9ffd99e7b77d681905a9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="hubContentArnInput")
-    def hub_content_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "hubContentArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubContentArn")
-    def hub_content_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "hubContentArn"))
-
-    @hub_content_arn.setter
-    def hub_content_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a135be5bff517e71d7069fa79e3f146023564d442341a722f7aa75023e4b7cb2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "hubContentArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cf2145f5cd958f3e9557c8f83e43f14e6ddda3ae58d626f61abc5056cd4369b9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24aa49018fb9a9fb24218d3072930a52452d19e91c396a744d6207481401aa3d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a53b87aee564e3dbae118ea73103e3db01b6fc51a39a2b6e83f0e14296df5893)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bcb11e4ea424666c4c1af6e900c1f60f687347690866c17d3e5498216c49bc66)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig",
     jsii_struct_bases=[],
@@ -3730,7 +3153,7 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAc
         accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
+        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__814ea1a9b82955c5958a7ca62a6d485d7fac316c05f5f472471212e2f0c6c100)
@@ -3741,7 +3164,7 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAc
 
     @builtins.property
     def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.'''
         result = self._values.get("accept_eula")
         assert result is not None, "Required property 'accept_eula' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -3756,223 +3179,6 @@ class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAc
         return "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a8f64b2b47106dc023ba08803f93726458f17113d402d2a626790c1900a867c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="acceptEulaInput")
-    def accept_eula_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "acceptEulaInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="acceptEula")
-    def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "acceptEula"))
-
-    @accept_eula.setter
-    def accept_eula(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9e93f2507117d73f97f4c7a9d944431f9c78f1fb94dee84d5e8e8f954881703c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "acceptEula", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__10501486bcbdc71f834f46c8590ed09183ec6036a5f569199d7ba790918c25ec)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__98587e743a0a049eab81321849657ef9a3e041f6f3b6a72836ec26faf71baa77)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putHubAccessConfig")
-    def put_hub_access_config(self, *, hub_content_arn: builtins.str) -> None:
-        '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
-        '''
-        value = SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig(
-            hub_content_arn=hub_content_arn
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putHubAccessConfig", [value]))
-
-    @jsii.member(jsii_name="putModelAccessConfig")
-    def put_model_access_config(
-        self,
-        *,
-        accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
-        '''
-        value = SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig(
-            accept_eula=accept_eula
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putModelAccessConfig", [value]))
-
-    @jsii.member(jsii_name="resetHubAccessConfig")
-    def reset_hub_access_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetHubAccessConfig", []))
-
-    @jsii.member(jsii_name="resetModelAccessConfig")
-    def reset_model_access_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetModelAccessConfig", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubAccessConfig")
-    def hub_access_config(
-        self,
-    ) -> "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference":
-        return typing.cast("SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference", jsii.get(self, "hubAccessConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelAccessConfig")
-    def model_access_config(
-        self,
-    ) -> "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference":
-        return typing.cast("SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference", jsii.get(self, "modelAccessConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionTypeInput")
-    def compression_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "compressionTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubAccessConfigInput")
-    def hub_access_config_input(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig"], jsii.get(self, "hubAccessConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelAccessConfigInput")
-    def model_access_config_input(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig"], jsii.get(self, "modelAccessConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataTypeInput")
-    def s3_data_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3DataTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3UriInput")
-    def s3_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3UriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionType")
-    def compression_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "compressionType"))
-
-    @compression_type.setter
-    def compression_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3c33ed4bcd67940dbb57b2364b7d3cfe3a76cb8bd5175c656c3b6bd2799982b7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "compressionType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataType")
-    def s3_data_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3DataType"))
-
-    @s3_data_type.setter
-    def s3_data_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0689bb08d790d5ade280dca8b47eec8f29713da08db074fabd271b890400ece7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3DataType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Uri")
-    def s3_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Uri"))
-
-    @s3_uri.setter
-    def s3_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5ef6f94d260407f0ae864a8dcf597b3a26cd17eff3c5d65be12ef3bfc0c0f2ad)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__278c851cf8a02a416b930c366f5d751c263efe912e045d2786ab97ef9f63953d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3991,8 +3197,8 @@ class SagemakerModelPrimaryContainerImageConfig:
         repository_auth_config: typing.Optional[typing.Union["SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param repository_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.
-        :param repository_auth_config: repository_auth_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
+        :param repository_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.
+        :param repository_auth_config: repository_auth_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
         '''
         if isinstance(repository_auth_config, dict):
             repository_auth_config = SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig(**repository_auth_config)
@@ -4008,7 +3214,7 @@ class SagemakerModelPrimaryContainerImageConfig:
 
     @builtins.property
     def repository_access_mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.'''
         result = self._values.get("repository_access_mode")
         assert result is not None, "Required property 'repository_access_mode' is missing"
         return typing.cast(builtins.str, result)
@@ -4019,7 +3225,7 @@ class SagemakerModelPrimaryContainerImageConfig:
     ) -> typing.Optional["SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig"]:
         '''repository_auth_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
         '''
         result = self._values.get("repository_auth_config")
         return typing.cast(typing.Optional["SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig"], result)
@@ -4036,94 +3242,6 @@ class SagemakerModelPrimaryContainerImageConfig:
         )
 
 
-class SagemakerModelPrimaryContainerImageConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerImageConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__904047d5b6c14390e8c9ed92def129aa739563659cbd61f1d8f62732d59ff106)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putRepositoryAuthConfig")
-    def put_repository_auth_config(
-        self,
-        *,
-        repository_credentials_provider_arn: builtins.str,
-    ) -> None:
-        '''
-        :param repository_credentials_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.
-        '''
-        value = SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig(
-            repository_credentials_provider_arn=repository_credentials_provider_arn
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putRepositoryAuthConfig", [value]))
-
-    @jsii.member(jsii_name="resetRepositoryAuthConfig")
-    def reset_repository_auth_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRepositoryAuthConfig", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="repositoryAuthConfig")
-    def repository_auth_config(
-        self,
-    ) -> "SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfigOutputReference":
-        return typing.cast("SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfigOutputReference", jsii.get(self, "repositoryAuthConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="repositoryAccessModeInput")
-    def repository_access_mode_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "repositoryAccessModeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="repositoryAuthConfigInput")
-    def repository_auth_config_input(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig"], jsii.get(self, "repositoryAuthConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="repositoryAccessMode")
-    def repository_access_mode(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "repositoryAccessMode"))
-
-    @repository_access_mode.setter
-    def repository_access_mode(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__737403acd806690a1c3b6bf4c8e631d6c601bceb288beb7450ad02d618c7149a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "repositoryAccessMode", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerImageConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerImageConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelPrimaryContainerImageConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9babdafc0450afd11ef1f7d492ad2edb91741ccb07622e7ef9660f9d8642c037)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig",
     jsii_struct_bases=[],
@@ -4134,7 +3252,7 @@ class SagemakerModelPrimaryContainerImageConfigOutputReference(
 class SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig:
     def __init__(self, *, repository_credentials_provider_arn: builtins.str) -> None:
         '''
-        :param repository_credentials_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.
+        :param repository_credentials_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e2e50067a06ed2e699693f1f2d7ea5b9045acfb6b94772aed1d866b007b33ed0)
@@ -4145,7 +3263,7 @@ class SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig:
 
     @builtins.property
     def repository_credentials_provider_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_credentials_provider_arn SagemakerModel#repository_credentials_provider_arn}.'''
         result = self._values.get("repository_credentials_provider_arn")
         assert result is not None, "Required property 'repository_credentials_provider_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -4162,63 +3280,6 @@ class SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig:
         )
 
 
-class SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9c42f4882902f2e2164b4d3ea4f56bd9b350f3a9e1ed7eecd36db27c1cee7b9d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="repositoryCredentialsProviderArnInput")
-    def repository_credentials_provider_arn_input(
-        self,
-    ) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "repositoryCredentialsProviderArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="repositoryCredentialsProviderArn")
-    def repository_credentials_provider_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "repositoryCredentialsProviderArn"))
-
-    @repository_credentials_provider_arn.setter
-    def repository_credentials_provider_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__05de01a823c52bb5173c5dbe1769d166cf6e3dac40d18d87efa52c428c58ee10)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "repositoryCredentialsProviderArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f1bd16be552c684ccb47a34e268a8448d36d2abb48ad7095ee17092b3d890569)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerModelDataSource",
     jsii_struct_bases=[],
@@ -4231,7 +3292,7 @@ class SagemakerModelPrimaryContainerModelDataSource:
         s3_data_source: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerModelPrimaryContainerModelDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__79210c72c78860aeef24db1c1388f72897b0540536d65aaf943acc6c61957ec5)
@@ -4246,7 +3307,7 @@ class SagemakerModelPrimaryContainerModelDataSource:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerModelDataSourceS3DataSource"]]:
         '''s3_data_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         result = self._values.get("s3_data_source")
         assert result is not None, "Required property 's3_data_source' is missing"
@@ -4262,71 +3323,6 @@ class SagemakerModelPrimaryContainerModelDataSource:
         return "SagemakerModelPrimaryContainerModelDataSource(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerModelPrimaryContainerModelDataSourceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerModelDataSourceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3198c35a5f807fa603300a38a1d768bb2f0ee79a84d59f0cfbb5d1179af961f1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putS3DataSource")
-    def put_s3_data_source(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerModelPrimaryContainerModelDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__87881c1e31b0c13631b1e726b7dba07650d20dd13ff2b86f0cea8791721334cf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putS3DataSource", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataSource")
-    def s3_data_source(
-        self,
-    ) -> "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceList":
-        return typing.cast("SagemakerModelPrimaryContainerModelDataSourceS3DataSourceList", jsii.get(self, "s3DataSource"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataSourceInput")
-    def s3_data_source_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerModelDataSourceS3DataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerModelDataSourceS3DataSource"]]], jsii.get(self, "s3DataSourceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerModelDataSource"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerModelDataSource"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelPrimaryContainerModelDataSource"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d2f3b3bd2f7db2a9c4aab33fc11f18e469179b93a7c67a0521f75858037f8e2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4351,11 +3347,11 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSource:
         model_access_config: typing.Optional[typing.Union["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.
-        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.
-        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.
-        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
-        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
+        :param compression_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.
+        :param s3_data_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.
+        :param s3_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.
+        :param hub_access_config: hub_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
+        :param model_access_config: model_access_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
         '''
         if isinstance(hub_access_config, dict):
             hub_access_config = SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig(**hub_access_config)
@@ -4380,21 +3376,21 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSource:
 
     @builtins.property
     def compression_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#compression_type SagemakerModel#compression_type}.'''
         result = self._values.get("compression_type")
         assert result is not None, "Required property 'compression_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_data_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_type SagemakerModel#s3_data_type}.'''
         result = self._values.get("s3_data_type")
         assert result is not None, "Required property 's3_data_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def s3_uri(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_uri SagemakerModel#s3_uri}.'''
         result = self._values.get("s3_uri")
         assert result is not None, "Required property 's3_uri' is missing"
         return typing.cast(builtins.str, result)
@@ -4405,7 +3401,7 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSource:
     ) -> typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig"]:
         '''hub_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_access_config SagemakerModel#hub_access_config}
         '''
         result = self._values.get("hub_access_config")
         return typing.cast(typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig"], result)
@@ -4416,7 +3412,7 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSource:
     ) -> typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig"]:
         '''model_access_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_access_config SagemakerModel#model_access_config}
         '''
         result = self._values.get("model_access_config")
         return typing.cast(typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig"], result)
@@ -4441,7 +3437,7 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSource:
 class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig:
     def __init__(self, *, hub_content_arn: builtins.str) -> None:
         '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
+        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__bac4f28012ff53c128084057e48b962ac0a4e26ca8ba8395a47caa7ffe1e5749)
@@ -4452,7 +3448,7 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig:
 
     @builtins.property
     def hub_content_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.'''
         result = self._values.get("hub_content_arn")
         assert result is not None, "Required property 'hub_content_arn' is missing"
         return typing.cast(builtins.str, result)
@@ -4469,115 +3465,6 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig:
         )
 
 
-class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2fe9a323ef3b1a771482c99f575e3d7444f59b48a24a1523e75221469ca0f816)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="hubContentArnInput")
-    def hub_content_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "hubContentArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubContentArn")
-    def hub_content_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "hubContentArn"))
-
-    @hub_content_arn.setter
-    def hub_content_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c402369ec0ad11f074e8e855f5144d5bed0a2ddff81995127a588e6c5c629bba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "hubContentArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9da06b92e6ea7c74aadc7e7262ca589850441bcd9b6a9b4ef2db9924aefdfabd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerModelDataSourceS3DataSourceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b83103b0609736a36f84cb94c36a0839e268f3f7c752a7a3644cb5ea49819e9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6006474eed0ed54764e34baaf17a0a5296683803710fdfc236054a7fdd7aab8f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("SagemakerModelPrimaryContainerModelDataSourceS3DataSourceOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerModelDataSourceS3DataSource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerModelDataSourceS3DataSource"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["SagemakerModelPrimaryContainerModelDataSourceS3DataSource"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__04025f41e365d92b6ff519b804a1a5b06b6a92a6f06d546ee9b1d40f3aa01b24)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig",
     jsii_struct_bases=[],
@@ -4590,7 +3477,7 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig
         accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
     ) -> None:
         '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
+        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d85bd64afbfaf9ff63ac2838fa9fade9eb0934cd48d98c4c2000c7a5a437b17c)
@@ -4601,7 +3488,7 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig
 
     @builtins.property
     def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.'''
         result = self._values.get("accept_eula")
         assert result is not None, "Required property 'accept_eula' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
@@ -4618,223 +3505,6 @@ class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig
         )
 
 
-class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__166d6fd827e9105d21c39fbf80804d931134f38b4979650dae4c029135c93e21)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="acceptEulaInput")
-    def accept_eula_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "acceptEulaInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="acceptEula")
-    def accept_eula(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "acceptEula"))
-
-    @accept_eula.setter
-    def accept_eula(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d1b709ff23f385de0e2751a7ebb08b3dd0c010e5dfee6accd59e085cb6d87f4c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "acceptEula", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__937a4a606cf7ca108b64730f445d5815312eae786df0107a45873dc447fd3e56)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class SagemakerModelPrimaryContainerModelDataSourceS3DataSourceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerModelDataSourceS3DataSourceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c10f6919f7c208987dbfdd085f77811dc7e98ac767c05564d0b2fda44c7fb138)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putHubAccessConfig")
-    def put_hub_access_config(self, *, hub_content_arn: builtins.str) -> None:
-        '''
-        :param hub_content_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#hub_content_arn SagemakerModel#hub_content_arn}.
-        '''
-        value = SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig(
-            hub_content_arn=hub_content_arn
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putHubAccessConfig", [value]))
-
-    @jsii.member(jsii_name="putModelAccessConfig")
-    def put_model_access_config(
-        self,
-        *,
-        accept_eula: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        '''
-        :param accept_eula: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#accept_eula SagemakerModel#accept_eula}.
-        '''
-        value = SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig(
-            accept_eula=accept_eula
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putModelAccessConfig", [value]))
-
-    @jsii.member(jsii_name="resetHubAccessConfig")
-    def reset_hub_access_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetHubAccessConfig", []))
-
-    @jsii.member(jsii_name="resetModelAccessConfig")
-    def reset_model_access_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetModelAccessConfig", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubAccessConfig")
-    def hub_access_config(
-        self,
-    ) -> "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfigOutputReference":
-        return typing.cast("SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfigOutputReference", jsii.get(self, "hubAccessConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelAccessConfig")
-    def model_access_config(
-        self,
-    ) -> "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfigOutputReference":
-        return typing.cast("SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfigOutputReference", jsii.get(self, "modelAccessConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionTypeInput")
-    def compression_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "compressionTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hubAccessConfigInput")
-    def hub_access_config_input(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig"], jsii.get(self, "hubAccessConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelAccessConfigInput")
-    def model_access_config_input(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig"], jsii.get(self, "modelAccessConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataTypeInput")
-    def s3_data_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3DataTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="s3UriInput")
-    def s3_uri_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "s3UriInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="compressionType")
-    def compression_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "compressionType"))
-
-    @compression_type.setter
-    def compression_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b3dd1ab7c27d3a5479afc6537137bdaf1118d3225c0870017d5369ed96c87b1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "compressionType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3DataType")
-    def s3_data_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3DataType"))
-
-    @s3_data_type.setter
-    def s3_data_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__344066830af4cf4612788be72f746ea663a6b857d444a2dfd5a1138e15cbaac5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3DataType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="s3Uri")
-    def s3_uri(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "s3Uri"))
-
-    @s3_uri.setter
-    def s3_uri(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8b49e4045fe317384810917b10f265cd4b7a3d26ad79a7ffd987e0c32bf588dd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "s3Uri", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelPrimaryContainerModelDataSourceS3DataSource"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelPrimaryContainerModelDataSourceS3DataSource"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "SagemakerModelPrimaryContainerModelDataSourceS3DataSource"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__12b30cceebcbcdcc82b5920b2bc83103943f285de88f44596e118cbce1c4ca51)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerMultiModelConfig",
     jsii_struct_bases=[],
@@ -4847,7 +3517,7 @@ class SagemakerModelPrimaryContainerMultiModelConfig:
         model_cache_setting: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param model_cache_setting: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.
+        :param model_cache_setting: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__24a9718b1e7daf3475b408cab07d2ee89f349bb0b8d7974991b1b3f379711253)
@@ -4858,7 +3528,7 @@ class SagemakerModelPrimaryContainerMultiModelConfig:
 
     @builtins.property
     def model_cache_setting(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.'''
         result = self._values.get("model_cache_setting")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4872,65 +3542,6 @@ class SagemakerModelPrimaryContainerMultiModelConfig:
         return "SagemakerModelPrimaryContainerMultiModelConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class SagemakerModelPrimaryContainerMultiModelConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.sagemakerModel.SagemakerModelPrimaryContainerMultiModelConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5e15be38a3888392f59c7d020002e164890539f7a445f0f8df2c68587765d319)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetModelCacheSetting")
-    def reset_model_cache_setting(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetModelCacheSetting", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelCacheSettingInput")
-    def model_cache_setting_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "modelCacheSettingInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="modelCacheSetting")
-    def model_cache_setting(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "modelCacheSetting"))
-
-    @model_cache_setting.setter
-    def model_cache_setting(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b903dc9671a9f7bca95440254b12bbd67ea0622f89f6f5d46bc3289284ec4601)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "modelCacheSetting", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["SagemakerModelPrimaryContainerMultiModelConfig"]:
-        return typing.cast(typing.Optional["SagemakerModelPrimaryContainerMultiModelConfig"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["SagemakerModelPrimaryContainerMultiModelConfig"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c96377db38cfbaa125ba310d666bda7b7176d7ad10343294bbfce2e6b3d1106)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class SagemakerModelPrimaryContainerOutputReference(
@@ -4974,8 +3585,8 @@ class SagemakerModelPrimaryContainerOutputReference(
         repository_auth_config: typing.Optional[typing.Union["SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param repository_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.
-        :param repository_auth_config: repository_auth_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
+        :param repository_access_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_access_mode SagemakerModel#repository_access_mode}.
+        :param repository_auth_config: repository_auth_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#repository_auth_config SagemakerModel#repository_auth_config}
         '''
         value = SagemakerModelPrimaryContainerImageConfig(
             repository_access_mode=repository_access_mode,
@@ -4991,7 +3602,7 @@ class SagemakerModelPrimaryContainerOutputReference(
         s3_data_source: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["SagemakerModelPrimaryContainerModelDataSourceS3DataSource", typing.Dict[builtins.str, typing.Any]]]],
     ) -> None:
         '''
-        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
+        :param s3_data_source: s3_data_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#s3_data_source SagemakerModel#s3_data_source}
         '''
         value = SagemakerModelPrimaryContainerModelDataSource(
             s3_data_source=s3_data_source
@@ -5006,7 +3617,7 @@ class SagemakerModelPrimaryContainerOutputReference(
         model_cache_setting: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param model_cache_setting: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.
+        :param model_cache_setting: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#model_cache_setting SagemakerModel#model_cache_setting}.
         '''
         value = SagemakerModelPrimaryContainerMultiModelConfig(
             model_cache_setting=model_cache_setting
@@ -5062,29 +3673,27 @@ class SagemakerModelPrimaryContainerOutputReference(
     @jsii.member(jsii_name="additionalModelDataSource")
     def additional_model_data_source(
         self,
-    ) -> "SagemakerModelPrimaryContainerAdditionalModelDataSourceList":
-        return typing.cast("SagemakerModelPrimaryContainerAdditionalModelDataSourceList", jsii.get(self, "additionalModelDataSource"))
+    ) -> "SagemakerModelContainerAdditionalModelDataSourceList":
+        return typing.cast("SagemakerModelContainerAdditionalModelDataSourceList", jsii.get(self, "additionalModelDataSource"))
 
     @builtins.property
     @jsii.member(jsii_name="imageConfig")
-    def image_config(
-        self,
-    ) -> "SagemakerModelPrimaryContainerImageConfigOutputReference":
-        return typing.cast("SagemakerModelPrimaryContainerImageConfigOutputReference", jsii.get(self, "imageConfig"))
+    def image_config(self) -> "SagemakerModelContainerImageConfigOutputReference":
+        return typing.cast("SagemakerModelContainerImageConfigOutputReference", jsii.get(self, "imageConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="modelDataSource")
     def model_data_source(
         self,
-    ) -> "SagemakerModelPrimaryContainerModelDataSourceOutputReference":
-        return typing.cast("SagemakerModelPrimaryContainerModelDataSourceOutputReference", jsii.get(self, "modelDataSource"))
+    ) -> "SagemakerModelContainerModelDataSourceOutputReference":
+        return typing.cast("SagemakerModelContainerModelDataSourceOutputReference", jsii.get(self, "modelDataSource"))
 
     @builtins.property
     @jsii.member(jsii_name="multiModelConfig")
     def multi_model_config(
         self,
-    ) -> "SagemakerModelPrimaryContainerMultiModelConfigOutputReference":
-        return typing.cast("SagemakerModelPrimaryContainerMultiModelConfigOutputReference", jsii.get(self, "multiModelConfig"))
+    ) -> "SagemakerModelContainerMultiModelConfigOutputReference":
+        return typing.cast("SagemakerModelContainerMultiModelConfigOutputReference", jsii.get(self, "multiModelConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="additionalModelDataSourceInput")
@@ -5264,8 +3873,8 @@ class SagemakerModelVpcConfig:
         subnets: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#security_group_ids SagemakerModel#security_group_ids}.
-        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#subnets SagemakerModel#subnets}.
+        :param security_group_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#security_group_ids SagemakerModel#security_group_ids}.
+        :param subnets: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#subnets SagemakerModel#subnets}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a7a3789ac6a79020c4dd5d6a4003e32be455c3c421364e8c7f8dc986cd114b72)
@@ -5278,14 +3887,14 @@ class SagemakerModelVpcConfig:
 
     @builtins.property
     def security_group_ids(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#security_group_ids SagemakerModel#security_group_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#security_group_ids SagemakerModel#security_group_ids}.'''
         result = self._values.get("security_group_ids")
         assert result is not None, "Required property 'security_group_ids' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def subnets(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sagemaker_model#subnets SagemakerModel#subnets}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/sagemaker_model#subnets SagemakerModel#subnets}.'''
         result = self._values.get("subnets")
         assert result is not None, "Required property 'subnets' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -5378,11 +3987,7 @@ __all__ = [
     "SagemakerModelContainerAdditionalModelDataSourceOutputReference",
     "SagemakerModelContainerAdditionalModelDataSourceS3DataSource",
     "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig",
-    "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference",
-    "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceList",
     "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig",
-    "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference",
-    "SagemakerModelContainerAdditionalModelDataSourceS3DataSourceOutputReference",
     "SagemakerModelContainerImageConfig",
     "SagemakerModelContainerImageConfigOutputReference",
     "SagemakerModelContainerImageConfigRepositoryAuthConfig",
@@ -5404,30 +4009,16 @@ __all__ = [
     "SagemakerModelInferenceExecutionConfigOutputReference",
     "SagemakerModelPrimaryContainer",
     "SagemakerModelPrimaryContainerAdditionalModelDataSource",
-    "SagemakerModelPrimaryContainerAdditionalModelDataSourceList",
-    "SagemakerModelPrimaryContainerAdditionalModelDataSourceOutputReference",
     "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource",
     "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig",
-    "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfigOutputReference",
-    "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceList",
     "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig",
-    "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfigOutputReference",
-    "SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceOutputReference",
     "SagemakerModelPrimaryContainerImageConfig",
-    "SagemakerModelPrimaryContainerImageConfigOutputReference",
     "SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig",
-    "SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfigOutputReference",
     "SagemakerModelPrimaryContainerModelDataSource",
-    "SagemakerModelPrimaryContainerModelDataSourceOutputReference",
     "SagemakerModelPrimaryContainerModelDataSourceS3DataSource",
     "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig",
-    "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfigOutputReference",
-    "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceList",
     "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig",
-    "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfigOutputReference",
-    "SagemakerModelPrimaryContainerModelDataSourceS3DataSourceOutputReference",
     "SagemakerModelPrimaryContainerMultiModelConfig",
-    "SagemakerModelPrimaryContainerMultiModelConfigOutputReference",
     "SagemakerModelPrimaryContainerOutputReference",
     "SagemakerModelVpcConfig",
     "SagemakerModelVpcConfigOutputReference",
@@ -5632,100 +4223,9 @@ def _typecheckingstub__b92c48bd09be70195594f3cd237d74c8b23ed0ffb0c849d3ab6f2230a
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__259e61dd5939a0f8c2bd0617d0d07ed4dc6cec843a7159f02c4adb42d9315050(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a4dafcd610c01f2637b2eaa5b8c06682851b81d561f822beb4ac627dafcdb70d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f5bcaf6262e09dfc3ae6930e9864d03f69d864b12a41e4dce56bb53740f69f5(
-    value: typing.Optional[SagemakerModelContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__97f4ca8b7f13fd43dfefd57d0bb0b248fe3d2d7b4c9d1ced59e894bcf71bffa0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__33412c2afa8256613465b69652e58dffe8eb337bc2eb05d38ddb50a139f561cf(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e2b63e0392b563612b4ac9ff9e814737c06eefbf7aedffdae33e4ecdc58f6315(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerModelContainerAdditionalModelDataSourceS3DataSource]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__ac35ad7a151c870e46b632a8de2632b8004f53ba8569b2eba49b77390cccf3b9(
     *,
     accept_eula: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4a25d74f00397ced13150e46cf1ab5327e30163ad0ce4246d24dcef81c0ee901(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dcc08e3df3484b11e53534a8a4df7f511f9d65188ab14f314118d3e3a294df1e(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__35236ff5db627b0bc168f30e7b9773722c83cb1eca2aeb5607de249a8f7af798(
-    value: typing.Optional[SagemakerModelContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8a9d64184d739d99d5f7848189081fc501ce69962cb63a4ae2ccb979408eca56(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4899c4e6139dcb94cb7881ddbdace41e8ea9d53120ac485090d4d8814f578e12(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__79f22d18b1a2a8ce4240a27b0c50ff35db4a8b1fd680fee00f9c53447b447452(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b3378fea05dfa872d26bc185fb120f3487759d638c78543fd1b9a493ce9d59b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c96e6c349a26a48a899f12e8b5163339955b5d26fff29fda8db35cb2c8f4428c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerModelContainerAdditionalModelDataSourceS3DataSource]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6085,53 +4585,6 @@ def _typecheckingstub__3fb410a41441c77b78c65802c6687e11f036464f6295e3572eaf754b2
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__ea487d46d462d08781f68052109c6a79d3a3dd70283270e5eae5fef7f13801f9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__518e19d83dd265b13cca2e52291f7ff5e959533f66c70b717628b084a04e78c6(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8fed100656403c6ee0ce9e89a1046dd509aff799be7a09331ebd8cd453d74137(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerModelPrimaryContainerAdditionalModelDataSource]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c3955dd871526637ea9bb2d9d62f102eacbf4f1bbb774a7302fe97ebb361e820(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f6e03533c212748a827241c002b954d3b8d897fd981e6f2aa3089f2caaca0608(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a13b55f8e9d269e7d6f68364b7fb0f774febd60bdf9deb3c40151c79561e3575(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ffa6bff2d4dc564ab3a3b343e1ea0bfc5bf2d1dbbbf326f8d3afedc263bb0252(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerModelPrimaryContainerAdditionalModelDataSource]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__1b5be10226f3991290bcb5b8985125a6bc3e4f7732e81612542dfd77acc6386e(
     *,
     compression_type: builtins.str,
@@ -6150,100 +4603,9 @@ def _typecheckingstub__c4e73e8dfe887f5e82228d78cf5cbfda2fdea9ee7127b5394c2368ef8
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__4d4e5f839c9616e5d7a4f7ada7f1527484e9dbcfae7b9ffd99e7b77d681905a9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a135be5bff517e71d7069fa79e3f146023564d442341a722f7aa75023e4b7cb2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cf2145f5cd958f3e9557c8f83e43f14e6ddda3ae58d626f61abc5056cd4369b9(
-    value: typing.Optional[SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceHubAccessConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__24aa49018fb9a9fb24218d3072930a52452d19e91c396a744d6207481401aa3d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a53b87aee564e3dbae118ea73103e3db01b6fc51a39a2b6e83f0e14296df5893(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bcb11e4ea424666c4c1af6e900c1f60f687347690866c17d3e5498216c49bc66(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__814ea1a9b82955c5958a7ca62a6d485d7fac316c05f5f472471212e2f0c6c100(
     *,
     accept_eula: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9a8f64b2b47106dc023ba08803f93726458f17113d402d2a626790c1900a867c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9e93f2507117d73f97f4c7a9d944431f9c78f1fb94dee84d5e8e8f954881703c(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__10501486bcbdc71f834f46c8590ed09183ec6036a5f569199d7ba790918c25ec(
-    value: typing.Optional[SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSourceModelAccessConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__98587e743a0a049eab81321849657ef9a3e041f6f3b6a72836ec26faf71baa77(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3c33ed4bcd67940dbb57b2364b7d3cfe3a76cb8bd5175c656c3b6bd2799982b7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0689bb08d790d5ade280dca8b47eec8f29713da08db074fabd271b890400ece7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5ef6f94d260407f0ae864a8dcf597b3a26cd17eff3c5d65be12ef3bfc0c0f2ad(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__278c851cf8a02a416b930c366f5d751c263efe912e045d2786ab97ef9f63953d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerModelPrimaryContainerAdditionalModelDataSourceS3DataSource]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6256,25 +4618,6 @@ def _typecheckingstub__0ba222d19db627ec3464af31af37e699f7c72e08a583e5a2e14387038
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__904047d5b6c14390e8c9ed92def129aa739563659cbd61f1d8f62732d59ff106(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__737403acd806690a1c3b6bf4c8e631d6c601bceb288beb7450ad02d618c7149a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9babdafc0450afd11ef1f7d492ad2edb91741ccb07622e7ef9660f9d8642c037(
-    value: typing.Optional[SagemakerModelPrimaryContainerImageConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__e2e50067a06ed2e699693f1f2d7ea5b9045acfb6b94772aed1d866b007b33ed0(
     *,
     repository_credentials_provider_arn: builtins.str,
@@ -6282,47 +4625,9 @@ def _typecheckingstub__e2e50067a06ed2e699693f1f2d7ea5b9045acfb6b94772aed1d866b00
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__9c42f4882902f2e2164b4d3ea4f56bd9b350f3a9e1ed7eecd36db27c1cee7b9d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__05de01a823c52bb5173c5dbe1769d166cf6e3dac40d18d87efa52c428c58ee10(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f1bd16be552c684ccb47a34e268a8448d36d2abb48ad7095ee17092b3d890569(
-    value: typing.Optional[SagemakerModelPrimaryContainerImageConfigRepositoryAuthConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__79210c72c78860aeef24db1c1388f72897b0540536d65aaf943acc6c61957ec5(
     *,
     s3_data_source: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerModelPrimaryContainerModelDataSourceS3DataSource, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3198c35a5f807fa603300a38a1d768bb2f0ee79a84d59f0cfbb5d1179af961f1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__87881c1e31b0c13631b1e726b7dba07650d20dd13ff2b86f0cea8791721334cf(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[SagemakerModelPrimaryContainerModelDataSourceS3DataSource, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d2f3b3bd2f7db2a9c4aab33fc11f18e469179b93a7c67a0521f75858037f8e2(
-    value: typing.Optional[SagemakerModelPrimaryContainerModelDataSource],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6345,45 +4650,6 @@ def _typecheckingstub__bac4f28012ff53c128084057e48b962ac0a4e26ca8ba8395a47caa7ff
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__2fe9a323ef3b1a771482c99f575e3d7444f59b48a24a1523e75221469ca0f816(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c402369ec0ad11f074e8e855f5144d5bed0a2ddff81995127a588e6c5c629bba(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9da06b92e6ea7c74aadc7e7262ca589850441bcd9b6a9b4ef2db9924aefdfabd(
-    value: typing.Optional[SagemakerModelPrimaryContainerModelDataSourceS3DataSourceHubAccessConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b83103b0609736a36f84cb94c36a0839e268f3f7c752a7a3644cb5ea49819e9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6006474eed0ed54764e34baaf17a0a5296683803710fdfc236054a7fdd7aab8f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__04025f41e365d92b6ff519b804a1a5b06b6a92a6f06d546ee9b1d40f3aa01b24(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[SagemakerModelPrimaryContainerModelDataSourceS3DataSource]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d85bd64afbfaf9ff63ac2838fa9fade9eb0934cd48d98c4c2000c7a5a437b17c(
     *,
     accept_eula: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
@@ -6391,80 +4657,9 @@ def _typecheckingstub__d85bd64afbfaf9ff63ac2838fa9fade9eb0934cd48d98c4c2000c7a5a
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__166d6fd827e9105d21c39fbf80804d931134f38b4979650dae4c029135c93e21(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d1b709ff23f385de0e2751a7ebb08b3dd0c010e5dfee6accd59e085cb6d87f4c(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__937a4a606cf7ca108b64730f445d5815312eae786df0107a45873dc447fd3e56(
-    value: typing.Optional[SagemakerModelPrimaryContainerModelDataSourceS3DataSourceModelAccessConfig],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c10f6919f7c208987dbfdd085f77811dc7e98ac767c05564d0b2fda44c7fb138(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b3dd1ab7c27d3a5479afc6537137bdaf1118d3225c0870017d5369ed96c87b1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__344066830af4cf4612788be72f746ea663a6b857d444a2dfd5a1138e15cbaac5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8b49e4045fe317384810917b10f265cd4b7a3d26ad79a7ffd987e0c32bf588dd(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__12b30cceebcbcdcc82b5920b2bc83103943f285de88f44596e118cbce1c4ca51(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, SagemakerModelPrimaryContainerModelDataSourceS3DataSource]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__24a9718b1e7daf3475b408cab07d2ee89f349bb0b8d7974991b1b3f379711253(
     *,
     model_cache_setting: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5e15be38a3888392f59c7d020002e164890539f7a445f0f8df2c68587765d319(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b903dc9671a9f7bca95440254b12bbd67ea0622f89f6f5d46bc3289284ec4601(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c96377db38cfbaa125ba310d666bda7b7176d7ad10343294bbfce2e6b3d1106(
-    value: typing.Optional[SagemakerModelPrimaryContainerMultiModelConfig],
 ) -> None:
     """Type checking stubs"""
     pass

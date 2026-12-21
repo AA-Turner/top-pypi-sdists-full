@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fasttransport"
-dynamic = ["version"]
 description = "Sync and async HTTP transports over httpx2, plus base classes for small REST clients"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,6 +14,7 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = ['fastcore>=2.3.21', 'httpx2>=2.9.1']
+version = "0.0.7"
 
 [project.optional-dependencies]
 dev = ['pytest']
@@ -25,9 +25,6 @@ Documentation = "https://AnswerDotAI.github.io/fasttransport/"
 
 [project.entry-points.fastship]
 fasttransport = "fasttransport._modidx:d"
-
-[tool.setuptools.dynamic]
-version = {attr = "fasttransport.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["fasttransport"]

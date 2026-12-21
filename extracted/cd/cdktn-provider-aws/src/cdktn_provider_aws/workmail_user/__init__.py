@@ -1,7 +1,7 @@
 r'''
 # `aws_workmail_user`
 
-Refer to the Terraform Registry for docs: [`aws_workmail_user`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user).
+Refer to the Terraform Registry for docs: [`aws_workmail_user`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class WorkmailUser(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.workmailUser.WorkmailUser",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user aws_workmail_user}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user aws_workmail_user}.'''
 
     def __init__(
         self,
@@ -84,31 +84,31 @@ class WorkmailUser(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user aws_workmail_user} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user aws_workmail_user} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param display_name: Display name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#display_name WorkmailUser#display_name}
-        :param email: Primary email address used to register the user with WorkMail. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#email WorkmailUser#email}
-        :param name: Username of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#name WorkmailUser#name}
-        :param organization_id: Identifier of the WorkMail organization where the user is managed. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#organization_id WorkmailUser#organization_id}
-        :param city: City where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#city WorkmailUser#city}
-        :param company: Company associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#company WorkmailUser#company}
-        :param country: Country where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#country WorkmailUser#country}
-        :param department: Department associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#department WorkmailUser#department}
-        :param first_name: First name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#first_name WorkmailUser#first_name}
-        :param hidden_from_global_address_list: Whether to hide the user from the global address list. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#hidden_from_global_address_list WorkmailUser#hidden_from_global_address_list}
-        :param identity_provider_user_id: User ID from IAM Identity Center associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#identity_provider_user_id WorkmailUser#identity_provider_user_id}
-        :param initials: Initials of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#initials WorkmailUser#initials}
-        :param job_title: Job title of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#job_title WorkmailUser#job_title}
-        :param last_name: Last name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#last_name WorkmailUser#last_name}
-        :param office: Office where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#office WorkmailUser#office}
-        :param password: Password to set for the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#password WorkmailUser#password}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#region WorkmailUser#region}
-        :param street: Street address of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#street WorkmailUser#street}
-        :param telephone: Telephone number of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#telephone WorkmailUser#telephone}
-        :param user_role: Role assigned to the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#user_role WorkmailUser#user_role}
-        :param zip_code: ZIP or postal code of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#zip_code WorkmailUser#zip_code}
+        :param display_name: Display name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#display_name WorkmailUser#display_name}
+        :param email: Primary email address used to register the user with WorkMail. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#email WorkmailUser#email}
+        :param name: Username of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#name WorkmailUser#name}
+        :param organization_id: Identifier of the WorkMail organization where the user is managed. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#organization_id WorkmailUser#organization_id}
+        :param city: City where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#city WorkmailUser#city}
+        :param company: Company associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#company WorkmailUser#company}
+        :param country: Country where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#country WorkmailUser#country}
+        :param department: Department associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#department WorkmailUser#department}
+        :param first_name: First name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#first_name WorkmailUser#first_name}
+        :param hidden_from_global_address_list: Whether to hide the user from the global address list. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#hidden_from_global_address_list WorkmailUser#hidden_from_global_address_list}
+        :param identity_provider_user_id: User ID from IAM Identity Center associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#identity_provider_user_id WorkmailUser#identity_provider_user_id}
+        :param initials: Initials of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#initials WorkmailUser#initials}
+        :param job_title: Job title of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#job_title WorkmailUser#job_title}
+        :param last_name: Last name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#last_name WorkmailUser#last_name}
+        :param office: Office where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#office WorkmailUser#office}
+        :param password: Password to set for the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#password WorkmailUser#password}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#region WorkmailUser#region}
+        :param street: Street address of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#street WorkmailUser#street}
+        :param telephone: Telephone number of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#telephone WorkmailUser#telephone}
+        :param user_role: Role assigned to the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#user_role WorkmailUser#user_role}
+        :param zip_code: ZIP or postal code of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#zip_code WorkmailUser#zip_code}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -167,7 +167,7 @@ class WorkmailUser(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the WorkmailUser to import.
-        :param import_from_id: The id of the existing WorkmailUser that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing WorkmailUser that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the WorkmailUser to import is found.
         '''
         if __debug__:
@@ -735,27 +735,27 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param display_name: Display name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#display_name WorkmailUser#display_name}
-        :param email: Primary email address used to register the user with WorkMail. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#email WorkmailUser#email}
-        :param name: Username of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#name WorkmailUser#name}
-        :param organization_id: Identifier of the WorkMail organization where the user is managed. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#organization_id WorkmailUser#organization_id}
-        :param city: City where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#city WorkmailUser#city}
-        :param company: Company associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#company WorkmailUser#company}
-        :param country: Country where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#country WorkmailUser#country}
-        :param department: Department associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#department WorkmailUser#department}
-        :param first_name: First name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#first_name WorkmailUser#first_name}
-        :param hidden_from_global_address_list: Whether to hide the user from the global address list. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#hidden_from_global_address_list WorkmailUser#hidden_from_global_address_list}
-        :param identity_provider_user_id: User ID from IAM Identity Center associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#identity_provider_user_id WorkmailUser#identity_provider_user_id}
-        :param initials: Initials of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#initials WorkmailUser#initials}
-        :param job_title: Job title of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#job_title WorkmailUser#job_title}
-        :param last_name: Last name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#last_name WorkmailUser#last_name}
-        :param office: Office where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#office WorkmailUser#office}
-        :param password: Password to set for the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#password WorkmailUser#password}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#region WorkmailUser#region}
-        :param street: Street address of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#street WorkmailUser#street}
-        :param telephone: Telephone number of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#telephone WorkmailUser#telephone}
-        :param user_role: Role assigned to the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#user_role WorkmailUser#user_role}
-        :param zip_code: ZIP or postal code of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#zip_code WorkmailUser#zip_code}
+        :param display_name: Display name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#display_name WorkmailUser#display_name}
+        :param email: Primary email address used to register the user with WorkMail. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#email WorkmailUser#email}
+        :param name: Username of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#name WorkmailUser#name}
+        :param organization_id: Identifier of the WorkMail organization where the user is managed. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#organization_id WorkmailUser#organization_id}
+        :param city: City where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#city WorkmailUser#city}
+        :param company: Company associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#company WorkmailUser#company}
+        :param country: Country where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#country WorkmailUser#country}
+        :param department: Department associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#department WorkmailUser#department}
+        :param first_name: First name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#first_name WorkmailUser#first_name}
+        :param hidden_from_global_address_list: Whether to hide the user from the global address list. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#hidden_from_global_address_list WorkmailUser#hidden_from_global_address_list}
+        :param identity_provider_user_id: User ID from IAM Identity Center associated with the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#identity_provider_user_id WorkmailUser#identity_provider_user_id}
+        :param initials: Initials of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#initials WorkmailUser#initials}
+        :param job_title: Job title of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#job_title WorkmailUser#job_title}
+        :param last_name: Last name of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#last_name WorkmailUser#last_name}
+        :param office: Office where the user is located. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#office WorkmailUser#office}
+        :param password: Password to set for the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#password WorkmailUser#password}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#region WorkmailUser#region}
+        :param street: Street address of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#street WorkmailUser#street}
+        :param telephone: Telephone number of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#telephone WorkmailUser#telephone}
+        :param user_role: Role assigned to the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#user_role WorkmailUser#user_role}
+        :param zip_code: ZIP or postal code of the user. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#zip_code WorkmailUser#zip_code}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -914,7 +914,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def display_name(self) -> builtins.str:
         '''Display name of the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#display_name WorkmailUser#display_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#display_name WorkmailUser#display_name}
         '''
         result = self._values.get("display_name")
         assert result is not None, "Required property 'display_name' is missing"
@@ -924,7 +924,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def email(self) -> builtins.str:
         '''Primary email address used to register the user with WorkMail.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#email WorkmailUser#email}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#email WorkmailUser#email}
         '''
         result = self._values.get("email")
         assert result is not None, "Required property 'email' is missing"
@@ -934,7 +934,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def name(self) -> builtins.str:
         '''Username of the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#name WorkmailUser#name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#name WorkmailUser#name}
         '''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
@@ -944,7 +944,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def organization_id(self) -> builtins.str:
         '''Identifier of the WorkMail organization where the user is managed.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#organization_id WorkmailUser#organization_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#organization_id WorkmailUser#organization_id}
         '''
         result = self._values.get("organization_id")
         assert result is not None, "Required property 'organization_id' is missing"
@@ -954,7 +954,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def city(self) -> typing.Optional[builtins.str]:
         '''City where the user is located.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#city WorkmailUser#city}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#city WorkmailUser#city}
         '''
         result = self._values.get("city")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -963,7 +963,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def company(self) -> typing.Optional[builtins.str]:
         '''Company associated with the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#company WorkmailUser#company}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#company WorkmailUser#company}
         '''
         result = self._values.get("company")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -972,7 +972,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def country(self) -> typing.Optional[builtins.str]:
         '''Country where the user is located.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#country WorkmailUser#country}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#country WorkmailUser#country}
         '''
         result = self._values.get("country")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -981,7 +981,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def department(self) -> typing.Optional[builtins.str]:
         '''Department associated with the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#department WorkmailUser#department}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#department WorkmailUser#department}
         '''
         result = self._values.get("department")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -990,7 +990,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def first_name(self) -> typing.Optional[builtins.str]:
         '''First name of the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#first_name WorkmailUser#first_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#first_name WorkmailUser#first_name}
         '''
         result = self._values.get("first_name")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1001,7 +1001,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
         '''Whether to hide the user from the global address list.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#hidden_from_global_address_list WorkmailUser#hidden_from_global_address_list}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#hidden_from_global_address_list WorkmailUser#hidden_from_global_address_list}
         '''
         result = self._values.get("hidden_from_global_address_list")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
@@ -1010,7 +1010,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def identity_provider_user_id(self) -> typing.Optional[builtins.str]:
         '''User ID from IAM Identity Center associated with the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#identity_provider_user_id WorkmailUser#identity_provider_user_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#identity_provider_user_id WorkmailUser#identity_provider_user_id}
         '''
         result = self._values.get("identity_provider_user_id")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1019,7 +1019,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def initials(self) -> typing.Optional[builtins.str]:
         '''Initials of the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#initials WorkmailUser#initials}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#initials WorkmailUser#initials}
         '''
         result = self._values.get("initials")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1028,7 +1028,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def job_title(self) -> typing.Optional[builtins.str]:
         '''Job title of the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#job_title WorkmailUser#job_title}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#job_title WorkmailUser#job_title}
         '''
         result = self._values.get("job_title")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1037,7 +1037,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def last_name(self) -> typing.Optional[builtins.str]:
         '''Last name of the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#last_name WorkmailUser#last_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#last_name WorkmailUser#last_name}
         '''
         result = self._values.get("last_name")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1046,7 +1046,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def office(self) -> typing.Optional[builtins.str]:
         '''Office where the user is located.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#office WorkmailUser#office}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#office WorkmailUser#office}
         '''
         result = self._values.get("office")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1055,7 +1055,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def password(self) -> typing.Optional[builtins.str]:
         '''Password to set for the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#password WorkmailUser#password}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#password WorkmailUser#password}
         '''
         result = self._values.get("password")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1064,7 +1064,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#region WorkmailUser#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#region WorkmailUser#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1073,7 +1073,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def street(self) -> typing.Optional[builtins.str]:
         '''Street address of the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#street WorkmailUser#street}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#street WorkmailUser#street}
         '''
         result = self._values.get("street")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1082,7 +1082,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def telephone(self) -> typing.Optional[builtins.str]:
         '''Telephone number of the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#telephone WorkmailUser#telephone}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#telephone WorkmailUser#telephone}
         '''
         result = self._values.get("telephone")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1091,7 +1091,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def user_role(self) -> typing.Optional[builtins.str]:
         '''Role assigned to the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#user_role WorkmailUser#user_role}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#user_role WorkmailUser#user_role}
         '''
         result = self._values.get("user_role")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1100,7 +1100,7 @@ class WorkmailUserConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def zip_code(self) -> typing.Optional[builtins.str]:
         '''ZIP or postal code of the user.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/workmail_user#zip_code WorkmailUser#zip_code}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/workmail_user#zip_code WorkmailUser#zip_code}
         '''
         result = self._values.get("zip_code")
         return typing.cast(typing.Optional[builtins.str], result)

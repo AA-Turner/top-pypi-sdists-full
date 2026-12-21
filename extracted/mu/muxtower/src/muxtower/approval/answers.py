@@ -25,7 +25,9 @@ from muxtower.runtimes.spec import Menu, Runtime, Step
 STEP_SECONDS = 4.0  # how long one step may take to show on screen
 POLL_SECONDS = 0.15
 SUBMIT = "Submit answers"
-DONE = ("Next", "Submit")  # under a multi-select question's options (Submit when it is the only question)
+# Under a multi-select question's options (Submit when it is the only question). A tuple: `in` is exact (a str
+# would test for a substring), `endswith` takes each.
+DONE: tuple[str, ...] = ("Next", "Submit")
 
 
 def check_answers(questions: list[PendingQuestion], answers: list[list[str]]) -> list[list[str]]:
@@ -58,6 +60,12 @@ def find(menu: Menu, label: str) -> int | None:
     plains = [_plain(o.label) for o in menu.options]
     exact = next((i for i, p in enumerate(plains) if p == label), None)
     return exact if exact is not None else next((i for i, p in enumerate(plains) if p.startswith(f"{label} ")), None)
+
+
+def done_at(menu: Menu) -> int | None:
+    """Where a multi-select's own row (Next, or Submit) is: a choice of its own, or the end of the option above it.
+    From the end: the row is under every option, and an option's own label may end in "Next" or "Submit"."""
+    return next((i for i in reversed(range(len(menu.options))) if _plain(menu.options[i].label).endswith(DONE)), None)
 
 
 class TerminalAnswers:
@@ -101,11 +109,13 @@ class TerminalAnswers:
                 if menu is None:
                     raise stuck
                 self._press(menu, find(menu, label) or 0)
-            if question.multi_select:  # past the last option ("Type something"): Next, or Submit
-                menu = self._menu(lambda m: _plain(m.options[-1].label).endswith(DONE))
-                if menu is None:
+            if question.multi_select:  # the list's own row under its options: Next, or Submit
+                menu = self._menu(lambda m: done_at(m) is not None)
+                at = done_at(menu) if menu is not None else None
+                if menu is None or at is None:
                     raise stuck
-                self._press(menu, len(menu.options))
+                # A row read as its own choice; one joined to the option above it (an older reading) sits under it.
+                self._press(menu, at if _plain(menu.options[at].label) in DONE else at + 1)
         if len(questions) > 1 or questions[0].multi_select:  # a review; a single choice is done once picked
             menu = self._menu(lambda m: find(m, SUBMIT) is not None)
             if menu is None:

@@ -7,8 +7,8 @@ oracle) about every path and compare with :class:`igittigitt.IgnoreParser`.
 The git invocation is made deterministic by neutralising the user/global/system
 git configuration (no ``core.excludesFile``, no ``~/.gitconfig``) and by setting
 ``core.ignorecase``, which ``git init`` otherwise takes from the file system, so the
-result depends only on the in-repo ``.gitignore`` files. Off Windows every comparison runs
-with case compared and with case ignored, so Linux also checks what macOS does.
+result depends only on the in-repo ``.gitignore`` files. Every comparison runs with case
+compared and with case ignored, so Linux also checks what macOS and Windows do.
 
 The whole module is skipped when ``git`` is not on PATH.
 """
@@ -52,13 +52,11 @@ class _Round:
 
 #: The names the scenarios and the fuzz tests use are mostly lower case, so one round swaps the case
 #: of the rules: without it, ignoring case would hardly ever decide anything.
-_POSIX_ROUNDS = (
+_ROUNDS = (
     _Round("case compared", ignore_case=False, parser=lambda: igittigitt.IgnoreParser(fold_case=False)),
     _Round("case ignored", ignore_case=True, parser=lambda: igittigitt.IgnoreParser(fold_case=True)),
     _Round("case ignored, rules in the other case", True, lambda: igittigitt.IgnoreParser(fold_case=True), True),
 )
-#: On Windows wcmatch ignores case itself, so there is one way to match.
-_ROUNDS = (_Round("as on Windows", True, igittigitt.IgnoreParser),) if sys.platform == "win32" else _POSIX_ROUNDS
 #: ``[:alpha:]`` keeps its case when the rest of a rule is swapped: ``[:ALPHA:]`` is no class.
 _CLASS_OR_LETTER = re.compile(r"\[:[a-z]+:\]|[A-Za-z]")
 
@@ -197,7 +195,30 @@ def test_the_default_parser_ignores_case_where_git_init_turns_that_on(tmp_path: 
 _UMLAUT_UPPER, _UMLAUT_LOWER = chr(0xC4), chr(0xE4)
 
 
-@pytest.mark.os_posix
+@pytest.mark.parametrize(
+    ("rules", "name"),
+    [
+        ("[A]x", "ax"),
+        ("[AB]x", "bx"),
+        ("x[!A]", "xa"),
+        ("\\Ax", "ax"),
+        (f"{_UMLAUT_UPPER}.txt", f"{_UMLAUT_LOWER}.txt"),
+    ],
+)
+def test_the_default_parser_folds_case_in_the_details_as_git_init_set_it_up(
+    rules: str, name: str, tmp_path: Path
+) -> None:
+    # On Windows git folds only A to Z, and not a single letter in a bracket or behind a backslash;
+    # wcmatch, left to ignore case there by itself, folded all of them.
+    subprocess.run([_GIT, "init", "-q", str(tmp_path)], check=True, env=_git_env())
+    _materialise(tmp_path, [name], {".gitignore": f"{rules}\n"})
+
+    parser = igittigitt.IgnoreParser()
+    parser.parse_rule_files(base_dir=tmp_path, add_default_patterns=False)
+
+    assert parser.match(tmp_path / name) is (name in _git_ignored(tmp_path, [name]))
+
+
 @pytest.mark.parametrize(
     ("rules", "name", "ignored"),
     [
@@ -241,7 +262,6 @@ def test_ignoring_case_matches_like_git(rules: str, name: str, ignored: bool, tm
     assert parser.match(tmp_path / name) is ignored
 
 
-@pytest.mark.os_posix
 @pytest.mark.parametrize("ignore_case", [False, True])
 def test_the_directory_of_a_rule_file_is_compared_as_git_compares_the_work_tree(
     ignore_case: bool, tmp_path: Path
@@ -254,7 +274,10 @@ def test_the_directory_of_a_rule_file_is_compared_as_git_compares_the_work_tree(
     parser.parse_rule_files(base_dir=root, add_default_patterns=False)
     other_spelling = f"{tmp_path}/rEPO/a.log"
 
-    # asked directly: git refuses a path outside the work tree (exit 128)
+    # Windows finds the folder in either case, and git for Windows then applies the work tree's
+    # rules whatever core.ignorecase says. Elsewhere, with case compared, rEPO is another folder:
+    # git refuses a path outside the work tree (exit 128).
+    found = ignore_case or sys.platform == "win32"
     git = subprocess.run(
         [_GIT, "-C", str(root), "check-ignore", "-q", "--no-index", other_spelling],
         capture_output=True,
@@ -262,8 +285,35 @@ def test_the_directory_of_a_rule_file_is_compared_as_git_compares_the_work_tree(
         check=False,
     )
 
-    assert git.returncode == (0 if ignore_case else 128), git.stderr
-    assert parser.match(other_spelling) is ignore_case
+    assert git.returncode == (0 if found else 128), git.stderr
+    assert parser.match(other_spelling) is found
+
+
+@pytest.mark.os_windows
+@pytest.mark.parametrize("ignore_case", [False, True])
+def test_folders_spelled_in_another_case_are_compared_as_git_for_windows_compares_them(
+    ignore_case: bool, tmp_path: Path
+) -> None:
+    root = tmp_path / "Repo"
+    root.mkdir()
+    _init_repo(root, ignore_case=ignore_case)
+    rule_files = {".gitignore": "sub/y.log\n", "sub/.gitignore": "/x.log\n"}
+    _materialise(root, ["sub/x.log", "sub/y.log"], rule_files)
+    parser = igittigitt.IgnoreParser(fold_case=ignore_case)
+    parser.parse_rule_files(base_dir=root, add_default_patterns=False)
+    # sub/.gitignore's own folder is found in either case; the root rule names sub in its text,
+    # which compares case only as core.ignorecase says
+    paths = [f"{tmp_path}/rEPO/SUB/x.log", f"{tmp_path}/rEPO/SUB/y.log", f"{tmp_path}/rEPO/sub/y.log"]
+
+    for path in paths:
+        git = subprocess.run(
+            [_GIT, "-C", str(root), "check-ignore", "-q", "--no-index", path],
+            capture_output=True,
+            env=_git_env(),
+            check=False,
+        )
+        assert git.returncode in (0, 1), git.stderr
+        assert parser.match(path) is (git.returncode == 0), path
 
 
 # Each scenario: (gitignore-files, list-of-paths-to-create)
@@ -574,10 +624,8 @@ def test_a_bracket_with_an_unknown_character_class_matches_nothing_like_git(tmp_
 @pytest.mark.parametrize(
     "name",
     [
-        *["alnum", "alpha", "blank", "cntrl", "digit", "graph", "print", "punct", "space", "xdigit"],
-        # git folds case on Windows, where "upper" matches a lower-case letter too
-        pytest.param("lower", marks=pytest.mark.os_posix),
-        pytest.param("upper", marks=pytest.mark.os_posix),
+        *["alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper"],
+        "xdigit",
     ],
 )
 def test_every_character_class_git_knows_matches_like_git(name: str, tmp_path: Path) -> None:

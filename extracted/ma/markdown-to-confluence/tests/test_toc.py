@@ -7,11 +7,12 @@ Copyright 2022-2026, Levente Hunyadi
 """
 
 import unittest
+from typing import Final
 
 from md2conf.toc import TableOfContentsBuilder, TableOfContentsEntry, headings, unique_title
 from tests.utility import TypedTestCase
 
-markdown_content = """
+_MARKDOWN_CONTENT: Final[str] = """
 # Section 1
 
 #### Section 1.1
@@ -116,11 +117,11 @@ class TestTableOfContents(TypedTestCase):
         self.assertEqual(expected, builder.tree)
         self.assertEqual(builder.get_title(), "Title")
 
-        self.assertIsNone(unique_title(markdown_content))
+        self.assertIsNone(unique_title(_MARKDOWN_CONTENT))
 
     def test_headings(self) -> None:
         builder = TableOfContentsBuilder()
-        for heading in headings(markdown_content.splitlines(keepends=True)):  # spellchecker:disable-line
+        for heading in headings(_MARKDOWN_CONTENT.splitlines(keepends=True)):  # spellchecker:disable-line
             level, text = heading
             builder.add(level, text)
 
@@ -143,6 +144,36 @@ class TestTableOfContents(TypedTestCase):
             ),
         ]
         self.assertEqual(expected, builder.tree)
+
+    def test_thematic_break_not_empty_heading(self) -> None:
+        """A thematic break after a blank line must not become an empty setext heading."""
+
+        cases = [
+            (
+                "## Only Section\n\ntext\n\n---\n\nmore\n",
+                [(2, "Only Section")],
+                "Only Section",
+            ),
+            (
+                "# Title\n\nIntro\n\n---\n\n## Section\n",
+                [(1, "Title"), (2, "Section")],
+                "Title",
+            ),
+            (
+                "\n---\n\n# Title\n",
+                [(1, "Title")],
+                "Title",
+            ),
+            (
+                "Para text\n---\nMore\n",
+                [(2, "Para text")],
+                "Para text",
+            ),
+        ]
+        for content, expected_headings, expected_title in cases:
+            with self.subTest(content=content):
+                self.assertEqual(list(headings(content.splitlines(keepends=True))), expected_headings)
+                self.assertEqual(unique_title(content), expected_title)
 
 
 if __name__ == "__main__":

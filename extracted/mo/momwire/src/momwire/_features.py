@@ -1278,8 +1278,13 @@ FEATURES: dict[str, Feature] = {
         # swept impedance), bs2 / bs1 (`_solve_with_kcl*`'s `_lu_solve` and
         # the KCL-reduced solve; hmatrix and arrayblock only on their dense
         # fallback), razor2p (its three `_lu_solve`s) and sg
-        # (`_solve_constrained`). Not the factors a solver keeps for later
-        # solves (`lu_factor_strict`), the stacked swept solves, or the
+        # (`_solve_constrained`). Sinusoidal's kept factor too
+        # (`compute_impedance`'s Z_factors, the entry antennaknobs solves
+        # through): `lu_factor_kept` keeps the complex64 LU beside the intact
+        # Z (`_lapack.MixedLU`), and each later solve (the adjoint, another
+        # right-hand side) refines from it until one falls back and factors Z
+        # in place. Not the other kept factors (`lu_factor_strict`:
+        # arrayblock's groups), the stacked swept solves, or the
         # rotational-symmetry sectors.
         # Shipped LAPACK and BLAS routines only (cgetrf, cgetrs, the complex128
         # residual product), so python-kind: on the drop-in it runs,
@@ -1311,9 +1316,25 @@ FEATURES: dict[str, Feature] = {
         # the refined answer's worst error is no larger than the ordinary
         # route's: bs2 3.0e-12 (ordinary 3.1e-12), bs1 1.7e-12 (6.0e-12), sg
         # 2.6e-13 (5.5e-12), razor2p 1.1e-12 (1.1e-12). 2e-11 covers the
-        # worst with 2.8x margin, far under DEFAULT_DRIFT_MAX. Large decks
-        # (n 2404 to 10442, bs2 / sg / razor2p / bs2 with kcl_nullspace)
-        # print byte-identically bar timing and line 2.
+        # worst with 2.8x margin, far under DEFAULT_DRIFT_MAX.
+        # Re-declared 1e-10 (Steve, 11-24) once antennaknobs reached the
+        # mixed route on Sinusoidal's kept factor: the 10-element Yagi in free
+        # space (beams.yagi, 8 directors; laptop, 8 threads) refines at every
+        # rung with the gap growing as the mesh refines and Z's condition
+        # with it (kappa_1 5.3e5 at n 2153; the mixed answer settles near
+        # kappa u64, the ordinary one lower):
+        #   n     1079     2153     4307     5931     7539     9329
+        #   Zin   4.6e-12  9.2e-12  9.9e-12  2.0e-11  3.3e-11  1.9e-11
+        # 3.3e-11 at worst, 3x under the bound. Re-measured 12-19 on
+        # Rocketlake through antennaknobs' engine (its mesh has moved, so the
+        # orders differ a little), every rung refined:
+        #   n     1059     2113     4223     5811     7375     9141
+        #   Zin   7.0e-12  1.7e-12  8.1e-12  2.6e-11  4.2e-11  2.6e-11
+        # 4.2e-11 at worst, 2.4x under the bound. The bound is measured, not a
+        # guarantee: a deck finer or worse conditioned than these may exceed
+        # it, still far under LAST_DIGITS_DRIFT (a five-figure printout).
+        # Large decks (n 2404 to 10442, bs2 / sg / razor2p / bs2 with
+        # kcl_nullspace) print byte-identically bar timing and line 2.
         #
         # Speed (5 paired runs, medians, AVX-512 off; one frequency of the
         # NEC-5 whip): sinusoidal whip, 13 frequencies, 8 threads 1.19x, 1
@@ -1346,7 +1367,7 @@ FEATURES: dict[str, Feature] = {
                 "solve that does not converge cleanly is redone the ordinary "
                 "way. Memory: the matrix plus a half-size copy."
             ),
-            drift=2e-11,
+            drift=1e-10,
             offer=True,
         ),
         # The sector (block-circulant) route for a deck that is N identical
@@ -1506,8 +1527,21 @@ FEATURES: dict[str, Feature] = {
             drift=1e-9,
             offer=False,
         ),
-        # A C0 break in bs2's basis at a point feed (momwire#2407). bs2's
-        # degree-2 spline is C1 along a wire, so a delta gap inside one wire
+        # A C0 break in bs2's basis at a point port (momwire#2407): a source,
+        # and since 2026-12-19 (Steve: "extend it to loads, TLs, and network
+        # ends") named as what it always did on the centre-addressed paths,
+        # where an LD 0/1/4 load and a TL / NT end are 0 V feeds of the solve.
+        # The break moves only each port's own gap susceptance (Im Y_ii; Re Y
+        # and Y_ij are unchanged to ~1e-8 in the limit), so it matters at a
+        # high-impedance site: at x1, a trap 2.4e-2 -> 1.2e-2, a TL end at a
+        # 3 kohm point 2.2e-1 -> 1.3e-2, an NT port there 1.2e-1 -> 1.7e-2;
+        # at a 50 ohm load or a low-impedance TL / NT end it moves Zin
+        # <= 1.5e-3, below what a ladder resolves (scratch/2407-sites/PLAN.md).
+        # A RUN of ports (within one segment of each other: an LD over a
+        # range, one lumped load per segment) is not broken: no measured gain,
+        # twice the unknowns. LD 2 / 3 / 5 are materials, never ports.
+        #
+        # bs2's degree-2 spline is C1 along a wire, so a delta gap inside one wire
         # forces dI/ds continuous across the gap: on a symmetric drive the
         # charge at the feed is held at zero, where a real gap carries a
         # charge of each sign. On, a point feed on one of the wire's interior
@@ -1520,7 +1554,14 @@ FEATURES: dict[str, Feature] = {
         # is the flag-off route, bit for bit. A feed neither on a knot nor on a
         # centre is solved as off with a FeedBreakDeclined warning; the break
         # never acts on the segment or smoothed feed models, or at degree 1
-        # (already C0), and a deck it acts on declines the sector route.
+        # (already C0). Step 2 of the promotion path (every route gives the
+        # dense broken answer): a deck it acts on steps the sector route aside
+        # to the dense solve, whether the keyword or the variable asked for
+        # it; the H-matrix and array-block routes carry the break (they fill
+        # the same basis; the array-block operator cache keys it, and a partly
+        # fed array's two element shapes leave the lattice FFT); `port_sites`
+        # serves the broken basis with a moving port that carries no break of
+        # its own (tests/test_feed_break_routes_2407.py).
         #
         # It CORRECTS an unconverged term rather than approximating one. On a
         # 10 m dipole at 14 MHz against licensed NEC-5's limit in R, the off
@@ -1580,16 +1621,21 @@ FEATURES: dict[str, Feature] = {
             paths=(
                 "tests/test_feed_break_2407.py",
                 "tests/test_feed_break_cxx_2407.py",
+                "tests/test_feed_break_sites_2407.py",
+                "tests/test_feed_break_routes_2407.py",
                 "tests/data/feed_break_2407/*",
             ),
-            label="bs2: C0 basis at the feed",
+            label="bs2: C0 basis at feeds, loads and ports",
             summary=(
-                "Lets bs2's current bend at a point feed, as a real gap's "
-                "charge does, instead of holding it smooth there. A feed at a "
-                "segment's centre has that segment solved as two halves. On "
-                "ordinary wires the answer converges faster and moves toward "
-                "the converged one; it is not an approximation. Segments only a "
-                "few radii long, in a buried wire above all, are not helped."
+                "Lets bs2's current bend at a point feed, a lumped load or a "
+                "TL / NT end, as a real gap's charge does, instead of holding "
+                "it smooth there. Such a point at a segment's centre has that "
+                "segment solved as two halves. The answer moves toward the "
+                "converged one, most at a high-impedance point such as a trap "
+                "or a full-wave feed; it is not an approximation. A load over "
+                "a range of segments, and a distributed load, are left smooth. "
+                "Segments only a few radii long, in a buried wire above all, "
+                "are not helped."
             ),
             drift=0.7,
             offer=True,

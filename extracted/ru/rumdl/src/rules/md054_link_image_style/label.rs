@@ -6,42 +6,56 @@
 //! it must:
 //!
 //! 1. Derive a candidate label slug from the link text (or URL when text is empty).
-//! 2. Avoid colliding with any reference definition that already exists for a *different*
-//!    URL — same URL means we can reuse the existing label.
+//! 2. Reuse an existing definition only when both URL and title match.
 //! 3. Avoid colliding with another label generated earlier in the same fix pass.
+//! 4. Leave unresolved references as literal text.
 //!
 //! The slug rule used here is the human-readable form documented in the MD054 issue:
 //! lowercase, runs of non-alphanumeric characters replaced by `-`, leading and trailing
 //! `-` trimmed. CJK and other Unicode letters are kept as alphanumeric so non-ASCII
 //! text produces sensible labels rather than empty strings.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-/// Normalize a label for matching, mirroring CommonMark §4.7.
+use crate::config::MarkdownFlavor;
+use crate::lint_context::{LineInfo, LintContext, fold_reference_label};
+
+/// A label trimmed, with internal whitespace runs collapsed to a single space.
+fn collapse_whitespace(label: &str) -> String {
+    label.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A label's key under Python-Markdown and kramdown matching together: two labels
+/// have the same key exactly when both readers match them.
 ///
-/// - Unicode case-fold (lowercased).
-/// - Internal whitespace runs collapsed to a single space.
-/// - Leading and trailing whitespace trimmed.
+/// - Whitespace trimmed and internal runs collapsed to a single space.
+/// - Lowercased one character at a time, as kramdown lowercases, followed, where it
+///   differs, by the whole label lowercased, as Python-Markdown lowercases (a
+///   capital sigma at the end of a word becomes a final sigma there).
+///
+/// CommonMark folds case further, see `fold_reference_label`.
 pub(super) fn normalize_label(label: &str) -> String {
-    let mut out = String::with_capacity(label.len());
-    let mut in_space = true; // skip leading whitespace
-    for ch in label.chars() {
-        if ch.is_whitespace() {
-            if !in_space {
-                out.push(' ');
-                in_space = true;
-            }
-        } else {
-            for lower in ch.to_lowercase() {
-                out.push(lower);
-            }
-            in_space = false;
-        }
+    let collapsed = collapse_whitespace(label);
+    let per_char: String = collapsed.chars().flat_map(char::to_lowercase).collect();
+    let whole = collapsed.to_lowercase();
+    if per_char == whole {
+        per_char
+    } else {
+        format!("{per_char}\0{whole}")
     }
-    if out.ends_with(' ') {
-        out.pop();
-    }
-    out
+}
+
+/// A label's key under Python-Markdown or kramdown matching: two labels that either
+/// reader matches have the same key. It is the label lowercased one character at a
+/// time with the final sigma read as a sigma, whitespace collapsed as in
+/// `normalize_label`.
+pub(super) fn label_collision_key(label: &str) -> String {
+    collapse_whitespace(label)
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == '\u{3C2}' { '\u{3C3}' } else { c })
+        .collect()
 }
 
 /// Build a slug suitable for use as a reference label.
@@ -93,23 +107,44 @@ type DefKey = (String, Option<String>);
 struct ExistingTarget {
     url: String,
     title: Option<String>,
-    /// False for a definition inside template code: reserve its label only.
-    can_reuse: bool,
+    /// The label lowercased, which must match too for a reuse unless the flavor
+    /// folds case fully: Python-Markdown and kramdown tell apart labels that fold
+    /// to the same CommonMark key.
+    lowercased: String,
+}
+
+impl ExistingTarget {
+    fn resolves_to(&self, label: &str, url: &str, title: Option<&str>, folds_case: bool) -> bool {
+        self.url == url && self.title.as_deref() == title && (folds_case || self.lowercased == normalize_label(label))
+    }
 }
 
 /// Tracks already-used reference labels and assigns new ones, sharing labels for
 /// duplicate `(url, title)` destinations and disambiguating slug collisions
 /// with `-2`, `-3`, ... suffixes.
 pub(super) struct LabelGenerator {
-    /// Map from normalized label to its resolved destination.
-    /// Used to detect collisions with existing reference definitions.
-    by_label: HashMap<String, ExistingTarget>,
+    /// Map from a label's CommonMark key, case folded, to its resolved
+    /// destination. A collision under any flavor's matching is one here.
+    /// A reserved label with no reusable destination maps to `None`.
+    by_label: HashMap<String, Option<ExistingTarget>>,
+    /// Only conversions that can emit a definition need the unresolved labels.
+    unresolved_reserved: bool,
     /// Map from `(url, title)` to the label assigned to it. Two distinct
     /// destinations always get distinct labels, even when the URL matches.
     by_def: HashMap<DefKey, String>,
     /// `(url, title)` pairs that came from existing reference definitions in
     /// the document. Reuses of these do NOT need a new ref def emitted.
     existing_defs: HashSet<DefKey>,
+    /// The entries inserted since `begin`, which `roll_back` removes.
+    inserted: Vec<Inserted>,
+    /// Whether the flavor folds the case of a label fully, as CommonMark does.
+    folds_case: bool,
+}
+
+/// An entry a conversion added to a `LabelGenerator`.
+enum Inserted {
+    Label(String),
+    Def(DefKey),
 }
 
 impl LabelGenerator {
@@ -129,45 +164,133 @@ impl LabelGenerator {
         U: AsRef<str>,
         T: AsRef<str>,
     {
-        let mut by_label: HashMap<String, ExistingTarget> = HashMap::new();
+        let mut by_label = HashMap::new();
         let mut by_def: HashMap<DefKey, String> = HashMap::new();
         let mut existing_defs: HashSet<DefKey> = HashSet::new();
         for (label, url, title, can_reuse) in existing {
             let label = label.as_ref();
-            let url = url.as_ref().to_string();
-            let title = title.as_ref().map(|t| t.as_ref().to_string());
-            let normalized = normalize_label(label);
+            let normalized = fold_reference_label(label);
             // CommonMark §4.7: first definition wins. Skip shadowed ones —
             // their label doesn't actually resolve, so we must NOT add them
             // to `by_def` either, otherwise we'd suggest reusing a label
             // that points elsewhere.
-            if by_label.contains_key(&normalized) {
-                continue;
-            }
-            by_label.insert(
-                normalized,
-                ExistingTarget {
-                    url: url.clone(),
-                    title: title.clone(),
-                    can_reuse,
-                },
-            );
-            if can_reuse {
-                let key: DefKey = (url, title);
+            by_label.entry(normalized).or_insert_with(|| {
+                if !can_reuse {
+                    return None;
+                }
+                let url = url.as_ref().to_string();
+                let title = title.as_ref().map(|t| t.as_ref().to_string());
+                let key: DefKey = (url.clone(), title.clone());
                 by_def.entry(key.clone()).or_insert_with(|| label.to_string());
                 existing_defs.insert(key);
-            }
+                Some(ExistingTarget {
+                    url,
+                    title,
+                    lowercased: normalize_label(label),
+                })
+            });
         }
         Self {
             by_label,
+            unresolved_reserved: false,
             by_def,
             existing_defs,
+            inserted: Vec::new(),
+            folds_case: false,
+        }
+    }
+
+    /// Keep a new definition from making literal brackets resolve. An existing
+    /// definition still owns its label and can be reused without adding one.
+    pub(super) fn reserve_unresolved(&mut self, ctx: &LintContext) {
+        use pulldown_cmark::{BrokenLink, Options, Parser};
+
+        if self.unresolved_reserved {
+            return;
+        }
+        self.unresolved_reserved = true;
+        let mut reserve = |label: &str| {
+            self.by_label.entry(fold_reference_label(label)).or_insert(None);
+        };
+        let Some(start) = ctx.line_start_byte(ctx.front_matter_end_line() + 1) else {
+            return;
+        };
+        // Use the parser's candidates. The regex fallback can also find
+        // reference-shaped strings inside destinations and titles.
+        for link in ctx.broken_links() {
+            if link.span.start >= start {
+                reserve(&link.reference);
+            }
+        }
+
+        // Plain CommonMark can see a shortcut inside math or a wiki link.
+        // Returning None keeps the original parse intact while collecting labels.
+        let body = reference_body(ctx, start);
+        let parser = Parser::new_with_broken_link_callback(
+            &body,
+            Options::empty(),
+            Some(|link: BrokenLink<'_>| {
+                if !ctx.is_inside_mdx_code(start + link.span.start) {
+                    reserve(&link.reference);
+                }
+                None
+            }),
+        );
+        for _ in parser {}
+    }
+
+    /// Match labels as CommonMark does, folding case fully, rather than as both
+    /// Python-Markdown and kramdown do.
+    pub(super) fn folding_case(mut self, folds_case: bool) -> Self {
+        self.folds_case = folds_case;
+        self
+    }
+
+    /// Whether the flavor's reader matches the two labels.
+    pub(super) fn labels_match(&self, a: &str, b: &str) -> bool {
+        if self.folds_case {
+            fold_reference_label(a) == fold_reference_label(b)
+        } else {
+            normalize_label(a) == normalize_label(b)
+        }
+    }
+
+    /// Start a conversion attempt that `roll_back` can undo.
+    pub(super) fn begin(&mut self) {
+        self.inserted.clear();
+    }
+
+    /// Undo the labels and destinations taken since `begin`, for a conversion
+    /// that is not written after all. Entries an earlier conversion or an
+    /// existing definition made stay, as the attempt only reused them.
+    pub(super) fn roll_back(&mut self) {
+        for entry in self.inserted.drain(..) {
+            match entry {
+                Inserted::Label(key) => {
+                    self.by_label.remove(&key);
+                }
+                Inserted::Def(key) => {
+                    self.by_def.remove(&key);
+                }
+            }
+        }
+    }
+
+    fn insert_label(&mut self, normalized: String, target: ExistingTarget) {
+        self.inserted.push(Inserted::Label(normalized.clone()));
+        self.by_label.insert(normalized, Some(target));
+    }
+
+    fn insert_def(&mut self, key: DefKey, label: &str) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.by_def.entry(key) {
+            self.inserted.push(Inserted::Def(entry.key().clone()));
+            entry.insert(label.to_string());
         }
     }
 
     /// Reserve `label` *exactly* (no `-N` suffixing) for `(url, title)`.
     ///
-    /// Returns `None` when the normalized label is reserved by template code or
+    /// Returns `None` when the normalized label is reserved by literal text, template code or
     /// already taken by a *different* destination. The caller cannot safely use
     /// this label, since
     /// collapsed/shortcut references can't be disambiguated with a suffix
@@ -177,12 +300,12 @@ impl LabelGenerator {
     /// same destination. `is_new` is `true` when the caller must emit a fresh
     /// ref def.
     pub(super) fn reserve_exact(&mut self, label: &str, url: &str, title: Option<&str>) -> Option<LabelChoice> {
-        let normalized = normalize_label(label);
+        let normalized = fold_reference_label(label);
         let key: DefKey = (url.to_string(), title.map(str::to_string));
         match self.by_label.get(&normalized) {
-            Some(existing) if existing.can_reuse && existing.url == url && existing.title.as_deref() == title => {
+            Some(Some(existing)) if existing.resolves_to(label, url, title, self.folds_case) => {
                 let is_new = !self.existing_defs.contains(&key);
-                self.by_def.entry(key).or_insert_with(|| label.to_string());
+                self.insert_def(key, label);
                 Some(LabelChoice {
                     label: label.to_string(),
                     is_new,
@@ -190,15 +313,15 @@ impl LabelGenerator {
             }
             Some(_) => None,
             None => {
-                self.by_label.insert(
+                self.insert_label(
                     normalized,
                     ExistingTarget {
                         url: url.to_string(),
                         title: title.map(str::to_string),
-                        can_reuse: true,
+                        lowercased: normalize_label(label),
                     },
                 );
-                self.by_def.entry(key).or_insert_with(|| label.to_string());
+                self.insert_def(key, label);
                 Some(LabelChoice {
                     label: label.to_string(),
                     is_new: true,
@@ -238,14 +361,14 @@ impl LabelGenerator {
         let mut candidate = base.clone();
         let mut suffix = 2u32;
         loop {
-            let normalized = normalize_label(&candidate);
+            let normalized = fold_reference_label(&candidate);
             match self.by_label.get(&normalized) {
-                Some(existing) if existing.can_reuse && existing.url == url && existing.title.as_deref() == title => {
+                Some(Some(existing)) if existing.resolves_to(&candidate, url, title, self.folds_case) => {
                     // Same destination — collapse onto the existing label. If
                     // the label came from a pre-existing definition, no new ref
                     // def is needed.
                     let is_new = !self.existing_defs.contains(&key);
-                    self.by_def.insert(key, candidate.clone());
+                    self.insert_def(key, &candidate);
                     return LabelChoice {
                         label: candidate,
                         is_new,
@@ -256,15 +379,15 @@ impl LabelGenerator {
                     suffix += 1;
                 }
                 None => {
-                    self.by_label.insert(
+                    self.insert_label(
                         normalized,
                         ExistingTarget {
                             url: url.to_string(),
                             title: title.map(str::to_string),
-                            can_reuse: true,
+                            lowercased: normalize_label(&candidate),
                         },
                     );
-                    self.by_def.insert(key, candidate.clone());
+                    self.insert_def(key, &candidate);
                     return LabelChoice {
                         label: candidate,
                         is_new: true,
@@ -273,6 +396,47 @@ impl LabelGenerator {
             }
         }
     }
+}
+
+/// Expose Markdown that CommonMark would treat as raw HTML or indented code.
+fn reference_body<'a>(ctx: &LintContext<'a>, start: usize) -> Cow<'a, str> {
+    let body = &ctx.content[start..];
+    if ctx.flavor == MarkdownFlavor::MkDocs && ctx.lines.iter().any(LineInfo::in_mkdocs_container) {
+        let mut source = String::with_capacity(body.len());
+        for line in &ctx.lines[ctx.front_matter_end_line()..] {
+            let mut text = line.content(ctx.content);
+            if line.in_mkdocs_container() && !line.in_code_block {
+                text = text.trim_start();
+                // Keep the tag inline so its children remain visible.
+                if line.in_mkdocs_html_markdown && text.starts_with('<') {
+                    source.push('X');
+                }
+            }
+            source.push_str(text);
+            source.push('\n');
+        }
+        return Cow::Owned(source);
+    }
+    if !ctx.has_mdx_parse() {
+        return Cow::Borrowed(body);
+    }
+    // Hide JSX tags and expressions, preserving offsets for MDX code checks.
+    let mut bytes = body.as_bytes().to_vec();
+    // MDX has no indented code blocks. Mask the first space or tab so
+    // CommonMark reads even deeply indented child text as prose.
+    let indents = ctx
+        .lines
+        .iter()
+        .filter(|line| line.visual_indent >= 4 && !line.is_blank && !line.in_code_block)
+        .map(|line| (line.byte_offset, line.byte_offset + 1));
+    for (from, to) in ctx.mdx_code_ranges().chain(indents) {
+        for byte in &mut bytes[from.saturating_sub(start)..to.saturating_sub(start)] {
+            if !matches!(*byte, b'\n' | b'\r') {
+                *byte = b'X';
+            }
+        }
+    }
+    Cow::Owned(String::from_utf8(bytes).expect("ASCII masking preserves UTF-8"))
 }
 
 #[cfg(test)]
@@ -314,12 +478,57 @@ mod tests {
         assert_eq!(normalize_label("ALREADY-LOW"), "already-low");
     }
 
+    #[test]
+    fn labels_match_only_when_both_readers_match_them() {
+        // kramdown lowercases `ΟΣ` to `οσ`, Python-Markdown to `ος`.
+        assert_eq!(normalize_label("\u{3BF}\u{3C3}"), normalize_label("\u{3BF}\u{3C3}"));
+        assert_ne!(normalize_label("\u{39F}\u{3A3}"), normalize_label("\u{3BF}\u{3C3}"));
+        assert_ne!(normalize_label("\u{39F}\u{3A3}"), normalize_label("\u{3BF}\u{3C2}"));
+        assert_eq!(
+            normalize_label("  \u{39F}\u{3A3}\n x"),
+            normalize_label("\u{39F}\u{3A3} X")
+        );
+        // Either reader matching them is a collision.
+        for label in ["\u{39F}\u{3A3}", "\u{3BF}\u{3C2}", "\u{3BF}\u{3C3}"] {
+            assert_eq!(label_collision_key(label), "\u{3BF}\u{3C3}", "{label:?}");
+        }
+        assert_eq!(label_collision_key("  A\t B "), "a b");
+    }
+
     fn no_existing() -> LabelGenerator {
         LabelGenerator::from_existing(std::iter::empty::<(&str, &str, Option<&str>, bool)>())
     }
 
     fn with_existing(defs: Vec<(&str, &str, Option<&str>)>) -> LabelGenerator {
         LabelGenerator::from_existing(defs.into_iter().map(|(label, url, title)| (label, url, title, true)))
+    }
+
+    #[test]
+    fn generator_matches_labels_by_case_folding_and_reuses_only_a_lowercase_match() {
+        // CommonMark folds `STRASSE` and `straße` to one label, Python-Markdown
+        // and kramdown tell them apart: the label is taken but not reused.
+        let mut generator = with_existing(vec![("stra\u{df}e", "/p", None)]);
+        assert_eq!(generator.reserve_exact("STRASSE", "/p", None), None);
+        assert_eq!(generator.label_for("strasse", "/q", None).label, "strasse-2");
+        assert_eq!(
+            generator.reserve_exact("STRA\u{1e9e}E", "/p", None),
+            Some(LabelChoice {
+                label: "STRA\u{1e9e}E".to_string(),
+                is_new: false
+            })
+        );
+        let mut generator = with_existing(vec![("STRASSE", "/p", None)]);
+        assert_eq!(generator.label_for("stra\u{df}e", "/q", None).label, "stra\u{df}e-2");
+        // A label rolled back is free again under the key it was taken by.
+        let mut generator = no_existing();
+        generator.begin();
+        assert_eq!(generator.label_for("stra\u{df}e", "/a", None).label, "stra\u{df}e");
+        generator.roll_back();
+        assert!(
+            generator
+                .reserve_exact("stra\u{df}e", "/b", None)
+                .is_some_and(|choice| choice.is_new)
+        );
     }
 
     #[test]

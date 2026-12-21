@@ -19,7 +19,12 @@ from ...capabilities import (
     MistralConnectorHost,
     MistralConnectorListing,
 )
+from ...capabilities.app_tool_calls import (
+    DEFAULT_APP_TOOL_CALL_POLICY,
+    AppToolCallPolicy,
+)
 from ...capabilities.binding import DEFAULT_CALLBACK_TIMEOUT, RuntimeCapabilityBinder
+from ...capabilities.listing_reuse import ListingReuse
 from ...capabilities.manager import CapabilityManager
 from ...capabilities.models import CapabilityConfiguration
 from ...capabilities.plugin_mount import PluginCatalog, PluginMount
@@ -33,6 +38,7 @@ from ...completion.models import CompletionPurpose
 from ...completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
 from ...completion.profile import CompletionWarning, RuntimeWarningSink, WarningCode
 from ...completion.route_catalogue import (
+    RouteCatalogues,
     catalogue_lookups_enabled,
     completion_catalogue_endpoint,
     resolve_completion_catalogues,
@@ -257,6 +263,7 @@ class WorkflowSessionHost:
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
         process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
+        app_tool_call_policy: AppToolCallPolicy = DEFAULT_APP_TOOL_CALL_POLICY,
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         completion_notice_policy: CompletionNoticePolicy = CompletionNoticePolicy.ALL,
         sink: ObservabilitySink | None = None,
@@ -328,6 +335,7 @@ class WorkflowSessionHost:
         self._turn_policy = turn_policy
         self._notification_policy = notification_policy
         self._process_watcher_policy = process_watcher_policy
+        self._app_tool_call_policy = app_tool_call_policy
         # The call deadline would end every stream before a default this long could.
         default_idle_seconds = completion_policy.stream_idle_timeout_seconds
         if default_idle_seconds >= COMPLETION_DEADLINE_SECONDS:
@@ -628,7 +636,7 @@ class WorkflowSessionHost:
         with session_log_ids(resolve_session_id(agent_config, session_id)):
             on_saved_agent = self._kept_capabilities() is not None
 
-            async def open_session() -> SessionRuntime:
+            async def open_runtime() -> tuple[SessionRuntime, RouteCatalogues]:
                 return await self._open_runtime(
                     agent_config=agent_config,
                     registrations=registrations,
@@ -646,11 +654,12 @@ class WorkflowSessionHost:
                 )
 
             if self._restored_state is not None:
-                runtime = await open_session()
+                runtime, catalogues = await open_runtime()
                 if on_saved_agent:
                     try:
                         await self._settle_restore_on_saved_agent(
                             runtime,
+                            catalogues,
                             agent_config=agent_config,
                             registrations=registrations,
                             start_new_actions=start_new_actions,
@@ -662,11 +671,12 @@ class WorkflowSessionHost:
                             error.add_note(f"Runtime cleanup also failed: {cleanup_error!r}")
                         raise
                 return runtime
-            return await observe_session_start(
+            runtime, _ = await observe_session_start(
                 self._sink,
-                open_session,
+                open_runtime,
                 time_unix_ms=self._determinism.time_unix_ms,
             )
+            return runtime
 
     async def _open_runtime(
         self,
@@ -682,7 +692,8 @@ class WorkflowSessionHost:
         continuation: SessionContinuation | None,
         keyed_instructions: Sequence[KeyedInstructions],
         connector_listing: Awaitable[MistralConnectorListing | None] | None,
-    ) -> SessionRuntime:
+    ) -> tuple[SessionRuntime, RouteCatalogues]:
+        """Open the Runtime; also return the catalogue answers it opened with."""
         known_connector_listing = None
         if connector_listing is not None:
             # Awaited here, inside the measured Session start: a failed listing fails the start.
@@ -763,7 +774,7 @@ class WorkflowSessionHost:
             },
             builtin_tool_policy,
         )
-        return await SessionRuntime._open_from_host(
+        runtime = await SessionRuntime._open_from_host(
             condition_waiter=condition_waiter,
             intake_limits=self._intake_limits,
             program_policy=agent_program_policy(agent_config, self._program_policy),
@@ -771,6 +782,7 @@ class WorkflowSessionHost:
             turn_policy=self._turn_policy,
             notification_policy=self._notification_policy,
             process_watcher_policy=self._process_watcher_policy,
+            app_tool_call_policy=self._app_tool_call_policy,
             config=harness_config,
             initial_history=initial_history or [],
             initial_history_entry_count=initial_history_entry_count,
@@ -837,6 +849,7 @@ class WorkflowSessionHost:
             keep_saved_agent=kept is not None,
             known_connector_listing=known_connector_listing,
         )
+        return runtime, (catalogue, compaction_route)
 
     def _kept_capabilities(self) -> CapabilityConfiguration | None:
         """The capability configuration a Session restored on its saved agent saved.
@@ -879,12 +892,16 @@ class WorkflowSessionHost:
     async def _settle_restore_on_saved_agent(
         self,
         runtime: SessionRuntime,
+        catalogues: RouteCatalogues,
         *,
         agent_config: AgentConfig,
         registrations: CapabilityRegistrationRegistry | None,
         start_new_actions: bool,
     ) -> None:
-        """Adopt the requested agent or keep the saved one, then let the Session start."""
+        """Adopt the requested agent or keep the saved one, then let the Session start.
+
+        `catalogues` are the answers the open got, for the same completion routes.
+        """
         kept = runtime.kept_restore
         not_adopted: str | None = None
         if self._agent_on_restore == "adopt" and kept is not None and kept.differs:
@@ -895,6 +912,9 @@ class WorkflowSessionHost:
             # cannot change them.
             adopted, _ = self._with_served_saved_builtins(agent_config, saved)
             try:
+                # Whether the agent differs depends on the code that runs, so a replay on
+                # edited code adopts where the recorded run did not: the adoption must
+                # not ask the catalogue again, nor list a source the edit left as it was.
                 await self._refresh_session(
                     runtime,
                     runtime.state,
@@ -906,6 +926,8 @@ class WorkflowSessionHost:
                         else None
                     ),
                     start_new_actions=False,
+                    catalogues=catalogues,
+                    reuse_listings="unchanged",
                 )
             except ValueError as refusal:
                 not_adopted = str(refusal)
@@ -988,6 +1010,8 @@ class WorkflowSessionHost:
         registrations: CapabilityRegistrationRegistry | None,
         agent_definition: SessionDefinition | None,
         start_new_actions: bool = True,
+        catalogues: RouteCatalogues | None = None,
+        reuse_listings: ListingReuse | None = None,
     ) -> None:
         # Session inputs are immutable for the Session lifetime, so a refresh
         # that introduces a declaration this Session never received can never
@@ -1019,12 +1043,14 @@ class WorkflowSessionHost:
             registry,
             callback_port=callback_port,
         )
-        catalogue, compaction_route = await resolve_completion_catalogues(
-            completion,
-            state.completion_catalogue,
-            agent_config.compaction_completion,
-            self._catalogue_snapshot,
-        )
+        if catalogues is None:
+            catalogues = await resolve_completion_catalogues(
+                completion,
+                state.completion_catalogue,
+                agent_config.compaction_completion,
+                self._catalogue_snapshot,
+            )
+        catalogue, compaction_route = catalogues
         refresh = await runtime._refresh_from_host(
             build_capability_configuration_from_agent_config(agent_config),
             base_config=build_harness_config_from_agent_config(
@@ -1054,6 +1080,7 @@ class WorkflowSessionHost:
             completion_config=completion,
             compaction_route=compaction_route,
             start_new_actions=start_new_actions,
+            reuse_listings=reuse_listings,
         )
         await runtime._stop_stdio_mcp_sources(refresh.replaced_stdio_sources)
 

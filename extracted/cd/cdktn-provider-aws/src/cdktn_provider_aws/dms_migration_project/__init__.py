@@ -1,7 +1,7 @@
 r'''
 # `aws_dms_migration_project`
 
-Refer to the Terraform Registry for docs: [`aws_dms_migration_project`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project).
+Refer to the Terraform Registry for docs: [`aws_dms_migration_project`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DmsMigrationProject(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dmsMigrationProject.DmsMigrationProject",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project aws_dms_migration_project}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project aws_dms_migration_project}.'''
 
     def __init__(
         self,
@@ -73,20 +73,20 @@ class DmsMigrationProject(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project aws_dms_migration_project} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project aws_dms_migration_project} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param instance_profile_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#instance_profile_arn DmsMigrationProject#instance_profile_arn}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#description DmsMigrationProject#description}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#name DmsMigrationProject#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#region DmsMigrationProject#region}
-        :param schema_conversion_application_attributes: schema_conversion_application_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#schema_conversion_application_attributes DmsMigrationProject#schema_conversion_application_attributes}
-        :param source_data_provider_descriptor: source_data_provider_descriptor block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#source_data_provider_descriptor DmsMigrationProject#source_data_provider_descriptor}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#tags DmsMigrationProject#tags}.
-        :param target_data_provider_descriptor: target_data_provider_descriptor block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#target_data_provider_descriptor DmsMigrationProject#target_data_provider_descriptor}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#timeouts DmsMigrationProject#timeouts}
-        :param transformation_rules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#transformation_rules DmsMigrationProject#transformation_rules}.
+        :param instance_profile_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#instance_profile_arn DmsMigrationProject#instance_profile_arn}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#description DmsMigrationProject#description}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#name DmsMigrationProject#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#region DmsMigrationProject#region}
+        :param schema_conversion_application_attributes: schema_conversion_application_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#schema_conversion_application_attributes DmsMigrationProject#schema_conversion_application_attributes}
+        :param source_data_provider_descriptor: source_data_provider_descriptor block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#source_data_provider_descriptor DmsMigrationProject#source_data_provider_descriptor}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#tags DmsMigrationProject#tags}.
+        :param target_data_provider_descriptor: target_data_provider_descriptor block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#target_data_provider_descriptor DmsMigrationProject#target_data_provider_descriptor}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#timeouts DmsMigrationProject#timeouts}
+        :param transformation_rules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#transformation_rules DmsMigrationProject#transformation_rules}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -134,7 +134,7 @@ class DmsMigrationProject(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DmsMigrationProject to import.
-        :param import_from_id: The id of the existing DmsMigrationProject that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DmsMigrationProject that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DmsMigrationProject to import is found.
         '''
         if __debug__:
@@ -187,7 +187,7 @@ class DmsMigrationProject(
     @jsii.member(jsii_name="putTimeouts")
     def put_timeouts(self, *, create: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#create DmsMigrationProject#create}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#create DmsMigrationProject#create}
         '''
         value = DmsMigrationProjectTimeouts(create=create)
 
@@ -281,8 +281,8 @@ class DmsMigrationProject(
     @jsii.member(jsii_name="targetDataProviderDescriptor")
     def target_data_provider_descriptor(
         self,
-    ) -> "DmsMigrationProjectTargetDataProviderDescriptorList":
-        return typing.cast("DmsMigrationProjectTargetDataProviderDescriptorList", jsii.get(self, "targetDataProviderDescriptor"))
+    ) -> "DmsMigrationProjectSourceDataProviderDescriptorList":
+        return typing.cast("DmsMigrationProjectSourceDataProviderDescriptorList", jsii.get(self, "targetDataProviderDescriptor"))
 
     @builtins.property
     @jsii.member(jsii_name="timeouts")
@@ -473,16 +473,16 @@ class DmsMigrationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param instance_profile_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#instance_profile_arn DmsMigrationProject#instance_profile_arn}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#description DmsMigrationProject#description}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#name DmsMigrationProject#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#region DmsMigrationProject#region}
-        :param schema_conversion_application_attributes: schema_conversion_application_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#schema_conversion_application_attributes DmsMigrationProject#schema_conversion_application_attributes}
-        :param source_data_provider_descriptor: source_data_provider_descriptor block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#source_data_provider_descriptor DmsMigrationProject#source_data_provider_descriptor}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#tags DmsMigrationProject#tags}.
-        :param target_data_provider_descriptor: target_data_provider_descriptor block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#target_data_provider_descriptor DmsMigrationProject#target_data_provider_descriptor}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#timeouts DmsMigrationProject#timeouts}
-        :param transformation_rules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#transformation_rules DmsMigrationProject#transformation_rules}.
+        :param instance_profile_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#instance_profile_arn DmsMigrationProject#instance_profile_arn}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#description DmsMigrationProject#description}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#name DmsMigrationProject#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#region DmsMigrationProject#region}
+        :param schema_conversion_application_attributes: schema_conversion_application_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#schema_conversion_application_attributes DmsMigrationProject#schema_conversion_application_attributes}
+        :param source_data_provider_descriptor: source_data_provider_descriptor block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#source_data_provider_descriptor DmsMigrationProject#source_data_provider_descriptor}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#tags DmsMigrationProject#tags}.
+        :param target_data_provider_descriptor: target_data_provider_descriptor block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#target_data_provider_descriptor DmsMigrationProject#target_data_provider_descriptor}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#timeouts DmsMigrationProject#timeouts}
+        :param transformation_rules: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#transformation_rules DmsMigrationProject#transformation_rules}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -611,20 +611,20 @@ class DmsMigrationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def instance_profile_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#instance_profile_arn DmsMigrationProject#instance_profile_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#instance_profile_arn DmsMigrationProject#instance_profile_arn}.'''
         result = self._values.get("instance_profile_arn")
         assert result is not None, "Required property 'instance_profile_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#description DmsMigrationProject#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#description DmsMigrationProject#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#name DmsMigrationProject#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#name DmsMigrationProject#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -632,7 +632,7 @@ class DmsMigrationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#region DmsMigrationProject#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#region DmsMigrationProject#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -643,7 +643,7 @@ class DmsMigrationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsMigrationProjectSchemaConversionApplicationAttributes"]]]:
         '''schema_conversion_application_attributes block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#schema_conversion_application_attributes DmsMigrationProject#schema_conversion_application_attributes}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#schema_conversion_application_attributes DmsMigrationProject#schema_conversion_application_attributes}
         '''
         result = self._values.get("schema_conversion_application_attributes")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsMigrationProjectSchemaConversionApplicationAttributes"]]], result)
@@ -654,14 +654,14 @@ class DmsMigrationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsMigrationProjectSourceDataProviderDescriptor"]]]:
         '''source_data_provider_descriptor block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#source_data_provider_descriptor DmsMigrationProject#source_data_provider_descriptor}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#source_data_provider_descriptor DmsMigrationProject#source_data_provider_descriptor}
         '''
         result = self._values.get("source_data_provider_descriptor")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsMigrationProjectSourceDataProviderDescriptor"]]], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#tags DmsMigrationProject#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#tags DmsMigrationProject#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -671,7 +671,7 @@ class DmsMigrationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsMigrationProjectTargetDataProviderDescriptor"]]]:
         '''target_data_provider_descriptor block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#target_data_provider_descriptor DmsMigrationProject#target_data_provider_descriptor}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#target_data_provider_descriptor DmsMigrationProject#target_data_provider_descriptor}
         '''
         result = self._values.get("target_data_provider_descriptor")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsMigrationProjectTargetDataProviderDescriptor"]]], result)
@@ -680,14 +680,14 @@ class DmsMigrationProjectConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["DmsMigrationProjectTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#timeouts DmsMigrationProject#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#timeouts DmsMigrationProject#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["DmsMigrationProjectTimeouts"], result)
 
     @builtins.property
     def transformation_rules(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#transformation_rules DmsMigrationProject#transformation_rules}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#transformation_rules DmsMigrationProject#transformation_rules}.'''
         result = self._values.get("transformation_rules")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -719,8 +719,8 @@ class DmsMigrationProjectSchemaConversionApplicationAttributes:
         s3_bucket_role_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param s3_bucket_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#s3_bucket_path DmsMigrationProject#s3_bucket_path}.
-        :param s3_bucket_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#s3_bucket_role_arn DmsMigrationProject#s3_bucket_role_arn}.
+        :param s3_bucket_path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#s3_bucket_path DmsMigrationProject#s3_bucket_path}.
+        :param s3_bucket_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#s3_bucket_role_arn DmsMigrationProject#s3_bucket_role_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c33917935ee5cf1eaffeb7409c1dfc03bcc6393346bb56d54ee72b06ba48ea4b)
@@ -734,13 +734,13 @@ class DmsMigrationProjectSchemaConversionApplicationAttributes:
 
     @builtins.property
     def s3_bucket_path(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#s3_bucket_path DmsMigrationProject#s3_bucket_path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#s3_bucket_path DmsMigrationProject#s3_bucket_path}.'''
         result = self._values.get("s3_bucket_path")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def s3_bucket_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#s3_bucket_role_arn DmsMigrationProject#s3_bucket_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#s3_bucket_role_arn DmsMigrationProject#s3_bucket_role_arn}.'''
         result = self._values.get("s3_bucket_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -914,9 +914,9 @@ class DmsMigrationProjectSourceDataProviderDescriptor:
         secrets_manager_secret_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param data_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#data_provider_arn DmsMigrationProject#data_provider_arn}.
-        :param secrets_manager_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#secrets_manager_access_role_arn DmsMigrationProject#secrets_manager_access_role_arn}.
-        :param secrets_manager_secret_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#secrets_manager_secret_id DmsMigrationProject#secrets_manager_secret_id}.
+        :param data_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#data_provider_arn DmsMigrationProject#data_provider_arn}.
+        :param secrets_manager_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#secrets_manager_access_role_arn DmsMigrationProject#secrets_manager_access_role_arn}.
+        :param secrets_manager_secret_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#secrets_manager_secret_id DmsMigrationProject#secrets_manager_secret_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e9a16db6032fca653503a1df3e835b894b605331aae4424deb5b95629cd62615)
@@ -933,20 +933,20 @@ class DmsMigrationProjectSourceDataProviderDescriptor:
 
     @builtins.property
     def data_provider_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#data_provider_arn DmsMigrationProject#data_provider_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#data_provider_arn DmsMigrationProject#data_provider_arn}.'''
         result = self._values.get("data_provider_arn")
         assert result is not None, "Required property 'data_provider_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def secrets_manager_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#secrets_manager_access_role_arn DmsMigrationProject#secrets_manager_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#secrets_manager_access_role_arn DmsMigrationProject#secrets_manager_access_role_arn}.'''
         result = self._values.get("secrets_manager_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def secrets_manager_secret_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#secrets_manager_secret_id DmsMigrationProject#secrets_manager_secret_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#secrets_manager_secret_id DmsMigrationProject#secrets_manager_secret_id}.'''
         result = self._values.get("secrets_manager_secret_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1142,9 +1142,9 @@ class DmsMigrationProjectTargetDataProviderDescriptor:
         secrets_manager_secret_id: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param data_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#data_provider_arn DmsMigrationProject#data_provider_arn}.
-        :param secrets_manager_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#secrets_manager_access_role_arn DmsMigrationProject#secrets_manager_access_role_arn}.
-        :param secrets_manager_secret_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#secrets_manager_secret_id DmsMigrationProject#secrets_manager_secret_id}.
+        :param data_provider_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#data_provider_arn DmsMigrationProject#data_provider_arn}.
+        :param secrets_manager_access_role_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#secrets_manager_access_role_arn DmsMigrationProject#secrets_manager_access_role_arn}.
+        :param secrets_manager_secret_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#secrets_manager_secret_id DmsMigrationProject#secrets_manager_secret_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b177c648d93b7ed97f54aa2ce204ed1fa8806c2065f604d473ffab8ed99200b9)
@@ -1161,20 +1161,20 @@ class DmsMigrationProjectTargetDataProviderDescriptor:
 
     @builtins.property
     def data_provider_arn(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#data_provider_arn DmsMigrationProject#data_provider_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#data_provider_arn DmsMigrationProject#data_provider_arn}.'''
         result = self._values.get("data_provider_arn")
         assert result is not None, "Required property 'data_provider_arn' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def secrets_manager_access_role_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#secrets_manager_access_role_arn DmsMigrationProject#secrets_manager_access_role_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#secrets_manager_access_role_arn DmsMigrationProject#secrets_manager_access_role_arn}.'''
         result = self._values.get("secrets_manager_access_role_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def secrets_manager_secret_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#secrets_manager_secret_id DmsMigrationProject#secrets_manager_secret_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#secrets_manager_secret_id DmsMigrationProject#secrets_manager_secret_id}.'''
         result = self._values.get("secrets_manager_secret_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1190,168 +1190,6 @@ class DmsMigrationProjectTargetDataProviderDescriptor:
         )
 
 
-class DmsMigrationProjectTargetDataProviderDescriptorList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dmsMigrationProject.DmsMigrationProjectTargetDataProviderDescriptorList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8c92540a8498b06df7e164c8bc819f2129b5dfd5fabc175bc10cfcc48db44e13)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DmsMigrationProjectTargetDataProviderDescriptorOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2361f0b5ffcc35ecc5d0648f9c7d1dd7cc1746161a68b80fedbebc82cfc19b96)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DmsMigrationProjectTargetDataProviderDescriptorOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsMigrationProjectTargetDataProviderDescriptor"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsMigrationProjectTargetDataProviderDescriptor"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DmsMigrationProjectTargetDataProviderDescriptor"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5920bf6ba4efc016e8f2d276f7e935a05abb00ff53e2180be5b009d9f23fa3ee)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DmsMigrationProjectTargetDataProviderDescriptorOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dmsMigrationProject.DmsMigrationProjectTargetDataProviderDescriptorOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c0537de3dc978c47e20747d0824220d8cac82a8b22f54e2d1951f4973da8332)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetSecretsManagerAccessRoleArn")
-    def reset_secrets_manager_access_role_arn(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSecretsManagerAccessRoleArn", []))
-
-    @jsii.member(jsii_name="resetSecretsManagerSecretId")
-    def reset_secrets_manager_secret_id(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSecretsManagerSecretId", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataProviderName")
-    def data_provider_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "dataProviderName"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataProviderArnInput")
-    def data_provider_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "dataProviderArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretsManagerAccessRoleArnInput")
-    def secrets_manager_access_role_arn_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretsManagerAccessRoleArnInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="secretsManagerSecretIdInput")
-    def secrets_manager_secret_id_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "secretsManagerSecretIdInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="dataProviderArn")
-    def data_provider_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "dataProviderArn"))
-
-    @data_provider_arn.setter
-    def data_provider_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d4548223b8229d33d7837eef2de703f249274c60747725e488c062bd78b3b46d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "dataProviderArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="secretsManagerAccessRoleArn")
-    def secrets_manager_access_role_arn(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretsManagerAccessRoleArn"))
-
-    @secrets_manager_access_role_arn.setter
-    def secrets_manager_access_role_arn(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1231b440c3aa9cf1a6a974fa50de3d94d91119c598e00ee363078ef7d3f75ef9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretsManagerAccessRoleArn", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="secretsManagerSecretId")
-    def secrets_manager_secret_id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "secretsManagerSecretId"))
-
-    @secrets_manager_secret_id.setter
-    def secrets_manager_secret_id(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__70976749f2d7eacedbb6596965c83fde71ddb363e24e1d0b566e59b9d428f14a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "secretsManagerSecretId", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsMigrationProjectTargetDataProviderDescriptor"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsMigrationProjectTargetDataProviderDescriptor"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "DmsMigrationProjectTargetDataProviderDescriptor"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f841590fb19a0e6f83539d941e20faed56349ec1ea033e0b441ff6229ff362ab)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dmsMigrationProject.DmsMigrationProjectTimeouts",
     jsii_struct_bases=[],
@@ -1360,7 +1198,7 @@ class DmsMigrationProjectTargetDataProviderDescriptorOutputReference(
 class DmsMigrationProjectTimeouts:
     def __init__(self, *, create: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#create DmsMigrationProject#create}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#create DmsMigrationProject#create}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__209c2fb155118b8681f41f73dd1186acb921da4578f5afa3465eff8b6c1f6d86)
@@ -1373,7 +1211,7 @@ class DmsMigrationProjectTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dms_migration_project#create DmsMigrationProject#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/dms_migration_project#create DmsMigrationProject#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1459,8 +1297,6 @@ __all__ = [
     "DmsMigrationProjectSourceDataProviderDescriptorList",
     "DmsMigrationProjectSourceDataProviderDescriptorOutputReference",
     "DmsMigrationProjectTargetDataProviderDescriptor",
-    "DmsMigrationProjectTargetDataProviderDescriptorList",
-    "DmsMigrationProjectTargetDataProviderDescriptorOutputReference",
     "DmsMigrationProjectTimeouts",
     "DmsMigrationProjectTimeoutsOutputReference",
 ]
@@ -1700,59 +1536,6 @@ def _typecheckingstub__b177c648d93b7ed97f54aa2ce204ed1fa8806c2065f604d473ffab8ed
     data_provider_arn: builtins.str,
     secrets_manager_access_role_arn: typing.Optional[builtins.str] = None,
     secrets_manager_secret_id: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8c92540a8498b06df7e164c8bc819f2129b5dfd5fabc175bc10cfcc48db44e13(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2361f0b5ffcc35ecc5d0648f9c7d1dd7cc1746161a68b80fedbebc82cfc19b96(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5920bf6ba4efc016e8f2d276f7e935a05abb00ff53e2180be5b009d9f23fa3ee(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[DmsMigrationProjectTargetDataProviderDescriptor]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c0537de3dc978c47e20747d0824220d8cac82a8b22f54e2d1951f4973da8332(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d4548223b8229d33d7837eef2de703f249274c60747725e488c062bd78b3b46d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1231b440c3aa9cf1a6a974fa50de3d94d91119c598e00ee363078ef7d3f75ef9(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__70976749f2d7eacedbb6596965c83fde71ddb363e24e1d0b566e59b9d428f14a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f841590fb19a0e6f83539d941e20faed56349ec1ea033e0b441ff6229ff362ab(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, DmsMigrationProjectTargetDataProviderDescriptor]],
 ) -> None:
     """Type checking stubs"""
     pass

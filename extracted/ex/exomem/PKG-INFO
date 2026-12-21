@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exomem
-Version: 0.253.0
+Version: 0.255.1
 Summary: Memory and knowledge for AI assistants, over owned markdown/Obsidian vaults, exposed through MCP, REST, and CLI with multimodal OCR/ASR/CLIP search
 Project-URL: Homepage, https://evermatter.ai
 Project-URL: Documentation, https://github.com/substrate-systems/evermatter/blob/main/QUICKSTART.md
@@ -59,6 +59,7 @@ Requires-Dist: botocore<2,>=1.43; extra == 'cloud-executor'
 Requires-Dist: prometheus-client<1,>=0.26; extra == 'cloud-executor'
 Provides-Extra: diarization
 Requires-Dist: speechbrain>=1.0; extra == 'diarization'
+Requires-Dist: torchaudio>=2.11; extra == 'diarization'
 Provides-Extra: embeddings
 Requires-Dist: onnx>=1.17; extra == 'embeddings'
 Requires-Dist: onnxruntime>=1.20; extra == 'embeddings'

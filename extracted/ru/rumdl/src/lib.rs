@@ -215,7 +215,7 @@ impl ContentCharacteristics {
             if !chars.has_tables && line.contains('|') {
                 chars.has_tables = true;
             }
-            if !chars.has_blockquotes && line.starts_with('>') {
+            if !chars.has_blockquotes && line.trim_start_matches([' ', '\t']).starts_with('>') {
                 chars.has_blockquotes = true;
             }
         }
@@ -433,48 +433,15 @@ pub(crate) fn retain_reportable_warnings(
     rule_warnings: Vec<crate::rule::LintWarning>,
     mut suppressed: Option<&mut Vec<crate::rule::SuppressedWarning>>,
 ) -> Vec<crate::rule::LintWarning> {
-    let inline_config = lint_ctx.inline_config();
     let mut kept = Vec::with_capacity(rule_warnings.len());
-
     for mut warning in rule_warnings {
-        if lint_ctx
-            .line_info(warning.line)
-            .is_some_and(|info| info.in_kramdown_extension_block)
-        {
-            continue;
-        }
-
-        // Use the warning's rule_name if available, otherwise use the rule's name
         let rule_name_to_check = warning.rule_name.as_deref().unwrap_or(rule_name);
-
-        // Extract the base rule name for sub-rules like "MD029-style" -> "MD029"
-        let base_rule_name = if let Some(dash_pos) = rule_name_to_check.find('-') {
-            &rule_name_to_check[..dash_pos]
-        } else {
-            rule_name_to_check
-        };
-
-        // Check if the rule is disabled at any line the warning covers.
-        // Multi-line warnings (e.g., reflow) report on the first line,
-        // but inline disable comments may appear later in the range.
-        let disabled_at = warning.covered_lines().find_map(|line| {
-            inline_config
-                .disabling_layer(base_rule_name, line)
-                .map(|layer| (line, layer))
-        });
-        // A blanket-disable policy must be able to inspect the comments that
-        // suppress diagnostics, including its own. Configure exceptions outside
-        // the document so a blanket directive cannot silence the policy.
-        if let Some((line, layer)) = disabled_at
-            && base_rule_name != "MD098"
-        {
-            if let Some(record) = suppressed.as_deref_mut() {
-                record.push(crate::rule::SuppressedWarning {
-                    rule_name: base_rule_name.to_string(),
-                    line,
-                    layer,
-                });
-            }
+        if !reportable_lines(
+            lint_ctx,
+            rule_name_to_check,
+            warning.covered_lines(),
+            suppressed.as_deref_mut(),
+        ) {
             continue;
         }
 
@@ -489,6 +456,53 @@ pub(crate) fn retain_reportable_warnings(
     }
 
     kept
+}
+
+fn reportable_lines(
+    lint_ctx: &crate::lint_context::LintContext,
+    rule_name_to_check: &str,
+    mut lines: std::ops::RangeInclusive<usize>,
+    suppressed: Option<&mut Vec<crate::rule::SuppressedWarning>>,
+) -> bool {
+    let inline_config = lint_ctx.inline_config();
+    if lint_ctx
+        .line_info(*lines.start())
+        .is_some_and(|info| info.in_kramdown_extension_block)
+    {
+        return false;
+    }
+
+    // Extract the base rule name for sub-rules like "MD029-style" -> "MD029"
+    let base_rule_name = if let Some(dash_pos) = rule_name_to_check.find('-') {
+        &rule_name_to_check[..dash_pos]
+    } else {
+        rule_name_to_check
+    };
+
+    // Check if the rule is disabled at any line the warning covers.
+    // Multi-line warnings (e.g., reflow) report on the first line,
+    // but inline disable comments may appear later in the range.
+    let disabled_at = lines.find_map(|line| {
+        inline_config
+            .disabling_layer(base_rule_name, line)
+            .map(|layer| (line, layer))
+    });
+    // A blanket-disable policy must be able to inspect the comments that
+    // suppress diagnostics, including its own. Configure exceptions outside
+    // the document so a blanket directive cannot silence the policy.
+    if let Some((line, layer)) = disabled_at
+        && base_rule_name != "MD098"
+    {
+        if let Some(record) = suppressed {
+            record.push(crate::rule::SuppressedWarning {
+                rule_name: base_rule_name.to_string(),
+                line,
+                layer,
+            });
+        }
+        return false;
+    }
+    true
 }
 
 /// Lint a file and contribute to workspace index for cross-file analysis
@@ -578,29 +592,16 @@ pub fn lint_and_index_with_paths(
     paths: DocumentPaths<'_>,
     config: Option<&crate::config::Config>,
 ) -> (LintResult, crate::workspace_index::FileIndex) {
-    let result = analyze_document(content, rules, verbose, flavor, paths, config, None);
-    (result.warnings, result.file_index)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn analyze_document(
-    content: &str,
-    rules: &[Box<dyn Rule>],
-    verbose: bool,
-    flavor: crate::config::MarkdownFlavor,
-    paths: DocumentPaths<'_>,
-    config: Option<&crate::config::Config>,
-    prepare_fixes: Option<usize>,
-) -> document_run::DocumentFormatResult {
-    analyze_scanned_document(
+    let (result, _, _) = analyze_scanned_document(
         &crate::merge_conflict::ConflictScan::new(content),
         rules,
         verbose,
         flavor,
         paths,
         config,
-        prepare_fixes,
-    )
+        None,
+    );
+    (result.warnings, result.file_index)
 }
 
 pub(crate) fn analyze_scanned_document(
@@ -611,7 +612,11 @@ pub(crate) fn analyze_scanned_document(
     paths: DocumentPaths<'_>,
     config: Option<&crate::config::Config>,
     prepare_fixes: Option<usize>,
-) -> document_run::DocumentFormatResult {
+) -> (
+    document_run::DocumentFormatResult,
+    Option<crate::workspace_index::FileIndex>,
+    Option<crate::lint_context::CodeRanges>,
+) {
     use document_run::DocumentFormatResult;
     let content = scan.content();
     // Compute content hash for change detection
@@ -623,7 +628,11 @@ pub(crate) fn analyze_scanned_document(
         |config| scan.detect_for_rules(rules, config, paths.config_path),
     );
     if let Some(conflict) = conflict {
-        return DocumentFormatResult::without_fixes(Ok(vec![conflict]), file_index);
+        return (
+            DocumentFormatResult::without_fixes(Ok(vec![conflict]), file_index),
+            None,
+            None,
+        );
     }
 
     // The supplied text keeps its mark; everything below reads the analysis text.
@@ -632,7 +641,11 @@ pub(crate) fn analyze_scanned_document(
 
     // Early return for empty content
     if content.is_empty() {
-        return DocumentFormatResult::without_fixes(Ok(Vec::new()), file_index);
+        return (
+            DocumentFormatResult::without_fixes(Ok(Vec::new()), file_index),
+            None,
+            None,
+        );
     }
 
     // Parse LintContext once (includes inline config parsing)
@@ -660,6 +673,7 @@ pub(crate) fn analyze_scanned_document(
         Default::default(),
     );
     let mut remaining_warnings = None;
+    let mut fixed_index = None;
     let fixes = if warnings.as_ref().is_ok_and(|warnings| !warnings.is_empty())
         && paths.invalid_utf8.is_none()
         && let (Some(max_iterations), Some(config), Some(checks)) = (prepare_fixes, config, checked_rules)
@@ -668,20 +682,33 @@ pub(crate) fn analyze_scanned_document(
         let mut on_stable = |ctx: &crate::lint_context::LintContext<'_>,
                              checks: &mut fix_coordinator::RawRuleChecks| {
             if ctx.content != content {
+                // A newly exposed leading mark becomes a BOM on the next
+                // read. This context counted it as text, so the caller must
+                // analyze the rewritten document from its first byte.
+                if crate::utils::bom::has_bom(ctx.content) && !crate::utils::bom::has_bom(carrier) {
+                    return;
+                }
                 let index = crate::workspace_index::FileIndex::for_content(compute_content_hash(ctx.content), flavor);
-                remaining_warnings = Some(
-                    check_document_context(
-                        ctx,
-                        rules,
-                        false,
-                        paths,
-                        Some(config),
-                        index,
-                        false,
-                        std::mem::take(checks),
-                    )
-                    .0,
+                // A rewrite can expose a conflict marker at column one.
+                // A conflicted document exports no anchors or links.
+                if let Some(conflict) = crate::merge_conflict::detect_for_context(ctx, rules, config, paths.config_path)
+                {
+                    remaining_warnings = Some(Ok(vec![conflict]));
+                    fixed_index = Some(index);
+                    return;
+                }
+                let (warnings, index, _) = check_document_context(
+                    ctx,
+                    rules,
+                    false,
+                    paths,
+                    Some(config),
+                    index,
+                    false,
+                    std::mem::take(checks),
                 );
+                remaining_warnings = Some(warnings);
+                fixed_index = Some(index);
             }
         };
         let result = fix_coordinator::FixCoordinator::new().apply_fixes_with_analysis(
@@ -695,6 +722,9 @@ pub(crate) fn analyze_scanned_document(
         );
         if crate::utils::bom::has_bom(carrier) {
             fixed.insert(0, crate::utils::bom::BOM);
+            if let Some(index) = &mut fixed_index {
+                index.content_hash = compute_content_hash(&fixed);
+            }
         }
         Some(Ok((fixed, result)))
     } else {
@@ -710,12 +740,16 @@ pub(crate) fn analyze_scanned_document(
     if let Some(Ok(warnings)) = &mut remaining_warnings {
         crate::utils::bom::restore_fix_offsets(warnings, shift);
     }
-    DocumentFormatResult {
-        warnings,
-        file_index,
-        fixes,
-        remaining_warnings,
-    }
+    (
+        DocumentFormatResult {
+            warnings,
+            file_index,
+            fixes,
+            remaining_warnings,
+        },
+        fixed_index,
+        Some(lint_ctx.into_code_ranges()),
+    )
 }
 
 /// Report findings from the current source, consuming raw checks made by the
@@ -811,6 +845,7 @@ fn check_document_context(
     let mut suppressed = Vec::new();
     // Raw checks precede severity, suppression and report-limit filtering.
     // Reusing the report instead could hide a fixable finding from the engine.
+    let mut omitted_encoding = 0;
     let mut checked_rules = collect_fix_checks.then(std::collections::HashMap::new);
 
     {
@@ -830,9 +865,29 @@ fn check_document_context(
             }
 
             // Run single-file check with the effective rule (possibly with inline config applied)
-            let result = cached_checks
-                .remove(&fix_coordinator::rule_check_key(rule.as_ref()))
-                .map_or_else(|| effective_rule.check(lint_ctx), Ok);
+            let result = if paths.invalid_utf8.is_some_and(|seq| seq.len() > encoding::MAX_REPORTED)
+                && effective_rule.as_any().is::<encoding::MD094InvalidEncoding>()
+            {
+                // Leave one location for the summary. Even after reaching
+                // the cap, count only visible findings and record suppressions.
+                let mut visible = 0;
+                Ok(encoding::MD094InvalidEncoding::findings(lint_ctx, |line| {
+                    let record = (!suppression_observers.is_empty()).then_some(&mut suppressed);
+                    if !reportable_lines(lint_ctx, encoding::RULE_NAME, line..=line, record) {
+                        return false;
+                    }
+                    visible += 1;
+                    if visible > encoding::MAX_REPORTED + 1 {
+                        omitted_encoding += 1;
+                        return false;
+                    }
+                    true
+                }))
+            } else {
+                cached_checks
+                    .remove(&fix_coordinator::rule_check_key(rule.as_ref()))
+                    .map_or_else(|| effective_rule.check(lint_ctx), Ok)
+            };
 
             match result {
                 Ok(rule_warnings) => {
@@ -888,7 +943,7 @@ fn check_document_context(
         let embedded = crate::embedded_lint::check_embedded_markdown_blocks_raw(
             content,
             &embedded_rules,
-            config,
+            &crate::embedded_lint::embedded_config(config, lint_ctx.flavor),
             paths.embedded_depth,
         );
         let record = (!suppression_observers.is_empty()).then_some(&mut suppressed);
@@ -959,7 +1014,7 @@ fn check_document_context(
     }
 
     if paths.invalid_utf8.is_some() {
-        crate::encoding::settle_lossy_warnings(&mut warnings);
+        crate::encoding::settle_lossy_report(&mut warnings, omitted_encoding);
     }
 
     conform_fix_line_endings(content, &mut warnings);
@@ -1331,6 +1386,33 @@ mod tests {
         for count in stats.values() {
             assert!(*count > 0);
         }
+    }
+
+    #[test]
+    fn indented_blockquote_reaches_blockquote_rules() {
+        let content = "# Title\n\n  >  Indented quote\n";
+        assert!(
+            ContentCharacteristics::analyze(content).has_blockquotes,
+            "an indented blockquote must not be filtered out by category"
+        );
+
+        let config = crate::config::Config::default();
+        let rules = crate::rules::all_rules(&config);
+        let warnings = lint(
+            content,
+            &rules,
+            false,
+            crate::config::MarkdownFlavor::Standard,
+            None,
+            Some(&config),
+        )
+        .unwrap();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.rule_name.as_deref() == Some("MD027") && w.line == 3),
+            "MD027 must report the indented blockquote, got {warnings:?}"
+        );
     }
 
     #[test]

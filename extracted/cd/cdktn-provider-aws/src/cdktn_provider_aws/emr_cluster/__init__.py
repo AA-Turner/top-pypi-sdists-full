@@ -1,7 +1,7 @@
 r'''
 # `aws_emr_cluster`
 
-Refer to the Terraform Registry for docs: [`aws_emr_cluster`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster).
+Refer to the Terraform Registry for docs: [`aws_emr_cluster`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class EmrCluster(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.emrCluster.EmrCluster",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster aws_emr_cluster}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster aws_emr_cluster}.'''
 
     def __init__(
         self,
@@ -98,45 +98,45 @@ class EmrCluster(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster aws_emr_cluster} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster aws_emr_cluster} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
-        :param release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#release_label EmrCluster#release_label}.
-        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#service_role EmrCluster#service_role}.
-        :param additional_info: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#additional_info EmrCluster#additional_info}.
-        :param applications: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#applications EmrCluster#applications}.
-        :param autoscaling_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#autoscaling_role EmrCluster#autoscaling_role}.
-        :param auto_termination_policy: auto_termination_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#auto_termination_policy EmrCluster#auto_termination_policy}
-        :param bootstrap_action: bootstrap_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bootstrap_action EmrCluster#bootstrap_action}
-        :param configurations: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}.
-        :param configurations_json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations_json EmrCluster#configurations_json}.
-        :param core_instance_fleet: core_instance_fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#core_instance_fleet EmrCluster#core_instance_fleet}
-        :param core_instance_group: core_instance_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#core_instance_group EmrCluster#core_instance_group}
-        :param custom_ami_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#custom_ami_id EmrCluster#custom_ami_id}.
-        :param ebs_root_volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_root_volume_size EmrCluster#ebs_root_volume_size}.
-        :param ec2_attributes: ec2_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ec2_attributes EmrCluster#ec2_attributes}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#id EmrCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param keep_job_flow_alive_when_no_steps: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#keep_job_flow_alive_when_no_steps EmrCluster#keep_job_flow_alive_when_no_steps}.
-        :param kerberos_attributes: kerberos_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#kerberos_attributes EmrCluster#kerberos_attributes}
-        :param list_steps_states: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#list_steps_states EmrCluster#list_steps_states}.
-        :param log_encryption_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#log_encryption_kms_key_id EmrCluster#log_encryption_kms_key_id}.
-        :param log_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#log_uri EmrCluster#log_uri}.
-        :param master_instance_fleet: master_instance_fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#master_instance_fleet EmrCluster#master_instance_fleet}
-        :param master_instance_group: master_instance_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#master_instance_group EmrCluster#master_instance_group}
-        :param os_release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#os_release_label EmrCluster#os_release_label}.
-        :param placement_group_config: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#placement_group_config EmrCluster#placement_group_config}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#region EmrCluster#region}
-        :param scale_down_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#scale_down_behavior EmrCluster#scale_down_behavior}.
-        :param security_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#security_configuration EmrCluster#security_configuration}.
-        :param step: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#step EmrCluster#step}.
-        :param step_concurrency_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#step_concurrency_level EmrCluster#step_concurrency_level}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#tags EmrCluster#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#tags_all EmrCluster#tags_all}.
-        :param termination_protection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#termination_protection EmrCluster#termination_protection}.
-        :param unhealthy_node_replacement: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#unhealthy_node_replacement EmrCluster#unhealthy_node_replacement}.
-        :param visible_to_all_users: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#visible_to_all_users EmrCluster#visible_to_all_users}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#release_label EmrCluster#release_label}.
+        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#service_role EmrCluster#service_role}.
+        :param additional_info: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#additional_info EmrCluster#additional_info}.
+        :param applications: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#applications EmrCluster#applications}.
+        :param autoscaling_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#autoscaling_role EmrCluster#autoscaling_role}.
+        :param auto_termination_policy: auto_termination_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#auto_termination_policy EmrCluster#auto_termination_policy}
+        :param bootstrap_action: bootstrap_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bootstrap_action EmrCluster#bootstrap_action}
+        :param configurations: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}.
+        :param configurations_json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations_json EmrCluster#configurations_json}.
+        :param core_instance_fleet: core_instance_fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#core_instance_fleet EmrCluster#core_instance_fleet}
+        :param core_instance_group: core_instance_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#core_instance_group EmrCluster#core_instance_group}
+        :param custom_ami_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#custom_ami_id EmrCluster#custom_ami_id}.
+        :param ebs_root_volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_root_volume_size EmrCluster#ebs_root_volume_size}.
+        :param ec2_attributes: ec2_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ec2_attributes EmrCluster#ec2_attributes}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#id EmrCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param keep_job_flow_alive_when_no_steps: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#keep_job_flow_alive_when_no_steps EmrCluster#keep_job_flow_alive_when_no_steps}.
+        :param kerberos_attributes: kerberos_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#kerberos_attributes EmrCluster#kerberos_attributes}
+        :param list_steps_states: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#list_steps_states EmrCluster#list_steps_states}.
+        :param log_encryption_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#log_encryption_kms_key_id EmrCluster#log_encryption_kms_key_id}.
+        :param log_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#log_uri EmrCluster#log_uri}.
+        :param master_instance_fleet: master_instance_fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#master_instance_fleet EmrCluster#master_instance_fleet}
+        :param master_instance_group: master_instance_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#master_instance_group EmrCluster#master_instance_group}
+        :param os_release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#os_release_label EmrCluster#os_release_label}.
+        :param placement_group_config: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#placement_group_config EmrCluster#placement_group_config}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#region EmrCluster#region}
+        :param scale_down_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#scale_down_behavior EmrCluster#scale_down_behavior}.
+        :param security_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#security_configuration EmrCluster#security_configuration}.
+        :param step: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#step EmrCluster#step}.
+        :param step_concurrency_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#step_concurrency_level EmrCluster#step_concurrency_level}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#tags EmrCluster#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#tags_all EmrCluster#tags_all}.
+        :param termination_protection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#termination_protection EmrCluster#termination_protection}.
+        :param unhealthy_node_replacement: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#unhealthy_node_replacement EmrCluster#unhealthy_node_replacement}.
+        :param visible_to_all_users: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#visible_to_all_users EmrCluster#visible_to_all_users}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -209,7 +209,7 @@ class EmrCluster(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the EmrCluster to import.
-        :param import_from_id: The id of the existing EmrCluster that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing EmrCluster that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the EmrCluster to import is found.
         '''
         if __debug__:
@@ -227,7 +227,7 @@ class EmrCluster(
         idle_timeout: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param idle_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#idle_timeout EmrCluster#idle_timeout}.
+        :param idle_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#idle_timeout EmrCluster#idle_timeout}.
         '''
         value = EmrClusterAutoTerminationPolicy(idle_timeout=idle_timeout)
 
@@ -257,11 +257,11 @@ class EmrCluster(
         target_spot_capacity: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_type_configs: instance_type_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
-        :param launch_specifications: launch_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
-        :param target_on_demand_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.
-        :param target_spot_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.
+        :param instance_type_configs: instance_type_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
+        :param launch_specifications: launch_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param target_on_demand_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.
+        :param target_spot_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.
         '''
         value = EmrClusterCoreInstanceFleet(
             instance_type_configs=instance_type_configs,
@@ -285,12 +285,12 @@ class EmrCluster(
         name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
-        :param autoscaling_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#autoscaling_policy EmrCluster#autoscaling_policy}.
-        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
-        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
+        :param autoscaling_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#autoscaling_policy EmrCluster#autoscaling_policy}.
+        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
+        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
         '''
         value = EmrClusterCoreInstanceGroup(
             instance_type=instance_type,
@@ -318,15 +318,15 @@ class EmrCluster(
         subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param instance_profile: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_profile EmrCluster#instance_profile}.
-        :param additional_master_security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#additional_master_security_groups EmrCluster#additional_master_security_groups}.
-        :param additional_slave_security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#additional_slave_security_groups EmrCluster#additional_slave_security_groups}.
-        :param emr_managed_master_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#emr_managed_master_security_group EmrCluster#emr_managed_master_security_group}.
-        :param emr_managed_slave_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#emr_managed_slave_security_group EmrCluster#emr_managed_slave_security_group}.
-        :param key_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#key_name EmrCluster#key_name}.
-        :param service_access_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#service_access_security_group EmrCluster#service_access_security_group}.
-        :param subnet_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#subnet_id EmrCluster#subnet_id}.
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#subnet_ids EmrCluster#subnet_ids}.
+        :param instance_profile: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_profile EmrCluster#instance_profile}.
+        :param additional_master_security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#additional_master_security_groups EmrCluster#additional_master_security_groups}.
+        :param additional_slave_security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#additional_slave_security_groups EmrCluster#additional_slave_security_groups}.
+        :param emr_managed_master_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#emr_managed_master_security_group EmrCluster#emr_managed_master_security_group}.
+        :param emr_managed_slave_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#emr_managed_slave_security_group EmrCluster#emr_managed_slave_security_group}.
+        :param key_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#key_name EmrCluster#key_name}.
+        :param service_access_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#service_access_security_group EmrCluster#service_access_security_group}.
+        :param subnet_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#subnet_id EmrCluster#subnet_id}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#subnet_ids EmrCluster#subnet_ids}.
         '''
         value = EmrClusterEc2Attributes(
             instance_profile=instance_profile,
@@ -353,11 +353,11 @@ class EmrCluster(
         cross_realm_trust_principal_password: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param kdc_admin_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#kdc_admin_password EmrCluster#kdc_admin_password}.
-        :param realm: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#realm EmrCluster#realm}.
-        :param ad_domain_join_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ad_domain_join_password EmrCluster#ad_domain_join_password}.
-        :param ad_domain_join_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ad_domain_join_user EmrCluster#ad_domain_join_user}.
-        :param cross_realm_trust_principal_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#cross_realm_trust_principal_password EmrCluster#cross_realm_trust_principal_password}.
+        :param kdc_admin_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#kdc_admin_password EmrCluster#kdc_admin_password}.
+        :param realm: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#realm EmrCluster#realm}.
+        :param ad_domain_join_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ad_domain_join_password EmrCluster#ad_domain_join_password}.
+        :param ad_domain_join_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ad_domain_join_user EmrCluster#ad_domain_join_user}.
+        :param cross_realm_trust_principal_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#cross_realm_trust_principal_password EmrCluster#cross_realm_trust_principal_password}.
         '''
         value = EmrClusterKerberosAttributes(
             kdc_admin_password=kdc_admin_password,
@@ -380,11 +380,11 @@ class EmrCluster(
         target_spot_capacity: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_type_configs: instance_type_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
-        :param launch_specifications: launch_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
-        :param target_on_demand_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.
-        :param target_spot_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.
+        :param instance_type_configs: instance_type_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
+        :param launch_specifications: launch_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param target_on_demand_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.
+        :param target_spot_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.
         '''
         value = EmrClusterMasterInstanceFleet(
             instance_type_configs=instance_type_configs,
@@ -407,11 +407,11 @@ class EmrCluster(
         name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
-        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
-        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
+        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
+        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
         '''
         value = EmrClusterMasterInstanceGroup(
             instance_type=instance_type,
@@ -635,8 +635,8 @@ class EmrCluster(
 
     @builtins.property
     @jsii.member(jsii_name="masterInstanceFleet")
-    def master_instance_fleet(self) -> "EmrClusterMasterInstanceFleetOutputReference":
-        return typing.cast("EmrClusterMasterInstanceFleetOutputReference", jsii.get(self, "masterInstanceFleet"))
+    def master_instance_fleet(self) -> "EmrClusterCoreInstanceFleetOutputReference":
+        return typing.cast("EmrClusterCoreInstanceFleetOutputReference", jsii.get(self, "masterInstanceFleet"))
 
     @builtins.property
     @jsii.member(jsii_name="masterInstanceGroup")
@@ -1190,7 +1190,7 @@ class EmrCluster(
 class EmrClusterAutoTerminationPolicy:
     def __init__(self, *, idle_timeout: typing.Optional[jsii.Number] = None) -> None:
         '''
-        :param idle_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#idle_timeout EmrCluster#idle_timeout}.
+        :param idle_timeout: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#idle_timeout EmrCluster#idle_timeout}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3282fa31fb55eed7597d5ea3314a2f398df540224b1b3831f531b4e36f8d0ddd)
@@ -1201,7 +1201,7 @@ class EmrClusterAutoTerminationPolicy:
 
     @builtins.property
     def idle_timeout(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#idle_timeout EmrCluster#idle_timeout}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#idle_timeout EmrCluster#idle_timeout}.'''
         result = self._values.get("idle_timeout")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1288,9 +1288,9 @@ class EmrClusterBootstrapAction:
         args: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#path EmrCluster#path}.
-        :param args: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#args EmrCluster#args}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#path EmrCluster#path}.
+        :param args: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#args EmrCluster#args}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3a5ca99ee74c4e7cc4f7810c0ec21349461e865ffab8b4d2a3781ffd230b7d51)
@@ -1306,21 +1306,21 @@ class EmrClusterBootstrapAction:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#path EmrCluster#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#path EmrCluster#path}.'''
         result = self._values.get("path")
         assert result is not None, "Required property 'path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def args(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#args EmrCluster#args}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#args EmrCluster#args}.'''
         result = self._values.get("args")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -1589,41 +1589,41 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
-        :param release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#release_label EmrCluster#release_label}.
-        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#service_role EmrCluster#service_role}.
-        :param additional_info: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#additional_info EmrCluster#additional_info}.
-        :param applications: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#applications EmrCluster#applications}.
-        :param autoscaling_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#autoscaling_role EmrCluster#autoscaling_role}.
-        :param auto_termination_policy: auto_termination_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#auto_termination_policy EmrCluster#auto_termination_policy}
-        :param bootstrap_action: bootstrap_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bootstrap_action EmrCluster#bootstrap_action}
-        :param configurations: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}.
-        :param configurations_json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations_json EmrCluster#configurations_json}.
-        :param core_instance_fleet: core_instance_fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#core_instance_fleet EmrCluster#core_instance_fleet}
-        :param core_instance_group: core_instance_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#core_instance_group EmrCluster#core_instance_group}
-        :param custom_ami_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#custom_ami_id EmrCluster#custom_ami_id}.
-        :param ebs_root_volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_root_volume_size EmrCluster#ebs_root_volume_size}.
-        :param ec2_attributes: ec2_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ec2_attributes EmrCluster#ec2_attributes}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#id EmrCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param keep_job_flow_alive_when_no_steps: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#keep_job_flow_alive_when_no_steps EmrCluster#keep_job_flow_alive_when_no_steps}.
-        :param kerberos_attributes: kerberos_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#kerberos_attributes EmrCluster#kerberos_attributes}
-        :param list_steps_states: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#list_steps_states EmrCluster#list_steps_states}.
-        :param log_encryption_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#log_encryption_kms_key_id EmrCluster#log_encryption_kms_key_id}.
-        :param log_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#log_uri EmrCluster#log_uri}.
-        :param master_instance_fleet: master_instance_fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#master_instance_fleet EmrCluster#master_instance_fleet}
-        :param master_instance_group: master_instance_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#master_instance_group EmrCluster#master_instance_group}
-        :param os_release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#os_release_label EmrCluster#os_release_label}.
-        :param placement_group_config: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#placement_group_config EmrCluster#placement_group_config}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#region EmrCluster#region}
-        :param scale_down_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#scale_down_behavior EmrCluster#scale_down_behavior}.
-        :param security_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#security_configuration EmrCluster#security_configuration}.
-        :param step: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#step EmrCluster#step}.
-        :param step_concurrency_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#step_concurrency_level EmrCluster#step_concurrency_level}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#tags EmrCluster#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#tags_all EmrCluster#tags_all}.
-        :param termination_protection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#termination_protection EmrCluster#termination_protection}.
-        :param unhealthy_node_replacement: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#unhealthy_node_replacement EmrCluster#unhealthy_node_replacement}.
-        :param visible_to_all_users: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#visible_to_all_users EmrCluster#visible_to_all_users}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#release_label EmrCluster#release_label}.
+        :param service_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#service_role EmrCluster#service_role}.
+        :param additional_info: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#additional_info EmrCluster#additional_info}.
+        :param applications: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#applications EmrCluster#applications}.
+        :param autoscaling_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#autoscaling_role EmrCluster#autoscaling_role}.
+        :param auto_termination_policy: auto_termination_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#auto_termination_policy EmrCluster#auto_termination_policy}
+        :param bootstrap_action: bootstrap_action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bootstrap_action EmrCluster#bootstrap_action}
+        :param configurations: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}.
+        :param configurations_json: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations_json EmrCluster#configurations_json}.
+        :param core_instance_fleet: core_instance_fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#core_instance_fleet EmrCluster#core_instance_fleet}
+        :param core_instance_group: core_instance_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#core_instance_group EmrCluster#core_instance_group}
+        :param custom_ami_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#custom_ami_id EmrCluster#custom_ami_id}.
+        :param ebs_root_volume_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_root_volume_size EmrCluster#ebs_root_volume_size}.
+        :param ec2_attributes: ec2_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ec2_attributes EmrCluster#ec2_attributes}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#id EmrCluster#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param keep_job_flow_alive_when_no_steps: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#keep_job_flow_alive_when_no_steps EmrCluster#keep_job_flow_alive_when_no_steps}.
+        :param kerberos_attributes: kerberos_attributes block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#kerberos_attributes EmrCluster#kerberos_attributes}
+        :param list_steps_states: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#list_steps_states EmrCluster#list_steps_states}.
+        :param log_encryption_kms_key_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#log_encryption_kms_key_id EmrCluster#log_encryption_kms_key_id}.
+        :param log_uri: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#log_uri EmrCluster#log_uri}.
+        :param master_instance_fleet: master_instance_fleet block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#master_instance_fleet EmrCluster#master_instance_fleet}
+        :param master_instance_group: master_instance_group block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#master_instance_group EmrCluster#master_instance_group}
+        :param os_release_label: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#os_release_label EmrCluster#os_release_label}.
+        :param placement_group_config: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#placement_group_config EmrCluster#placement_group_config}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#region EmrCluster#region}
+        :param scale_down_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#scale_down_behavior EmrCluster#scale_down_behavior}.
+        :param security_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#security_configuration EmrCluster#security_configuration}.
+        :param step: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#step EmrCluster#step}.
+        :param step_concurrency_level: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#step_concurrency_level EmrCluster#step_concurrency_level}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#tags EmrCluster#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#tags_all EmrCluster#tags_all}.
+        :param termination_protection: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#termination_protection EmrCluster#termination_protection}.
+        :param unhealthy_node_replacement: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#unhealthy_node_replacement EmrCluster#unhealthy_node_replacement}.
+        :param visible_to_all_users: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#visible_to_all_users EmrCluster#visible_to_all_users}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1837,40 +1837,40 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def release_label(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#release_label EmrCluster#release_label}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#release_label EmrCluster#release_label}.'''
         result = self._values.get("release_label")
         assert result is not None, "Required property 'release_label' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def service_role(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#service_role EmrCluster#service_role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#service_role EmrCluster#service_role}.'''
         result = self._values.get("service_role")
         assert result is not None, "Required property 'service_role' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def additional_info(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#additional_info EmrCluster#additional_info}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#additional_info EmrCluster#additional_info}.'''
         result = self._values.get("additional_info")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def applications(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#applications EmrCluster#applications}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#applications EmrCluster#applications}.'''
         result = self._values.get("applications")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def autoscaling_role(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#autoscaling_role EmrCluster#autoscaling_role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#autoscaling_role EmrCluster#autoscaling_role}.'''
         result = self._values.get("autoscaling_role")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1880,7 +1880,7 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["EmrClusterAutoTerminationPolicy"]:
         '''auto_termination_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#auto_termination_policy EmrCluster#auto_termination_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#auto_termination_policy EmrCluster#auto_termination_policy}
         '''
         result = self._values.get("auto_termination_policy")
         return typing.cast(typing.Optional["EmrClusterAutoTerminationPolicy"], result)
@@ -1891,20 +1891,20 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterBootstrapAction"]]]:
         '''bootstrap_action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bootstrap_action EmrCluster#bootstrap_action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bootstrap_action EmrCluster#bootstrap_action}
         '''
         result = self._values.get("bootstrap_action")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterBootstrapAction"]]], result)
 
     @builtins.property
     def configurations(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}.'''
         result = self._values.get("configurations")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def configurations_json(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations_json EmrCluster#configurations_json}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations_json EmrCluster#configurations_json}.'''
         result = self._values.get("configurations_json")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1912,7 +1912,7 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def core_instance_fleet(self) -> typing.Optional["EmrClusterCoreInstanceFleet"]:
         '''core_instance_fleet block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#core_instance_fleet EmrCluster#core_instance_fleet}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#core_instance_fleet EmrCluster#core_instance_fleet}
         '''
         result = self._values.get("core_instance_fleet")
         return typing.cast(typing.Optional["EmrClusterCoreInstanceFleet"], result)
@@ -1921,20 +1921,20 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def core_instance_group(self) -> typing.Optional["EmrClusterCoreInstanceGroup"]:
         '''core_instance_group block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#core_instance_group EmrCluster#core_instance_group}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#core_instance_group EmrCluster#core_instance_group}
         '''
         result = self._values.get("core_instance_group")
         return typing.cast(typing.Optional["EmrClusterCoreInstanceGroup"], result)
 
     @builtins.property
     def custom_ami_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#custom_ami_id EmrCluster#custom_ami_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#custom_ami_id EmrCluster#custom_ami_id}.'''
         result = self._values.get("custom_ami_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ebs_root_volume_size(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_root_volume_size EmrCluster#ebs_root_volume_size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_root_volume_size EmrCluster#ebs_root_volume_size}.'''
         result = self._values.get("ebs_root_volume_size")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1942,14 +1942,14 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ec2_attributes(self) -> typing.Optional["EmrClusterEc2Attributes"]:
         '''ec2_attributes block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ec2_attributes EmrCluster#ec2_attributes}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ec2_attributes EmrCluster#ec2_attributes}
         '''
         result = self._values.get("ec2_attributes")
         return typing.cast(typing.Optional["EmrClusterEc2Attributes"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#id EmrCluster#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#id EmrCluster#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1961,7 +1961,7 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def keep_job_flow_alive_when_no_steps(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#keep_job_flow_alive_when_no_steps EmrCluster#keep_job_flow_alive_when_no_steps}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#keep_job_flow_alive_when_no_steps EmrCluster#keep_job_flow_alive_when_no_steps}.'''
         result = self._values.get("keep_job_flow_alive_when_no_steps")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1969,26 +1969,26 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def kerberos_attributes(self) -> typing.Optional["EmrClusterKerberosAttributes"]:
         '''kerberos_attributes block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#kerberos_attributes EmrCluster#kerberos_attributes}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#kerberos_attributes EmrCluster#kerberos_attributes}
         '''
         result = self._values.get("kerberos_attributes")
         return typing.cast(typing.Optional["EmrClusterKerberosAttributes"], result)
 
     @builtins.property
     def list_steps_states(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#list_steps_states EmrCluster#list_steps_states}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#list_steps_states EmrCluster#list_steps_states}.'''
         result = self._values.get("list_steps_states")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def log_encryption_kms_key_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#log_encryption_kms_key_id EmrCluster#log_encryption_kms_key_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#log_encryption_kms_key_id EmrCluster#log_encryption_kms_key_id}.'''
         result = self._values.get("log_encryption_kms_key_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def log_uri(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#log_uri EmrCluster#log_uri}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#log_uri EmrCluster#log_uri}.'''
         result = self._values.get("log_uri")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1996,7 +1996,7 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def master_instance_fleet(self) -> typing.Optional["EmrClusterMasterInstanceFleet"]:
         '''master_instance_fleet block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#master_instance_fleet EmrCluster#master_instance_fleet}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#master_instance_fleet EmrCluster#master_instance_fleet}
         '''
         result = self._values.get("master_instance_fleet")
         return typing.cast(typing.Optional["EmrClusterMasterInstanceFleet"], result)
@@ -2005,14 +2005,14 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def master_instance_group(self) -> typing.Optional["EmrClusterMasterInstanceGroup"]:
         '''master_instance_group block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#master_instance_group EmrCluster#master_instance_group}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#master_instance_group EmrCluster#master_instance_group}
         '''
         result = self._values.get("master_instance_group")
         return typing.cast(typing.Optional["EmrClusterMasterInstanceGroup"], result)
 
     @builtins.property
     def os_release_label(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#os_release_label EmrCluster#os_release_label}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#os_release_label EmrCluster#os_release_label}.'''
         result = self._values.get("os_release_label")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2020,7 +2020,7 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def placement_group_config(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterPlacementGroupConfig"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#placement_group_config EmrCluster#placement_group_config}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#placement_group_config EmrCluster#placement_group_config}.'''
         result = self._values.get("placement_group_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterPlacementGroupConfig"]]], result)
 
@@ -2028,20 +2028,20 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#region EmrCluster#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#region EmrCluster#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def scale_down_behavior(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#scale_down_behavior EmrCluster#scale_down_behavior}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#scale_down_behavior EmrCluster#scale_down_behavior}.'''
         result = self._values.get("scale_down_behavior")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def security_configuration(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#security_configuration EmrCluster#security_configuration}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#security_configuration EmrCluster#security_configuration}.'''
         result = self._values.get("security_configuration")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2049,25 +2049,25 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def step(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterStep"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#step EmrCluster#step}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#step EmrCluster#step}.'''
         result = self._values.get("step")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterStep"]]], result)
 
     @builtins.property
     def step_concurrency_level(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#step_concurrency_level EmrCluster#step_concurrency_level}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#step_concurrency_level EmrCluster#step_concurrency_level}.'''
         result = self._values.get("step_concurrency_level")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#tags EmrCluster#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#tags EmrCluster#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#tags_all EmrCluster#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#tags_all EmrCluster#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2075,7 +2075,7 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def termination_protection(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#termination_protection EmrCluster#termination_protection}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#termination_protection EmrCluster#termination_protection}.'''
         result = self._values.get("termination_protection")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2083,7 +2083,7 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def unhealthy_node_replacement(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#unhealthy_node_replacement EmrCluster#unhealthy_node_replacement}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#unhealthy_node_replacement EmrCluster#unhealthy_node_replacement}.'''
         result = self._values.get("unhealthy_node_replacement")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2091,7 +2091,7 @@ class EmrClusterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def visible_to_all_users(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#visible_to_all_users EmrCluster#visible_to_all_users}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#visible_to_all_users EmrCluster#visible_to_all_users}.'''
         result = self._values.get("visible_to_all_users")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2129,11 +2129,11 @@ class EmrClusterCoreInstanceFleet:
         target_spot_capacity: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_type_configs: instance_type_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
-        :param launch_specifications: launch_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
-        :param target_on_demand_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.
-        :param target_spot_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.
+        :param instance_type_configs: instance_type_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
+        :param launch_specifications: launch_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param target_on_demand_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.
+        :param target_spot_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.
         '''
         if isinstance(launch_specifications, dict):
             launch_specifications = EmrClusterCoreInstanceFleetLaunchSpecifications(**launch_specifications)
@@ -2162,7 +2162,7 @@ class EmrClusterCoreInstanceFleet:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetInstanceTypeConfigs"]]]:
         '''instance_type_configs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
         '''
         result = self._values.get("instance_type_configs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetInstanceTypeConfigs"]]], result)
@@ -2173,26 +2173,26 @@ class EmrClusterCoreInstanceFleet:
     ) -> typing.Optional["EmrClusterCoreInstanceFleetLaunchSpecifications"]:
         '''launch_specifications block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
         '''
         result = self._values.get("launch_specifications")
         return typing.cast(typing.Optional["EmrClusterCoreInstanceFleetLaunchSpecifications"], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target_on_demand_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.'''
         result = self._values.get("target_on_demand_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def target_spot_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.'''
         result = self._values.get("target_spot_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2232,12 +2232,12 @@ class EmrClusterCoreInstanceFleetInstanceTypeConfigs:
         weighted_capacity: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
-        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
-        :param bid_price_as_percentage_of_on_demand_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price_as_percentage_of_on_demand_price EmrCluster#bid_price_as_percentage_of_on_demand_price}.
-        :param configurations: configurations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}
-        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
-        :param weighted_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#weighted_capacity EmrCluster#weighted_capacity}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
+        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
+        :param bid_price_as_percentage_of_on_demand_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price_as_percentage_of_on_demand_price EmrCluster#bid_price_as_percentage_of_on_demand_price}.
+        :param configurations: configurations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}
+        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        :param weighted_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#weighted_capacity EmrCluster#weighted_capacity}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9e759dc5b7ca8daf2296113a7bd0a6bec6f57ee30a08214015f75a00294ea7f4)
@@ -2263,14 +2263,14 @@ class EmrClusterCoreInstanceFleetInstanceTypeConfigs:
 
     @builtins.property
     def instance_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.'''
         result = self._values.get("instance_type")
         assert result is not None, "Required property 'instance_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def bid_price(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.'''
         result = self._values.get("bid_price")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2278,7 +2278,7 @@ class EmrClusterCoreInstanceFleetInstanceTypeConfigs:
     def bid_price_as_percentage_of_on_demand_price(
         self,
     ) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price_as_percentage_of_on_demand_price EmrCluster#bid_price_as_percentage_of_on_demand_price}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price_as_percentage_of_on_demand_price EmrCluster#bid_price_as_percentage_of_on_demand_price}.'''
         result = self._values.get("bid_price_as_percentage_of_on_demand_price")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2288,7 +2288,7 @@ class EmrClusterCoreInstanceFleetInstanceTypeConfigs:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetInstanceTypeConfigsConfigurations"]]]:
         '''configurations block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}
         '''
         result = self._values.get("configurations")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetInstanceTypeConfigsConfigurations"]]], result)
@@ -2299,14 +2299,14 @@ class EmrClusterCoreInstanceFleetInstanceTypeConfigs:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetInstanceTypeConfigsEbsConfig"]]]:
         '''ebs_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
         '''
         result = self._values.get("ebs_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetInstanceTypeConfigsEbsConfig"]]], result)
 
     @builtins.property
     def weighted_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#weighted_capacity EmrCluster#weighted_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#weighted_capacity EmrCluster#weighted_capacity}.'''
         result = self._values.get("weighted_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2335,8 +2335,8 @@ class EmrClusterCoreInstanceFleetInstanceTypeConfigsConfigurations:
         properties: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#classification EmrCluster#classification}.
-        :param properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#properties EmrCluster#properties}.
+        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#classification EmrCluster#classification}.
+        :param properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#properties EmrCluster#properties}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d06cc4c4916c42f939270b92908f5cf4f63fe42b30c23594931834d771acd946)
@@ -2350,13 +2350,13 @@ class EmrClusterCoreInstanceFleetInstanceTypeConfigsConfigurations:
 
     @builtins.property
     def classification(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#classification EmrCluster#classification}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#classification EmrCluster#classification}.'''
         result = self._values.get("classification")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def properties(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#properties EmrCluster#properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#properties EmrCluster#properties}.'''
         result = self._values.get("properties")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -2534,10 +2534,10 @@ class EmrClusterCoreInstanceFleetInstanceTypeConfigsEbsConfig:
         volumes_per_instance: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#size EmrCluster#size}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#type EmrCluster#type}.
-        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#iops EmrCluster#iops}.
-        :param volumes_per_instance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.
+        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#size EmrCluster#size}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#type EmrCluster#type}.
+        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#iops EmrCluster#iops}.
+        :param volumes_per_instance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__78c90c4b605bf879ab0c3d273923dd6c586b94e32d7b7ca4292bd7acb9e1bfb7)
@@ -2556,27 +2556,27 @@ class EmrClusterCoreInstanceFleetInstanceTypeConfigsEbsConfig:
 
     @builtins.property
     def size(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#size EmrCluster#size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#size EmrCluster#size}.'''
         result = self._values.get("size")
         assert result is not None, "Required property 'size' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#type EmrCluster#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#type EmrCluster#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def iops(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#iops EmrCluster#iops}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#iops EmrCluster#iops}.'''
         result = self._values.get("iops")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def volumes_per_instance(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.'''
         result = self._values.get("volumes_per_instance")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3024,8 +3024,8 @@ class EmrClusterCoreInstanceFleetLaunchSpecifications:
         spot_specification: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterCoreInstanceFleetLaunchSpecificationsSpotSpecification", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param on_demand_specification: on_demand_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
-        :param spot_specification: spot_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
+        :param on_demand_specification: on_demand_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
+        :param spot_specification: spot_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2f66e8d933915754ab65d966f529b81eb70a1cd7495e01186a647ddb6718ba95)
@@ -3043,7 +3043,7 @@ class EmrClusterCoreInstanceFleetLaunchSpecifications:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetLaunchSpecificationsOnDemandSpecification"]]]:
         '''on_demand_specification block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
         '''
         result = self._values.get("on_demand_specification")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetLaunchSpecificationsOnDemandSpecification"]]], result)
@@ -3054,7 +3054,7 @@ class EmrClusterCoreInstanceFleetLaunchSpecifications:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetLaunchSpecificationsSpotSpecification"]]]:
         '''spot_specification block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
         '''
         result = self._values.get("spot_specification")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceFleetLaunchSpecificationsSpotSpecification"]]], result)
@@ -3079,7 +3079,7 @@ class EmrClusterCoreInstanceFleetLaunchSpecifications:
 class EmrClusterCoreInstanceFleetLaunchSpecificationsOnDemandSpecification:
     def __init__(self, *, allocation_strategy: builtins.str) -> None:
         '''
-        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.
+        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7b6e0787749fc43616d3595cca98f671b0f5b14058761da6e103d4a74c0a8650)
@@ -3090,7 +3090,7 @@ class EmrClusterCoreInstanceFleetLaunchSpecificationsOnDemandSpecification:
 
     @builtins.property
     def allocation_strategy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.'''
         result = self._values.get("allocation_strategy")
         assert result is not None, "Required property 'allocation_strategy' is missing"
         return typing.cast(builtins.str, result)
@@ -3342,10 +3342,10 @@ class EmrClusterCoreInstanceFleetLaunchSpecificationsSpotSpecification:
         block_duration_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.
-        :param timeout_action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#timeout_action EmrCluster#timeout_action}.
-        :param timeout_duration_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#timeout_duration_minutes EmrCluster#timeout_duration_minutes}.
-        :param block_duration_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#block_duration_minutes EmrCluster#block_duration_minutes}.
+        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.
+        :param timeout_action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#timeout_action EmrCluster#timeout_action}.
+        :param timeout_duration_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#timeout_duration_minutes EmrCluster#timeout_duration_minutes}.
+        :param block_duration_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#block_duration_minutes EmrCluster#block_duration_minutes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__216f4abc2341371739872d3686e2dee2174410d7496df8b0600fda7a84c3c75a)
@@ -3363,28 +3363,28 @@ class EmrClusterCoreInstanceFleetLaunchSpecificationsSpotSpecification:
 
     @builtins.property
     def allocation_strategy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.'''
         result = self._values.get("allocation_strategy")
         assert result is not None, "Required property 'allocation_strategy' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def timeout_action(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#timeout_action EmrCluster#timeout_action}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#timeout_action EmrCluster#timeout_action}.'''
         result = self._values.get("timeout_action")
         assert result is not None, "Required property 'timeout_action' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def timeout_duration_minutes(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#timeout_duration_minutes EmrCluster#timeout_duration_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#timeout_duration_minutes EmrCluster#timeout_duration_minutes}.'''
         result = self._values.get("timeout_duration_minutes")
         assert result is not None, "Required property 'timeout_duration_minutes' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def block_duration_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#block_duration_minutes EmrCluster#block_duration_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#block_duration_minutes EmrCluster#block_duration_minutes}.'''
         result = self._values.get("block_duration_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3611,8 +3611,8 @@ class EmrClusterCoreInstanceFleetOutputReference(
         spot_specification: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterCoreInstanceFleetLaunchSpecificationsSpotSpecification", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param on_demand_specification: on_demand_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
-        :param spot_specification: spot_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
+        :param on_demand_specification: on_demand_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
+        :param spot_specification: spot_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
         '''
         value = EmrClusterCoreInstanceFleetLaunchSpecifications(
             on_demand_specification=on_demand_specification,
@@ -3775,12 +3775,12 @@ class EmrClusterCoreInstanceGroup:
         name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
-        :param autoscaling_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#autoscaling_policy EmrCluster#autoscaling_policy}.
-        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
-        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
+        :param autoscaling_policy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#autoscaling_policy EmrCluster#autoscaling_policy}.
+        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
+        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3b48e497244f3cbf54fc64c27b0768f616bf1358e356bb295af21d264b0a9e31)
@@ -3806,20 +3806,20 @@ class EmrClusterCoreInstanceGroup:
 
     @builtins.property
     def instance_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.'''
         result = self._values.get("instance_type")
         assert result is not None, "Required property 'instance_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def autoscaling_policy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#autoscaling_policy EmrCluster#autoscaling_policy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#autoscaling_policy EmrCluster#autoscaling_policy}.'''
         result = self._values.get("autoscaling_policy")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def bid_price(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.'''
         result = self._values.get("bid_price")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3829,20 +3829,20 @@ class EmrClusterCoreInstanceGroup:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceGroupEbsConfig"]]]:
         '''ebs_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
         '''
         result = self._values.get("ebs_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterCoreInstanceGroupEbsConfig"]]], result)
 
     @builtins.property
     def instance_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.'''
         result = self._values.get("instance_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3880,11 +3880,11 @@ class EmrClusterCoreInstanceGroupEbsConfig:
         volumes_per_instance: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#size EmrCluster#size}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#type EmrCluster#type}.
-        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#iops EmrCluster#iops}.
-        :param throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#throughput EmrCluster#throughput}.
-        :param volumes_per_instance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.
+        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#size EmrCluster#size}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#type EmrCluster#type}.
+        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#iops EmrCluster#iops}.
+        :param throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#throughput EmrCluster#throughput}.
+        :param volumes_per_instance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6c3354ea6980c04be8027a67a0afdff682b918f7e769e4d24dfbf872b0719414)
@@ -3906,33 +3906,33 @@ class EmrClusterCoreInstanceGroupEbsConfig:
 
     @builtins.property
     def size(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#size EmrCluster#size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#size EmrCluster#size}.'''
         result = self._values.get("size")
         assert result is not None, "Required property 'size' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#type EmrCluster#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#type EmrCluster#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def iops(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#iops EmrCluster#iops}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#iops EmrCluster#iops}.'''
         result = self._values.get("iops")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def throughput(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#throughput EmrCluster#throughput}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#throughput EmrCluster#throughput}.'''
         result = self._values.get("throughput")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def volumes_per_instance(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.'''
         result = self._values.get("volumes_per_instance")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4344,15 +4344,15 @@ class EmrClusterEc2Attributes:
         subnet_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param instance_profile: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_profile EmrCluster#instance_profile}.
-        :param additional_master_security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#additional_master_security_groups EmrCluster#additional_master_security_groups}.
-        :param additional_slave_security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#additional_slave_security_groups EmrCluster#additional_slave_security_groups}.
-        :param emr_managed_master_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#emr_managed_master_security_group EmrCluster#emr_managed_master_security_group}.
-        :param emr_managed_slave_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#emr_managed_slave_security_group EmrCluster#emr_managed_slave_security_group}.
-        :param key_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#key_name EmrCluster#key_name}.
-        :param service_access_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#service_access_security_group EmrCluster#service_access_security_group}.
-        :param subnet_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#subnet_id EmrCluster#subnet_id}.
-        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#subnet_ids EmrCluster#subnet_ids}.
+        :param instance_profile: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_profile EmrCluster#instance_profile}.
+        :param additional_master_security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#additional_master_security_groups EmrCluster#additional_master_security_groups}.
+        :param additional_slave_security_groups: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#additional_slave_security_groups EmrCluster#additional_slave_security_groups}.
+        :param emr_managed_master_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#emr_managed_master_security_group EmrCluster#emr_managed_master_security_group}.
+        :param emr_managed_slave_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#emr_managed_slave_security_group EmrCluster#emr_managed_slave_security_group}.
+        :param key_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#key_name EmrCluster#key_name}.
+        :param service_access_security_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#service_access_security_group EmrCluster#service_access_security_group}.
+        :param subnet_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#subnet_id EmrCluster#subnet_id}.
+        :param subnet_ids: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#subnet_ids EmrCluster#subnet_ids}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b841d0b608357905a6feefeafcd4e118e7f0598181276e0fee5d03238067d0f9)
@@ -4387,56 +4387,56 @@ class EmrClusterEc2Attributes:
 
     @builtins.property
     def instance_profile(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_profile EmrCluster#instance_profile}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_profile EmrCluster#instance_profile}.'''
         result = self._values.get("instance_profile")
         assert result is not None, "Required property 'instance_profile' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def additional_master_security_groups(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#additional_master_security_groups EmrCluster#additional_master_security_groups}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#additional_master_security_groups EmrCluster#additional_master_security_groups}.'''
         result = self._values.get("additional_master_security_groups")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def additional_slave_security_groups(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#additional_slave_security_groups EmrCluster#additional_slave_security_groups}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#additional_slave_security_groups EmrCluster#additional_slave_security_groups}.'''
         result = self._values.get("additional_slave_security_groups")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def emr_managed_master_security_group(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#emr_managed_master_security_group EmrCluster#emr_managed_master_security_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#emr_managed_master_security_group EmrCluster#emr_managed_master_security_group}.'''
         result = self._values.get("emr_managed_master_security_group")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def emr_managed_slave_security_group(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#emr_managed_slave_security_group EmrCluster#emr_managed_slave_security_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#emr_managed_slave_security_group EmrCluster#emr_managed_slave_security_group}.'''
         result = self._values.get("emr_managed_slave_security_group")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def key_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#key_name EmrCluster#key_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#key_name EmrCluster#key_name}.'''
         result = self._values.get("key_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def service_access_security_group(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#service_access_security_group EmrCluster#service_access_security_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#service_access_security_group EmrCluster#service_access_security_group}.'''
         result = self._values.get("service_access_security_group")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def subnet_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#subnet_id EmrCluster#subnet_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#subnet_id EmrCluster#subnet_id}.'''
         result = self._values.get("subnet_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def subnet_ids(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#subnet_ids EmrCluster#subnet_ids}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#subnet_ids EmrCluster#subnet_ids}.'''
         result = self._values.get("subnet_ids")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -4692,11 +4692,11 @@ class EmrClusterKerberosAttributes:
         cross_realm_trust_principal_password: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param kdc_admin_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#kdc_admin_password EmrCluster#kdc_admin_password}.
-        :param realm: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#realm EmrCluster#realm}.
-        :param ad_domain_join_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ad_domain_join_password EmrCluster#ad_domain_join_password}.
-        :param ad_domain_join_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ad_domain_join_user EmrCluster#ad_domain_join_user}.
-        :param cross_realm_trust_principal_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#cross_realm_trust_principal_password EmrCluster#cross_realm_trust_principal_password}.
+        :param kdc_admin_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#kdc_admin_password EmrCluster#kdc_admin_password}.
+        :param realm: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#realm EmrCluster#realm}.
+        :param ad_domain_join_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ad_domain_join_password EmrCluster#ad_domain_join_password}.
+        :param ad_domain_join_user: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ad_domain_join_user EmrCluster#ad_domain_join_user}.
+        :param cross_realm_trust_principal_password: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#cross_realm_trust_principal_password EmrCluster#cross_realm_trust_principal_password}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7339e55ff11f46b4aa16975412c23b96c1f2a4e3900c897befbe3f5950f19fcc)
@@ -4718,33 +4718,33 @@ class EmrClusterKerberosAttributes:
 
     @builtins.property
     def kdc_admin_password(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#kdc_admin_password EmrCluster#kdc_admin_password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#kdc_admin_password EmrCluster#kdc_admin_password}.'''
         result = self._values.get("kdc_admin_password")
         assert result is not None, "Required property 'kdc_admin_password' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def realm(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#realm EmrCluster#realm}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#realm EmrCluster#realm}.'''
         result = self._values.get("realm")
         assert result is not None, "Required property 'realm' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def ad_domain_join_password(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ad_domain_join_password EmrCluster#ad_domain_join_password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ad_domain_join_password EmrCluster#ad_domain_join_password}.'''
         result = self._values.get("ad_domain_join_password")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ad_domain_join_user(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ad_domain_join_user EmrCluster#ad_domain_join_user}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ad_domain_join_user EmrCluster#ad_domain_join_user}.'''
         result = self._values.get("ad_domain_join_user")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def cross_realm_trust_principal_password(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#cross_realm_trust_principal_password EmrCluster#cross_realm_trust_principal_password}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#cross_realm_trust_principal_password EmrCluster#cross_realm_trust_principal_password}.'''
         result = self._values.get("cross_realm_trust_principal_password")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4917,11 +4917,11 @@ class EmrClusterMasterInstanceFleet:
         target_spot_capacity: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_type_configs: instance_type_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
-        :param launch_specifications: launch_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
-        :param target_on_demand_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.
-        :param target_spot_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.
+        :param instance_type_configs: instance_type_configs block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
+        :param launch_specifications: launch_specifications block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param target_on_demand_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.
+        :param target_spot_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.
         '''
         if isinstance(launch_specifications, dict):
             launch_specifications = EmrClusterMasterInstanceFleetLaunchSpecifications(**launch_specifications)
@@ -4950,7 +4950,7 @@ class EmrClusterMasterInstanceFleet:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigs"]]]:
         '''instance_type_configs block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type_configs EmrCluster#instance_type_configs}
         '''
         result = self._values.get("instance_type_configs")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigs"]]], result)
@@ -4961,26 +4961,26 @@ class EmrClusterMasterInstanceFleet:
     ) -> typing.Optional["EmrClusterMasterInstanceFleetLaunchSpecifications"]:
         '''launch_specifications block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#launch_specifications EmrCluster#launch_specifications}
         '''
         result = self._values.get("launch_specifications")
         return typing.cast(typing.Optional["EmrClusterMasterInstanceFleetLaunchSpecifications"], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def target_on_demand_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_on_demand_capacity EmrCluster#target_on_demand_capacity}.'''
         result = self._values.get("target_on_demand_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def target_spot_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#target_spot_capacity EmrCluster#target_spot_capacity}.'''
         result = self._values.get("target_spot_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5020,12 +5020,12 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigs:
         weighted_capacity: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
-        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
-        :param bid_price_as_percentage_of_on_demand_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price_as_percentage_of_on_demand_price EmrCluster#bid_price_as_percentage_of_on_demand_price}.
-        :param configurations: configurations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}
-        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
-        :param weighted_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#weighted_capacity EmrCluster#weighted_capacity}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
+        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
+        :param bid_price_as_percentage_of_on_demand_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price_as_percentage_of_on_demand_price EmrCluster#bid_price_as_percentage_of_on_demand_price}.
+        :param configurations: configurations block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}
+        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        :param weighted_capacity: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#weighted_capacity EmrCluster#weighted_capacity}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__76ffbdec3b50db24d09119eefa87e0392d136b8fc3f554deef55042762efece3)
@@ -5051,14 +5051,14 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigs:
 
     @builtins.property
     def instance_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.'''
         result = self._values.get("instance_type")
         assert result is not None, "Required property 'instance_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def bid_price(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.'''
         result = self._values.get("bid_price")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5066,7 +5066,7 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigs:
     def bid_price_as_percentage_of_on_demand_price(
         self,
     ) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price_as_percentage_of_on_demand_price EmrCluster#bid_price_as_percentage_of_on_demand_price}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price_as_percentage_of_on_demand_price EmrCluster#bid_price_as_percentage_of_on_demand_price}.'''
         result = self._values.get("bid_price_as_percentage_of_on_demand_price")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5076,7 +5076,7 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigs:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]]]:
         '''configurations block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#configurations EmrCluster#configurations}
         '''
         result = self._values.get("configurations")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]]], result)
@@ -5087,14 +5087,14 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigs:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]]]:
         '''ebs_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
         '''
         result = self._values.get("ebs_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]]], result)
 
     @builtins.property
     def weighted_capacity(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#weighted_capacity EmrCluster#weighted_capacity}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#weighted_capacity EmrCluster#weighted_capacity}.'''
         result = self._values.get("weighted_capacity")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5123,8 +5123,8 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations:
         properties: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#classification EmrCluster#classification}.
-        :param properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#properties EmrCluster#properties}.
+        :param classification: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#classification EmrCluster#classification}.
+        :param properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#properties EmrCluster#properties}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__33ce82fffc59a063076576015ba8cb603c44e508a4ff69fa9f4656f2ce83a747)
@@ -5138,13 +5138,13 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations:
 
     @builtins.property
     def classification(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#classification EmrCluster#classification}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#classification EmrCluster#classification}.'''
         result = self._values.get("classification")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def properties(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#properties EmrCluster#properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#properties EmrCluster#properties}.'''
         result = self._values.get("properties")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -5158,148 +5158,6 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations:
         return "EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a05fa40bcfb9c2c5e67ec6af9ce9d69c466e2bbcaf69e8b339e145e284b3f219)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__61488efa31eb65a4f8d9e3cba162087181ba57293734bd8e93607caa1839b85e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__851ad567eb1d006eef67e8016b2aacfd2dea427cf0125fe8d829801919f78330)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3fe089aa70a84fc02a37dae259c6e85cf45490b013a85d565f2efc5cc9ce6829)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetClassification")
-    def reset_classification(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetClassification", []))
-
-    @jsii.member(jsii_name="resetProperties")
-    def reset_properties(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetProperties", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="classificationInput")
-    def classification_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "classificationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="propertiesInput")
-    def properties_input(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], jsii.get(self, "propertiesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="classification")
-    def classification(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "classification"))
-
-    @classification.setter
-    def classification(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c2cd869a297d6af4cc6dec04281bf26bbe728e499704bab2d74cb7736abb1a14)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "classification", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="properties")
-    def properties(self) -> typing.Mapping[builtins.str, builtins.str]:
-        return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.get(self, "properties"))
-
-    @properties.setter
-    def properties(self, value: typing.Mapping[builtins.str, builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f8cadfcbccb7d08d35b05edfdb8d6ad9b3cbc2f3d9df32eee42bd7aac3394d50)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "properties", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__45571b70ac7c04bd4339d66be0e653a73d77c789c1cf845476247b05478d1d08)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -5322,10 +5180,10 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig:
         volumes_per_instance: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#size EmrCluster#size}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#type EmrCluster#type}.
-        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#iops EmrCluster#iops}.
-        :param volumes_per_instance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.
+        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#size EmrCluster#size}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#type EmrCluster#type}.
+        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#iops EmrCluster#iops}.
+        :param volumes_per_instance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ff2a5924cd1db43ad4d9a86ae2da23bd7b69f1c5bff45496cfd46a51b5f7249d)
@@ -5344,27 +5202,27 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig:
 
     @builtins.property
     def size(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#size EmrCluster#size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#size EmrCluster#size}.'''
         result = self._values.get("size")
         assert result is not None, "Required property 'size' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#type EmrCluster#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#type EmrCluster#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def iops(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#iops EmrCluster#iops}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#iops EmrCluster#iops}.'''
         result = self._values.get("iops")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def volumes_per_instance(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.'''
         result = self._values.get("volumes_per_instance")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -5378,422 +5236,6 @@ class EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig:
         return "EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5488b9f4cd40655be2bab31483b5005cd4e6ed130b27a0486ff7429600a6e56b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e60016fb51cf9bc52b8e776e1c76bd044a7a715a460adc740dc7c4feb2a5ee65)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ed6f7d0c159c4fcc17707faa30a7e25f425c87109ed8f264213c821c6e1a67b8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2b26894762bc3a6a4283c6dddd60f785e9c11671ae0e43d25ff45eb872edb093)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIops")
-    def reset_iops(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIops", []))
-
-    @jsii.member(jsii_name="resetVolumesPerInstance")
-    def reset_volumes_per_instance(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVolumesPerInstance", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="iopsInput")
-    def iops_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "iopsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sizeInput")
-    def size_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "sizeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="volumesPerInstanceInput")
-    def volumes_per_instance_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "volumesPerInstanceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="iops")
-    def iops(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "iops"))
-
-    @iops.setter
-    def iops(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__399d9f0f432b869d432e376b675c819bce9bc174e2da6ccbab79c81be026cc87)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "iops", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="size")
-    def size(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "size"))
-
-    @size.setter
-    def size(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1fadcff7bdc175e3e112063f7a4034f7fa94d851f34c063d46b0975cf106a54d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "size", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__270e5cbb852ccf308189507d679d522cbe83d4d16186da290293c29925f240d1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="volumesPerInstance")
-    def volumes_per_instance(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "volumesPerInstance"))
-
-    @volumes_per_instance.setter
-    def volumes_per_instance(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b1b27b09a9f99b493702ae21f16840766c7b65dfb1b6047c19e898617190abe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "volumesPerInstance", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__48cd197d00bfc492ac8af92177f15e435b452cd20d6ef091b5cdc4d5df3e98a9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class EmrClusterMasterInstanceFleetInstanceTypeConfigsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetInstanceTypeConfigsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__11e139d3f9065cf460e6896bc2263b1ea6fc71758cf7eb3e60688c4b2f65fb44)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "EmrClusterMasterInstanceFleetInstanceTypeConfigsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__57cf9d984236677b6ff5b4f0f043b634f720453f9b39a518d3e3f430161d6fce)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("EmrClusterMasterInstanceFleetInstanceTypeConfigsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigs"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigs"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigs"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0fadb6456c83ce5b42408e9872b8671a37da409ab2e52658611373e47347d0a4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class EmrClusterMasterInstanceFleetInstanceTypeConfigsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetInstanceTypeConfigsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c3345b0b58e3faba94fac339781f37371b00adc75caa870fa53082c65fdb2ff2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putConfigurations")
-    def put_configurations(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__79425a33b571591dc0822a0e64dc5102f3f4841d9eb118bf7ffe25f78a079a85)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putConfigurations", [value]))
-
-    @jsii.member(jsii_name="putEbsConfig")
-    def put_ebs_config(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5a12973b0a90ef98e333e82736738aebe5de290123c00e8c2059d96b606a984c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putEbsConfig", [value]))
-
-    @jsii.member(jsii_name="resetBidPrice")
-    def reset_bid_price(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBidPrice", []))
-
-    @jsii.member(jsii_name="resetBidPriceAsPercentageOfOnDemandPrice")
-    def reset_bid_price_as_percentage_of_on_demand_price(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBidPriceAsPercentageOfOnDemandPrice", []))
-
-    @jsii.member(jsii_name="resetConfigurations")
-    def reset_configurations(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetConfigurations", []))
-
-    @jsii.member(jsii_name="resetEbsConfig")
-    def reset_ebs_config(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEbsConfig", []))
-
-    @jsii.member(jsii_name="resetWeightedCapacity")
-    def reset_weighted_capacity(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetWeightedCapacity", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="configurations")
-    def configurations(
-        self,
-    ) -> "EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsList":
-        return typing.cast("EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsList", jsii.get(self, "configurations"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ebsConfig")
-    def ebs_config(
-        self,
-    ) -> "EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigList":
-        return typing.cast("EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigList", jsii.get(self, "ebsConfig"))
-
-    @builtins.property
-    @jsii.member(jsii_name="bidPriceAsPercentageOfOnDemandPriceInput")
-    def bid_price_as_percentage_of_on_demand_price_input(
-        self,
-    ) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "bidPriceAsPercentageOfOnDemandPriceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="bidPriceInput")
-    def bid_price_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "bidPriceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="configurationsInput")
-    def configurations_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations"]]], jsii.get(self, "configurationsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="ebsConfigInput")
-    def ebs_config_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig"]]], jsii.get(self, "ebsConfigInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeInput")
-    def instance_type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "instanceTypeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="weightedCapacityInput")
-    def weighted_capacity_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "weightedCapacityInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="bidPrice")
-    def bid_price(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "bidPrice"))
-
-    @bid_price.setter
-    def bid_price(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__15e0dc58e8e24a78f62f4ea42bb550a6ac0cc93280f7e65fe071545808b50577)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "bidPrice", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="bidPriceAsPercentageOfOnDemandPrice")
-    def bid_price_as_percentage_of_on_demand_price(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "bidPriceAsPercentageOfOnDemandPrice"))
-
-    @bid_price_as_percentage_of_on_demand_price.setter
-    def bid_price_as_percentage_of_on_demand_price(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__25ab1bd5468ab803f9479846896c5cf4b3190facd3d8be5b9608a1188848abdf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "bidPriceAsPercentageOfOnDemandPrice", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceType")
-    def instance_type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "instanceType"))
-
-    @instance_type.setter
-    def instance_type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9baf49f5d8a9080fd39792548235293e1caae2622ef95b8de8f51624b6af7d20)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "instanceType", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="weightedCapacity")
-    def weighted_capacity(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "weightedCapacity"))
-
-    @weighted_capacity.setter
-    def weighted_capacity(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c371a3c85e2ac369389f242cf531a24f1c3774e6453c52b3827e40716a232fe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "weightedCapacity", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetInstanceTypeConfigs"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetInstanceTypeConfigs"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetInstanceTypeConfigs"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ad73fb8557da302022df6cf42b0c966bb5ab634782393602e7e2a3fd683b8761)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -5812,8 +5254,8 @@ class EmrClusterMasterInstanceFleetLaunchSpecifications:
         spot_specification: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param on_demand_specification: on_demand_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
-        :param spot_specification: spot_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
+        :param on_demand_specification: on_demand_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
+        :param spot_specification: spot_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8dceffe3eb740ed4cabd0417603d0c6159d84eb0ed361cd58f37c5c119c80ba4)
@@ -5831,7 +5273,7 @@ class EmrClusterMasterInstanceFleetLaunchSpecifications:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]]]:
         '''on_demand_specification block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
         '''
         result = self._values.get("on_demand_specification")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]]], result)
@@ -5842,7 +5284,7 @@ class EmrClusterMasterInstanceFleetLaunchSpecifications:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]]]:
         '''spot_specification block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
         '''
         result = self._values.get("spot_specification")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]]], result)
@@ -5867,7 +5309,7 @@ class EmrClusterMasterInstanceFleetLaunchSpecifications:
 class EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification:
     def __init__(self, *, allocation_strategy: builtins.str) -> None:
         '''
-        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.
+        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__218b55427cc14c9da4c9b5e5da63d63fff750931faa5881e5e340b7c7e58c8c1)
@@ -5878,7 +5320,7 @@ class EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification:
 
     @builtins.property
     def allocation_strategy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.'''
         result = self._values.get("allocation_strategy")
         assert result is not None, "Required property 'allocation_strategy' is missing"
         return typing.cast(builtins.str, result)
@@ -5893,221 +5335,6 @@ class EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification:
         return "EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__85d9bb6f136e2031889c5fcc1dbdd7a49f685b1e9931feff542f40b30a36535a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0e3be09e9d73044e21e05367d5409611fbaaf8c00995b98ed7cde8711734d8aa)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4435a37bc3e957505e0714832a1eda0a247bfbda244189d7bd92237891d9d06d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b5341ba7ac7c5d084b1366b7ab236b2e936773bb8dd06d9f553593a33517e7fb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="allocationStrategyInput")
-    def allocation_strategy_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "allocationStrategyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="allocationStrategy")
-    def allocation_strategy(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "allocationStrategy"))
-
-    @allocation_strategy.setter
-    def allocation_strategy(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__29cad205b2c0b2d1f6d1baa456d0200a2303ce2c52f17d583c980f3d4ee64f7c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "allocationStrategy", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a263608296d89533efd8dbbaf6793acd0cdd9b69d5252161918d15f286e398df)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class EmrClusterMasterInstanceFleetLaunchSpecificationsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetLaunchSpecificationsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fcbf32f24916f41d1f9b96dc3dbe60ab19d8844e0ecf5744757b5309f1513fff)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putOnDemandSpecification")
-    def put_on_demand_specification(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f3b83d852a7d188e88fda76143d37982766df6a06be282565060b5cbb104e41)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putOnDemandSpecification", [value]))
-
-    @jsii.member(jsii_name="putSpotSpecification")
-    def put_spot_specification(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0d6445498503806ebc70e8506d2d19c53207ac79aeeba1a1ed319f5133b357e7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putSpotSpecification", [value]))
-
-    @jsii.member(jsii_name="resetOnDemandSpecification")
-    def reset_on_demand_specification(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetOnDemandSpecification", []))
-
-    @jsii.member(jsii_name="resetSpotSpecification")
-    def reset_spot_specification(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSpotSpecification", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="onDemandSpecification")
-    def on_demand_specification(
-        self,
-    ) -> "EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationList":
-        return typing.cast("EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationList", jsii.get(self, "onDemandSpecification"))
-
-    @builtins.property
-    @jsii.member(jsii_name="spotSpecification")
-    def spot_specification(
-        self,
-    ) -> "EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationList":
-        return typing.cast("EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationList", jsii.get(self, "spotSpecification"))
-
-    @builtins.property
-    @jsii.member(jsii_name="onDemandSpecificationInput")
-    def on_demand_specification_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification"]]], jsii.get(self, "onDemandSpecificationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="spotSpecificationInput")
-    def spot_specification_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]]], jsii.get(self, "spotSpecificationInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["EmrClusterMasterInstanceFleetLaunchSpecifications"]:
-        return typing.cast(typing.Optional["EmrClusterMasterInstanceFleetLaunchSpecifications"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["EmrClusterMasterInstanceFleetLaunchSpecifications"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b9d2443d88abcdfc7f2d27f88ea5efa26bc340c5b71db22c408d1c3de73bfb78)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6130,10 +5357,10 @@ class EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification:
         block_duration_minutes: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.
-        :param timeout_action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#timeout_action EmrCluster#timeout_action}.
-        :param timeout_duration_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#timeout_duration_minutes EmrCluster#timeout_duration_minutes}.
-        :param block_duration_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#block_duration_minutes EmrCluster#block_duration_minutes}.
+        :param allocation_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.
+        :param timeout_action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#timeout_action EmrCluster#timeout_action}.
+        :param timeout_duration_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#timeout_duration_minutes EmrCluster#timeout_duration_minutes}.
+        :param block_duration_minutes: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#block_duration_minutes EmrCluster#block_duration_minutes}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4f91e3541108ec983b330e2584f7839b328211b38233e8de3f5df1525331de78)
@@ -6151,28 +5378,28 @@ class EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification:
 
     @builtins.property
     def allocation_strategy(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#allocation_strategy EmrCluster#allocation_strategy}.'''
         result = self._values.get("allocation_strategy")
         assert result is not None, "Required property 'allocation_strategy' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def timeout_action(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#timeout_action EmrCluster#timeout_action}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#timeout_action EmrCluster#timeout_action}.'''
         result = self._values.get("timeout_action")
         assert result is not None, "Required property 'timeout_action' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def timeout_duration_minutes(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#timeout_duration_minutes EmrCluster#timeout_duration_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#timeout_duration_minutes EmrCluster#timeout_duration_minutes}.'''
         result = self._values.get("timeout_duration_minutes")
         assert result is not None, "Required property 'timeout_duration_minutes' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def block_duration_minutes(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#block_duration_minutes EmrCluster#block_duration_minutes}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#block_duration_minutes EmrCluster#block_duration_minutes}.'''
         result = self._values.get("block_duration_minutes")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -6186,357 +5413,6 @@ class EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification:
         return "EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fa713674a380c76f1c62c6ead042895da3472e3ec4ad91f950160733b751d940)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__827eb3cf7be9f8ae9ca7bba21f045a51a9ab5c94d5d6f1b14b8b97935c03e443)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d81b3f56580c3e3a2acc8626415a9eba2993f079c1dd2175e36dc615596fe764)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f8ea7782bec51a44516dd19acdcbecf1293b0d4f2d68d3f6e464ea37e1c92669)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetBlockDurationMinutes")
-    def reset_block_duration_minutes(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetBlockDurationMinutes", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="allocationStrategyInput")
-    def allocation_strategy_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "allocationStrategyInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="blockDurationMinutesInput")
-    def block_duration_minutes_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "blockDurationMinutesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutActionInput")
-    def timeout_action_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "timeoutActionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutDurationMinutesInput")
-    def timeout_duration_minutes_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "timeoutDurationMinutesInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="allocationStrategy")
-    def allocation_strategy(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "allocationStrategy"))
-
-    @allocation_strategy.setter
-    def allocation_strategy(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__60f3523cfa3b908c88ace1118351ecc7d0df49b5c8be8f4eb674de191b756126)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "allocationStrategy", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="blockDurationMinutes")
-    def block_duration_minutes(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "blockDurationMinutes"))
-
-    @block_duration_minutes.setter
-    def block_duration_minutes(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__350ea5546e2a672fb8806f8b9eba6893ef6ea0f405dc5e65e29b4700fa5bbdf0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "blockDurationMinutes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutAction")
-    def timeout_action(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "timeoutAction"))
-
-    @timeout_action.setter
-    def timeout_action(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__da93f5f52c20543f19152853b8b6252554b7881b3be88947e16e04d6c5b2201c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "timeoutAction", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="timeoutDurationMinutes")
-    def timeout_duration_minutes(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "timeoutDurationMinutes"))
-
-    @timeout_duration_minutes.setter
-    def timeout_duration_minutes(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9479a475c8cbfdff1c53d49cb09bd6be0aab4ebf901e007a049165fcf1b7454)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "timeoutDurationMinutes", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7fcfb5f18a8f2f565b9e88109225d32062d1dfc39e6881926342c608d6582afc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class EmrClusterMasterInstanceFleetOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceFleetOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a3f48c01d4b807e06e24dc4ccbf98a51a588800cbddd7d4a5db959c4d39ab0f0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putInstanceTypeConfigs")
-    def put_instance_type_configs(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterMasterInstanceFleetInstanceTypeConfigs", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b60a6dd9b5e539f05b74848ec6748f5626b0b2156c2804f75ea549785a31c26f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putInstanceTypeConfigs", [value]))
-
-    @jsii.member(jsii_name="putLaunchSpecifications")
-    def put_launch_specifications(
-        self,
-        *,
-        on_demand_specification: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification", typing.Dict[builtins.str, typing.Any]]]]] = None,
-        spot_specification: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification", typing.Dict[builtins.str, typing.Any]]]]] = None,
-    ) -> None:
-        '''
-        :param on_demand_specification: on_demand_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#on_demand_specification EmrCluster#on_demand_specification}
-        :param spot_specification: spot_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#spot_specification EmrCluster#spot_specification}
-        '''
-        value = EmrClusterMasterInstanceFleetLaunchSpecifications(
-            on_demand_specification=on_demand_specification,
-            spot_specification=spot_specification,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putLaunchSpecifications", [value]))
-
-    @jsii.member(jsii_name="resetInstanceTypeConfigs")
-    def reset_instance_type_configs(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInstanceTypeConfigs", []))
-
-    @jsii.member(jsii_name="resetLaunchSpecifications")
-    def reset_launch_specifications(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetLaunchSpecifications", []))
-
-    @jsii.member(jsii_name="resetName")
-    def reset_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetName", []))
-
-    @jsii.member(jsii_name="resetTargetOnDemandCapacity")
-    def reset_target_on_demand_capacity(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTargetOnDemandCapacity", []))
-
-    @jsii.member(jsii_name="resetTargetSpotCapacity")
-    def reset_target_spot_capacity(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetTargetSpotCapacity", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="id")
-    def id(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "id"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeConfigs")
-    def instance_type_configs(
-        self,
-    ) -> "EmrClusterMasterInstanceFleetInstanceTypeConfigsList":
-        return typing.cast("EmrClusterMasterInstanceFleetInstanceTypeConfigsList", jsii.get(self, "instanceTypeConfigs"))
-
-    @builtins.property
-    @jsii.member(jsii_name="launchSpecifications")
-    def launch_specifications(
-        self,
-    ) -> "EmrClusterMasterInstanceFleetLaunchSpecificationsOutputReference":
-        return typing.cast("EmrClusterMasterInstanceFleetLaunchSpecificationsOutputReference", jsii.get(self, "launchSpecifications"))
-
-    @builtins.property
-    @jsii.member(jsii_name="provisionedOnDemandCapacity")
-    def provisioned_on_demand_capacity(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "provisionedOnDemandCapacity"))
-
-    @builtins.property
-    @jsii.member(jsii_name="provisionedSpotCapacity")
-    def provisioned_spot_capacity(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "provisionedSpotCapacity"))
-
-    @builtins.property
-    @jsii.member(jsii_name="instanceTypeConfigsInput")
-    def instance_type_configs_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigs"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceFleetInstanceTypeConfigs"]]], jsii.get(self, "instanceTypeConfigsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="launchSpecificationsInput")
-    def launch_specifications_input(
-        self,
-    ) -> typing.Optional["EmrClusterMasterInstanceFleetLaunchSpecifications"]:
-        return typing.cast(typing.Optional["EmrClusterMasterInstanceFleetLaunchSpecifications"], jsii.get(self, "launchSpecificationsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="targetOnDemandCapacityInput")
-    def target_on_demand_capacity_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "targetOnDemandCapacityInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="targetSpotCapacityInput")
-    def target_spot_capacity_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "targetSpotCapacityInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e99458c7f19fa5624a9cfd12a3eb17dbac78cdda3e5895d81c1ce129a8052de1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="targetOnDemandCapacity")
-    def target_on_demand_capacity(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "targetOnDemandCapacity"))
-
-    @target_on_demand_capacity.setter
-    def target_on_demand_capacity(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e695410fea80bdd1fac44530d6975279f74749dc069d7319c344fda3a4cb5b8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "targetOnDemandCapacity", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="targetSpotCapacity")
-    def target_spot_capacity(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "targetSpotCapacity"))
-
-    @target_spot_capacity.setter
-    def target_spot_capacity(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b96966ba2e9b828253456492b69ebbfec6eda2e5aafc5ea8d946efd9071d189)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "targetSpotCapacity", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["EmrClusterMasterInstanceFleet"]:
-        return typing.cast(typing.Optional["EmrClusterMasterInstanceFleet"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["EmrClusterMasterInstanceFleet"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a2cc4680290ffe8f78a58086cc7efbb6070a9061a9387df757ca8f5c83f5d99e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6561,11 +5437,11 @@ class EmrClusterMasterInstanceGroup:
         name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
-        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
-        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
-        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.
+        :param bid_price: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.
+        :param ebs_config: ebs_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        :param instance_count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__89e8ad8019f2b4bac96bef5c71ad76c8792ade9dbebbb3bb3c5d3c1d1d3e7f87)
@@ -6588,14 +5464,14 @@ class EmrClusterMasterInstanceGroup:
 
     @builtins.property
     def instance_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_type EmrCluster#instance_type}.'''
         result = self._values.get("instance_type")
         assert result is not None, "Required property 'instance_type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def bid_price(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#bid_price EmrCluster#bid_price}.'''
         result = self._values.get("bid_price")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6605,20 +5481,20 @@ class EmrClusterMasterInstanceGroup:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceGroupEbsConfig"]]]:
         '''ebs_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#ebs_config EmrCluster#ebs_config}
         '''
         result = self._values.get("ebs_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceGroupEbsConfig"]]], result)
 
     @builtins.property
     def instance_count(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_count EmrCluster#instance_count}.'''
         result = self._values.get("instance_count")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6656,11 +5532,11 @@ class EmrClusterMasterInstanceGroupEbsConfig:
         volumes_per_instance: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#size EmrCluster#size}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#type EmrCluster#type}.
-        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#iops EmrCluster#iops}.
-        :param throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#throughput EmrCluster#throughput}.
-        :param volumes_per_instance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.
+        :param size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#size EmrCluster#size}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#type EmrCluster#type}.
+        :param iops: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#iops EmrCluster#iops}.
+        :param throughput: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#throughput EmrCluster#throughput}.
+        :param volumes_per_instance: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a5cd77075249ff94bad4418a8e14ca62d19ef64f321089d3c37c4d815e9226c9)
@@ -6682,33 +5558,33 @@ class EmrClusterMasterInstanceGroupEbsConfig:
 
     @builtins.property
     def size(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#size EmrCluster#size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#size EmrCluster#size}.'''
         result = self._values.get("size")
         assert result is not None, "Required property 'size' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#type EmrCluster#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#type EmrCluster#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def iops(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#iops EmrCluster#iops}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#iops EmrCluster#iops}.'''
         result = self._values.get("iops")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def throughput(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#throughput EmrCluster#throughput}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#throughput EmrCluster#throughput}.'''
         result = self._values.get("throughput")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def volumes_per_instance(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#volumes_per_instance EmrCluster#volumes_per_instance}.'''
         result = self._values.get("volumes_per_instance")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -6722,201 +5598,6 @@ class EmrClusterMasterInstanceGroupEbsConfig:
         return "EmrClusterMasterInstanceGroupEbsConfig(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class EmrClusterMasterInstanceGroupEbsConfigList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceGroupEbsConfigList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0cdb6f08023de12140a55bdb68d5f3fd19def3c5806234b41cc82ab2d146be8e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "EmrClusterMasterInstanceGroupEbsConfigOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__296c5ab45d4362827360b3af4cb90f4772a564c5e26c696d18940af299abd599)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("EmrClusterMasterInstanceGroupEbsConfigOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceGroupEbsConfig"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceGroupEbsConfig"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterMasterInstanceGroupEbsConfig"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a48f09934a9c28c041a55eed4746d74392ce1629c4e165ecb51cd8f46fdd25e9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class EmrClusterMasterInstanceGroupEbsConfigOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.emrCluster.EmrClusterMasterInstanceGroupEbsConfigOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__20dc118de4d7d5fe5592a718dd017f74b94ef043121253bf8deac1208ce7d2f0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetIops")
-    def reset_iops(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetIops", []))
-
-    @jsii.member(jsii_name="resetThroughput")
-    def reset_throughput(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetThroughput", []))
-
-    @jsii.member(jsii_name="resetVolumesPerInstance")
-    def reset_volumes_per_instance(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetVolumesPerInstance", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="iopsInput")
-    def iops_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "iopsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="sizeInput")
-    def size_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "sizeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="throughputInput")
-    def throughput_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "throughputInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="typeInput")
-    def type_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "typeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="volumesPerInstanceInput")
-    def volumes_per_instance_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "volumesPerInstanceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="iops")
-    def iops(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "iops"))
-
-    @iops.setter
-    def iops(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8d3d68518a88578901908f461ba3ebee9df0f678ea8b51dcd9d87c2c652148ef)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "iops", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="size")
-    def size(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "size"))
-
-    @size.setter
-    def size(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8ee57c137631f2f4dff70589c85f89120bdda5ae18bd10e223266e023d107185)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "size", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="throughput")
-    def throughput(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "throughput"))
-
-    @throughput.setter
-    def throughput(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b6253876ee9246e319e36bf6f1ca5a88752755275e45472e295eeaa74fa32b5d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "throughput", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="type")
-    def type(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "type"))
-
-    @type.setter
-    def type(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aa85cffd1a8902fe2f12a06b34a9064055a3ea8a300a94be759cefe2c6e1ca58)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "type", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="volumesPerInstance")
-    def volumes_per_instance(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "volumesPerInstance"))
-
-    @volumes_per_instance.setter
-    def volumes_per_instance(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2223138cdb4e03218c84745302e823c0124b7b21a2c786e8a18cb583fe6d7348)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "volumesPerInstance", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceGroupEbsConfig"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceGroupEbsConfig"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "EmrClusterMasterInstanceGroupEbsConfig"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d4031dbe2e9965ce7cbee656fcff810f668cb1646317611a6e4699db82af874b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class EmrClusterMasterInstanceGroupOutputReference(
@@ -6970,8 +5651,8 @@ class EmrClusterMasterInstanceGroupOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="ebsConfig")
-    def ebs_config(self) -> "EmrClusterMasterInstanceGroupEbsConfigList":
-        return typing.cast("EmrClusterMasterInstanceGroupEbsConfigList", jsii.get(self, "ebsConfig"))
+    def ebs_config(self) -> "EmrClusterCoreInstanceGroupEbsConfigList":
+        return typing.cast("EmrClusterCoreInstanceGroupEbsConfigList", jsii.get(self, "ebsConfig"))
 
     @builtins.property
     @jsii.member(jsii_name="id")
@@ -7085,8 +5766,8 @@ class EmrClusterPlacementGroupConfig:
         placement_strategy: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param instance_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_role EmrCluster#instance_role}.
-        :param placement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#placement_strategy EmrCluster#placement_strategy}.
+        :param instance_role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_role EmrCluster#instance_role}.
+        :param placement_strategy: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#placement_strategy EmrCluster#placement_strategy}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a77b4ac88e48f88f9af107f8f3990e15f9af075f351915bfa01867beea3e5704)
@@ -7100,13 +5781,13 @@ class EmrClusterPlacementGroupConfig:
 
     @builtins.property
     def instance_role(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#instance_role EmrCluster#instance_role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#instance_role EmrCluster#instance_role}.'''
         result = self._values.get("instance_role")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def placement_strategy(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#placement_strategy EmrCluster#placement_strategy}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#placement_strategy EmrCluster#placement_strategy}.'''
         result = self._values.get("placement_strategy")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7280,9 +5961,9 @@ class EmrClusterStep:
         name: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param action_on_failure: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#action_on_failure EmrCluster#action_on_failure}.
-        :param hadoop_jar_step: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#hadoop_jar_step EmrCluster#hadoop_jar_step}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.
+        :param action_on_failure: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#action_on_failure EmrCluster#action_on_failure}.
+        :param hadoop_jar_step: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#hadoop_jar_step EmrCluster#hadoop_jar_step}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e333e18c74a08e313cc82f2a72499808e84de0036fe190ff28bdfb57147f29ea)
@@ -7299,7 +5980,7 @@ class EmrClusterStep:
 
     @builtins.property
     def action_on_failure(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#action_on_failure EmrCluster#action_on_failure}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#action_on_failure EmrCluster#action_on_failure}.'''
         result = self._values.get("action_on_failure")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7307,13 +5988,13 @@ class EmrClusterStep:
     def hadoop_jar_step(
         self,
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterStepHadoopJarStep"]]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#hadoop_jar_step EmrCluster#hadoop_jar_step}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#hadoop_jar_step EmrCluster#hadoop_jar_step}.'''
         result = self._values.get("hadoop_jar_step")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["EmrClusterStepHadoopJarStep"]]], result)
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#name EmrCluster#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7349,10 +6030,10 @@ class EmrClusterStepHadoopJarStep:
         properties: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         '''
-        :param args: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#args EmrCluster#args}.
-        :param jar: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#jar EmrCluster#jar}.
-        :param main_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#main_class EmrCluster#main_class}.
-        :param properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#properties EmrCluster#properties}.
+        :param args: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#args EmrCluster#args}.
+        :param jar: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#jar EmrCluster#jar}.
+        :param main_class: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#main_class EmrCluster#main_class}.
+        :param properties: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#properties EmrCluster#properties}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__3ceea1cddce24509da9946357737728a551b44b41cc0b9c29ee30f0ac12ee51a)
@@ -7372,25 +6053,25 @@ class EmrClusterStepHadoopJarStep:
 
     @builtins.property
     def args(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#args EmrCluster#args}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#args EmrCluster#args}.'''
         result = self._values.get("args")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def jar(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#jar EmrCluster#jar}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#jar EmrCluster#jar}.'''
         result = self._values.get("jar")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def main_class(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#main_class EmrCluster#main_class}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#main_class EmrCluster#main_class}.'''
         result = self._values.get("main_class")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def properties(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/emr_cluster#properties EmrCluster#properties}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/emr_cluster#properties EmrCluster#properties}.'''
         result = self._values.get("properties")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -7792,26 +6473,12 @@ __all__ = [
     "EmrClusterMasterInstanceFleet",
     "EmrClusterMasterInstanceFleetInstanceTypeConfigs",
     "EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations",
-    "EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsList",
-    "EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurationsOutputReference",
     "EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig",
-    "EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigList",
-    "EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfigOutputReference",
-    "EmrClusterMasterInstanceFleetInstanceTypeConfigsList",
-    "EmrClusterMasterInstanceFleetInstanceTypeConfigsOutputReference",
     "EmrClusterMasterInstanceFleetLaunchSpecifications",
     "EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification",
-    "EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationList",
-    "EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecificationOutputReference",
-    "EmrClusterMasterInstanceFleetLaunchSpecificationsOutputReference",
     "EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification",
-    "EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationList",
-    "EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecificationOutputReference",
-    "EmrClusterMasterInstanceFleetOutputReference",
     "EmrClusterMasterInstanceGroup",
     "EmrClusterMasterInstanceGroupEbsConfig",
-    "EmrClusterMasterInstanceGroupEbsConfigList",
-    "EmrClusterMasterInstanceGroupEbsConfigOutputReference",
     "EmrClusterMasterInstanceGroupOutputReference",
     "EmrClusterPlacementGroupConfig",
     "EmrClusterPlacementGroupConfigList",
@@ -8898,189 +7565,12 @@ def _typecheckingstub__33ce82fffc59a063076576015ba8cb603c44e508a4ff69fa9f4656f2c
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a05fa40bcfb9c2c5e67ec6af9ce9d69c466e2bbcaf69e8b339e145e284b3f219(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__61488efa31eb65a4f8d9e3cba162087181ba57293734bd8e93607caa1839b85e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__851ad567eb1d006eef67e8016b2aacfd2dea427cf0125fe8d829801919f78330(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3fe089aa70a84fc02a37dae259c6e85cf45490b013a85d565f2efc5cc9ce6829(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c2cd869a297d6af4cc6dec04281bf26bbe728e499704bab2d74cb7736abb1a14(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f8cadfcbccb7d08d35b05edfdb8d6ad9b3cbc2f3d9df32eee42bd7aac3394d50(
-    value: typing.Mapping[builtins.str, builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__45571b70ac7c04bd4339d66be0e653a73d77c789c1cf845476247b05478d1d08(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__ff2a5924cd1db43ad4d9a86ae2da23bd7b69f1c5bff45496cfd46a51b5f7249d(
     *,
     size: jsii.Number,
     type: builtins.str,
     iops: typing.Optional[jsii.Number] = None,
     volumes_per_instance: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5488b9f4cd40655be2bab31483b5005cd4e6ed130b27a0486ff7429600a6e56b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e60016fb51cf9bc52b8e776e1c76bd044a7a715a460adc740dc7c4feb2a5ee65(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ed6f7d0c159c4fcc17707faa30a7e25f425c87109ed8f264213c821c6e1a67b8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2b26894762bc3a6a4283c6dddd60f785e9c11671ae0e43d25ff45eb872edb093(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__399d9f0f432b869d432e376b675c819bce9bc174e2da6ccbab79c81be026cc87(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1fadcff7bdc175e3e112063f7a4034f7fa94d851f34c063d46b0975cf106a54d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__270e5cbb852ccf308189507d679d522cbe83d4d16186da290293c29925f240d1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b1b27b09a9f99b493702ae21f16840766c7b65dfb1b6047c19e898617190abe(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__48cd197d00bfc492ac8af92177f15e435b452cd20d6ef091b5cdc4d5df3e98a9(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__11e139d3f9065cf460e6896bc2263b1ea6fc71758cf7eb3e60688c4b2f65fb44(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__57cf9d984236677b6ff5b4f0f043b634f720453f9b39a518d3e3f430161d6fce(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0fadb6456c83ce5b42408e9872b8671a37da409ab2e52658611373e47347d0a4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[EmrClusterMasterInstanceFleetInstanceTypeConfigs]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c3345b0b58e3faba94fac339781f37371b00adc75caa870fa53082c65fdb2ff2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__79425a33b571591dc0822a0e64dc5102f3f4841d9eb118bf7ffe25f78a079a85(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[EmrClusterMasterInstanceFleetInstanceTypeConfigsConfigurations, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5a12973b0a90ef98e333e82736738aebe5de290123c00e8c2059d96b606a984c(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[EmrClusterMasterInstanceFleetInstanceTypeConfigsEbsConfig, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__15e0dc58e8e24a78f62f4ea42bb550a6ac0cc93280f7e65fe071545808b50577(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__25ab1bd5468ab803f9479846896c5cf4b3190facd3d8be5b9608a1188848abdf(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9baf49f5d8a9080fd39792548235293e1caae2622ef95b8de8f51624b6af7d20(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c371a3c85e2ac369389f242cf531a24f1c3774e6453c52b3827e40716a232fe(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ad73fb8557da302022df6cf42b0c966bb5ab634782393602e7e2a3fd683b8761(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, EmrClusterMasterInstanceFleetInstanceTypeConfigs]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -9100,174 +7590,12 @@ def _typecheckingstub__218b55427cc14c9da4c9b5e5da63d63fff750931faa5881e5e340b7c7
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__85d9bb6f136e2031889c5fcc1dbdd7a49f685b1e9931feff542f40b30a36535a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0e3be09e9d73044e21e05367d5409611fbaaf8c00995b98ed7cde8711734d8aa(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4435a37bc3e957505e0714832a1eda0a247bfbda244189d7bd92237891d9d06d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b5341ba7ac7c5d084b1366b7ab236b2e936773bb8dd06d9f553593a33517e7fb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__29cad205b2c0b2d1f6d1baa456d0200a2303ce2c52f17d583c980f3d4ee64f7c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a263608296d89533efd8dbbaf6793acd0cdd9b69d5252161918d15f286e398df(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fcbf32f24916f41d1f9b96dc3dbe60ab19d8844e0ecf5744757b5309f1513fff(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f3b83d852a7d188e88fda76143d37982766df6a06be282565060b5cbb104e41(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[EmrClusterMasterInstanceFleetLaunchSpecificationsOnDemandSpecification, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0d6445498503806ebc70e8506d2d19c53207ac79aeeba1a1ed319f5133b357e7(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b9d2443d88abcdfc7f2d27f88ea5efa26bc340c5b71db22c408d1c3de73bfb78(
-    value: typing.Optional[EmrClusterMasterInstanceFleetLaunchSpecifications],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__4f91e3541108ec983b330e2584f7839b328211b38233e8de3f5df1525331de78(
     *,
     allocation_strategy: builtins.str,
     timeout_action: builtins.str,
     timeout_duration_minutes: jsii.Number,
     block_duration_minutes: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fa713674a380c76f1c62c6ead042895da3472e3ec4ad91f950160733b751d940(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__827eb3cf7be9f8ae9ca7bba21f045a51a9ab5c94d5d6f1b14b8b97935c03e443(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d81b3f56580c3e3a2acc8626415a9eba2993f079c1dd2175e36dc615596fe764(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f8ea7782bec51a44516dd19acdcbecf1293b0d4f2d68d3f6e464ea37e1c92669(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__60f3523cfa3b908c88ace1118351ecc7d0df49b5c8be8f4eb674de191b756126(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__350ea5546e2a672fb8806f8b9eba6893ef6ea0f405dc5e65e29b4700fa5bbdf0(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__da93f5f52c20543f19152853b8b6252554b7881b3be88947e16e04d6c5b2201c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9479a475c8cbfdff1c53d49cb09bd6be0aab4ebf901e007a049165fcf1b7454(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7fcfb5f18a8f2f565b9e88109225d32062d1dfc39e6881926342c608d6582afc(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, EmrClusterMasterInstanceFleetLaunchSpecificationsSpotSpecification]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a3f48c01d4b807e06e24dc4ccbf98a51a588800cbddd7d4a5db959c4d39ab0f0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b60a6dd9b5e539f05b74848ec6748f5626b0b2156c2804f75ea549785a31c26f(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[EmrClusterMasterInstanceFleetInstanceTypeConfigs, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e99458c7f19fa5624a9cfd12a3eb17dbac78cdda3e5895d81c1ce129a8052de1(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e695410fea80bdd1fac44530d6975279f74749dc069d7319c344fda3a4cb5b8(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b96966ba2e9b828253456492b69ebbfec6eda2e5aafc5ea8d946efd9071d189(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a2cc4680290ffe8f78a58086cc7efbb6070a9061a9387df757ca8f5c83f5d99e(
-    value: typing.Optional[EmrClusterMasterInstanceFleet],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -9290,71 +7618,6 @@ def _typecheckingstub__a5cd77075249ff94bad4418a8e14ca62d19ef64f321089d3c37c4d815
     iops: typing.Optional[jsii.Number] = None,
     throughput: typing.Optional[jsii.Number] = None,
     volumes_per_instance: typing.Optional[jsii.Number] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0cdb6f08023de12140a55bdb68d5f3fd19def3c5806234b41cc82ab2d146be8e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__296c5ab45d4362827360b3af4cb90f4772a564c5e26c696d18940af299abd599(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a48f09934a9c28c041a55eed4746d74392ce1629c4e165ecb51cd8f46fdd25e9(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[EmrClusterMasterInstanceGroupEbsConfig]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__20dc118de4d7d5fe5592a718dd017f74b94ef043121253bf8deac1208ce7d2f0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8d3d68518a88578901908f461ba3ebee9df0f678ea8b51dcd9d87c2c652148ef(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8ee57c137631f2f4dff70589c85f89120bdda5ae18bd10e223266e023d107185(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b6253876ee9246e319e36bf6f1ca5a88752755275e45472e295eeaa74fa32b5d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aa85cffd1a8902fe2f12a06b34a9064055a3ea8a300a94be759cefe2c6e1ca58(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2223138cdb4e03218c84745302e823c0124b7b21a2c786e8a18cb583fe6d7348(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d4031dbe2e9965ce7cbee656fcff810f668cb1646317611a6e4699db82af874b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, EmrClusterMasterInstanceGroupEbsConfig]],
 ) -> None:
     """Type checking stubs"""
     pass

@@ -1,7 +1,7 @@
 r'''
 # `aws_config_connector`
 
-Refer to the Terraform Registry for docs: [`aws_config_connector`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector).
+Refer to the Terraform Registry for docs: [`aws_config_connector`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class ConfigConnector(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.configConnector.ConfigConnector",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector aws_config_connector}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector aws_config_connector}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class ConfigConnector(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector aws_config_connector} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector aws_config_connector} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param connector_configuration: connector_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#connector_configuration ConfigConnector#connector_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#region ConfigConnector#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#tags ConfigConnector#tags}.
+        :param connector_configuration: connector_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#connector_configuration ConfigConnector#connector_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#region ConfigConnector#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#tags ConfigConnector#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class ConfigConnector(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the ConfigConnector to import.
-        :param import_from_id: The id of the existing ConfigConnector that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing ConfigConnector that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the ConfigConnector to import is found.
         '''
         if __debug__:
@@ -264,9 +264,9 @@ class ConfigConnectorConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param connector_configuration: connector_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#connector_configuration ConfigConnector#connector_configuration}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#region ConfigConnector#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#tags ConfigConnector#tags}.
+        :param connector_configuration: connector_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#connector_configuration ConfigConnector#connector_configuration}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#region ConfigConnector#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#tags ConfigConnector#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -376,7 +376,7 @@ class ConfigConnectorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ConfigConnectorConnectorConfiguration"]]]:
         '''connector_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#connector_configuration ConfigConnector#connector_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#connector_configuration ConfigConnector#connector_configuration}
         '''
         result = self._values.get("connector_configuration")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ConfigConnectorConnectorConfiguration"]]], result)
@@ -385,14 +385,14 @@ class ConfigConnectorConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#region ConfigConnector#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#region ConfigConnector#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#tags ConfigConnector#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#tags ConfigConnector#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -420,7 +420,7 @@ class ConfigConnectorConnectorConfiguration:
         azure: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["ConfigConnectorConnectorConfigurationAzure", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param azure: azure block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#azure ConfigConnector#azure}
+        :param azure: azure block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#azure ConfigConnector#azure}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__bf47d946f1f2f1ceda9f59a549608a9aa5aae83400d965174a20214b86ab083d)
@@ -435,7 +435,7 @@ class ConfigConnectorConnectorConfiguration:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ConfigConnectorConnectorConfigurationAzure"]]]:
         '''azure block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#azure ConfigConnector#azure}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#azure ConfigConnector#azure}
         '''
         result = self._values.get("azure")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["ConfigConnectorConnectorConfigurationAzure"]]], result)
@@ -468,8 +468,8 @@ class ConfigConnectorConnectorConfigurationAzure:
         tenant_identifier: builtins.str,
     ) -> None:
         '''
-        :param client_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#client_identifier ConfigConnector#client_identifier}.
-        :param tenant_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#tenant_identifier ConfigConnector#tenant_identifier}.
+        :param client_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#client_identifier ConfigConnector#client_identifier}.
+        :param tenant_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#tenant_identifier ConfigConnector#tenant_identifier}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__78e8bce542665b9854d2713822de74ed830ff470467d419109bb477c1eaf49bb)
@@ -482,14 +482,14 @@ class ConfigConnectorConnectorConfigurationAzure:
 
     @builtins.property
     def client_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#client_identifier ConfigConnector#client_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#client_identifier ConfigConnector#client_identifier}.'''
         result = self._values.get("client_identifier")
         assert result is not None, "Required property 'client_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def tenant_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/config_connector#tenant_identifier ConfigConnector#tenant_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/config_connector#tenant_identifier ConfigConnector#tenant_identifier}.'''
         result = self._values.get("tenant_identifier")
         assert result is not None, "Required property 'tenant_identifier' is missing"
         return typing.cast(builtins.str, result)

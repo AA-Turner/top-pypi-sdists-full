@@ -141,3 +141,12 @@ def test_deserialize_to_recurrence_regression():
 
     obj = deserialize('DTSTART:20201015T000000\nRRULE:FREQ=WEEKLY;COUNT=30;INTERVAL=1;WKST=MO')
     Recurrence.objects.create_from_recurrence_object(obj)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('weekday', ['MO', '1TU', '-1FR'])
+def test_create_from_recurrence_object_byday(weekday):
+    rule = f'RRULE:FREQ=MONTHLY;BYDAY={weekday}'
+    saved = Recurrence.objects.create_from_recurrence_object(deserialize(rule))
+
+    assert recurrence.serialize(saved.to_recurrence_object()) == rule

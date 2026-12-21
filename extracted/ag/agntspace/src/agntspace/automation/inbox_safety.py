@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 INTERRUPTED = ("filing", "reversing")
 OPEN = (*INTERRUPTED, "undo_pending")
 TTL = 15 * 60
+REVIEW_SECONDS = 5 * 60
 ACTIONS = ("confirm", "revoke", "undo", "cancel_undo", "reconcile", "finish")
 ERRORS = (ValueError, TypeError, KeyError, OSError, AttributeError, RecursionError)
 
@@ -245,6 +246,71 @@ class Safety:
         require(tickets)
         return queue._fingerprint((self.active["nonce"], self.active["pause"], tickets))
 
+    @staticmethod
+    def _require_later_change(original, current):
+        # A later system change time does not establish its cause. Compare
+        # every other field, including ID, content digest and modification time.
+        require(type(current["change_ns"]) is int and type(original["change_ns"]) is int)
+        require(current["change_ns"] > original["change_ns"])
+        require(current == {**original, "change_ns": current["change_ns"]})
+
+    def _review_candidate(self, token):
+        require(isinstance(token, str) and len(token) == 64 and not _pending(self.state))
+        (move,) = [m for m in self.moves if m["token"] == token]
+        require(move["state"] == "filed")
+        _, target = self._reverse_slots(move)
+        now = stamp(target)
+        self._require_later_change(move["after"], now)
+        return move, now
+
+    def _review_proof(self, move, current, issued):
+        return queue._fingerprint(
+            (
+                "review_undo",
+                self.active["nonce"],
+                self.active["pause"],
+                move["ticket"],
+                move["token"],
+                current,
+                issued,
+            )
+        )
+
+    def review_undo(self, token):
+        """One selected receipt only. Never hash a batch of files in preview."""
+        move, current = self._review_candidate(token)
+        issued = str(time.time_ns())
+        return {
+            "name": move["name"],
+            "channel": move["channel"],
+            "destination": move["destination"],
+            "size": current["size"],
+            "sha256": current["sha256"],
+            "issued_ns": issued,
+            "valid_seconds": REVIEW_SECONDS,
+            "proof": self._review_proof(move, current, issued),
+        }
+
+    def approve_undo(self, token, review):
+        require(isinstance(review, dict) and set(review) == {"proof", "issued_ns"})
+        issued = review["issued_ns"]
+        require(
+            isinstance(issued, str) and issued.isascii() and issued.isdigit() and len(issued) <= 20
+        )
+        proof = review["proof"]
+        require(isinstance(proof, str) and proof.isascii() and len(proof) == 64)
+        move, current = self._review_candidate(token)
+        require(secrets.compare_digest(proof, self._review_proof(move, current, issued)))
+        requested = time.time_ns()
+        require(0 <= requested - int(issued) < REVIEW_SECONDS * 10**9)
+        move.update(
+            state="undo_pending",
+            token=_nonce(),
+            requested_ns=requested,
+            reviewed_change_ns=current["change_ns"],
+        )
+        self.commit()
+
     def action(self, action, token):
         require(isinstance(token, str) and len(token) == 64 and token.isascii())
         if action == "finish":
@@ -277,6 +343,8 @@ class Safety:
             (move,) = [m for m in self.moves if m["token"] == token]
             if action == "cancel_undo":
                 require(move["state"] == "undo_pending")
+                if "reviewed_change_ns" in move:
+                    move["reviewed_change_ns"] = None
                 move["state"] = "filed"
             elif action == "undo":
                 require(move["state"] == "filed" and not _pending(self.state))
@@ -328,6 +396,7 @@ class Safety:
             "target": str(observed.target),
             "before": before,
             "parent": parent,
+            "reviewed_change_ns": None,
             "approval": permit["id"] if download else None,
         }
         self.moves.append(move)
@@ -366,7 +435,7 @@ class Safety:
         self.validate(channels, version, paused=True)
         return source, target
 
-    def _reverse_plan(self, move, *, locked=False):
+    def _reverse_slots(self, move):
         source, target = self._slots(move)
         require(
             not any(
@@ -379,8 +448,21 @@ class Safety:
             require(not any(os.path.lexists(str(source) + ext) for ext in queue._PARTIALS))
         require(queue._check_file(target)[0] == "ready")
         require(same_item(move["before"], move["after"]))
+        return source, target
+
+    @staticmethod
+    def _reverse_stamp(move):
+        if move.get("reviewed_change_ns") is not None:
+            require(move["state"] in ("undo_pending", "reversing"))
+            return {**move["after"], "change_ns": move["reviewed_change_ns"]}
+        return move["after"]
+
+    def _reverse_plan(self, move, *, locked=False):
+        source, target = self._reverse_slots(move)
+        if move.get("reviewed_change_ns") is not None:
+            require(0 <= time.time_ns() - move["requested_ns"] < REVIEW_SECONDS * 10**9)
         if not locked:
-            require(stamp(target) == move["after"])
+            require(stamp(target) == self._reverse_stamp(move))
         return source, target
 
     def _complete(self, move, source, target, *, reverse):
@@ -404,7 +486,19 @@ class Safety:
         previous, following = (target, source) if reverse else (source, target)
         if os.path.lexists(previous):
             require(not os.path.lexists(following))
-            require(stamp(previous) == move["after" if reverse else "before"])
+            expected = self._reverse_stamp(move) if reverse else move["before"]
+            current = stamp(previous)
+            if reverse and current != expected:
+                # The provider may update metadata again between the durable
+                # reversing intent and the rename lock. Reopen review only.
+                # Never adopt the new stamp or carry forward the old approval.
+                self._reverse_slots(move)
+                self._require_later_change(expected, current)
+                require(stamp(previous) == current and not os.path.lexists(following))
+            else:
+                require(current == expected)
+            if "reviewed_change_ns" in move:
+                move["reviewed_change_ns"] = None
             move["state"] = "filed" if reverse else "cancelled"
         else:
             self._complete(move, source, target, reverse=reverse)
@@ -424,7 +518,7 @@ class Safety:
             self._reverse_plan(move, locked=True)
             require(not self.owner.paused())
 
-        authority.transfer(target, source, move["after"], verify)
+        authority.transfer(target, source, self._reverse_stamp(move), verify)
         self._complete(move, source, target, reverse=True)
         self.commit()
         return True

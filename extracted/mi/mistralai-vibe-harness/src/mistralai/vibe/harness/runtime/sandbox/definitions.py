@@ -497,8 +497,8 @@ class SandboxCheckpointing(Protocol):
     """A sandbox whose provider checkpoints its disk while it runs, and creates a sandbox from a
     checkpoint.
 
-    A driver implements this to have the Session checkpoint its sandbox and, after a loss,
-    create the replacement from the last checkpoint.
+    A driver implements this to have the Session checkpoint its sandbox and create a lost sandbox's
+    replacement from the last checkpoint.
     """
 
     @property
@@ -545,6 +545,41 @@ class SandboxCheckpointOwner(Protocol):
         self, identity: SandboxProvisioningIdentity, checkpoint_id: str, owner: str
     ) -> None:
         """``create_from_checkpoint`` for a checkpoint that ``owner`` took."""
+        ...
+
+
+@runtime_checkable
+class SandboxCheckpointDeleting(Protocol):
+    """A ``SandboxCheckpointing`` sandbox whose provider deletes a checkpoint on request.
+
+    The Session deletes each checkpoint a newer one replaces, and its last one when it ends for
+    good. A driver without it leaves them to the provider's own expiry.
+    """
+
+    async def delete_checkpoint(self, checkpoint: "SandboxCheckpoint") -> bool:
+        """Delete a checkpoint the Session no longer needs, as its ``owner`` when it names one;
+        True once it is gone.
+
+        False, deleting nothing, while a sandbox still uses it, such as the checkpoint it was
+        created from or is paused on. One already gone counts as deleted.
+
+        Must work after this driver's sandbox is deleted: the Session's end deletes its
+        checkpoints through it.
+        """
+        ...
+
+
+@runtime_checkable
+class SandboxCheckpointFinding(Protocol):
+    """A ``SandboxCheckpointing`` sandbox whose provider finds a Session's checkpoints by the
+    ``session_id`` each was taken for.
+
+    A revived Session, started again under its own id after its run ended, carries no checkpoint:
+    its first sandbox is created from the one this finds.
+    """
+
+    async def find_checkpoint(self, session_id: str) -> "SandboxCheckpoint | None":
+        """The Session's newest checkpoint, or None; one that raises counts as none found."""
         ...
 
 
@@ -777,6 +812,8 @@ __all__ = [
     "NoSandboxDefinition",
     "ReadySandbox",
     "SandboxCheckpoint",
+    "SandboxCheckpointDeleting",
+    "SandboxCheckpointFinding",
     "SandboxCheckpointJobs",
     "SandboxCheckpointLoss",
     "SandboxCheckpointRequest",

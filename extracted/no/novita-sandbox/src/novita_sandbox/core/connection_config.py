@@ -128,7 +128,9 @@ class ConnectionConfig:
             "X-Novita-SDK-Version": package_version,
         }
         self.__extra_sandbox_headers = extra_sandbox_headers or {}
-        # Existing RPC clients keep this dictionary by reference.
+        # One shared, mutable header dict handed to every envd RPC/HTTP client
+        # built from this config. Adopting an envd access token updates it in
+        # place, so clients created earlier pick up the new token.
         self.__sandbox_headers: Dict[str, str] = {
             **self.headers,
             **self.__extra_sandbox_headers,
@@ -240,8 +242,12 @@ class ConnectionConfig:
         return self.__sandbox_headers
 
     def set_envd_access_token(self, token: Optional[str]) -> None:
-        """Update envd authentication without clearing it for missing credentials."""
-        if isinstance(token, str) and token:
+        """Adopt an envd access token reported by connect or reset.
+
+        RPC clients share this mapping. Update it in place on rotation,
+        keeping the current token if the response omitted the field.
+        """
+        if token:
             self.__extra_sandbox_headers["X-Access-Token"] = token
             self.__sandbox_headers["X-Access-Token"] = token
 

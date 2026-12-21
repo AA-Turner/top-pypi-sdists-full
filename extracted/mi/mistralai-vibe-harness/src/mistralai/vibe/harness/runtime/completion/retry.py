@@ -1,19 +1,80 @@
 """Retry configuration and stream-open exhaustion errors."""
 
 import json
-from typing import Annotated
+from enum import StrEnum
+from typing import Annotated, Final, Self
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, model_validator
 
+from ...session_values import EXPERIMENTAL
 from ..model import RuntimeModel
 from .models import CompletionError, CompletionFailure
 
+# The `CompletionFailure.details` key that says which limit stopped the stream-open retries.
+RETRY_STOPPED_BY = "retry_stopped_by"
+
+_BASE_BACKOFF_SECONDS: Final = 0.5
+_MAX_BACKOFF_SECONDS: Final = 4.0
+_MAX_JITTER_SECONDS: Final = 1.0
+
+
+class RetryStopReason(StrEnum):
+    """The limit that stopped the retries.
+
+    The `stop_reason` log field, and the `retry_stopped_by` detail when the total wait stopped them.
+    """
+
+    MAX_ATTEMPTS = "max_attempts"
+    MAX_TOTAL_WAIT = "max_total_wait"
+    WAKE_WINDOW = "wake_window"
+
 
 class RetryConfig(RuntimeModel):
-    """Provider-owned retry settings for initial stream acquisition."""
+    """Provider-owned retry settings for initial stream acquisition.
+
+    Each wait is the backoff, or the provider's Retry-After, plus random jitter. After a
+    machine sleep, the local runtime's backoff and wake window replace the configured backoff
+    and attempts until the window ends.
+    """
 
     max_attempts: Annotated[int, Field(ge=1)] = 5
     retry_after_max_wait_seconds: Annotated[float, Field(ge=0.5)] = 3600.0
+    # Left out of the payload at their defaults: the runtime that parses it may be on an earlier
+    # release, which forbids them and reads a missing field as its own default.
+    base_backoff_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = Field(
+        default=_BASE_BACKOFF_SECONDS,
+        exclude_if=lambda seconds: seconds == _BASE_BACKOFF_SECONDS,
+        json_schema_extra=EXPERIMENTAL,
+    )
+    """The backoff before the first retry, doubled for each retry after it."""
+    max_backoff_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = Field(
+        default=_MAX_BACKOFF_SECONDS,
+        exclude_if=lambda seconds: seconds == _MAX_BACKOFF_SECONDS,
+        json_schema_extra=EXPERIMENTAL,
+    )
+    """The longest backoff, at least `base_backoff_seconds`. The jitter is added after it."""
+    max_jitter_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = Field(
+        default=_MAX_JITTER_SECONDS,
+        exclude_if=lambda seconds: seconds == _MAX_JITTER_SECONDS,
+        json_schema_extra=EXPERIMENTAL,
+    )
+    """The most random jitter added to each wait, a Retry-After's included."""
+    max_total_wait_seconds: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = Field(
+        default=None, exclude_if=lambda seconds: seconds is None, json_schema_extra=EXPERIMENTAL
+    )
+    """Stop before a wait that would bring the waits of one stream open past this. Time spent
+    in attempts does not count, and a deployed agent does not run the call again. None: no
+    limit."""
+
+    @model_validator(mode="after")
+    def _check_backoff(self) -> Self:
+        # Otherwise every backoff would silently be `max_backoff_seconds`.
+        if self.base_backoff_seconds > self.max_backoff_seconds:
+            raise ValueError(
+                f"base_backoff_seconds ({self.base_backoff_seconds:g}) must not exceed "
+                f"max_backoff_seconds ({self.max_backoff_seconds:g})"
+            )
+        return self
 
 
 _PROVIDER_ERROR_DETAIL_MAX_CHARS = 500
@@ -122,6 +183,66 @@ def failure_after_retries(failure: CompletionFailure, attempts: int) -> Completi
         return failure
     return failure.model_copy(
         update={"message": retried_failure_message(failure.message, attempts)}
+    )
+
+
+# The `CompletionFailure.details` reason of a call the provider failed with HTTP 500 on as many
+# activity attempts in a row as allowed (`http_500_streak_failure`).
+REPEATED_PROVIDER_ERROR_REASON = "repeated_provider_error"
+_HTTP_500: Final = 500
+
+
+class Http500Streak(RuntimeModel):
+    """The activity attempts in a row whose call the provider failed with HTTP 500.
+
+    `attempt` is the attempt that failed last: only the attempt right after it continues the
+    run, so an attempt that ended otherwise, as on a worker crash or a timeout, starts it again.
+    """
+
+    attempts: Annotated[int, Field(ge=1)]
+    attempt: Annotated[int, Field(ge=1)]
+
+
+def http_500_streak(
+    failure: CompletionFailure, prior: Http500Streak | None, attempt: int
+) -> Http500Streak | None:
+    """Return the run after `failure`, the temporary failure of activity attempt `attempt`.
+
+    Only an HTTP 500 counts, and any other failure ends the run: an outage's 429, 502, 503 or
+    504 is retried for as long as the budget allows.
+    """
+    if failure.status_code != _HTTP_500:
+        return None
+    attempts = prior.attempts + 1 if prior is not None and prior.attempt == attempt - 1 else 1
+    return Http500Streak(attempts=attempts, attempt=attempt)
+
+
+def http_500_streak_failure(
+    failure: CompletionFailure, streak: Http500Streak | None, max_attempts: int
+) -> CompletionFailure | None:
+    """Return `failure` as the call's last when `streak` reached `max_attempts` (0: never).
+
+    Such a call is not run again, though budget is left: a request the provider keeps failing
+    with HTTP 500 would fail the same way. The failure stays retryable, since a provider outage
+    that answers HTTP 500 looks the same and ends. The caller says the call was retried
+    (`failure_after_retries`), as for any last attempt.
+    """
+    if max_attempts < 1 or streak is None or streak.attempts < max_attempts:
+        return None
+    details: dict[str, JsonValue] = (
+        dict(failure.details) if isinstance(failure.details, dict) else {}
+    )
+    details.update({"reason": REPEATED_PROVIDER_ERROR_REASON, "attempts": streak.attempts})
+    message = failure.message
+    if not message.endswith((".", "!", "?")):
+        message += "."
+    return failure.model_copy(
+        update={
+            "message": (
+                f"{message} It failed with HTTP 500 on {streak.attempts} attempts in a row."
+            ),
+            "details": details,
+        }
     )
 
 

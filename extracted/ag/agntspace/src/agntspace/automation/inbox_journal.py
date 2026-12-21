@@ -180,6 +180,10 @@ def _projected(state: dict) -> dict:
                 "reversed_ns": largest,
                 "reconciled_ns": largest,
             }
+            # Only reserve this extra field on receipts that support it. An
+            # old full journal must still be able to pause and reverse normally.
+            if "reviewed_change_ns" in move:
+                move["reviewed_change_ns"] = largest
         moves.append(move)
     return {**state, "moves": moves, "active": active}
 

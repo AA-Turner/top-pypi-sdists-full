@@ -29,30 +29,11 @@ def _to_text(v) -> str:
     except Exception: return str(v)
 
 
-def _retryable(status_code, error_type, code, message) -> bool:
-    if isinstance(status_code, int) and (status_code >= 500 or status_code in (408, 409, 425, 429)): return True
-    t, c, m = str(error_type or "").lower(), str(code or "").lower(), (message or "").lower()
-    hints = ("server_error", "internal", "overload", "rate_limit", "timeout", "unavailable", "temporar")
-    if any(h in t for h in hints) or any(h in c for h in hints): return True
-    return any(h in m for h in ("try again", "server error", "temporar", "timeout", "overloaded", "unavailable", "rate limit"))
-
-
 def _req_id(headers) -> str:
     if headers is None: return ""
     for k in ("x-request-id", "request-id", "anthropic-request-id", "x-goog-request-id"):
         if v := headers.get(k): return str(v)
     return ""
-
-
-def _parse_sse_error_event(event) -> AttrDict:
-    raw = event
-    e = event.get("error") if isinstance(event, dict) and isinstance(event.get("error"), dict) else (
-        event if isinstance(event, dict) else {"message": _to_text(event)})
-    msg = str(e.get("message") or e.get("detail") or _to_text(e))
-    et = str(e.get("type") or e.get("status") or "")
-    code = e.get("code")
-    if (code is None or isinstance(code, int)) and isinstance(et, str) and et: code = et
-    return AttrDict(message=msg, type=et, code=code, raw=raw)
 
 
 class APIError(Exception):
@@ -84,9 +65,17 @@ class APIError(Exception):
         self.provider, self.model, self.endpoint = provider or "", model or "", endpoint or ""
         self.status_code, self.error_type, self.code = status_code, error_type or "", code
         self.request_id = request_id or ""
-        self.retryable = _retryable(status_code, self.error_type, self.code, self.message) if retryable is None else bool(retryable)
+        self.retryable = self._retryable() if retryable is None else bool(retryable)
         self.raw, self.response = raw, response
         super().__init__(self.__str__())
+
+    def _retryable(self):
+        status = self.status_code
+        if isinstance(status, int) and (status >= 500 or status in (408, 409, 425, 429)): return True
+        t,c,m = str(self.error_type).lower(), str(self.code).lower(), self.message.lower()
+        hints = ("server_error", "internal", "overload", "rate_limit", "timeout", "unavailable", "temporar")
+        if any(h in t or h in c for h in hints): return True
+        return any(h in m for h in ("try again", "server error", "temporar", "timeout", "overloaded", "unavailable", "rate limit"))
 
     def with_context(
         self, *,
@@ -115,9 +104,13 @@ def api_error_from_event(
     endpoint:str="", # Endpoint path
 ) -> APIError:       # Normalized `APIError` with inferred `retryable`
     "Build an `APIError` from a provider SSE error event payload."
-    parsed = _parse_sse_error_event(event)
-    return APIError(parsed.message, provider=provider, model=model, endpoint=endpoint,
-        error_type=parsed.type, code=parsed.code, raw=parsed.raw)
+    err = event if isinstance(event, dict) else {"message": _to_text(event)}
+    if isinstance(err.get("error"), dict): err = err["error"]
+    message = str(err.get("message") or err.get("detail") or _to_text(err))
+    typ = str(err.get("type") or err.get("status") or "")
+    code = err.get("code")
+    if typ and (code is None or isinstance(code, int)): code = typ
+    return APIError(message, provider=provider, model=model, endpoint=endpoint, error_type=typ, code=code, raw=event)
 
 
 @patch

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     )
     from cayu.tasks.operations import TaskCreationOperation
     from cayu.tasks.restart import AbandonedTaskRestartRequest
-    from cayu.tasks.series import TaskSeries, TaskSeriesState
+    from cayu.tasks.series import TaskSeries, TaskSeriesReconciliation, TaskSeriesState
 from cayu._clock import normalize_utc_datetime
 from cayu.runtime._durable_worker_loop import (
     DurableWorkerDemandPolicy,
@@ -352,6 +352,9 @@ class TaskStore(ABC):
     # Retention-purpose closure claims and both monotonic epoch methods.
     # Deletion-only closure support does not imply this capability.
     supports_session_retention_epochs: ClassVar[bool] = False
+    # ``advance_session_retention_epoch`` accepts ``release_plan_id``. Without it, a
+    # failed abandonment releases its claim by fencing the session's epoch instead.
+    supports_session_retention_plan_release: ClassVar[bool] = False
     verified_work_mutations_are_cancellation_quiescent: ClassVar[bool] = False
     service_durability: RuntimeStoreDurability = RuntimeStoreDurability.UNVERIFIED
 
@@ -1054,11 +1057,15 @@ class TaskStore(ABC):
         session_instance_id: str,
         run_epoch: int,
         expected_session_instance_id: str | None = None,
+        release_plan_id: str | None = None,
     ) -> None:
         """Fence older provisional retention claims and release their task admission.
 
         Call only after durable session admission, or after a failed abandonment
         whose atomic checkpoint still lacks its terminal abandonment record.
+        For the latter, a store declaring supports_session_retention_plan_release
+        receives release_plan_id, which also releases that plan's claim at the
+        requested epoch without fencing retries at the same epoch.
         The monotonic floor must reject delayed claims from older invocations.
         Replacing an incarnation compares against expected_session_instance_id,
         which must be read before checking the session store's current identity.
@@ -1462,7 +1469,9 @@ class TaskStore(ABC):
 
         raise NotImplementedError("This TaskStore does not support task retry keys.")
 
-    async def save_task_series(self, series: TaskSeries) -> TaskSeriesState:
+    async def save_task_series(
+        self, series: TaskSeries, *, requeue: bool = False
+    ) -> TaskSeriesState:
         """Store ``series`` (replacing its definition if it exists) and queue its next occurrence.
 
         A new series queues its first occurrence from ``start_at``; an existing one
@@ -1472,6 +1481,15 @@ class TaskStore(ABC):
         failed or cancelled) queues the next one in its own transaction, until the series
         is paused or deleted. Occurrences are ordinary managed scheduled tasks, as
         :func:`cayu.tasks.publish_next_occurrence` makes them.
+
+        ``requeue=True`` also moves the series to its new definition now: in the same
+        transaction, a queued occurrence that isn't due yet and isn't what the
+        definition would queue from now is cancelled (``error["code"]``
+        ``task_series_occurrence_withdrawn``), and an active series gets the
+        definition's first occurrence after now. One that is due, claimed, running or
+        on hold is kept, and the series follows the new definition when it ends. The
+        new occurrence never reuses a cancelled one's task id. Nothing is written when
+        neither the definition nor the queued occurrence would change.
         """
 
         raise NotImplementedError("This TaskStore does not support task series.")
@@ -1492,10 +1510,27 @@ class TaskStore(ABC):
 
         raise NotImplementedError("This TaskStore does not support task series.")
 
-    async def delete_task_series(self, series_id: str) -> bool:
-        """Delete a stored series; its tasks stay. Return whether it existed."""
+    async def delete_task_series(self, series_id: str, *, withdraw_queued: bool = False) -> bool:
+        """Delete a stored series; its tasks stay. Return whether it existed.
+
+        ``withdraw_queued=True`` also cancels its queued occurrence in the same
+        transaction, unless it is due, claimed, running or on hold.
+        """
 
         raise NotImplementedError("This TaskStore does not support task series.")
+
+    async def reconcile_task_series(
+        self, wanted: tuple[TaskSeries, ...], *, prefix: str
+    ) -> TaskSeriesReconciliation:
+        """Store ``wanted`` and retire every other series whose id starts with ``prefix``.
+
+        Call :func:`cayu.tasks.reconcile_task_series`, which checks the arguments. One
+        transaction saves each wanted series as ``save_task_series(requeue=True)`` does
+        and deletes the others as ``delete_task_series(withdraw_queued=True)`` does.
+        Calls for one prefix must run one after the other.
+        """
+
+        raise NotImplementedError("This TaskStore does not reconcile task series.")
 
     async def list_task_series(self, *, limit: int = 100, offset: int = 0) -> list[TaskSeriesState]:
         """Stored series in ``series_id`` order, ``limit`` (1 to 1000) from ``offset``."""

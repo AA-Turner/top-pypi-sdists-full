@@ -104,6 +104,7 @@ from cayu.evals.models import (
     WorkspaceFileProbe,
     WorkspaceStructuralProbe,
     _artifact_text_media_type_supported,
+    _last_validated_output_event,
     _model_instance_python_input,
     _trajectory_nodes,
     _validate_trajectory_record_contract,
@@ -2592,6 +2593,20 @@ async def _run_workflow_case_once_with_public_projection(
                     "Workflow target application manifest does not match its declared identity.",
                 )
             try:
+                # Read a factory app's bindings before each trial unless its own
+                # background task already refreshes them. A shared app can retain
+                # a snapshot from an earlier trial with a different binding.
+                reference = target.app._model_slots_reader
+                reader = runtime_app._model_slots_reader
+                if (
+                    reference is not None
+                    and reference.snapshot is not None
+                    and reader is not None
+                    and reader is not reference
+                    and reader._task is None
+                    and runtime_app.model_slots()
+                ):
+                    await reader.poll_once()
                 runtime_execution_profile_fingerprint = (
                     await runtime_app.inspect_run_execution_profile(
                         copy_run_request(target.request_base)
@@ -3382,6 +3397,7 @@ async def _run_session_case_once(
     transcript: tuple[Message, ...] = ()
     usage_summary: SessionUsageSummary | None = None
     final_output = ""
+    validated_answer: Event | None = None
     trajectory: Trajectory | None = None
     terminal_evidence: TerminalSessionEvidence | None = None
     capture_state = _CaptureState(bounds=SessionTrajectoryBounds(), strict=False)
@@ -3618,6 +3634,8 @@ async def _run_session_case_once(
                             )
                         approval_stop_unscored = not any(approval_stop_flags)
                     final_output = final_output_text(transcript)
+                    if retain_final_output:
+                        validated_answer = _last_validated_output_event(events)
                     probe_requirements = _collect_probe_requirements(case.assertions)
                     probes = await _capture_probes(
                         app, session, probe_requirements, fixture_workspace=fixture_workspace
@@ -4027,6 +4045,14 @@ async def _run_session_case_once(
             session_id=session_id,
             score=_trial_score(status, assertion_results),
             final_output=final_output if retain_final_output else "",
+            structured_output=(
+                None if validated_answer is None else validated_answer.payload.get("output")
+            ),
+            structured_output_is_null=(
+                validated_answer is not None
+                and "output" in validated_answer.payload
+                and validated_answer.payload["output"] is None
+            ),
             assertions=tuple(assertion_results),
             error=run_error,
             unavailable_reason=unavailable_reason,

@@ -1,7 +1,7 @@
 r'''
 # `aws_outposts_capacity_task`
 
-Refer to the Terraform Registry for docs: [`aws_outposts_capacity_task`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task).
+Refer to the Terraform Registry for docs: [`aws_outposts_capacity_task`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class OutpostsCapacityTask(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.outpostsCapacityTask.OutpostsCapacityTask",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task aws_outposts_capacity_task}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task aws_outposts_capacity_task}.'''
 
     def __init__(
         self,
@@ -71,18 +71,18 @@ class OutpostsCapacityTask(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task aws_outposts_capacity_task} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task aws_outposts_capacity_task} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param outpost_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#outpost_identifier OutpostsCapacityTask#outpost_identifier}.
-        :param asset_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#asset_id OutpostsCapacityTask#asset_id}.
-        :param instance_pool: instance_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instance_pool OutpostsCapacityTask#instance_pool}
-        :param instances_to_exclude: instances_to_exclude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instances_to_exclude OutpostsCapacityTask#instances_to_exclude}
-        :param order_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#order_id OutpostsCapacityTask#order_id}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#region OutpostsCapacityTask#region}
-        :param task_action_on_blocking_instances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#task_action_on_blocking_instances OutpostsCapacityTask#task_action_on_blocking_instances}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#timeouts OutpostsCapacityTask#timeouts}
+        :param outpost_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#outpost_identifier OutpostsCapacityTask#outpost_identifier}.
+        :param asset_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#asset_id OutpostsCapacityTask#asset_id}.
+        :param instance_pool: instance_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instance_pool OutpostsCapacityTask#instance_pool}
+        :param instances_to_exclude: instances_to_exclude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instances_to_exclude OutpostsCapacityTask#instances_to_exclude}
+        :param order_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#order_id OutpostsCapacityTask#order_id}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#region OutpostsCapacityTask#region}
+        :param task_action_on_blocking_instances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#task_action_on_blocking_instances OutpostsCapacityTask#task_action_on_blocking_instances}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#timeouts OutpostsCapacityTask#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -128,7 +128,7 @@ class OutpostsCapacityTask(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the OutpostsCapacityTask to import.
-        :param import_from_id: The id of the existing OutpostsCapacityTask that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing OutpostsCapacityTask that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the OutpostsCapacityTask to import is found.
         '''
         if __debug__:
@@ -173,8 +173,8 @@ class OutpostsCapacityTask(
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#create OutpostsCapacityTask#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#delete OutpostsCapacityTask#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#create OutpostsCapacityTask#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#delete OutpostsCapacityTask#delete}
         '''
         value = OutpostsCapacityTaskTimeouts(create=create, delete=delete)
 
@@ -418,14 +418,14 @@ class OutpostsCapacityTaskConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param outpost_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#outpost_identifier OutpostsCapacityTask#outpost_identifier}.
-        :param asset_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#asset_id OutpostsCapacityTask#asset_id}.
-        :param instance_pool: instance_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instance_pool OutpostsCapacityTask#instance_pool}
-        :param instances_to_exclude: instances_to_exclude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instances_to_exclude OutpostsCapacityTask#instances_to_exclude}
-        :param order_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#order_id OutpostsCapacityTask#order_id}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#region OutpostsCapacityTask#region}
-        :param task_action_on_blocking_instances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#task_action_on_blocking_instances OutpostsCapacityTask#task_action_on_blocking_instances}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#timeouts OutpostsCapacityTask#timeouts}
+        :param outpost_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#outpost_identifier OutpostsCapacityTask#outpost_identifier}.
+        :param asset_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#asset_id OutpostsCapacityTask#asset_id}.
+        :param instance_pool: instance_pool block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instance_pool OutpostsCapacityTask#instance_pool}
+        :param instances_to_exclude: instances_to_exclude block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instances_to_exclude OutpostsCapacityTask#instances_to_exclude}
+        :param order_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#order_id OutpostsCapacityTask#order_id}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#region OutpostsCapacityTask#region}
+        :param task_action_on_blocking_instances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#task_action_on_blocking_instances OutpostsCapacityTask#task_action_on_blocking_instances}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#timeouts OutpostsCapacityTask#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -548,14 +548,14 @@ class OutpostsCapacityTaskConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def outpost_identifier(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#outpost_identifier OutpostsCapacityTask#outpost_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#outpost_identifier OutpostsCapacityTask#outpost_identifier}.'''
         result = self._values.get("outpost_identifier")
         assert result is not None, "Required property 'outpost_identifier' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def asset_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#asset_id OutpostsCapacityTask#asset_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#asset_id OutpostsCapacityTask#asset_id}.'''
         result = self._values.get("asset_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -565,7 +565,7 @@ class OutpostsCapacityTaskConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OutpostsCapacityTaskInstancePool"]]]:
         '''instance_pool block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instance_pool OutpostsCapacityTask#instance_pool}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instance_pool OutpostsCapacityTask#instance_pool}
         '''
         result = self._values.get("instance_pool")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OutpostsCapacityTaskInstancePool"]]], result)
@@ -576,14 +576,14 @@ class OutpostsCapacityTaskConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OutpostsCapacityTaskInstancesToExclude"]]]:
         '''instances_to_exclude block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instances_to_exclude OutpostsCapacityTask#instances_to_exclude}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instances_to_exclude OutpostsCapacityTask#instances_to_exclude}
         '''
         result = self._values.get("instances_to_exclude")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["OutpostsCapacityTaskInstancesToExclude"]]], result)
 
     @builtins.property
     def order_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#order_id OutpostsCapacityTask#order_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#order_id OutpostsCapacityTask#order_id}.'''
         result = self._values.get("order_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -591,14 +591,14 @@ class OutpostsCapacityTaskConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#region OutpostsCapacityTask#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#region OutpostsCapacityTask#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def task_action_on_blocking_instances(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#task_action_on_blocking_instances OutpostsCapacityTask#task_action_on_blocking_instances}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#task_action_on_blocking_instances OutpostsCapacityTask#task_action_on_blocking_instances}.'''
         result = self._values.get("task_action_on_blocking_instances")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -606,7 +606,7 @@ class OutpostsCapacityTaskConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["OutpostsCapacityTaskTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#timeouts OutpostsCapacityTask#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#timeouts OutpostsCapacityTask#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["OutpostsCapacityTaskTimeouts"], result)
@@ -631,8 +631,8 @@ class OutpostsCapacityTaskConfig(_cdktn_78ede62e.TerraformMetaArguments):
 class OutpostsCapacityTaskInstancePool:
     def __init__(self, *, count: jsii.Number, instance_type: builtins.str) -> None:
         '''
-        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#count OutpostsCapacityTask#count}.
-        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instance_type OutpostsCapacityTask#instance_type}.
+        :param count: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#count OutpostsCapacityTask#count}.
+        :param instance_type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instance_type OutpostsCapacityTask#instance_type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__56dfb73b7a2d14cf296b649e7c7eeee11e3100c892af0f542c973b213e0efb11)
@@ -645,14 +645,14 @@ class OutpostsCapacityTaskInstancePool:
 
     @builtins.property
     def count(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#count OutpostsCapacityTask#count}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#count OutpostsCapacityTask#count}.'''
         result = self._values.get("count")
         assert result is not None, "Required property 'count' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def instance_type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instance_type OutpostsCapacityTask#instance_type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instance_type OutpostsCapacityTask#instance_type}.'''
         result = self._values.get("instance_type")
         assert result is not None, "Required property 'instance_type' is missing"
         return typing.cast(builtins.str, result)
@@ -809,7 +809,7 @@ class OutpostsCapacityTaskInstancePoolOutputReference(
 class OutpostsCapacityTaskInstancesToExclude:
     def __init__(self, *, instances: typing.Sequence[builtins.str]) -> None:
         '''
-        :param instances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instances OutpostsCapacityTask#instances}.
+        :param instances: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instances OutpostsCapacityTask#instances}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__29a6fcb2476ca4a69d7a44556c98468ba34fba9c3342bb8aecf5ce25e5b6bfc3)
@@ -820,7 +820,7 @@ class OutpostsCapacityTaskInstancesToExclude:
 
     @builtins.property
     def instances(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#instances OutpostsCapacityTask#instances}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#instances OutpostsCapacityTask#instances}.'''
         result = self._values.get("instances")
         assert result is not None, "Required property 'instances' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -965,8 +965,8 @@ class OutpostsCapacityTaskTimeouts:
         delete: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#create OutpostsCapacityTask#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#delete OutpostsCapacityTask#delete}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#create OutpostsCapacityTask#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#delete OutpostsCapacityTask#delete}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__da67798cbdd13f79c27b3db3df534e6a2468276c96ee0a42f96fbbde1596d08b)
@@ -982,7 +982,7 @@ class OutpostsCapacityTaskTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#create OutpostsCapacityTask#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#create OutpostsCapacityTask#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -991,7 +991,7 @@ class OutpostsCapacityTaskTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/outposts_capacity_task#delete OutpostsCapacityTask#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/outposts_capacity_task#delete OutpostsCapacityTask#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)

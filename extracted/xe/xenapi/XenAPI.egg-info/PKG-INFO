@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: XenAPI
-Version: 26.24.0
+Version: 26.25.0
 Summary: XenAPI SDK, for communication with XenServer.
 Home-page: https://xapi-project.github.io/
 Author: Xapi project developers and maintainers

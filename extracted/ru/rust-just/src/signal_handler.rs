@@ -8,7 +8,7 @@ pub(crate) struct SignalHandler {
 }
 
 impl SignalHandler {
-  pub(crate) fn install(verbosity: Verbosity) -> RunResult<'static> {
+  pub(crate) fn install(verbosity: Verbosity) -> RunResult {
     let mut instance = Self::instance();
     instance.verbosity = verbosity;
     if !instance.initialized {
@@ -114,10 +114,10 @@ impl SignalHandler {
   pub(crate) fn spawn<T>(
     mut command: Command,
     f: impl Fn(process::Child) -> io::Result<T>,
-  ) -> (io::Result<T>, Option<Signal>) {
+  ) -> (SpawnResult<T>, Option<Signal>) {
     let mut instance = Self::instance();
 
-    let child = match command.spawn() {
+    let child = match command.spawn_ext() {
       Err(err) => return (Err(err), None),
       Ok(child) => child,
     };
@@ -125,7 +125,9 @@ impl SignalHandler {
     let pid = match child.id().try_into() {
       Err(err) => {
         return (
-          Err(io::Error::other(format!("invalid child PID: {err}"))),
+          Err(SpawnError::Io(io::Error::other(format!(
+            "invalid child PID: {err}"
+          )))),
           None,
         );
       }
@@ -136,7 +138,7 @@ impl SignalHandler {
 
     drop(instance);
 
-    let result = f(child);
+    let result = f(child).map_err(SpawnError::Io);
 
     let mut instance = Self::instance();
 

@@ -104,7 +104,14 @@ from ...completion.profile.stream_guard import (
     should_retry_stall,
 )
 from ...completion.request import render_completion_messages
-from ...completion.retry import failure_after_retries
+from ...completion.retry import (
+    RETRY_STOPPED_BY,
+    Http500Streak,
+    RetryStopReason,
+    failure_after_retries,
+    http_500_streak,
+    http_500_streak_failure,
+)
 from ...completion.retry_notices import ModelCallRetry, ModelCallRetryReporter
 from ...completion.state import (
     STORED_COMPLETION_HISTORY_RECORD_ADAPTER,
@@ -189,13 +196,27 @@ _LIVE_UPDATE_TIMEOUT_SECONDS = 5.0
 # activity, because the activity's Temporal retry policy is fixed then. Read it as the SDK
 # does: in any casing, and of two casings the last one in the environment counts.
 _COMPLETION_MAX_ATTEMPTS_ENV = "AGENTS_SDK_COMPLETION_MAX_ATTEMPTS"
-_COMPLETION_MAX_ATTEMPTS = TypeAdapter(
-    Annotated[int, Field(ge=1)], config=ConfigDict(title=_COMPLETION_MAX_ATTEMPTS_ENV)
-).validate_python(
-    {name.upper(): value for name, value in os.environ.items()}.get(_COMPLETION_MAX_ATTEMPTS_ENV)
-    or 3
-)
+
+
+def _worker_int_setting(name: str, *, ge: int, default: int) -> int:
+    """Read the worker setting `name` as the Agents SDK does: in any casing, and of two casings
+    the last one in the environment counts. Unset or empty, it is `default`."""
+    return TypeAdapter(Annotated[int, Field(ge=ge)], config=ConfigDict(title=name)).validate_python(
+        {key.upper(): value for key, value in os.environ.items()}.get(name) or default
+    )
+
+
+_COMPLETION_MAX_ATTEMPTS = _worker_int_setting(_COMPLETION_MAX_ATTEMPTS_ENV, ge=1, default=3)
 _HEARTBEAT_INTERVAL_SECONDS = 5
+# The activity attempts in a row the provider may fail with HTTP 500 before the call stops
+# being run again (`http_500_streak_failure`), even with budget left: a 500 that a request keeps
+# getting, as for a revived Session the provider cannot take, would otherwise spend the whole
+# budget. The Agents SDK declares the variable (`AppSettings.completion_max_http_500_attempts`);
+# it is read as `_COMPLETION_MAX_ATTEMPTS` is. 0 turns the check off.
+_COMPLETION_MAX_HTTP_500_ATTEMPTS_ENV = "AGENTS_SDK_COMPLETION_MAX_HTTP_500_ATTEMPTS"
+_COMPLETION_MAX_HTTP_500_ATTEMPTS = _worker_int_setting(
+    _COMPLETION_MAX_HTTP_500_ATTEMPTS_ENV, ge=0, default=3
+)
 # Live batch ids are unique across a call's attempts: an attempt numbers its batches from
 # its own block, far above what one attempt sends. An activity reset numbers from the first
 # block again, and may repeat the ids of the attempts before it.
@@ -280,6 +301,7 @@ _HOST_ONLY_POLICY_FIELDS = (
     "max_stream_idle_timeout_seconds",
     "max_time_with_sleep_seconds",
     "retry_seconds_after_sleep",
+    "catalogue_credential_timeout_seconds",
 )
 
 # Temporal fails a Workflow task whose command carries more than 2 MiB of payloads and
@@ -681,6 +703,7 @@ async def _model_completion(
     activity_request: WorkflowCompletionActivityRequest,
 ) -> WorkflowCompletionActivityResult:
     prior_stalls = max(_prior_stalls(), activity_request.prior_stalls)
+    prior_http_500s = _prior_http_500_streak()
 
     def effective_attempt() -> int:
         return activity_request.prior_attempts + _activity_attempt()
@@ -704,19 +727,20 @@ async def _model_completion(
         history_records = [message.model_dump_json(by_alias=True) for message in history.messages]
         history_message_bytes = sum(len(record.encode()) for record in history_records)
         if history.base is not None:
-            if history_mode is not CompletionHistoryMode.ON:
-                record_fallback("mode_changed")
+            # First: without a store the mode is always `off`, and this names why.
+            if store is None:
+                record_fallback("no_store")
                 _raise_history_unavailable(
-                    f"Completion history mode is {history_mode.value}",
+                    "Completion history store is not installed",
                     live=live,
                     prior_shown=prior_shown,
                     prior_stalls=prior_stalls,
                     prior_attempts=effective_attempt() - 1,
                 )
-            if store is None:
-                record_fallback("no_store")
+            if history_mode is not CompletionHistoryMode.ON:
+                record_fallback("mode_changed")
                 _raise_history_unavailable(
-                    "Completion history store is not installed",
+                    f"Completion history mode is {history_mode.value}",
                     live=live,
                     prior_shown=prior_shown,
                     prior_stalls=prior_stalls,
@@ -950,8 +974,9 @@ async def _model_completion(
                 else None
             ),
         )
-        # A temporary failure that Temporal retries by running the call again.
-        retried_failure = (
+        # A temporary failure that Temporal would retry by running the call again, while its
+        # attempts last.
+        temporary_failure = (
             outcome.failure
             if isinstance(outcome, CompletionExecutionFailed)
             and outcome.failure.retryable
@@ -971,10 +996,39 @@ async def _model_completion(
                 and isinstance(outcome.failure.details, dict)
                 and "retry_after_seconds" in outcome.failure.details
             )
+            # They spent the agent's total wait: running the call again would wait it again.
+            and not (
+                isinstance(outcome.failure.details, dict)
+                and outcome.failure.details.get(RETRY_STOPPED_BY) == RetryStopReason.MAX_TOTAL_WAIT
+            )
             and not delta_publisher.showed_text_output()
             # An attempt that retried in the call has spent the retries of its execution.
             and progress.calls == 1
             and temporalio.activity.in_activity()
+            else None
+        )
+        http_500s: Http500Streak | None = None
+        # Counted before the budget applies, so the last allowed attempt names the run too.
+        if temporary_failure is not None:
+            http_500s = http_500_streak(temporary_failure, prior_http_500s, _activity_attempt())
+            stopped = http_500_streak_failure(
+                temporary_failure, http_500s, _COMPLETION_MAX_HTTP_500_ATTEMPTS
+            )
+            if stopped is not None:
+                # Another attempt would most likely fail the same way, after as long.
+                logger.warning(
+                    "Model provider failed the call with HTTP 500 on attempts in a row; not"
+                    " running it again",
+                    model=activity_request.provider.model,
+                    attempts=http_500s.attempts if http_500s is not None else None,
+                    messages=len(request.messages),
+                    tools=len(request.tools or []),
+                )
+                outcome = CompletionExecutionFailed(failure=stopped)
+                temporary_failure = None
+        retried_failure = (
+            temporary_failure
+            if temporary_failure is not None
             and effective_attempt() - prior_stalls < _COMPLETION_MAX_ATTEMPTS
             else None
         )
@@ -990,8 +1044,9 @@ async def _model_completion(
         finished = progress.finished(outcome)
         _emit(sink, finished)
         if retried_failure is not None:
-            # The next attempt reads the entries shown from the last heartbeat.
-            _heartbeat(prior_stalls, shown_entries(), hands_over=hands_over())
+            # The next attempt reads the entries shown, and the HTTP 500s in a row, from the
+            # last heartbeat.
+            _heartbeat(prior_stalls, shown_entries(), hands_over=hands_over(), http_500s=http_500s)
             raise _TemporaryCompletionError(retried_failure.message)
         completed_result = WorkflowCompletionActivityResult(
             outcome=outcome,
@@ -1168,6 +1223,7 @@ def _heartbeat(
     shown: Sequence[WorkflowStartedHistoryTask] = (),
     *,
     hands_over: bool = False,
+    http_500s: Http500Streak | None = None,
 ) -> None:
     """Record the stalls so far and the entries clients saw, for the next attempt.
 
@@ -1175,16 +1231,28 @@ def _heartbeat(
     clients no live update. So the next attempt may show the call live, unless it carries
     entries an earlier attempt showed, which keep it silent. A silent attempt never sets it:
     what an earlier attempt showed may still be on screen.
+
+    `http_500s`, the attempts in a row the provider failed with HTTP 500, goes only in the last
+    heartbeat of an attempt that ends for Temporal to run the call again: the next attempt
+    continues the run only when the attempt just before it set it (`http_500_streak`).
     """
     if not temporalio.activity.in_activity():
         return
-    if not shown and not hands_over:
+    if not shown and not hands_over and http_500s is None:
         workflows.activity_heartbeat(stalls)
         return
     shown_details: JsonValue = _SHOWN_ENTRIES.dump_python(list(shown), mode="json")
     if activity_payloads_sealed():
         # Model output, which Temporal keeps; compressed, as it holds all the text streamed so far.
         shown_details = seal_compact_for_codec(shown_details).model_dump()
+    if http_500s is not None:
+        workflows.activity_heartbeat(
+            stalls,
+            shown_details,
+            _activity_attempt() if hands_over else None,
+            http_500s.model_dump(mode="json"),
+        )
+        return
     if hands_over:
         # The attempt, so only the next one reads it: details stay until an attempt heartbeats.
         workflows.activity_heartbeat(stalls, shown_details, _activity_attempt())
@@ -1200,6 +1268,24 @@ def _prior_stalls() -> int:
     if not details or not isinstance(details[0], int):
         return 0
     return details[0]
+
+
+def _prior_http_500_streak() -> Http500Streak | None:
+    """The HTTP 500s in a row before this attempt, from its last heartbeat (`_heartbeat`)."""
+    if not temporalio.activity.in_activity():
+        return None
+    details = temporalio.activity.info().heartbeat_details
+    if len(details) < 4 or details[3] is None:
+        return None
+    try:
+        return Http500Streak.model_validate(details[3])
+    except ValidationError as error:
+        # Heartbeat details from another build: the run starts again.
+        logger.warning(
+            "Harness model call cannot read the HTTP 500s in a row of earlier attempts",
+            error_type=type(error).__name__,
+        )
+        return None
 
 
 def _live_in_this_attempt() -> bool:

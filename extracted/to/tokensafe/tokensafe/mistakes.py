@@ -9,6 +9,7 @@ Synergizes directly with:
 2. Git Rollback Tracking: Detects git reverts/checkouts and logs the abandoned direction.
 3. Anti-Stuck Prompt Guard: Injects a compact (<80 tokens) warning into context before execution.
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import os
 import re
@@ -59,8 +60,8 @@ def _find_project_mistakes_file(project_root: Optional[str] = None, create: bool
             os.makedirs(proj_dir, exist_ok=True)
             ensure_tokensafe_gitignore(project_root)
             return ledger
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mistakes', _ts_exc)
     # Fallback to global data dir
     global_dir = resolve_data_dir()
     if "unittest" in sys.modules or "pytest" in sys.modules:
@@ -116,8 +117,8 @@ class MistakesLedger:
             try:
                 import fcntl
                 fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mistakes', _ts_exc)
 
             entries = cls.list_mistakes(project_root=project_root, active_only=False)
 
@@ -170,8 +171,8 @@ class MistakesLedger:
             }
             payload = json.dumps(ttl_payload)
             TeamCache.put("TEAM_MISTAKE", h, payload, tokens_saved=120)
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mistakes', _ts_exc)
 
         return entry
 
@@ -250,8 +251,8 @@ class MistakesLedger:
                             item = json.loads(line)
                             if isinstance(item, dict):
                                 cached.append(item)
-                        except Exception:
-                            pass
+                        except Exception as _ts_exc:
+                            _ts_record_swallowed('mistakes', _ts_exc)
             except Exception:
                 return []
             _READ_CACHE.clear()
@@ -270,9 +271,58 @@ class MistakesLedger:
                 os.remove(ledger_path)
                 _READ_CACHE.clear()
                 return len(entries)
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mistakes', _ts_exc)
         return 0
+
+    @classmethod
+    def resolve_file_failures(
+        cls,
+        file_path: str,
+        source_prefix: str = "mcp_repeat",
+        project_root: Optional[str] = None,
+    ) -> int:
+        """Mark prior repeat failures for `file_path` resolved after a clean edit."""
+        base = os.path.basename(str(file_path or "").strip())
+        if not base:
+            return 0
+        ledger_path = _find_project_mistakes_file(project_root, create=False)
+        if not os.path.isfile(ledger_path):
+            return 0
+        changed = 0
+        kept: List[str] = []
+        try:
+            with open(ledger_path, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    try:
+                        entry = json.loads(line)
+                    except Exception:
+                        kept.append(line if line.endswith("\n") else line + "\n")
+                        continue
+                    if (
+                        isinstance(entry, dict)
+                        and entry.get("active", True)
+                        and str(entry.get("source") or "").startswith(source_prefix)
+                        and os.path.basename(str(entry.get("file") or "")) == base
+                    ):
+                        entry["active"] = False
+                        entry["status"] = "resolved"
+                        changed += 1
+                        kept.append(json.dumps(entry, ensure_ascii=False) + "\n")
+                    else:
+                        kept.append(line if line.endswith("\n") else line + "\n")
+            if changed:
+                tmp_path = f"{ledger_path}.tmp.{os.getpid()}"
+                with open(tmp_path, "w", encoding="utf-8") as fh:
+                    fh.writelines(kept)
+                os.replace(tmp_path, ledger_path)
+                _READ_CACHE.clear()
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mistakes', _ts_exc)
+            return 0
+        return changed
 
     #: Rows written before the empty-target filter and the loop-counter move are
     #: dead weight: a summary cut at "… with target:" names neither the command
@@ -381,8 +431,8 @@ class MistakesLedger:
                 return cached
             if root == os.path.abspath(os.getcwd()):
                 return TeamCache._repo_scope()
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mistakes', _ts_exc)
         root = os.path.abspath(project_root or os.getcwd())
         return hashlib.sha256(root.encode("utf-8", "ignore")).hexdigest()[:16]
 
@@ -414,8 +464,8 @@ class MistakesLedger:
                 accepted, _reason = TeamPolicy.mistake_trust(entry, project_root)
                 if not accepted:
                     continue
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mistakes', _ts_exc)
             filtered.append(entry)
         return filtered
 
@@ -558,9 +608,15 @@ class MistakesLedger:
             head_budget = limit - len(sep) - len(reason_fit)
             if head_budget >= 20:
                 if len(head) > head_budget:
-                    keep_l = max(12, head_budget - 14)
-                    keep_r = max(0, head_budget - keep_l - 1)
-                    head_fit = f"{head[:keep_l].rstrip()}…{head[-keep_r:].lstrip()}" if keep_r else f"{head[:head_budget - 1].rstrip()}…"
+                    # Prefer keeping the command/verb prefix intact (readable tail ellipsis)
+                    # instead of chopping a short path/flag into `random…quit-after 60`.
+                    keep_l = max(16, head_budget - 1)
+                    if head_budget >= 68:
+                        keep_l = max(28, int(head_budget * 0.65))
+                        keep_r = max(0, head_budget - keep_l - 1)
+                        head_fit = f"{head[:keep_l].rstrip()}…{head[-keep_r:].lstrip()}" if keep_r >= 14 else f"{head[:head_budget - 1].rstrip()}…"
+                    else:
+                        head_fit = f"{head[:keep_l].rstrip()}…"
                 else:
                     head_fit = head
                 return f"{head_fit}{sep}{reason_fit}"
@@ -616,7 +672,8 @@ class MistakesLedger:
                             top = rel.split(os.sep, 1)[0]
                             if top in subrepos:
                                 best_ts, best_sub = ts, top
-                    except Exception:
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('mistakes', _ts_exc)
                         continue
             return best_sub
         except Exception:

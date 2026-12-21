@@ -345,12 +345,6 @@ unit = "call"
 definition = "An exponential moving average driven one sample at a time from a pure-Python loop over 100,000 samples: what the C objects avoid by looping internally, read in samples per second."
 samples = 100000
 
-["py:async_dsss_pool::test_push_dwell_native4"]
-name = "Async DSSS pool, 4 receivers searching one tile, from Python"
-unit = "call"
-definition = "One push through the Python binding of a pool of four AsyncDsssReceivers on one thread, searching one slow-time tile, plus or minus 2,444 Hz: a 1,023-chip Gold code at 5 Mcps captured at 11 MSa/s, through one RateConverter to 10 MSa/s (2 samples a chip) inside the timed push, 3,000 symbols a second, the search block-coherent over the 150 code periods a 500-symbol data-free block and a 500 Hz/s Doppler rate allow; one push is one such dwell of noise, every receiver searching for every sample fed; throughput counts input samples; read in input samples per second."
-samples = 337590
-
 # Reed-Solomon from Python, one CCSDS (255,223) codeword per call. Coded
 # data, so these read in bits per second like the C headline row: one
 # codeword is 255 bytes, 2,040 bits.
@@ -734,155 +728,46 @@ unit = "sample"
 definition = "One steps() call through the Python binding on 65,536 samples of noise at 4 MSa/s, the detector in sequential mode with 4,096-sample blocks zero-padded to a 65,536-point transform; nothing fires, so all 16 blocks are folded and tested; throughput counts input samples."
 samples = 1
 
-["c:async_dsss_pool::push[native,n=1,threads=1]"]
-name = "Async DSSS pool, 1 receiver searching one tile"
-unit = "sample"
-definition = "A pool of one AsyncDsssReceiver searching one slow-time tile, plus or minus 2,444 Hz, on one thread: a 1,023-chip Gold code at 5 Mcps captured at 11 MSa/s, through one RateConverter to 10 MSa/s (2 samples a chip) inside the timed push, 3,000 symbols a second, the search block-coherent over the 150 code periods a 500-symbol data-free block and a 500 Hz/s Doppler rate allow; one push is one such dwell of noise, every receiver searching for every sample fed; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[native,n=4,threads=1]"]
-name = "Async DSSS pool, 4 receivers searching one tile"
-unit = "sample"
-definition = "A pool of four AsyncDsssReceivers searching one slow-time tile, plus or minus 2,444 Hz, stepped one after another on one thread: a 1,023-chip Gold code at 5 Mcps captured at 11 MSa/s, through one RateConverter to 10 MSa/s (2 samples a chip) inside the timed push, 3,000 symbols a second, the search block-coherent over the 150 code periods a 500-symbol data-free block and a 500 Hz/s Doppler rate allow; one push is one such dwell of noise, every receiver searching for every sample fed; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[native,n=4,threads=4]"]
-name = "Async DSSS pool, 4 receivers searching one tile, 4 threads"
-unit = "sample"
-definition = "The four-receiver one-tile pool with the receivers stepped on four workers, joined once every code period: a 1,023-chip Gold code at 5 Mcps captured at 11 MSa/s, through one RateConverter to 10 MSa/s (2 samples a chip) inside the timed push, 3,000 symbols a second, the search block-coherent over the 150 code periods a 500-symbol data-free block and a 500 Hz/s Doppler rate allow; one push is one such dwell of noise, every receiver searching for every sample fed; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[full,n=1,threads=1]"]
-name = "Async DSSS pool, 1 receiver searching plus or minus 50 kHz"
-unit = "sample"
-definition = "A pool of one AsyncDsssReceiver searching plus or minus 50 kHz on one thread: a 1,023-chip Gold code at 5 Mcps captured at 11 MSa/s, through one RateConverter to 10 MSa/s (2 samples a chip) inside the timed push, 3,000 symbols a second, the search block-coherent over the 150 code periods a 500-symbol data-free block and a 500 Hz/s Doppler rate allow; one push is one such dwell of noise, every receiver searching for every sample fed; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[full,n=4,threads=1]"]
-name = "Async DSSS pool, 4 receivers searching plus or minus 50 kHz"
-unit = "sample"
-definition = "A pool of four AsyncDsssReceivers searching plus or minus 50 kHz, stepped one after another on one thread: a 1,023-chip Gold code at 5 Mcps captured at 11 MSa/s, through one RateConverter to 10 MSa/s (2 samples a chip) inside the timed push, 3,000 symbols a second, the search block-coherent over the 150 code periods a 500-symbol data-free block and a 500 Hz/s Doppler rate allow; one push is one such dwell of noise, every receiver searching for every sample fed; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[full,n=4,threads=4]"]
-name = "Async DSSS pool, 4 receivers searching plus or minus 50 kHz, 4 threads"
-unit = "sample"
-definition = "The pool of the push[full,n=4,threads=1] row on four threads: four AsyncDsssReceivers searching plus or minus 50 kHz, a 1,023-chip Gold code at 5 Mcps captured at 11 MSa/s, through one RateConverter to 10 MSa/s (2 samples a chip) inside the timed push, 3,000 symbols a second, the search block-coherent over 150 code periods. The search fans its Doppler tiles across the pool's four workers, at most one a tile; one push is one dwell of noise, every receiver idle; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[full,n=1,threads=1,carrier]"]
-name = "Async DSSS pool, 1 receiver searching plus or minus 50 kHz, 2.2 GHz carrier"
-unit = "sample"
-definition = "The push[full,n=1,threads=1] row with a 2.2 GHz carrier set, so every side tile of the search runs its code-rate ramp over the block: one AsyncDsssReceiver searching plus or minus 50 kHz on one thread, a 1,023-chip Gold code at 5 Mcps captured at 11 MSa/s, through one RateConverter to 10 MSa/s inside the timed push, block-coherent over 150 code periods; one push is one dwell of noise; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[full,n=4,threads=4,carrier]"]
-name = "Async DSSS pool, 4 receivers searching plus or minus 50 kHz, 4 threads, 2.2 GHz carrier"
-unit = "sample"
-definition = "The push[full,n=4,threads=4] row with a 2.2 GHz carrier set, so every side tile of the search runs its code-rate ramp over the block: four AsyncDsssReceivers searching plus or minus 50 kHz on four threads, a 1,023-chip Gold code at 5 Mcps captured at 11 MSa/s, through one RateConverter to 10 MSa/s inside the timed push, block-coherent over 150 code periods; one push is one dwell of noise; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=0,D=150,threads=4]"]
-name = "Async DSSS pool on the air: noise only, deep search, 4 threads"
-unit = "sample"
-definition = "No emitter on the air, the deep search (D = 150, the 500-symbol code-only block) on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=1,design,D=150,threads=4]"]
-name = "Async DSSS pool on the air: 1 emitter at the design C/N0, deep search, 4 threads"
-unit = "sample"
-definition = "One emitter at the pool's design C/N0, held, the deep search (D = 150) running for the idle receivers on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=1,+6dB,D=150,threads=4]"]
-name = "Async DSSS pool on the air: 1 emitter 6 dB above the design C/N0, deep search, 4 threads"
-unit = "sample"
-definition = "One emitter 6 dB above the design C/N0, held, the deep search (D = 150) on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=5,design,D=150,threads=4]"]
-name = "Async DSSS pool on the air: 5 emitters at the design C/N0, deep search, 4 threads"
-unit = "sample"
-definition = "Five emitters at the design C/N0, all held, the deep search (D = 150) on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=9,design,D=150,threads=1]"]
-name = "Async DSSS pool on the air: 9 emitters at the design C/N0, deep search, 1 thread"
-unit = "sample"
-definition = "Nine emitters at the design C/N0, all held by nine of the ten receivers, the deep search (D = 150) on one thread: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=9,design,D=150,threads=4]"]
-name = "Async DSSS pool on the air: 9 emitters at the design C/N0, deep search, 4 threads"
-unit = "sample"
-definition = "Nine emitters at the design C/N0, all held, the deep search (D = 150) on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=9,design,D=150,threads=10]"]
-name = "Async DSSS pool on the air: 9 emitters at the design C/N0, deep search, 10 threads"
-unit = "sample"
-definition = "Nine emitters at the design C/N0, all held, the deep search (D = 150) on 10 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=9,+6dB,D=150,threads=4]"]
-name = "Async DSSS pool on the air: 9 emitters 6 dB above the design C/N0, deep search, 4 threads"
-unit = "sample"
-definition = "Nine emitters 6 dB above the design C/N0, all held, the deep search (D = 150) on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,near-far+20dB,D=150,threads=4]"]
-name = "Async DSSS pool on the air: near-far, one emitter 20 dB above another, deep search, 4 threads"
-unit = "sample"
-definition = "One emitter 20 dB above the design C/N0 beside one at it; the deep search takes the weaker only to about +14 dB (async-dsss-receiver.md section 7.2), so one receiver tracks and the deep search (D = 150) runs on 4 threads with the strong signal held and the weak one on the air: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=0,D=1,threads=4]"]
-name = "Async DSSS pool on the air: noise only, one-epoch search, 4 threads"
-unit = "sample"
-definition = "No emitter on the air, the search one epoch deep (D = 1, a code-only block of one code period) on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=1,design,D=1,threads=4]"]
-name = "Async DSSS pool on the air: 1 emitter at the design C/N0, one-epoch search, 4 threads"
-unit = "sample"
-definition = "One emitter at the design C/N0, held, the one-epoch search (D = 1) on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=9,design,D=1,threads=1]"]
-name = "Async DSSS pool on the air: 9 emitters at the design C/N0, one-epoch search, 1 thread"
-unit = "sample"
-definition = "Nine emitters at the design C/N0, all held, the one-epoch search (D = 1) on one thread: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=9,design,D=1,threads=4]"]
-name = "Async DSSS pool on the air: 9 emitters at the design C/N0, one-epoch search, 4 threads"
-unit = "sample"
-definition = "Nine emitters at the design C/N0, all held, the one-epoch search (D = 1) on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,K=9,design,D=1,threads=10]"]
-name = "Async DSSS pool on the air: 9 emitters at the design C/N0, one-epoch search, 10 threads"
-unit = "sample"
-definition = "Nine emitters at the design C/N0, all held, the one-epoch search (D = 1) on 10 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_pool::push[air,near-far+20dB,D=1,threads=4]"]
-name = "Async DSSS pool on the air: near-far, one emitter 20 dB above another, one-epoch search, 4 threads"
-unit = "sample"
-definition = "One emitter 20 dB above the design C/N0 beside one at it, the strong one held, the one-epoch search (D = 1) on 4 threads: the AsyncDsssPool at its specification, ten receivers fed 11 MSa/s directly (its search resamples to a 2,048-sample epoch), a 1,023-chip Gold code at 5 Mcps, 3,000 symbols a second, plus or minus 50 kHz, a 2.5 GHz carrier, emitters from the library's continuous DSSS synth with PRBS data and a 500-symbol data-free block opening every 1,000-symbol frame, each through a DopplerChannel at its own Doppler (spread over plus or minus 40 kHz, 98.5 chips apart), plus AWGN; one push is one D = 150 dwell of input, timed only in steady state (each expected emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period), so a row is the cost of holding those signals while searching, not of acquiring them; throughput counts input samples."
-samples = 1
-
-
 ["c:async_dsss_pool::push[415.1,2.2GHz,K=9,threads=1]"]
 name = "Async DSSS pool at 415.1-B-1, 2.2 GHz: 9 tracking and the search, 1 thread"
 unit = "sample"
 definition = "Nine emitters held by nine of the ten receivers and the tenth idle, so the one search runs every period, on 1 thread: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md §1), a 1,023-chip Gold code at 3.215 Mcps (a 2.2 GHz carrier times 31/21216), 3,000 sym/s, fed 11 MSa/s directly, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound (R_env, the design page's §1.8; v0.85.0 and earlier releases measured these rows at a 400 Hz/s bound, a shallower search), a 275-symbol code-only window, 4 dB Es/N0; emitters from the library's continuous DSSS synth with PRBS data and a 275-symbol data-free block opening every 1,000-symbol frame, each through a RateConverter and a DopplerChannel, 311 Hz apart from -1,335 Hz to +1,154 Hz, holding their Doppler, 98.5 chips apart, plus AWGN; one push is the pool's own dwell, timed only in steady state (each emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period); throughput counts input samples."
 samples = 1
 
-["c:async_dsss_pool::push[415.1,2.2GHz,K=9,threads=16]"]
-name = "Async DSSS pool at 415.1-B-1, 2.2 GHz: 9 tracking and the search, 16 threads"
+["c:async_dsss_pool::push[415.1,2.2GHz,K=0,n=1,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2 GHz: one receiver searching noise, 1 thread"
 unit = "sample"
-definition = "Nine emitters held by nine of the ten receivers and the tenth idle, so the one search runs every period, on 16 threads: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md §1), a 1,023-chip Gold code at 3.215 Mcps (a 2.2 GHz carrier times 31/21216), 3,000 sym/s, fed 11 MSa/s directly, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound (R_env, the design page's §1.8; v0.85.0 and earlier releases measured these rows at a 400 Hz/s bound, a shallower search), a 275-symbol code-only window, 4 dB Es/N0; emitters from the library's continuous DSSS synth with PRBS data and a 275-symbol data-free block opening every 1,000-symbol frame, each through a RateConverter and a DopplerChannel, 311 Hz apart from -1,335 Hz to +1,154 Hz, holding their Doppler, 98.5 chips apart, plus AWGN; one push is the pool's own dwell, timed only in steady state (each emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period); throughput counts input samples."
+definition = "One receiver, searching on noise alone and no emitter, on 1 thread: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 3.215 Mcps (a 2.2 GHz carrier times 31/21216), 3,000 sym/s, 4 dB Es/N0, fed 11 MSa/s in, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound. The search runs every period; one push is the pool's own dwell. The real-time ratio is against the 11 MSa/s input."
+samples = 1
+
+["c:async_dsss_pool::push[415.1,2.2GHz,K=9,threads=4]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2 GHz: 9 tracking and the search, 4 threads"
+unit = "sample"
+definition = "Nine emitters held by nine of the ten receivers and the tenth idle, so the one search runs every period, on 4 threads: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 3.215 Mcps (a 2.2 GHz carrier times 31/21216), 3,000 sym/s, 4 dB Es/N0, fed 11 MSa/s in, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound. The search runs every period; one push is the pool's own dwell. The real-time ratio is against the 11 MSa/s input."
+samples = 1
+
+["c:async_dsss_pool::push[415.1,2.2GHz,K=9,threads=8]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2 GHz: 9 tracking and the search, 8 threads"
+unit = "sample"
+definition = "Nine emitters held by nine of the ten receivers and the tenth idle, so the one search runs every period, on 8 threads: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 3.215 Mcps (a 2.2 GHz carrier times 31/21216), 3,000 sym/s, 4 dB Es/N0, fed 11 MSa/s in, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound. The search runs every period; one push is the pool's own dwell. The real-time ratio is against the 11 MSa/s input."
+samples = 1
+
+["c:async_dsss_pool::join[415.1,2.2GHz,11MSa/s,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2 GHz: slowest push while one signal joins, 11 MSa/s, 1 thread"
+unit = "sample"
+definition = "One receiver on 1 thread takes one emitter from silence to tracking: search, refine and hand-over. The stream is fed one group at a time, 16 code periods of 3,500 samples at 11 MSa/s, and the row is the slowest of those pushes over its samples, so the stream stays on time while this is under one sample period. The point is CCSDS 415.1-B-1 (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 3.215 Mcps, 3,000 sym/s, 4 dB Es/N0."
+samples = 1
+
+["c:async_dsss_pool::join[415.1,2.2GHz,10MSa/s,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2 GHz: slowest push while one signal joins, 10 MSa/s, 1 thread"
+unit = "sample"
+definition = "One receiver on 1 thread takes one emitter from silence to tracking: search, refine and hand-over. The stream is fed one group at a time, 16 code periods of 3,182 samples at 10 MSa/s, and the row is the slowest of those pushes over its samples, so the stream stays on time while this is under one sample period. The point is CCSDS 415.1-B-1 (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 3.215 Mcps, 3,000 sym/s, 4 dB Es/N0."
+samples = 1
+
+["c:async_dsss_pool::push[415.1,2.2GHz,K=10,no-search,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2 GHz: 10 tracking, no search, 1 thread"
+unit = "sample"
+definition = "All ten receivers held by ten emitters, so no receiver is idle and the search does NOT run, by design: a holding cost, not a search cost. On 1 thread: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 3.215 Mcps (a 2.2 GHz carrier times 31/21216), 3,000 sym/s, 4 dB Es/N0, fed 11 MSa/s in, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound. One push is the pool's own dwell; the real-time ratio is against the 11 MSa/s input."
 samples = 1
 
 ["c:async_dsss_pool::push[415.1,2.8GHz,K=9,threads=1]"]
@@ -891,11 +776,30 @@ unit = "sample"
 definition = "Nine emitters held by nine of the ten receivers and the tenth idle, so the one search runs every period, on 1 thread: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md §1), a 1,023-chip Gold code at 4.091 Mcps (a 2.8 GHz carrier times 31/21216), 3,000 sym/s, fed 11 MSa/s directly, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound (R_env, the design page's §1.8; v0.85.0 and earlier releases measured these rows at a 400 Hz/s bound, a shallower search), a 275-symbol code-only window, 4 dB Es/N0; emitters from the library's continuous DSSS synth with PRBS data and a 275-symbol data-free block opening every 1,000-symbol frame, each through a RateConverter and a DopplerChannel, 311 Hz apart from -1,335 Hz to +1,154 Hz, holding their Doppler, 98.5 chips apart, plus AWGN; one push is the pool's own dwell, timed only in steady state (each emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period); throughput counts input samples."
 samples = 1
 
-["c:async_dsss_pool::push[415.1,2.8GHz,K=9,threads=16]"]
-name = "Async DSSS pool at 415.1-B-1, 2.8 GHz: 9 tracking and the search, 16 threads"
+["c:async_dsss_pool::push[415.1,2.8GHz,K=0,n=1,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.8 GHz: one receiver searching noise, 1 thread"
 unit = "sample"
-definition = "Nine emitters held by nine of the ten receivers and the tenth idle, so the one search runs every period, on 16 threads: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md §1), a 1,023-chip Gold code at 4.091 Mcps (a 2.8 GHz carrier times 31/21216), 3,000 sym/s, fed 11 MSa/s directly, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound (R_env, the design page's §1.8; v0.85.0 and earlier releases measured these rows at a 400 Hz/s bound, a shallower search), a 275-symbol code-only window, 4 dB Es/N0; emitters from the library's continuous DSSS synth with PRBS data and a 275-symbol data-free block opening every 1,000-symbol frame, each through a RateConverter and a DopplerChannel, 311 Hz apart from -1,335 Hz to +1,154 Hz, holding their Doppler, 98.5 chips apart, plus AWGN; one push is the pool's own dwell, timed only in steady state (each emitter held by its own receiver, nothing released, one settled push after lock skipped, the search fed every period); throughput counts input samples."
+definition = "One receiver, searching on noise alone and no emitter, on 1 thread: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 4.091 Mcps (a 2.8 GHz carrier times 31/21216), 3,000 sym/s, 4 dB Es/N0, fed 11 MSa/s in, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound. The search runs every period; one push is the pool's own dwell. The real-time ratio is against the 11 MSa/s input."
 samples = 1
+
+["c:async_dsss_pool::push[415.1,2.8GHz,K=9,threads=4]"]
+name = "Async DSSS pool at 415.1-B-1, 2.8 GHz: 9 tracking and the search, 4 threads"
+unit = "sample"
+definition = "Nine emitters held by nine of the ten receivers and the tenth idle, so the one search runs every period, on 4 threads: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 4.091 Mcps (a 2.8 GHz carrier times 31/21216), 3,000 sym/s, 4 dB Es/N0, fed 11 MSa/s in, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound. The search runs every period; one push is the pool's own dwell. The real-time ratio is against the 11 MSa/s input."
+samples = 1
+
+["c:async_dsss_pool::push[415.1,2.8GHz,K=9,threads=8]"]
+name = "Async DSSS pool at 415.1-B-1, 2.8 GHz: 9 tracking and the search, 8 threads"
+unit = "sample"
+definition = "Nine emitters held by nine of the ten receivers and the tenth idle, so the one search runs every period, on 8 threads: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 4.091 Mcps (a 2.8 GHz carrier times 31/21216), 3,000 sym/s, 4 dB Es/N0, fed 11 MSa/s in, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound. The search runs every period; one push is the pool's own dwell. The real-time ratio is against the 11 MSa/s input."
+samples = 1
+
+["c:async_dsss_pool::push[415.1,2.8GHz,K=10,no-search,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.8 GHz: 10 tracking, no search, 1 thread"
+unit = "sample"
+definition = "All ten receivers held by ten emitters, so no receiver is idle and the search does NOT run, by design: a holding cost, not a search cost. On 1 thread: the AsyncDsssPool at the CCSDS 415.1-B-1 specification point (docs/design/async-dsss-receiver.md section 1): a 1,023-chip Gold code at 4.091 Mcps (a 2.8 GHz carrier times 31/21216), 3,000 sym/s, 4 dB Es/N0, fed 11 MSa/s in, plus or minus 1,500 Hz, the residual's 11 Hz/s rate bound. One push is the pool's own dwell; the real-time ratio is against the 11 MSa/s input."
+samples = 1
+
 ["c:dsss_burst_receiver::push_idle"]
 name = "DSSS burst receiver listening, 31-chip preamble"
 unit = "sample"
@@ -999,26 +903,6 @@ name = "Burst capture, four bursts, from Python"
 unit = "sample"
 definition = "One push of 65,536 noisy samples carrying four 8,316-sample bursts (a 255-chip preamble at 2 samples per chip, repeated 5 times, 12 dB Es/N0) into a fresh BurstCapture through the Python binding; throughput counts input samples."
 samples = 1
-
-["c:async_dsss_receiver::steps[track,sf=1023,3.069Mcps]"]
-name = "Async DSSS receiver, tracking, at the specification point"
-unit = "sample"
-definition = "The searching receiver in the specification configuration the certification measures, seeded on a 1,023-chip code at 3.069 Mcps and 2 samples per chip with 2,700 sym/s asynchronous BPSK data at its design Es/N0 of 10 dB, run through its refine and pull-in: the full closed-loop chain (code loop closed every period, carrier loop, resampler, MpskReceiver carrier and timing loops), tracking with code and symbol lock before and after and for every timed sample: 65,536 samples per round; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_receiver::steps[search,sf=1023,3.069Mcps,threads=all]"]
-name = "Async DSSS receiver, searching, at the specification point"
-unit = "sample"
-definition = "The searching receiver in the specification configuration the certification measures: a 1,023-chip code at 3.069 Mcps and 2 samples per chip, its own search over plus or minus one code-period frequency (3 kHz), fed noise and searching for every sample fed: 65,536 samples per round; throughput counts input samples."
-samples = 1
-
-["c:async_dsss_receiver::create[search,sf=1023,3.069Mcps,W=5]"]
-name = "Async DSSS receiver, created on a five-tile search"
-unit = "call"
-definition = "Creating one searching receiver in the specification configuration with a five-tile search (plus or minus 5 kHz) and a deep coherent block, which includes sweeping the code's Doppler-offset sidelobe: per call, timed from create's call to its return, destroy untimed."
-domain = "call"
-count = 1
-
 
 ["c:async_dsss_receiver::steps[search,415.1,2.2GHz]"]
 name = "Async DSSS receiver, searching, at 415.1-B-1, 2.2 GHz"
@@ -1889,3 +1773,1413 @@ name = "Feedforward symbol-timing estimate, from Python"
 unit = "sample"
 definition = "SymbolTimingEstimator.estimate on a 65,536-sample block at 4 samples per symbol, per input sample."
 samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.2GHz-K=0,n=1,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2GHz: one receiver searching noise alone, 1 thread, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.2GHz,K=0,n=1,threads=1] (its C row): One pool of one receiver fed noise alone; every push is one dwell of coherent_bins code periods, and the receiver stays idle, the search runs every period fed. The Python face of the C row; the same steady state, the search's period count checked against the periods fed. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.2GHz-K=9,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2GHz: ten receivers, nine held, the search running, 1 thread, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.2GHz,K=9,threads=1] (its C row): One pool of ten receivers, nine held by nine emitters and the tenth idle so the search runs every period fed, on 1 thread; one push is one dwell. The Python face of the C row, same steady state: every emitter held by one receiver, nothing released, the search count equal to the periods fed. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.2GHz-K=9,threads=4]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2GHz: ten receivers, nine held, the search running, 4 threads, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.2GHz,K=9,threads=4] (its C row): As the 1-thread row, with the pool's workers set to 4. The Python face of the C row; same steady state and the same search count rule. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.2GHz-K=9,threads=8]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2GHz: ten receivers, nine held, the search running, 8 threads, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.2GHz,K=9,threads=8] (its C row): As the 1-thread row, with the pool's workers set to 8. The Python face of the C row; same steady state and the same search count rule. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.2GHz-K=10,no-search,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.2GHz: ten receivers, all ten held, no search, 1 thread, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.2GHz,K=10,no-search,threads=1] (its C row): One pool of ten receivers with all ten held by ten emitters, so no receiver is idle and the search does not run, by design; one push is one dwell on 1 thread. The Python face of the C row: the steady state holds the search count at 0 push after push. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.8GHz-K=0,n=1,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.8GHz: one receiver searching noise alone, 1 thread, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.8GHz,K=0,n=1,threads=1] (its C row): One pool of one receiver fed noise alone; every push is one dwell of coherent_bins code periods, and the receiver stays idle, the search runs every period fed. The Python face of the C row; the same steady state, the search's period count checked against the periods fed. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.8GHz-K=9,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.8GHz: ten receivers, nine held, the search running, 1 thread, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.8GHz,K=9,threads=1] (its C row): One pool of ten receivers, nine held by nine emitters and the tenth idle so the search runs every period fed, on 1 thread; one push is one dwell. The Python face of the C row, same steady state: every emitter held by one receiver, nothing released, the search count equal to the periods fed. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.8GHz-K=9,threads=4]"]
+name = "Async DSSS pool at 415.1-B-1, 2.8GHz: ten receivers, nine held, the search running, 4 threads, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.8GHz,K=9,threads=4] (its C row): As the 1-thread row, with the pool's workers set to 4. The Python face of the C row; same steady state and the same search count rule. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.8GHz-K=9,threads=8]"]
+name = "Async DSSS pool at 415.1-B-1, 2.8GHz: ten receivers, nine held, the search running, 8 threads, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.8GHz,K=9,threads=8] (its C row): As the 1-thread row, with the pool's workers set to 8. The Python face of the C row; same steady state and the same search count rule. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_pool::test_bench_push[2.8GHz-K=10,no-search,threads=1]"]
+name = "Async DSSS pool at 415.1-B-1, 2.8GHz: ten receivers, all ten held, no search, 1 thread, from Python"
+unit = "sample"
+definition = "The Python face of push[415.1,2.8GHz,K=10,no-search,threads=1] (its C row): One pool of ten receivers with all ten held by ten emitters, so no receiver is idle and the search does not run, by design; one push is one dwell on 1 thread. The Python face of the C row: the steady state holds the search count at 0 push after push. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_receiver::test_bench_steps_search[2.2GHz-threads=1]"]
+name = "Ccsds415Receiver at 415.1-B-1, 2.2GHz: searching noise, one thread, from Python"
+unit = "sample"
+definition = "The Python face of steps[search,415.1,2.2GHz] (its C row): one dwell of noise, coherent_bins code periods at 11 MSa/s, through Ccsds415Receiver.steps() on one thread, every round searched. Refused unless the receiver is still searching after each round and took every block fed. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_receiver::test_bench_steps_search[2.8GHz-threads=1]"]
+name = "Ccsds415Receiver at 415.1-B-1, 2.8GHz: searching noise, one thread, from Python"
+unit = "sample"
+definition = "The Python face of steps[search,415.1,2.8GHz] (its C row): one dwell of noise, coherent_bins code periods at 11 MSa/s, through Ccsds415Receiver.steps() on one thread, every round searched. Refused unless the receiver is still searching after each round and took every block fed. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_receiver::test_bench_steps_track[2.2GHz-threads=1]"]
+name = "Ccsds415Receiver at 415.1-B-1, 2.2GHz: tracking one emitter, one thread, from Python"
+unit = "sample"
+definition = "The Python face of steps[track,415.1,2.2GHz] (its C row): one emitter 1 kHz off, held; the receiver locks on its own (bounded at 3 s, untimed), then 65,536-sample rounds are timed with both locks up and no state change, on one thread. Refused without a lock, or if it loses one. Throughput counts input samples."
+samples = 1
+
+["py:async_dsss_receiver::test_bench_steps_track[2.8GHz-threads=1]"]
+name = "Ccsds415Receiver at 415.1-B-1, 2.8GHz: tracking one emitter, one thread, from Python"
+unit = "sample"
+definition = "The Python face of steps[track,415.1,2.8GHz] (its C row): one emitter 1 kHz off, held; the receiver locks on its own (bounded at 3 s, untimed), then 65,536-sample rounds are timed with both locks up and no state change, on one thread. Refused without a lock, or if it loses one. Throughput counts input samples."
+samples = 1
+
+["c:arith::cmul_cf32"]
+name = "Complex multiply, float, dp_cmul_cf32"
+unit = "elem"
+definition = "Element-wise products of two 8,192-sample complex float (cf32) vectors by dp_cmul_cf32, out of place; one element consumes one sample of each input."
+samples = 1
+
+["c:arith::cmul_cf32_inplace"]
+name = "Complex multiply, float, dp_cmul_cf32 written over its first input"
+unit = "elem"
+definition = "Element-wise products of two 8,192-sample complex float (cf32) vectors by dp_cmul_cf32 written over its first input; one element consumes one sample of each input."
+samples = 1
+
+["c:arith::loop_cf32"]
+name = "Complex multiply, float, the plain C loop dp_cmul_cf32 replaces"
+unit = "elem"
+definition = "Element-wise products of two 8,192-sample complex float (cf32) vectors by the plain C loop dp_cmul_cf32 replaces; one element consumes one sample of each input."
+samples = 1
+
+["c:arith::cmul_cf64"]
+name = "Complex multiply, double, dp_cmul_cf64"
+unit = "elem"
+definition = "Element-wise products of two 8,192-sample complex double (cf64) vectors by dp_cmul_cf64, out of place; one element consumes one sample of each input."
+samples = 1
+
+["c:arith::loop_cf64"]
+name = "Complex multiply, double, the plain C loop dp_cmul_cf64 replaces"
+unit = "elem"
+definition = "Element-wise products of two 8,192-sample complex double (cf64) vectors by the plain C loop dp_cmul_cf64 replaces; one element consumes one sample of each input."
+samples = 1
+
+["c:fft::many_rows_loop[256x4096]"]
+name = "FFT of 256 rows, one call each"
+unit = "bin"
+definition = "The 256 rows of a 256 x 4,096 complex float grid, each transformed by its own dp_fft_execute_cf32 call: the loop dp_fft_execute_many_cf32 replaces; one bin per input sample."
+samples = 1
+
+["c:fft::many_rows[256x4096]"]
+name = "FFT of 256 rows, one batched call"
+unit = "bin"
+definition = "The 256 rows of a 256 x 4,096 complex float grid, transformed by one dp_fft_execute_many_cf32 call; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols_loop[256x4096]"]
+name = "FFT of 4,096 columns, gathered by hand"
+unit = "bin"
+definition = "The 4,096 columns of a 256 x 4,096 complex float grid, each copied out and transformed by its own dp_fft_execute_cf32 call: the loop dp_fft_execute_many_cf32 replaces; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols[256x4096]"]
+name = "FFT of 4,096 columns, one batched call"
+unit = "bin"
+definition = "The 4,096 columns of a 256 x 4,096 complex float grid, transformed in place of a transpose by one dp_fft_execute_many_cf32 call; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols_weighted[256x4096]"]
+name = "FFT of 4,096 weighted columns, one batched call"
+unit = "bin"
+definition = "As the batched columns of a 256 x 4,096 complex float grid, with a 256-point complex weight applied to each column during the gather; one bin per input sample."
+samples = 1
+
+["c:fft::many_refine_full[64x800]"]
+name = "Range-Doppler refinement, every column"
+unit = "bin"
+definition = "A 64 x 800 capture zero-padded to 128 x 1,024: 800 row FFTs then all 1,024 column FFTs, through dp_fft_execute_many_cf32; one bin per output cell of the 128 x 1,024 surface."
+samples = 1
+
+["c:fft::many_refine_band17[64x800]"]
+name = "Range-Doppler refinement, a 17-column band"
+unit = "bin"
+definition = "The same 64 x 800 capture zero-padded to 128 x 1,024, with only the 17 columns around a peak transformed after the rows; one bin per output cell of the 128 x 17 band."
+samples = 1
+
+["c:fft::many_refine_band17[128x256]"]
+name = "Matrix DFT refinement shape, a 17-column FFT band"
+unit = "bin"
+definition = "A 128 x 256 section zero-padded to 256 x 512: 128 row FFTs of 512, then only the 17 columns around the centre transformed (256 points each), through dp_fft_execute_many_cf32; one bin per output cell of the 256 x 17 band. The FFT route beside dft_matrix's execute[128x256] rows."
+samples = 1
+
+["c:fft::many_cols_gather1[n=256]"]
+name = "FFT of 512 columns of length 256, 1 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 256 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 1 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather2[n=256]"]
+name = "FFT of 512 columns of length 256, 2 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 256 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 2 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather4[n=256]"]
+name = "FFT of 512 columns of length 256, 4 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 256 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 4 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather8[n=256]"]
+name = "FFT of 512 columns of length 256, 8 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 256 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 8 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather16[n=256]"]
+name = "FFT of 512 columns of length 256, 16 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 256 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 16 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather32[n=256]"]
+name = "FFT of 512 columns of length 256, 32 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 256 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 32 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather64[n=256]"]
+name = "FFT of 512 columns of length 256, 64 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 256 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 64 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather1[n=1024]"]
+name = "FFT of 512 columns of length 1,024, 1 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 1,024 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 1 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather2[n=1024]"]
+name = "FFT of 512 columns of length 1,024, 2 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 1,024 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 2 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather4[n=1024]"]
+name = "FFT of 512 columns of length 1,024, 4 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 1,024 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 4 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather8[n=1024]"]
+name = "FFT of 512 columns of length 1,024, 8 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 1,024 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 8 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather16[n=1024]"]
+name = "FFT of 512 columns of length 1,024, 16 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 1,024 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 16 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather32[n=1024]"]
+name = "FFT of 512 columns of length 1,024, 32 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 1,024 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 32 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather64[n=1024]"]
+name = "FFT of 512 columns of length 1,024, 64 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 1,024 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 64 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather1[n=4096]"]
+name = "FFT of 512 columns of length 4,096, 1 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 4,096 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 1 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather2[n=4096]"]
+name = "FFT of 512 columns of length 4,096, 2 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 4,096 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 2 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather4[n=4096]"]
+name = "FFT of 512 columns of length 4,096, 4 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 4,096 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 4 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather8[n=4096]"]
+name = "FFT of 512 columns of length 4,096, 8 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 4,096 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 8 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather16[n=4096]"]
+name = "FFT of 512 columns of length 4,096, 16 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 4,096 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 16 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather32[n=4096]"]
+name = "FFT of 512 columns of length 4,096, 32 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 4,096 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 32 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather64[n=4096]"]
+name = "FFT of 512 columns of length 4,096, 64 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 4,096 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 64 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather1[n=16384]"]
+name = "FFT of 512 columns of length 16,384, 1 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 16,384 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 1 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather2[n=16384]"]
+name = "FFT of 512 columns of length 16,384, 2 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 16,384 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 2 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather4[n=16384]"]
+name = "FFT of 512 columns of length 16,384, 4 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 16,384 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 4 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather8[n=16384]"]
+name = "FFT of 512 columns of length 16,384, 8 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 16,384 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 8 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather16[n=16384]"]
+name = "FFT of 512 columns of length 16,384, 16 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 16,384 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 16 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather32[n=16384]"]
+name = "FFT of 512 columns of length 16,384, 32 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 16,384 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 32 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather64[n=16384]"]
+name = "FFT of 512 columns of length 16,384, 64 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 16,384 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 64 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather1[n=65536]"]
+name = "FFT of 512 columns of length 65,536, 1 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 65,536 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 1 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather2[n=65536]"]
+name = "FFT of 512 columns of length 65,536, 2 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 65,536 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 2 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather4[n=65536]"]
+name = "FFT of 512 columns of length 65,536, 4 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 65,536 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 4 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather8[n=65536]"]
+name = "FFT of 512 columns of length 65,536, 8 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 65,536 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 8 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather16[n=65536]"]
+name = "FFT of 512 columns of length 65,536, 16 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 65,536 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 16 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather32[n=65536]"]
+name = "FFT of 512 columns of length 65,536, 32 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 65,536 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 32 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["c:fft::many_cols_gather64[n=65536]"]
+name = "FFT of 512 columns of length 65,536, 64 gathered at a time"
+unit = "bin"
+definition = "The 512 columns of a 65,536 x 512 complex float grid, transformed by dp_fft_execute_many_cf32 with its gather width forced to 64 sequences; one bin per input sample. The sweep the gather width is measured from."
+samples = 1
+
+["py:fft::test_bench_execute_many_rows_cf32"]
+name = "FFT of 64 rows padded to 1,024 points, one batched call, from Python"
+unit = "sample"
+definition = "A 64 x 800 complex float capture's rows, each zero-padded to 1,024 and transformed by one FFT.execute_many_cf32 call through the Python binding, so the wheel's call overhead is included; throughput counts the samples transformed, zero padding included: 64 x 1,024."
+samples = 1
+
+["py:fft::test_bench_execute_many_band_cf32"]
+name = "FFT of a 17-column band padded to 128 points, weighted, from Python"
+unit = "sample"
+definition = "17 columns of a 64 x 1,024 spectrum, each weighted by a 64-point complex window, zero-padded to 128 and transformed by one FFT.execute_many_cf32 call into a caller's buffer through the Python binding; throughput counts the samples transformed, zero padding included: 128 x 17."
+samples = 1
+
+["c:fft::len_cf32[n=90]"]
+name = "FFT, complex float, 90 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 90 complex float samples (cf32), out of place, one dp_fft_execute_cf32 call each; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf64[n=90]"]
+name = "FFT, complex double, 90 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 90 complex double samples (cf64), out of place, one dp_fft_execute_cf64 call each; one bin per input sample."
+samples = 1
+
+["c:fft::many_rows64[n=90]"]
+name = "FFT of 64 rows of 90 points, one batched call"
+unit = "bin"
+definition = "The 64 contiguous rows of a 64 x 90 complex float grid, transformed by one dp_fft_execute_many_cf32 call; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols64[n=90]"]
+name = "FFT of 64 columns of 90 points, one batched call"
+unit = "bin"
+definition = "The 64 columns of a 90 x 64 complex float grid, transformed by one dp_fft_execute_many_cf32 call and written as columns; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf32[n=128]"]
+name = "FFT, complex float, 128 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 128 complex float samples (cf32), out of place, one dp_fft_execute_cf32 call each; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf64[n=128]"]
+name = "FFT, complex double, 128 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 128 complex double samples (cf64), out of place, one dp_fft_execute_cf64 call each; one bin per input sample."
+samples = 1
+
+["c:fft::many_rows64[n=128]"]
+name = "FFT of 64 rows of 128 points, one batched call"
+unit = "bin"
+definition = "The 64 contiguous rows of a 64 x 128 complex float grid, transformed by one dp_fft_execute_many_cf32 call; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols64[n=128]"]
+name = "FFT of 64 columns of 128 points, one batched call"
+unit = "bin"
+definition = "The 64 columns of a 128 x 64 complex float grid, transformed by one dp_fft_execute_many_cf32 call and written as columns; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf32[n=800]"]
+name = "FFT, complex float, 800 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 800 complex float samples (cf32), out of place, one dp_fft_execute_cf32 call each; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf64[n=800]"]
+name = "FFT, complex double, 800 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 800 complex double samples (cf64), out of place, one dp_fft_execute_cf64 call each; one bin per input sample."
+samples = 1
+
+["c:fft::many_rows64[n=800]"]
+name = "FFT of 64 rows of 800 points, one batched call"
+unit = "bin"
+definition = "The 64 contiguous rows of a 64 x 800 complex float grid, transformed by one dp_fft_execute_many_cf32 call; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols64[n=800]"]
+name = "FFT of 64 columns of 800 points, one batched call"
+unit = "bin"
+definition = "The 64 columns of a 800 x 64 complex float grid, transformed by one dp_fft_execute_many_cf32 call and written as columns; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf32[n=1024]"]
+name = "FFT, complex float, 1,024 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 1,024 complex float samples (cf32), out of place, one dp_fft_execute_cf32 call each; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf64[n=1024]"]
+name = "FFT, complex double, 1,024 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 1,024 complex double samples (cf64), out of place, one dp_fft_execute_cf64 call each; one bin per input sample."
+samples = 1
+
+["c:fft::many_rows64[n=1024]"]
+name = "FFT of 64 rows of 1,024 points, one batched call"
+unit = "bin"
+definition = "The 64 contiguous rows of a 64 x 1,024 complex float grid, transformed by one dp_fft_execute_many_cf32 call; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols64[n=1024]"]
+name = "FFT of 64 columns of 1,024 points, one batched call"
+unit = "bin"
+definition = "The 64 columns of a 1,024 x 64 complex float grid, transformed by one dp_fft_execute_many_cf32 call and written as columns; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf32[n=2046]"]
+name = "FFT, complex float, 2,046 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 2,046 complex float samples (cf32), out of place, one dp_fft_execute_cf32 call each; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf32[n=1021]"]
+name = "FFT, complex float, 1,021 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 1,021 complex float samples (cf32), out of place, one dp_fft_execute_cf32 call each; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf64[n=2046]"]
+name = "FFT, complex double, 2,046 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 2,046 complex double samples (cf64), out of place, one dp_fft_execute_cf64 call each; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf64[n=1021]"]
+name = "FFT, complex double, 1,021 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 1,021 complex double samples (cf64), out of place, one dp_fft_execute_cf64 call each; one bin per input sample."
+samples = 1
+
+["c:fft::many_rows64[n=2046]"]
+name = "FFT of 64 rows of 2,046 points, one batched call"
+unit = "bin"
+definition = "The 64 contiguous rows of a 64 x 2,046 complex float grid, transformed by one dp_fft_execute_many_cf32 call; one bin per input sample."
+samples = 1
+
+["c:fft::many_rows64[n=1021]"]
+name = "FFT of 64 rows of 1,021 points, one batched call"
+unit = "bin"
+definition = "The 64 contiguous rows of a 64 x 1,021 complex float grid, transformed by one dp_fft_execute_many_cf32 call; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols64[n=2046]"]
+name = "FFT of 64 columns of 2,046 points, one batched call"
+unit = "bin"
+definition = "The 64 columns of a 2,046 x 64 complex float grid, transformed by one dp_fft_execute_many_cf32 call and written as columns; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols64[n=1021]"]
+name = "FFT of 64 columns of 1,021 points, one batched call"
+unit = "bin"
+definition = "The 64 columns of a 1,021 x 64 complex float grid, transformed by one dp_fft_execute_many_cf32 call and written as columns; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf32[n=4096]"]
+name = "FFT, complex float, 4,096 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 4,096 complex float samples (cf32), out of place, one dp_fft_execute_cf32 call each; one bin per input sample."
+samples = 1
+
+["c:fft::len_cf64[n=4096]"]
+name = "FFT, complex double, 4,096 points, one call per transform"
+unit = "bin"
+definition = "Forward transforms of 4,096 complex double samples (cf64), out of place, one dp_fft_execute_cf64 call each; one bin per input sample."
+samples = 1
+
+["c:fft::many_rows64[n=4096]"]
+name = "FFT of 64 rows of 4,096 points, one batched call"
+unit = "bin"
+definition = "The 64 contiguous rows of a 64 x 4,096 complex float grid, transformed by one dp_fft_execute_many_cf32 call; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols64[n=4096]"]
+name = "FFT of 64 columns of 4,096 points, one batched call"
+unit = "bin"
+definition = "The 64 columns of a 4,096 x 64 complex float grid, transformed by one dp_fft_execute_many_cf32 call and written as columns; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[4x4]"]
+name = "2-D FFT, complex float, 4 x 4"
+unit = "bin"
+definition = "Forward 2-D transform of a 4 x 4 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place, called 4,096 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[4x4]"]
+name = "2-D FFT, complex double, 4 x 4"
+unit = "bin"
+definition = "Forward 2-D transform of a 4 x 4 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place, called 4,096 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[8x8]"]
+name = "2-D FFT, complex float, 8 x 8"
+unit = "bin"
+definition = "Forward 2-D transform of a 8 x 8 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place, called 1,024 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[8x8]"]
+name = "2-D FFT, complex double, 8 x 8"
+unit = "bin"
+definition = "Forward 2-D transform of a 8 x 8 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place, called 1,024 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[16x16]"]
+name = "2-D FFT, complex float, 16 x 16"
+unit = "bin"
+definition = "Forward 2-D transform of a 16 x 16 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place, called 256 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[16x16]"]
+name = "2-D FFT, complex double, 16 x 16"
+unit = "bin"
+definition = "Forward 2-D transform of a 16 x 16 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place, called 256 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[8x64]"]
+name = "2-D FFT, complex float, 8 x 64"
+unit = "bin"
+definition = "Forward 2-D transform of a 8 x 64 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place, called 128 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[8x64]"]
+name = "2-D FFT, complex double, 8 x 64"
+unit = "bin"
+definition = "Forward 2-D transform of a 8 x 64 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place, called 128 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[32x32]"]
+name = "2-D FFT, complex float, 32 x 32"
+unit = "bin"
+definition = "Forward 2-D transform of a 32 x 32 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place, called 64 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[32x32]"]
+name = "2-D FFT, complex double, 32 x 32"
+unit = "bin"
+definition = "Forward 2-D transform of a 32 x 32 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place, called 64 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[64x64]"]
+name = "2-D FFT, complex float, 64 x 64"
+unit = "bin"
+definition = "Forward 2-D transform of a 64 x 64 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place, called 16 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[64x64]"]
+name = "2-D FFT, complex double, 64 x 64"
+unit = "bin"
+definition = "Forward 2-D transform of a 64 x 64 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place, called 16 times a timing; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[512x512]"]
+name = "2-D FFT, complex float, 512 x 512"
+unit = "bin"
+definition = "Forward 2-D transform of a 512 x 512 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[512x512]"]
+name = "Inverse 2-D FFT, complex float, 512 x 512"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 512 x 512 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[512x512]"]
+name = "2-D FFT, complex double, 512 x 512"
+unit = "bin"
+definition = "Forward 2-D transform of a 512 x 512 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[512x512]"]
+name = "2-D FFT in place, complex float, 512 x 512"
+unit = "bin"
+definition = "Forward 2-D transform of a 512 x 512 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[1024x1024]"]
+name = "2-D FFT, complex float, 1,024 x 1,024"
+unit = "bin"
+definition = "Forward 2-D transform of a 1,024 x 1,024 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[1024x1024]"]
+name = "Inverse 2-D FFT, complex float, 1,024 x 1,024"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 1,024 x 1,024 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[1024x1024]"]
+name = "2-D FFT, complex double, 1,024 x 1,024"
+unit = "bin"
+definition = "Forward 2-D transform of a 1,024 x 1,024 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[1024x1024]"]
+name = "2-D FFT in place, complex float, 1,024 x 1,024"
+unit = "bin"
+definition = "Forward 2-D transform of a 1,024 x 1,024 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[128x1024]"]
+name = "2-D FFT, complex float, 128 x 1,024"
+unit = "bin"
+definition = "Forward 2-D transform of a 128 x 1,024 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[128x1024]"]
+name = "Inverse 2-D FFT, complex float, 128 x 1,024"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 128 x 1,024 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[128x1024]"]
+name = "2-D FFT, complex double, 128 x 1,024"
+unit = "bin"
+definition = "Forward 2-D transform of a 128 x 1,024 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[128x1024]"]
+name = "2-D FFT in place, complex float, 128 x 1,024"
+unit = "bin"
+definition = "Forward 2-D transform of a 128 x 1,024 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[64x800]"]
+name = "2-D FFT, complex float, 64 x 800"
+unit = "bin"
+definition = "Forward 2-D transform of a 64 x 800 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[64x800]"]
+name = "Inverse 2-D FFT, complex float, 64 x 800"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 64 x 800 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[64x800]"]
+name = "2-D FFT, complex double, 64 x 800"
+unit = "bin"
+definition = "Forward 2-D transform of a 64 x 800 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[64x800]"]
+name = "2-D FFT in place, complex float, 64 x 800"
+unit = "bin"
+definition = "Forward 2-D transform of a 64 x 800 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[1024x128]"]
+name = "2-D FFT, complex float, 1,024 x 128"
+unit = "bin"
+definition = "Forward 2-D transform of a 1,024 x 128 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[1024x128]"]
+name = "Inverse 2-D FFT, complex float, 1,024 x 128"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 1,024 x 128 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[1024x128]"]
+name = "2-D FFT, complex double, 1,024 x 128"
+unit = "bin"
+definition = "Forward 2-D transform of a 1,024 x 128 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[1024x128]"]
+name = "2-D FFT in place, complex float, 1,024 x 128"
+unit = "bin"
+definition = "Forward 2-D transform of a 1,024 x 128 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[4096x128]"]
+name = "2-D FFT, complex float, 4,096 x 128"
+unit = "bin"
+definition = "Forward 2-D transform of a 4,096 x 128 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[4096x128]"]
+name = "Inverse 2-D FFT, complex float, 4,096 x 128"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 4,096 x 128 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[4096x128]"]
+name = "2-D FFT, complex double, 4,096 x 128"
+unit = "bin"
+definition = "Forward 2-D transform of a 4,096 x 128 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[4096x128]"]
+name = "2-D FFT in place, complex float, 4,096 x 128"
+unit = "bin"
+definition = "Forward 2-D transform of a 4,096 x 128 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[128x4096]"]
+name = "2-D FFT, complex float, 128 x 4,096"
+unit = "bin"
+definition = "Forward 2-D transform of a 128 x 4,096 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[128x4096]"]
+name = "Inverse 2-D FFT, complex float, 128 x 4,096"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 128 x 4,096 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[128x4096]"]
+name = "2-D FFT, complex double, 128 x 4,096"
+unit = "bin"
+definition = "Forward 2-D transform of a 128 x 4,096 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[128x4096]"]
+name = "2-D FFT in place, complex float, 128 x 4,096"
+unit = "bin"
+definition = "Forward 2-D transform of a 128 x 4,096 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[90x1024]"]
+name = "2-D FFT, complex float, 90 x 1,024"
+unit = "bin"
+definition = "Forward 2-D transform of a 90 x 1,024 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[90x1024]"]
+name = "Inverse 2-D FFT, complex float, 90 x 1,024"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 90 x 1,024 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[90x1024]"]
+name = "2-D FFT, complex double, 90 x 1,024"
+unit = "bin"
+definition = "Forward 2-D transform of a 90 x 1,024 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[90x1024]"]
+name = "2-D FFT in place, complex float, 90 x 1,024"
+unit = "bin"
+definition = "Forward 2-D transform of a 90 x 1,024 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[90x2046]"]
+name = "2-D FFT, complex float, 90 x 2,046"
+unit = "bin"
+definition = "Forward 2-D transform of a 90 x 2,046 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[90x2046]"]
+name = "Inverse 2-D FFT, complex float, 90 x 2,046"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 90 x 2,046 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[90x2046]"]
+name = "2-D FFT, complex double, 90 x 2,046"
+unit = "bin"
+definition = "Forward 2-D transform of a 90 x 2,046 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[90x2046]"]
+name = "2-D FFT in place, complex float, 90 x 2,046"
+unit = "bin"
+definition = "Forward 2-D transform of a 90 x 2,046 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[2046x90]"]
+name = "2-D FFT, complex float, 2,046 x 90"
+unit = "bin"
+definition = "Forward 2-D transform of a 2,046 x 90 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32_inverse[2046x90]"]
+name = "Inverse 2-D FFT, complex float, 2,046 x 90"
+unit = "bin"
+definition = "Inverse (unnormalised) 2-D transform of a 2,046 x 90 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[2046x90]"]
+name = "2-D FFT, complex double, 2,046 x 90"
+unit = "bin"
+definition = "Forward 2-D transform of a 2,046 x 90 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_inplace_cf32[2046x90]"]
+name = "2-D FFT in place, complex float, 2,046 x 90"
+unit = "bin"
+definition = "Forward 2-D transform of a 2,046 x 90 complex float (cf32) grid by dp_fft2d_execute_inplace_cf32; one bin per input sample."
+samples = 1
+
+["c:dp_parallel::pool_run[n=2,threads=all]"]
+name = "Pool run, 2 items, every core"
+unit = "call"
+definition = "One dp_pool_run() of 2 tiny items (32 multiply-adds each) on a pool of every logical core of the machine that ran it, so one helper is enough: the time is the pool's own cost of a run, the helpers it does not need included. Not comparable across machines, since every core is a different count on each."
+domain = "call"
+count = 1
+
+["c:dp_parallel::pool_run[n=2,threads=2]"]
+name = "Pool run, 2 items, 2 threads"
+unit = "call"
+definition = "One dp_pool_run() of 2 tiny items (32 multiply-adds each) on a pool of 2, the caller and one helper, back to back. The items are so small that the caller can drain both before the helper it woke is running, and a pool that does not wait for that helper then times the caller winning the race, not a hand-off."
+domain = "call"
+count = 1
+
+["c:dp_parallel::pool_run[n=8,threads=8]"]
+name = "Pool run, 8 items, 8 threads"
+unit = "call"
+definition = "One dp_pool_run() of 8 tiny items (32 multiply-adds each) on a pool of 8, the caller and 7 helpers, each offered an item, back to back: the control a change to how a run wakes its helpers must not slow. As in the 2-thread row, the caller can drain every item before a helper is running, so this row can time that race too."
+domain = "call"
+count = 1
+
+["c:fft::many_rows[256x4096,threads=2]"]
+name = "FFT of 256 rows, one batched call, 2 workers"
+unit = "bin"
+definition = "The 256 rows of a 256 x 4,096 complex float grid, transformed by one dp_fft_execute_many_cf32 call on an instance created with nthreads = 2, which splits the rows across its workers; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols[256x4096,threads=2]"]
+name = "FFT of 4,096 columns, one batched call, 2 workers"
+unit = "bin"
+definition = "The 4,096 columns of a 256 x 4,096 complex float grid, transformed by one dp_fft_execute_many_cf32 call on an instance created with nthreads = 2, which splits the columns across its workers; one bin per input sample."
+samples = 1
+
+["c:fft::many_refine_full[64x800,threads=2]"]
+name = "Range-Doppler refinement, every column, 2 workers"
+unit = "bin"
+definition = "A 64 x 800 capture zero-padded to 128 x 1,024: 800 row FFTs then all 1,024 column FFTs, through dp_fft_execute_many_cf32 on instances created with nthreads = 2; one bin per output cell of the 128 x 1,024 surface."
+samples = 1
+
+["c:fft::many_refine_band17[64x800,threads=2]"]
+name = "Range-Doppler refinement, a 17-column band, 2 workers"
+unit = "bin"
+definition = "The same 64 x 800 capture zero-padded to 128 x 1,024, with only the 17 columns around a peak transformed after the rows, on instances created with nthreads = 2; one bin per output cell of the 128 x 17 band. Both calls split: the 64 row FFTs, and the 17 columns into two shares."
+samples = 1
+
+["c:fft::many_rows[256x4096,threads=4]"]
+name = "FFT of 256 rows, one batched call, 4 workers"
+unit = "bin"
+definition = "The 256 rows of a 256 x 4,096 complex float grid, transformed by one dp_fft_execute_many_cf32 call on an instance created with nthreads = 4, which splits the rows across its workers; one bin per input sample."
+samples = 1
+
+["c:fft::many_cols[256x4096,threads=4]"]
+name = "FFT of 4,096 columns, one batched call, 4 workers"
+unit = "bin"
+definition = "The 4,096 columns of a 256 x 4,096 complex float grid, transformed by one dp_fft_execute_many_cf32 call on an instance created with nthreads = 4, which splits the columns across its workers; one bin per input sample."
+samples = 1
+
+["c:fft::many_refine_full[64x800,threads=4]"]
+name = "Range-Doppler refinement, every column, 4 workers"
+unit = "bin"
+definition = "A 64 x 800 capture zero-padded to 128 x 1,024: 800 row FFTs then all 1,024 column FFTs, through dp_fft_execute_many_cf32 on instances created with nthreads = 4; one bin per output cell of the 128 x 1,024 surface."
+samples = 1
+
+["c:fft::many_refine_band17[64x800,threads=4]"]
+name = "Range-Doppler refinement, a 17-column band, 4 workers"
+unit = "bin"
+definition = "The same 64 x 800 capture zero-padded to 128 x 1,024, with only the 17 columns around a peak transformed after the rows, on instances created with nthreads = 4; one bin per output cell of the 128 x 17 band. Both calls split: the 64 row FFTs, and the 17 columns into at most four shares."
+samples = 1
+
+["c:fft::many_rows[256x4096,threads=all]"]
+name = "FFT of 256 rows, one batched call, every usable processor"
+unit = "bin"
+definition = "The 256 rows of a 256 x 4,096 complex float grid, transformed by one dp_fft_execute_many_cf32 call on an instance created with nthreads = 0, which splits the rows across its workers; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft::many_cols[256x4096,threads=all]"]
+name = "FFT of 4,096 columns, one batched call, every usable processor"
+unit = "bin"
+definition = "The 4,096 columns of a 256 x 4,096 complex float grid, transformed by one dp_fft_execute_many_cf32 call on an instance created with nthreads = 0, which splits the columns across its workers; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft::many_refine_full[64x800,threads=all]"]
+name = "Range-Doppler refinement, every column, every usable processor"
+unit = "bin"
+definition = "A 64 x 800 capture zero-padded to 128 x 1,024: 800 row FFTs then all 1,024 column FFTs, through dp_fft_execute_many_cf32 on instances created with nthreads = 0; one bin per output cell of the 128 x 1,024 surface. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft::many_refine_band17[64x800,threads=all]"]
+name = "Range-Doppler refinement, a 17-column band, every usable processor"
+unit = "bin"
+definition = "The same 64 x 800 capture zero-padded to 128 x 1,024, with only the 17 columns around a peak transformed after the rows, on instances created with nthreads = 0; one bin per output cell of the 128 x 17 band. Both calls split: the 64 row FFTs, and the 17 columns into at most four shares. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf32[512x512,threads=2]"]
+name = "2-D FFT, complex float, 512 x 512, 2 workers"
+unit = "bin"
+definition = "Forward 2-D transforms of a 512 x 512 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 2, which splits each pass (the rows, then the columns) across its workers; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[512x512,threads=4]"]
+name = "2-D FFT, complex float, 512 x 512, 4 workers"
+unit = "bin"
+definition = "Forward 2-D transforms of a 512 x 512 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 4, which splits each pass (the rows, then the columns) across its workers; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[512x512,threads=all]"]
+name = "2-D FFT, complex float, 512 x 512, every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 512 x 512 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 0, which splits each pass (the rows, then the columns) across its workers; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf32[1024x1024,threads=2]"]
+name = "2-D FFT, complex float, 1,024 x 1,024, 2 workers"
+unit = "bin"
+definition = "Forward 2-D transforms of a 1,024 x 1,024 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 2, which splits each pass (the rows, then the columns) across its workers; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[1024x1024,threads=4]"]
+name = "2-D FFT, complex float, 1,024 x 1,024, 4 workers"
+unit = "bin"
+definition = "Forward 2-D transforms of a 1,024 x 1,024 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 4, which splits each pass (the rows, then the columns) across its workers; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[1024x1024,threads=all]"]
+name = "2-D FFT, complex float, 1,024 x 1,024, every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 1,024 x 1,024 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 0, which splits each pass (the rows, then the columns) across its workers; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf32[128x1024,threads=2]"]
+name = "2-D FFT, complex float, 128 x 1,024, 2 workers"
+unit = "bin"
+definition = "Forward 2-D transforms of a 128 x 1,024 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 2, which splits each pass (the rows, then the columns) across its workers; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[128x1024,threads=4]"]
+name = "2-D FFT, complex float, 128 x 1,024, 4 workers"
+unit = "bin"
+definition = "Forward 2-D transforms of a 128 x 1,024 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 4, which splits each pass (the rows, then the columns) across its workers; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[128x1024,threads=all]"]
+name = "2-D FFT, complex float, 128 x 1,024, every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 128 x 1,024 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 0, which splits each pass (the rows, then the columns) across its workers; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf32[8x8,threads=1]"]
+name = "2-D FFT, complex float, 8 x 8, one worker"
+unit = "bin"
+definition = "Forward 2-D transforms of a 8 x 8 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 1; the one-worker row its threads=all row is read against; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[8x8,threads=all]"]
+name = "2-D FFT, complex float, 8 x 8, created with every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 8 x 8 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 0; each pass is split into two shares, so beside the threads=1 row it shows what threads cost or gain on a grid this small; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf32[16x16,threads=1]"]
+name = "2-D FFT, complex float, 16 x 16, one worker"
+unit = "bin"
+definition = "Forward 2-D transforms of a 16 x 16 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 1; the one-worker row its threads=all row is read against; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf32[16x16,threads=all]"]
+name = "2-D FFT, complex float, 16 x 16, created with every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 16 x 16 complex float grid by dp_fft2d_execute_cf32 on an instance created with nthreads = 0; each pass is split into at most four shares, so beside the threads=1 row it shows what threads cost or gain on a grid this small; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf64[512x512,threads=4]"]
+name = "2-D FFT, complex double, 512 x 512, 4 workers"
+unit = "bin"
+definition = "Forward 2-D transforms of a 512 x 512 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 4, which splits each pass (the rows, then the columns) across its workers; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[512x512,threads=all]"]
+name = "2-D FFT, complex double, 512 x 512, every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 512 x 512 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 0, which splits each pass (the rows, then the columns) across its workers; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf64[1024x1024,threads=4]"]
+name = "2-D FFT, complex double, 1,024 x 1,024, 4 workers"
+unit = "bin"
+definition = "Forward 2-D transforms of a 1,024 x 1,024 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 4, which splits each pass (the rows, then the columns) across its workers; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[1024x1024,threads=all]"]
+name = "2-D FFT, complex double, 1,024 x 1,024, every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 1,024 x 1,024 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 0, which splits each pass (the rows, then the columns) across its workers; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf64[128x1024,threads=4]"]
+name = "2-D FFT, complex double, 128 x 1,024, 4 workers"
+unit = "bin"
+definition = "Forward 2-D transforms of a 128 x 1,024 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 4, which splits each pass (the rows, then the columns) across its workers; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[128x1024,threads=all]"]
+name = "2-D FFT, complex double, 128 x 1,024, every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 128 x 1,024 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 0, which splits each pass (the rows, then the columns) across its workers; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf64[8x8,threads=1]"]
+name = "2-D FFT, complex double, 8 x 8, one worker"
+unit = "bin"
+definition = "Forward 2-D transforms of a 8 x 8 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 1; the one-worker row its threads=all row is read against; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[8x8,threads=all]"]
+name = "2-D FFT, complex double, 8 x 8, created with every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 8 x 8 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 0; each pass is split into two shares, so beside the threads=1 row it shows what threads cost or gain on a grid this small; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:fft2d::execute_cf64[16x16,threads=1]"]
+name = "2-D FFT, complex double, 16 x 16, one worker"
+unit = "bin"
+definition = "Forward 2-D transforms of a 16 x 16 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 1; the one-worker row its threads=all row is read against; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[16x16,threads=all]"]
+name = "2-D FFT, complex double, 16 x 16, created with every usable processor"
+unit = "bin"
+definition = "Forward 2-D transforms of a 16 x 16 complex double grid by dp_fft2d_execute_cf64 on an instance created with nthreads = 0; each pass is split into at most four shares, so beside the threads=1 row it shows what threads cost or gain on a grid this small; one bin per input sample. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["py:fft::test_bench_execute_many_rows_threads[threads=1]"]
+name = "FFT of 256 rows of 4,096 points, one batched call, one worker, from Python"
+unit = "sample"
+definition = "The 256 rows of a 256 x 4,096 complex float grid transformed by one FFT.execute_many_cf32 call on an FFT(4096, -1, 1), timed as a Python caller gets it, binding included; throughput counts input samples."
+samples = 1
+
+["py:fft::test_bench_execute_many_cols_threads[threads=1]"]
+name = "FFT of 4,096 columns of 256 points, one batched call, one worker, from Python"
+unit = "sample"
+definition = "The 4,096 columns of a 256 x 4,096 complex float grid transformed by one FFT.execute_many_cf32 call on an FFT(256, -1, 1), timed as a Python caller gets it, binding included; throughput counts input samples."
+samples = 1
+
+["py:fft::test_bench_execute_many_rows_threads[threads=all]"]
+name = "FFT of 256 rows of 4,096 points, one batched call, every usable processor, from Python"
+unit = "sample"
+definition = "The 256 rows of a 256 x 4,096 complex float grid transformed by one FFT.execute_many_cf32 call on an FFT(4096, -1, 0), timed as a Python caller gets it, binding included; throughput counts input samples. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["py:fft::test_bench_execute_many_cols_threads[threads=all]"]
+name = "FFT of 4,096 columns of 256 points, one batched call, every usable processor, from Python"
+unit = "sample"
+definition = "The 4,096 columns of a 256 x 4,096 complex float grid transformed by one FFT.execute_many_cf32 call on an FFT(256, -1, 0), timed as a Python caller gets it, binding included; throughput counts input samples. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["py:fft::test_bench_execute_many_band_threads[threads=all]"]
+name = "Range-Doppler refinement band of 17 columns, every usable processor, from Python"
+unit = "sample"
+definition = "A 17-column band of a 64 x 1,024 spectrum, weighted and transformed down slow time to 128 bins by FFT.execute_many_cf32 on an FFT(128, -1, 0), timed as a Python caller gets it, binding included; throughput counts the samples transformed, zero padding included: 128 x 17. Here all is every processor the process could use on the machine that ran it, so this row is not comparable across machines."
+samples = 1
+
+["c:dp_parallel::pool_run[n=all,threads=all]"]
+name = "Pool run, an item a core, every core"
+unit = "call"
+definition = "One dp_pool_run() on a pool of every logical core of the machine that ran it (256 at most), with as many tiny items (32 multiply-adds each) as threads, back to back: the cost of a run that offers every helper an item. Not comparable across machines. Its minimum moved by up to 1.4 times between runs of one build on a quiet 8-thread machine, so a smaller change is not a regression."
+domain = "call"
+count = 1
+
+["c:dp_parallel::pool_run[n=2,threads=all,parked]"]
+name = "Pool run, 2 items, every core, after 1 ms idle"
+unit = "call"
+definition = "One dp_pool_run() of 2 tiny items (32 multiply-adds each) on a pool of every logical core of the machine that ran it (256 at most), after 1 ms idle, slept outside the timed region, so the helpers are parked as they are between frames. Not comparable across machines. Its minimum moved by up to 1.5 times between runs of one build on a quiet 8-thread machine, so a smaller change is not a regression."
+domain = "call"
+count = 1
+
+["c:dp_parallel::parallel_for[n=2,threads=2]"]
+name = "Parallel-for, 2 items, 2 threads"
+unit = "call"
+definition = "One dp_parallel_for() of 2 tiny items (32 multiply-adds each) on 2 threads: it creates and joins 1 helper inside the call, and that is nearly all of the time."
+domain = "call"
+count = 1
+
+["c:dp_parallel::parallel_for[n=8,threads=8]"]
+name = "Parallel-for, 8 items, 8 threads"
+unit = "call"
+definition = "One dp_parallel_for() of 8 tiny items (32 multiply-adds each) on 8 threads: it creates and joins 7 helpers inside the call, and that is nearly all of the time."
+domain = "call"
+count = 1
+
+["c:dp_parallel::parallel_for[n=all,threads=all]"]
+name = "Parallel-for, an item a core, every core"
+unit = "call"
+definition = "One dp_parallel_for() on every logical core of the machine that ran it (256 at most), with as many tiny items (32 multiply-adds each) as threads: it creates and joins all but one of them inside the call. Not comparable across machines."
+domain = "call"
+count = 1
+
+["c:dp_parallel::serial_for[n=4,steps=1000]"]
+name = "4 items of 1,000 steps, one thread"
+unit = "call"
+definition = "The serial loop over 4 items of 1,000 dependent multiply-adds each, about a microsecond an item, too little for a fan-out to pay on most machines: what the pool and parallel-for rows of the same work are read against."
+domain = "call"
+count = 1
+
+["c:dp_parallel::pool_run[n=4,threads=4,steps=1000]"]
+name = "4 items of 1,000 steps, pool of 4"
+unit = "call"
+definition = "One dp_pool_run() on a pool of 4, back to back, over 4 items of 1,000 dependent multiply-adds each, about a microsecond an item, too little for a fan-out to pay on most machines. Faster than the serial row of the same work only if the hand-off paid."
+domain = "call"
+count = 1
+
+["c:dp_parallel::parallel_for[n=4,threads=4,steps=1000]"]
+name = "4 items of 1,000 steps, parallel-for on 4"
+unit = "call"
+definition = "One dp_parallel_for() on 4 threads, created and joined inside the call, over 4 items of 1,000 dependent multiply-adds each, about a microsecond an item, too little for a fan-out to pay on most machines."
+domain = "call"
+count = 1
+
+["c:dp_parallel::serial_for[n=4,steps=100000]"]
+name = "4 items of 100,000 steps, one thread"
+unit = "call"
+definition = "The serial loop over 4 items of 100,000 dependent multiply-adds each, about a hundred microseconds an item, enough for a fan-out to pay: what the pool and parallel-for rows of the same work are read against."
+domain = "call"
+count = 1
+
+["c:dp_parallel::pool_run[n=4,threads=4,steps=100000]"]
+name = "4 items of 100,000 steps, pool of 4"
+unit = "call"
+definition = "One dp_pool_run() on a pool of 4, back to back, over 4 items of 100,000 dependent multiply-adds each, about a hundred microseconds an item, enough for a fan-out to pay. Faster than the serial row of the same work only if the hand-off paid."
+domain = "call"
+count = 1
+
+["c:dp_parallel::parallel_for[n=4,threads=4,steps=100000]"]
+name = "4 items of 100,000 steps, parallel-for on 4"
+unit = "call"
+definition = "One dp_parallel_for() on 4 threads, created and joined inside the call, over 4 items of 100,000 dependent multiply-adds each, about a hundred microseconds an item, enough for a fan-out to pay."
+domain = "call"
+count = 1
+
+["c:dp_parallel::pool_create_destroy[threads=2]"]
+name = "Make and destroy a pool of 2"
+unit = "call"
+definition = "dp_pool_create(2) and dp_pool_destroy(), with no run between: what a pool's 1 helper costs its owner once."
+domain = "call"
+count = 1
+
+["c:dp_parallel::pool_create_destroy[threads=8]"]
+name = "Make and destroy a pool of 8"
+unit = "call"
+definition = "dp_pool_create(8) and dp_pool_destroy(), with no run between: what a pool's 7 helpers cost its owner once."
+domain = "call"
+count = 1
+
+["c:dp_parallel::pool_create_destroy[threads=all]"]
+name = "Make and destroy a pool of every core"
+unit = "call"
+definition = "dp_pool_create() and dp_pool_destroy() for every logical core of the machine that ran it (256 at most), with no run between. Not comparable across machines."
+domain = "call"
+count = 1
+
+["c:fft::many_rows[64x128]"]
+name = "FFT of the 64 rows of a 64 x 128 window, one batched call"
+unit = "bin"
+definition = "The 64 rows of a 64 x 128 complex float window that slides a row at a time, transformed by one dp_fft_execute_many_cf32 call on one worker; one bin per input sample. A caller that keeps each row's transform pays a 64th of this a step."
+samples = 1
+
+["c:fft::many_cols[64x128]"]
+name = "FFT of the 128 columns of a 64 x 128 window, one batched call"
+unit = "bin"
+definition = "The 128 columns of a 64 x 128 complex float window that slides a row at a time, the rows already transformed, by one dp_fft_execute_many_cf32 call on one worker; one bin per input sample. The pass such a window redoes at every step."
+samples = 1
+
+["c:fft2d::execute_cf32[64x128]"]
+name = "2-D FFT, complex float, 64 x 128"
+unit = "bin"
+definition = "Forward 2-D transform of a 64 x 128 complex float (cf32) grid by dp_fft2d_execute_cf32, out of place; one bin per input sample."
+samples = 1
+
+["c:fft2d::execute_cf64[64x128]"]
+name = "2-D FFT, complex double, 64 x 128"
+unit = "bin"
+definition = "Forward 2-D transform of a 64 x 128 complex double (cf64) grid by dp_fft2d_execute_cf64, out of place; one bin per input sample."
+samples = 1
+
+["py:fft::test_bench_execute_many_window[rows]"]
+name = "FFT of the 64 rows of a 64 x 128 window, one batched call, from Python"
+unit = "sample"
+definition = "The 64 rows of a 64 x 128 complex float window that slides a row at a time, transformed by one FFT.execute_many_cf32 call into a caller's buffer through the Python binding; throughput counts input samples."
+samples = 1
+
+["py:fft::test_bench_execute_many_window[cols]"]
+name = "FFT of the 128 columns of a 64 x 128 window, one batched call, from Python"
+unit = "sample"
+definition = "The 128 columns of a 64 x 128 complex float window that slides a row at a time, transformed by one FFT.execute_many_cf32 call into a caller's buffer through the Python binding; throughput counts input samples."
+samples = 1
+
+["py:fft2d::test_bench_execute_cf32_64x128"]
+name = "2-D FFT, complex float, 64 x 128, from Python"
+unit = "sample"
+definition = "Forward 2-D transform of a 64 x 128 complex float grid by one FFT2D.execute_cf32 call into a caller's buffer through the Python binding; throughput counts input samples."
+samples = 1
+
+# matrix DFT, dp_dot_rows_f32 (native/inc/doppler/dp_simd.h). One call takes
+# an 800-sample split-complex vector against C real kernel rows and returns
+# 2C dot products. Read as time per call for C bins, so the crossover against
+# the row FFT can be formed from the two rows without guessing: the FFT row
+# times one 1,024-point transform, which the 800-sample rows are compared
+# against by zero-padding 800 to 1,024.
+
+["c:dp_simd::dot_rows[L=800,C=1]"]
+name = "Dot products, 800 samples, 1 bin"
+unit = "call"
+definition = "One call of the matrix DFT's dot-row kernel on an 800-sample vector against 1 real kernel row, returning its real and imaginary dot products; per call for 1 bin."
+domain = "call"
+count = 1
+
+["c:dp_simd::dot_rows[L=800,C=2]"]
+name = "Dot products, 800 samples, 2 bins"
+unit = "call"
+definition = "One call of the matrix DFT's dot-row kernel on an 800-sample vector against 2 real kernel rows, returning 4 dot products; per call for 2 bins."
+domain = "call"
+count = 1
+
+["c:dp_simd::dot_rows[L=800,C=4]"]
+name = "Dot products, 800 samples, 4 bins"
+unit = "call"
+definition = "One call of the matrix DFT's dot-row kernel on an 800-sample vector against 4 real kernel rows, returning 8 dot products; per call for 4 bins, one full group of the kernel's row blocking."
+domain = "call"
+count = 1
+
+["c:dp_simd::dot_rows[L=800,C=8]"]
+name = "Dot products, 800 samples, 8 bins"
+unit = "call"
+definition = "One call of the matrix DFT's dot-row kernel on an 800-sample vector against 8 real kernel rows, returning 16 dot products; per call for 8 bins."
+domain = "call"
+count = 1
+
+["c:dp_simd::dot_rows[L=800,C=17]"]
+name = "Dot products, 800 samples, 17 bins"
+unit = "call"
+definition = "One call of the matrix DFT's dot-row kernel on an 800-sample vector against 17 real kernel rows, returning 34 dot products; per call for 17 bins, four full groups and a remainder row."
+domain = "call"
+count = 1
+
+["c:dp_simd::dot_rows[L=800,C=32]"]
+name = "Dot products, 800 samples, 32 bins"
+unit = "call"
+definition = "One call of the matrix DFT's dot-row kernel on an 800-sample vector against 32 real kernel rows, returning 64 dot products; per call for 32 bins."
+domain = "call"
+count = 1
+
+["c:dp_simd::dot_rows[L=800,C=64]"]
+name = "Dot products, 800 samples, 64 bins"
+unit = "call"
+definition = "One call of the matrix DFT's dot-row kernel on an 800-sample vector against 64 real kernel rows, returning 128 dot products; per call for 64 bins."
+domain = "call"
+count = 1
+
+["c:dp_simd::dot_rows[L=64,C=4]"]
+name = "Dot products, 64 samples, 4 bins"
+unit = "call"
+definition = "One call of the matrix DFT's dot-row kernel on a 64-sample vector against 4 real kernel rows, returning 8 dot products; per call for 4 bins, the 2-D object's short axis."
+domain = "call"
+count = 1
+
+["c:dp_simd::dot_rows[L=64,C=17]"]
+name = "Dot products, 64 samples, 17 bins"
+unit = "call"
+definition = "One call of the matrix DFT's dot-row kernel on a 64-sample vector against 17 real kernel rows, returning 34 dot products; per call for 17 bins, the 2-D object's short axis."
+domain = "call"
+count = 1
+
+["c:fft::execute_cf32[n=1024]"]
+name = "FFT, complex float, 1,024 points"
+unit = "bin"
+definition = "One forward transform of 1,024 complex float samples (cf32), out of place: the comparison row for the matrix DFT's dot-row kernel, which zero-pads its 800-sample vectors to 1,024 for the same work. One transform consumes 1,024 samples."
+samples = 1
+
+# Matrix DFT object (native/src/dft_matrix). Retune is the cost one candidate
+# pays, so the two retune rows decide the phasor generator (design page,
+# decision 5c). The per-sample sincos path is the only generator built; the
+# NCO candidate is not, so 5c stays open. The execute rows are one whole
+# 17 x 17 section, contiguous and as a stride window of a wider array.
+
+["c:dft_matrix::retune[Ly=64,Lx=800]"]
+name = "Matrix DFT retune, 64 x 800 section"
+unit = "call"
+definition = "One retune of the matrix DFT's two centres on a 64-row by 800-column section: the phasors of both axes are rebuilt with a sincos per sample; the kernels are not. Per call."
+domain = "call"
+count = 1
+
+["c:dft_matrix::retune[Ly=800,Lx=800]"]
+name = "Matrix DFT retune, 800 x 800 section"
+unit = "call"
+definition = "One retune of the matrix DFT's two centres on an 800 by 800 section, the square case: the phasors of both axes are rebuilt with a sincos per sample. Per call."
+domain = "call"
+count = 1
+
+["c:dft_matrix::execute[64x800,R=17,C=17]"]
+name = "Matrix DFT execute, 64 x 800 contiguous, 17 x 17 bins"
+unit = "call"
+definition = "One execute of the matrix DFT on a contiguous 64 by 800 section, returning 17 by 17 bins; stage order from the cost formula. Per call."
+domain = "call"
+count = 1
+
+["c:dft_matrix::execute[64x800,R=17,C=17,stride=1024]"]
+name = "Matrix DFT execute, 64 x 800 window of a 1024-wide array"
+unit = "call"
+definition = "One execute of the matrix DFT on a 64 by 800 window of an array whose rows are 1024 samples apart, returning 17 by 17 bins. Same work as the contiguous row; the stride costs only the addressing. Per call."
+domain = "call"
+count = 1
+
+["c:dft_matrix::execute[128x256,R=8,C=8]"]
+name = "Matrix DFT execute, 128 x 256 section, 8 x 8 bins"
+unit = "call"
+definition = "One execute of the matrix DFT on a contiguous 128 by 256 section, returning 8 by 8 bins at a quarter-bin spacing; stage order from the cost formula. A refinement around a coarse peak, at a count the guide's choice against the FFT band turns on. Per call."
+domain = "call"
+count = 1
+
+["c:dft_matrix::execute[128x256,R=32,C=32]"]
+name = "Matrix DFT execute, 128 x 256 section, 32 x 32 bins"
+unit = "call"
+definition = "One execute of the matrix DFT on a contiguous 128 by 256 section, returning 32 by 32 bins at a quarter-bin spacing; stage order from the cost formula. A refinement around a coarse peak, at a count the guide's choice against the FFT band turns on. Per call."
+domain = "call"
+count = 1
+
+["c:dft_matrix::execute[128x256,R=64,C=64]"]
+name = "Matrix DFT execute, 128 x 256 section, 64 x 64 bins"
+unit = "call"
+definition = "One execute of the matrix DFT on a contiguous 128 by 256 section, returning 64 by 64 bins at a quarter-bin spacing; stage order from the cost formula. A refinement around a coarse peak, at a count the guide's choice against the FFT band turns on. Per call."
+domain = "call"
+count = 1
+
+["py:dft_matrix::test_bench_retune"]
+name = "Matrix DFT retune, 64 x 800 section, from Python"
+unit = "call"
+definition = "One MatrixDFT.retune of the two centres on a 64-row by 800-column section through the Python binding, so the wheel's call overhead is included; the phasors of both axes are rebuilt and the kernels are not. Per call."
+domain = "call"
+count = 1
+
+["py:dft_matrix::test_bench_execute"]
+name = "Matrix DFT execute, 64 x 800 contiguous, 17 x 17 bins, from Python"
+unit = "call"
+definition = "One MatrixDFT.execute on a contiguous 64 by 800 section, returning 17 by 17 bins, through the Python binding, so the wheel's call overhead is included. Per call."
+domain = "call"
+count = 1

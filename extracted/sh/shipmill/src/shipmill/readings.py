@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from shipmill import marker_text, thread_marks
+from shipmill.domain.author import app_of as app_of  # S-3: a login rule, the domain's
 from shipmill.errors import ReleaseError
 from shipmill.model import (
     AGENT_KIND,
@@ -26,6 +27,8 @@ from shipmill.model import (
     TRUSTED,
     Association,
     Author,
+    Commented,
+    CommentEdited,
     CommentRef,
     GoalRef,
     Handed,
@@ -135,12 +138,14 @@ class ReadingsHub(Protocol):
         """The logins an issue is assigned to; none for a pull request"""
         ...
 
-    def create(self, number: int, body: str) -> str:
-        """Post a comment on the item through shipmill gh's path: its URL"""
+    def create(self, number: int, body: str) -> Commented:
+        """Post a comment on the item through shipmill gh's path: the comment as GitHub's answer
+        gives it, its URL among it (spec 158 section 11)"""
         ...
 
-    def edit(self, comment: int, body: str) -> str:
-        """Rewrite a comment through shipmill gh's path: its URL"""
+    def edit(self, number: int, comment: int, body: str) -> CommentEdited:
+        """Rewrite a comment of item number through shipmill gh's path: the edit as GitHub's answer
+        gives it, its URL among it"""
         ...
 
 
@@ -230,12 +235,6 @@ def facts(texts: Sequence[Text], repo: str, app: str | None, person: str | None)
         malformed = tuple(one for one in parsed if not isinstance(one, Marker))
         found.append(TextFacts(text.of, text.author, text.at, text.edited, own, marks, malformed))
     return tuple(found)
-
-
-def app_of(bot_login: str | None) -> str | None:
-    """The App's login where the --bot-login names one (`<slug>[bot]`, D-62); None where shipmill
-    writes as a person, the maintainer's own account"""
-    return bot_login if bot_login is not None and bot_login.lower().endswith("[bot]") else None
 
 
 def person_of(bot_login: str | None) -> str | None:
@@ -607,20 +606,23 @@ def record(request: RecordRequest, hub: ReadingsHub, say: Callable[[str], None])
     old = {t.of.id: t for t in raw if t.of.id is not None}
     ids = _readings_comments(texts)
     url = ""
+    wrote: list[Commented | CommentEdited] = []
     for index, body in enumerate(written):
         if index >= len(ids):
-            url = hub.create(request.number, body)
+            wrote.append(hub.create(request.number, body))
+            url = wrote[-1].url
         elif old[ids[index]].body != body:
-            url = hub.edit(ids[index], body)
+            wrote.append(hub.edit(request.number, ids[index], body))
+            url = wrote[-1].url
         else:  # the same reading recorded again: the comment already says it
             url = f"https://github.com/{repo}/issues/{request.number}#issuecomment-{ids[index]}"
     empty = bodies([], repo)[0]
     for spare in ids[len(written) :]:  # a list that shrank leaves its later comments empty
         if old[spare].body != empty:
-            hub.edit(spare, empty)
+            wrote.append(hub.edit(request.number, spare, empty))
     say(url)
     extra = (("of", str(of)), ("replaced", replaced), ("dropped", dropped))
-    return Done(url, False, False, extra=extra, touched=(ItemRef(repo, request.number),))
+    return Done(url, False, False, extra=extra, touched=(ItemRef(repo, request.number),), wrote=tuple(wrote))
 
 
 def as_json(owed: Sequence[Owed]) -> list[Mapping[str, object]]:

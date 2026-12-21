@@ -9,13 +9,61 @@ import warnings
 
 import numpy as np
 from scipy.fftpack import next_fast_len
-from scipy.interpolate import CubicSpline
 from scipy.stats import circmean
 
 from arviz_stats.base.stats_utils import round_num
 
 
+def _geyer_initial_sequence(pairs):
+    """Sum the initial positive, monotone sequence of autocorrelation pairs."""
+    total = 0.0
+    previous = np.inf
+    for pair in pairs:
+        if not pair >= 0:
+            break
+        previous = min(previous, pair)
+        total += previous
+    return total
+
+
+def _geyer_ess(acov, chain_mean_term):
+    """Estimate ESS autocorrelation time and return the retained correlations."""
+    n_draw = acov.shape[1]
+    mean_var = np.mean(acov[:, 0]) * n_draw / (n_draw - 1.0)
+    var_plus = mean_var * (n_draw - 1.0) / n_draw + chain_mean_term
+
+    rho = np.zeros(n_draw)
+    rho_even = 1.0
+    rho[0] = rho_even
+    rho_odd = 1.0 - (mean_var - np.mean(acov[:, 1])) / var_plus
+    rho[1] = rho_odd
+
+    t = 1
+    while t < (n_draw - 3) and (rho_even + rho_odd) > 0.0:
+        rho_even = 1.0 - (mean_var - np.mean(acov[:, t + 1])) / var_plus
+        rho_odd = 1.0 - (mean_var - np.mean(acov[:, t + 2])) / var_plus
+        if (rho_even + rho_odd) >= 0:
+            rho[t + 1] = rho_even
+            rho[t + 2] = rho_odd
+        t += 2
+
+    max_t = t - 2
+    if rho_even > 0:
+        rho[max_t + 1] = rho_even
+    pair_end = max(max_t + 1, 0)
+    pairs = rho[:pair_end:2] + rho[1:pair_end:2]
+    pair_sum = _geyer_initial_sequence(pairs)
+    tau = -1.0 + 2.0 * pair_sum + np.sum(rho[max_t + 1 : max_t + 2])
+    return tau, rho
+
+
 class _CoreBase:
+    _geyer_ess = staticmethod(_geyer_ess)
+
+    @staticmethod
+    def _geyer_initial_sequences(pairs):
+        return np.array([_geyer_initial_sequence(row) for row in pairs])
+
     def fft(self, x):
         return np.fft.fft(x)
 
@@ -35,7 +83,7 @@ class _CoreBase:
         """
         if not isinstance(axis, int):
             raise ValueError("Only integer values are allowed for `axis` in autocov.")
-        axis = axis if axis > 0 else len(ary.shape) + axis
+        axis = axis if axis >= 0 else len(ary.shape) + axis
         n = ary.shape[axis]
         m = next_fast_len(2 * n)
 
@@ -70,7 +118,7 @@ class _CoreBase:
         if not isinstance(axis, int):
             raise ValueError("Only integer values are allowed for `axis` in autocorr.")
         corr = self.autocov(ary, axis=axis)
-        axis = axis = axis if axis > 0 else len(corr.shape) + axis
+        axis = axis if axis >= 0 else len(corr.shape) + axis
         norm = tuple(
             slice(None, None) if dim != axis else slice(None, 1) for dim, _ in enumerate(corr.shape)
         )
@@ -118,6 +166,9 @@ class _CoreBase:
            "Sample quantiles in statistical packages,"
            The American Statistician, 50(4), pp. 361-365, 1996
         """
+        ary = np.asarray(ary)
+        if ary.dtype.kind == "b":
+            ary = ary.astype(float)
         if skipna:
             result = np.nanquantile(ary, quantile, axis=axis, method=method, weights=weights)
         else:
@@ -150,29 +201,23 @@ class _CoreBase:
         )
 
     def _float_rankdata(self, ary):
-        """Compute ranks on continuous data, assuming there are no ties.
-
-        Notes
-        -----
-        :func:`scipy.stats.rankdata` is focused on discrete data and different ways
-        to resolve ties. However, our most common use is converting all data to continuous
-        to get rid of the ties, the call rankdata which is not very efficient nor
-        numba compatible.
-        """
+        """Compute unique ranks, breaking ties according to the sorting order."""
         ranks = np.empty(len(ary), dtype=int)
-        ranks[np.argsort(ary, axis=None)] = np.arange(1, ary.size + 1)
+        ranks[np.argsort(ary, axis=None, kind="stable")] = np.arange(1, ary.size + 1)
         return ranks
 
     def _compute_ranks(self, ary, relative=False):
-        """Compute ranks for continuous and discrete variables."""
+        """Compute unique ranks by breaking ties randomly.
+
+        The randomization preserves the ordering of distinct values while
+        assigning unique ranks to tied observations.
+        """
         ary_shape = ary.shape
         ary = ary.flatten()
-        if ary.dtype.kind == "i":
-            min_ary, max_ary = min(ary), max(ary)
-            x = np.linspace(min_ary, max_ary, len(ary))
-            csi = CubicSpline(x, ary)
-            ary = csi(np.linspace(min_ary + 0.001, max_ary - 0.001, len(ary))).reshape(ary_shape)
-        out = self._float_rankdata(ary).reshape(ary_shape)
+        permutation = np.random.default_rng(214).permutation(ary.size)
+        out = np.empty(ary.size, dtype=int)
+        out[permutation] = self._float_rankdata(ary[permutation])
+        out = out.reshape(ary_shape)
         if relative:
             return out / out.size
         return out
@@ -203,7 +248,7 @@ class _CoreBase:
         if not values.size:
             return np.nan, np.nan, np.nan
 
-        if dtype == "i":
+        if dtype in "iub":
             x_min = values.min().astype(int)
             x_max = values.max().astype(int)
         else:
@@ -212,7 +257,7 @@ class _CoreBase:
 
         if isinstance(bins, int):
             width = (x_max - x_min) / bins
-            if dtype == "i":
+            if dtype in "iub":
                 width = max(1, width)
             return x_min, x_max, width
 
@@ -228,8 +273,10 @@ class _CoreBase:
         corr_fd = max(width_fd, width_sqrt / 2)
 
         width = min(width_sturges, corr_fd)
-        if dtype == "i":
+        if dtype in "iub":
             width = np.round(max(1, width)).astype(int)
+            if x_max > x_min:
+                x_max = x_min + ((x_max - x_min) // width + 1) * width
 
         return x_min, x_max, width
 
@@ -275,8 +322,8 @@ class _CoreBase:
 
         x_min, x_max, width = self._get_bininfo(values, bins)
 
-        if dtype == "i":
-            bins = np.arange(x_min, x_max + width + 1, width)
+        if dtype in "iub":
+            bins = np.arange(x_min, values.max() + width + 1, width)
         else:
             if np.isclose(x_min, x_max):
                 width = 1e-3
@@ -288,7 +335,17 @@ class _CoreBase:
     def _histogram(self, ary, bins=None, range=None, weights=None, density=True):
         if bins is None:
             bins = self._get_bins(ary)
-        return np.histogram(ary, bins=bins, range=range, weights=weights, density=density)
+        if ary.dtype == bool:  # np.histogram warns on boolean input
+            ary = ary.astype(np.uint8)
+        counts, edges = np.histogram(ary, bins=bins, range=range, weights=weights)
+        if not density:
+            return counts, edges
+        # zero width bins pad batched integer histograms and get density 0
+        widths = np.diff(edges)
+        hist = np.divide(
+            counts, widths * counts.sum(), out=np.zeros(widths.shape), where=widths > 0
+        )
+        return hist, edges
 
     def _histogram2d(self, x, y, bins=10, range=None, weights=None, density=True):
         return np.histogram2d(
@@ -417,10 +474,11 @@ class _CoreBase:
     def _hdi_nearest(self, ary, prob, circular, skipna):
         """Compute HDI over the flattened array as closest samples that contain the given prob."""
         ary = ary.flatten()
-        if skipna:
-            nans = np.isnan(ary)
-            if not nans.all():
-                ary = ary[~nans]
+        nans = np.isnan(ary)
+        if nans.any():
+            if not skipna or nans.all():
+                return np.full(2, np.nan)
+            ary = ary[~nans]
 
         if circular:
             mean = self.circular_mean(ary)
@@ -454,6 +512,10 @@ class _CoreBase:
             hdi_intervals, interval_probs = self._hdi_from_bin_probabilities(
                 bins, bin_probs, prob, circular, dx
             )
+            # bins are the cell centers, the intervals go up to the cell edges
+            hdi_intervals = hdi_intervals + np.array([-dx / 2, dx / 2])
+            if circular:
+                hdi_intervals = self._circular_standardize(hdi_intervals)
 
         return self._pad_hdi_to_maxmodes(hdi_intervals, interval_probs, max_modes)
 
@@ -465,15 +527,21 @@ class _CoreBase:
             bins, counts = np.unique(ary, return_counts=True)
             bin_probs = counts / len(ary)
             dx = 1
+            half_width = 0
         else:
-            counts, edges = self._histogram(ary, bins=bins)
+            counts, edges = self._histogram(ary, bins=bins, density=False)
+            widths = np.diff(edges)
+            dx = widths[0]
+            if dx <= 0 or not np.allclose(widths, dx, atol=0):
+                raise ValueError("Discrete multimodal HDI requires equal-width bins.")
             bins = 0.5 * (edges[1:] + edges[:-1])
             bin_probs = counts / counts.sum()
-            dx = bins[1] - bins[0]
+            half_width = dx / 2
 
         hdi_intervals, interval_probs = self._hdi_from_bin_probabilities(
             bins, bin_probs, prob, False, dx
         )
+        hdi_intervals = hdi_intervals + np.array([-half_width, half_width])
 
         return self._pad_hdi_to_maxmodes(hdi_intervals, interval_probs, max_modes)
 
@@ -598,20 +666,27 @@ class _CoreBase:
     def _mode(self, ary, round_to=None, skipna=False):
         ary = ary.flatten()
 
-        if ary.size == 0:
-            return np.nan
-        if ary.size == 1:
-            return ary.item()
-
         if skipna:
             ary = ary[~np.isnan(ary)]
 
+        if ary.size == 0:
+            return np.nan
+        if ary.size == 1:
+            val = ary.item()
+            return round_num(val, round_to) if ary.dtype.kind == "f" else val
+
         if ary.dtype.kind == "f":
             # For continuous data, we use the half-sample mode algorithm.
+            if np.isnan(ary).any():
+                return np.nan
             x = np.sort(ary)
             while len(x) > 2:
                 n = (len(x) + 1) // 2
-                widths = x[n:] - x[:-n]
+                # width of each window of n consecutive sorted values
+                widths = x[n - 1 :] - x[: len(x) - n + 1]
+                if len(x) == 3 and widths[0] == widths[1]:
+                    # equal gaps: the middle point, as in Bickel & Frühwirth (2006)
+                    return round_num(x[1], round_to)
                 min_idx = np.argmin(widths)
                 x = x[min_idx : min_idx + n]
 
@@ -711,6 +786,8 @@ class _CoreBase:
             ary = ary[~np.isnan(ary)]
         if ary.size == 0:
             return np.nan
+        if np.asarray(ary).dtype.kind == "b":
+            ary = np.asarray(ary, dtype=float)
         q1, q3 = np.quantile(ary, quantiles, axis=axis)
         iqr = q3 - q1
         return round_num(iqr, round_to)

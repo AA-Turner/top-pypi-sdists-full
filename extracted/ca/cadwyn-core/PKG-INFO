@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cadwyn-core
-Version: 9.2.0
+Version: 9.2.1
 Summary: Cadwyn's Stripe-like API versioning without FastAPI
 Project-URL: Source code, https://github.com/zmievsa/cadwyn
 Project-URL: Documentation, https://docs.cadwyn.dev

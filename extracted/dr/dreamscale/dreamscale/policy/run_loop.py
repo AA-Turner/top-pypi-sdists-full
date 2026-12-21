@@ -44,6 +44,7 @@ from dreamscale.policy.runtime.rtc import (
     late_bound_prefix_rows,
     select_static_rtc_profile_name,
 )
+from dreamscale.policy.runtime.savgol import ResolvedSavgol, resolve_savgol
 from dreamscale.policy.telemetry import RunTelemetryAccumulator, publish_run_summary
 from dreamscale.policy.types import (
     ActionChunkResult,
@@ -127,6 +128,7 @@ async def run_policy_loop(
         raise ValueError("strategy must match the adapter's execution contract")
     require_run_hold(contract)
     action_smoothing = resolve_action_smoothing(strategy, contract)
+    savgol = resolve_savgol(strategy.savgol, contract)
     chunk_size = contract.execution_chunk_size
     period_s = 1.0 / contract.action_hz
     started = run_started
@@ -140,6 +142,7 @@ async def run_policy_loop(
         explicit_threshold=strategy.replan_at_remaining,
         resolved_config=getattr(policy, "resolved_optimization_config", None),
         action_smoothing=action_smoothing,
+        savgol=savgol,
         late_bound_rows=late_bound_prefix_rows(getattr(policy, "deployment", None)),
         min_replan_steps=contract.min_replan_steps,
         chunked=strategy.mode == "sync",
@@ -153,7 +156,7 @@ async def run_policy_loop(
     policy_calls = 0
     underruns = 0
     observation_id = 0
-    executed_history: deque[tuple[float, ...]] = deque(maxlen=2)
+    executed_history: deque[tuple[float, ...]] = deque(maxlen=max(2, savgol.half_window))
     # Accepted actions of recent ticks, for checkpoints that condition on them.
     action_history: deque[tuple[float, ...]] = deque(maxlen=contract.action_history)
     accepted_events: list[_AcceptedChunkEvents] = []
@@ -904,6 +907,7 @@ class _ReplanPlanner:
         explicit_threshold: int | None,
         resolved_config: ResolvedOptimizationConfig | None,
         action_smoothing: ResolvedActionSmoothing,
+        savgol: ResolvedSavgol | None = None,
         late_bound_rows: int | None = None,
         min_replan_steps: int = 0,
         chunked: bool = False,
@@ -929,6 +933,9 @@ class _ReplanPlanner:
         self._explicit_threshold = explicit_threshold
         self._resolved_config = resolved_config
         self._action_smoothing = action_smoothing
+        self._savgol = (
+            savgol if savgol is not None else ResolvedSavgol(enabled=False, window_steps=None)
+        )
         self._rtc_enabled = _config_rtc_enabled(resolved_config)
         self._rtc_config = _rtc_config_from_resolved(resolved_config)
         self._rtc_profile_set: RtcProfileSet | None = None
@@ -1178,7 +1185,13 @@ class _ReplanPlanner:
                 f"expected {self._action_dim}, got {actual_dimension}"
             )
         if self.chunked:
-            return action_queue.place_chunk(actions=actions, action_indices=action_indices)
+            diagnostics = action_queue.place_chunk(actions=actions, action_indices=action_indices)
+            return {
+                **diagnostics,
+                **action_queue.apply_savgol(
+                    savgol=self._savgol, executed_history=executed_history
+                ),
+            }
         if self._rtc_enabled:
             # The server's reference rows are its whole chunk; the client keeps the first
             # ``chunk_size`` rows of it (above), and their references with them.
@@ -1189,6 +1202,9 @@ class _ReplanPlanner:
                 action_indices=action_indices,
                 rtc_reference_actions=(None if references is None
                                        else list(references)[: len(actions)]),
+            )
+            sg_diag = action_queue.apply_savgol(
+                savgol=self._savgol, executed_history=executed_history
             )
             return {
                 **diagnostics,
@@ -1201,6 +1217,7 @@ class _ReplanPlanner:
                 "resolved_steps": len(actions),
                 "first_executable_source_offset": None,
                 "max_abs_position_revision": 0.0,
+                **sg_diag,
             }
         diagnostics = action_queue.merge_smoothed_chunk(
             base_action_step=base_action_index,
@@ -1209,8 +1226,11 @@ class _ReplanPlanner:
             smoothing=self._action_smoothing,
             executed_history=executed_history,
         )
+        sg_diag = action_queue.apply_savgol(
+            savgol=self._savgol, executed_history=executed_history
+        )
         self._check_delay(int(diagnostics.get("stale_steps") or 0), len(actions))
-        return diagnostics
+        return {**diagnostics, **sg_diag}
 
     def _check_delay(self, stale: int, rows: int) -> None:
         """Async stops when STALE_CHUNKS_BEFORE_RAISE answers in a row arrive with more of their
@@ -1381,6 +1401,7 @@ class AsyncActionController:
             deployment=getattr(policy, "deployment", None),
         )
         action_smoothing = resolve_action_smoothing(self._strategy, self._contract)
+        savgol = resolve_savgol(self._strategy.savgol, self._contract)
         self._chunk_size = self._contract.execution_chunk_size
         self._action_queue = ActionBuffer(next_action_step=0)
         self._planner = _ReplanPlanner(
@@ -1391,6 +1412,7 @@ class AsyncActionController:
             explicit_threshold=self._strategy.replan_at_remaining,
             resolved_config=getattr(policy, "resolved_optimization_config", None),
             action_smoothing=action_smoothing,
+            savgol=savgol,
             late_bound_rows=late_bound_prefix_rows(getattr(policy, "deployment", None)),
             min_replan_steps=self._contract.min_replan_steps,
             chunked=self._strategy.mode == "sync",
@@ -1418,7 +1440,9 @@ class AsyncActionController:
         self._latest_instruction: str | None = None
         self._last_observation: Any | None = None
         self._last_action: tuple[float, ...] | None = None
-        self._executed_history: deque[tuple[float, ...]] = deque(maxlen=2)
+        self._executed_history: deque[tuple[float, ...]] = deque(
+            maxlen=max(2, savgol.half_window)
+        )
         # Actions executed on recent ticks, for checkpoints that condition on them. The
         # snapshot taken with each observation ends on the tick before its capture.
         self._action_history: deque[tuple[float, ...]] | None = (
@@ -2276,6 +2300,8 @@ def _merge_event_from_diagnostics(
         arm_speed_rad_s=diagnostics.get("arm_speed_rad_s"),
         correction_gain=diagnostics.get("correction_gain"),
         correction_rate_ratio=diagnostics.get("correction_rate_ratio"),
+        savgol=bool(diagnostics.get("savgol", False)),
+        savgol_window_steps=_optional_int(diagnostics.get("savgol_window_steps")),
     )
 
 

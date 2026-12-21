@@ -3,17 +3,13 @@ use super::*;
 pub(crate) struct Compiler;
 
 impl Compiler {
-  pub(crate) fn compile<'src>(
-    config: &Config,
-    loader: &'src Loader,
-    root: &Utf8Path,
-  ) -> RunResult<'src, Compilation<'src>> {
+  pub(crate) fn compile(config: &Config, root: &Utf8Path) -> RunResult<Compilation> {
     let mut asts = HashMap::<(Modulepath, Utf8PathBuf), Ast>::new();
     let mut loaded = Vec::new();
     let mut numerator = Numerator::new();
     let mut paths = HashMap::<Utf8PathBuf, Utf8PathBuf>::new();
     let mut stack = Vec::new();
-    stack.push(Source::root(root));
+    stack.push(Origin::root(root));
 
     while let Some(current) = stack.pop() {
       let key = (
@@ -29,16 +25,16 @@ impl Compiler {
         continue;
       }
 
-      let (relative, src) = loader.load(root, &current.path)?;
+      let source = Source::load(root, &current.path)?;
 
       if paths
-        .insert(current.path.clone(), relative.into())
+        .insert(current.path.clone(), source.path.clone())
         .is_none()
       {
-        loaded.push(relative.into());
+        loaded.push(source.path.clone());
       }
 
-      let mut ast = Parser::parse_source(&mut numerator, relative, &current, src)?;
+      let mut ast = Parser::parse_source(&mut numerator, &current, &source)?;
 
       for item in &mut ast.items {
         if !item.is_enabled() {
@@ -60,7 +56,7 @@ impl Compiler {
               .map(|relative| Self::expand_tilde(&relative.cooked))
               .transpose()?;
 
-            let import = Self::find_module_file(parent, *name, relative.as_deref())?;
+            let import = Self::find_module_file(parent, name, relative.as_deref())?;
 
             if let Some(import) = import {
               if current.file_path.contains(&import) {
@@ -70,37 +66,60 @@ impl Compiler {
                 });
               }
               *absolute = Some(import.clone());
-              stack.push(current.module(*name, import));
+              stack.push(current.module(name.clone(), import));
             } else if !*optional {
-              return Err(Error::MissingModuleFile { module: *name });
+              return Err(Error::MissingModuleFile {
+                module: name.clone(),
+              });
             }
           }
           Item::Import {
-            relative,
             absolute,
+            glob,
             optional,
+            relative,
             ..
           } => {
-            let import = current
-              .path
-              .parent()
-              .unwrap()
-              .join(Self::expand_tilde(&relative.cooked)?)
-              .clean();
+            let parent = current.path.parent().unwrap();
 
-            if filesystem::is_file(&import)? {
+            let imports = if *glob {
+              let glob = Glob::parse(&relative.cooked)
+                .map_err(|source| relative.token.error(CompileErrorKind::GlobParse { source }))?;
+
+              let base = parent.join(Self::expand_tilde(&glob.prefix)?).clean();
+
+              glob.glob(&base, &relative.token)?
+            } else {
+              let import = parent.join(Self::expand_tilde(&relative.cooked)?).clean();
+
+              if filesystem::is_file(&import)? {
+                vec![import]
+              } else {
+                Vec::new()
+              }
+            };
+
+            if imports.is_empty() && !*optional {
+              return Err(Error::MissingImportFile {
+                path: relative.token.clone(),
+              });
+            }
+
+            for (index, import) in imports.into_iter().enumerate() {
               if current.file_path.contains(&import) {
                 return Err(Error::CircularImport {
                   current: current.path,
                   import,
                 });
               }
-              *absolute = Some(import.clone());
-              stack.push(current.import(import, relative.token.offset));
-            } else if !*optional {
-              return Err(Error::MissingImportFile {
-                path: relative.token,
-              });
+              absolute.push(import.clone());
+              stack.push(current.import(
+                import,
+                ImportOffset {
+                  index,
+                  offset: relative.token.offset,
+                },
+              ));
             }
           }
           _ => {}
@@ -153,11 +172,11 @@ impl Compiler {
     })
   }
 
-  fn find_module_file<'src>(
+  fn find_module_file(
     parent: &Utf8Path,
-    module: Name<'src>,
+    module: &Name,
     path: Option<&Utf8Path>,
-  ) -> RunResult<'src, Option<Utf8PathBuf>> {
+  ) -> RunResult<Option<Utf8PathBuf>> {
     let mut candidates = Vec::new();
 
     if let Some(path) = path {
@@ -246,14 +265,14 @@ impl Compiler {
               .unwrap_or(found)
           })
           .collect(),
-        module,
+        module: module.clone(),
       })
     } else {
       Ok(found.pop())
     }
   }
 
-  fn expand_tilde(path: &str) -> RunResult<'static, Utf8PathBuf> {
+  fn expand_tilde(path: &str) -> RunResult<Utf8PathBuf> {
     Ok(if let Some(path) = path.strip_prefix("~/") {
       dir::home_directory_required()?.join(path.trim_start_matches('/'))
     } else {
@@ -262,9 +281,9 @@ impl Compiler {
   }
 
   #[cfg(test)]
-  pub(crate) fn test_compile(src: &str) -> CompileResult<Justfile> {
-    let tokens = Lexer::test_lex(src)?;
-    let ast = Parser::parse_tokens(&mut Numerator::new(), &tokens)?;
+  pub(crate) fn test_compile(text: &str) -> CompileResult<Justfile> {
+    let lex = Lexer::test_lex(text)?;
+    let ast = Parser::parse_lex(&lex, &mut Numerator::new())?;
     let root = Utf8PathBuf::from("justfile");
     let mut asts: HashMap<(Modulepath, Utf8PathBuf), Ast> = HashMap::new();
     asts.insert((Modulepath::default(), root.clone()), ast);
@@ -298,11 +317,8 @@ mod tests {
     fs::create_dir_all(root.join("subdir")).unwrap();
     fs::write(root.join("subdir/b"), "import '../justfile'\nb:").unwrap();
 
-    let loader = Loader::new();
-
     let justfile_a_path = root.join("justfile");
-    let loader_output =
-      Compiler::compile(&Config::new().unwrap(), &loader, &justfile_a_path).unwrap_err();
+    let loader_output = Compiler::compile(&Config::new().unwrap(), &justfile_a_path).unwrap_err();
 
     assert_matches!(loader_output, Error::CircularImport { current, import }
       if current == root.join("subdir").join("b").clean() &&
@@ -321,8 +337,10 @@ mod tests {
           length: 3,
           line: 0,
           offset: 0,
-          path: Utf8Path::new(""),
-          src: "foo",
+          source: Arc::new(Source {
+            path: "".into(),
+            text: "foo".into(),
+          }),
         },
       };
 
@@ -337,7 +355,7 @@ mod tests {
         fs::write(root.join(file), "").unwrap();
       }
 
-      let actual = Compiler::find_module_file(root, module, path.map(Utf8Path::new));
+      let actual = Compiler::find_module_file(root, &module, path.map(Utf8Path::new));
 
       match expected {
         Err(expected) => match actual.unwrap_err() {

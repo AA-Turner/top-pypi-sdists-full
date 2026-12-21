@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+import warnings
 import weakref
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
@@ -88,7 +89,11 @@ from bitfab.mock_override import (
 from bitfab.organization_members import OrganizationMembersClient
 from bitfab.payload_budget import MAX_COMPRESSIBLE_SPAN_CARRIER_BYTES
 from bitfab.properties import PropertiesClient
-from bitfab.recorded_states import recorded_state_versions, trace_finished
+from bitfab.recorded_states import (
+    flush_recorded_states,
+    recorded_state_versions,
+    trace_finished,
+)
 from bitfab.replay import (  # noqa: F401 - re-export
     _CONCURRENCY_UNSET,
     AdaptContext,
@@ -756,6 +761,17 @@ _MIX_REMEDY = {
         "@trace; @span is deprecated."
     ),
 }
+
+
+def _warn_max_depth_removed() -> None:
+    warnings.warn(
+        "trace(max_depth=...) no longer limits anything and is ignored: "
+        "discovery has no depth limit. Bound a trace with "
+        "max_captured_subtree_spans instead. max_depth will be removed in the "
+        "next minor release.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 
 def _mixed_tracing_error(entered: str, enclosing: str) -> MixedTracingError:
@@ -1863,6 +1879,29 @@ class Bitfab:
                 f"a trace was dropped because the send step failed: {error}",
             )
 
+    def flush(self, timeout: float = 30.0) -> bool:
+        """Wait for this client's traces to reach Bitfab, and keep it open.
+
+        Sends what this client has recorded so far: spans held back while the
+        sim plan loads, the sandbox state recorded with them, and every span
+        and trace waiting to be exported. Call it before a short-lived
+        process exits, or before reading a trace back. Unlike :meth:`close`,
+        the client keeps recording afterwards. The module-level
+        ``flush_traces()`` does the same for every client in the process.
+
+        Args:
+            timeout: Maximum total seconds to wait.
+
+        Returns:
+            True when everything recorded was delivered within the deadline,
+            False when delivery failed or work was still running.
+        """
+        deadline = time.monotonic() + max(timeout, 0)
+        released = self.http_client.release_spans_held_for_plan(timeout)
+        saved = flush_recorded_states(max(0.0, deadline - time.monotonic()))
+        sent = self.http_client.flush_transport(max(0.0, deadline - time.monotonic()))
+        return released and saved and sent
+
     def close(self, timeout: float = 30.0) -> bool:
         """Flush and permanently close this client's tracing resources.
 
@@ -2365,7 +2404,13 @@ class Bitfab:
         *,
         browserbase_client: Any = None,
         mock_steps_on_replay: bool = True,
-        redact: Callable[[str], str] | None = None,
+        redact: Callable[..., str] | None = None,
+        metadata: Any = None,
+        should_record: Callable[[Any], bool] | None = None,
+        capture_bodies_from: Collection[str] | None = None,
+        skip_bodies_from: Collection[str] = (),
+        capture_timeout: float | None = None,
+        request_body_key: str | bytes | None = None,
     ) -> BitfabBrowserbaseIntegration:
         """Get experimental recording and per-step replay for Browserbase.
 
@@ -2399,7 +2444,18 @@ class Bitfab:
                 ``browserbase.AsyncBrowserbase`` client that looks up a session
                 given by ID and creates the sessions replays run in. Omitted,
                 Bitfab calls Browserbase's API itself with
-                ``BROWSERBASE_API_KEY``.
+                ``BROWSERBASE_API_KEY``. Any object works that has a
+                ``sessions`` attribute with these three methods, each sync or
+                async (sync code needs sync ones):
+                ``sessions.retrieve(session_id)`` returns the session with its
+                ``connect_url`` (or ``connectUrl``), and is called only for a
+                session given by ID;
+                ``sessions.create(**settings)`` creates a session and returns
+                it with its ``id`` (or ``session_id``) and, when it has one,
+                ``connect_url``, called with ``browser_settings={"viewport":
+                ...}`` during a replay; and
+                ``sessions.update(session_id, status="REQUEST_RELEASE")`` ends
+                it. A session may be an object or a dict.
             mock_steps_on_replay: ``True`` gives each step its recorded result
                 without running it when a function that takes browser steps is
                 itself replayed, such as your agent. ``False`` runs the steps
@@ -2410,10 +2466,69 @@ class Bitfab:
                 runs the step with the redacted arguments. What your own spans
                 around a step record does not pass through it. Passwords typed
                 into password fields, cookies, request headers, and request
-                bodies are never read from the browser.
+                bodies are never read from the browser. Part of it runs on the
+                SDK's own browser thread, where ``get_current_trace()`` cannot
+                tell which trace it works for, so a ``redact`` that takes a
+                second argument is also given a ``BrowserbaseStepContext``
+                naming the step, its session, the trace it was called from
+                (``trace_id``), its own trace (``step_trace_id``), and the
+                ``replay_context`` it was given. A replay of one step calls it
+                with that replay's trace and the recorded ``replay_context``.
+            metadata: Metadata set on each step's own trace, as
+                ``get_current_trace().set_metadata()`` would: a dict, or a
+                function called with each step's ``BrowserbaseStepContext``
+                that returns one. When a step joins another trace instead of
+                starting its own, it is set on the step's span. A function
+                that raises is skipped with a warning.
+            should_record: Called with each step's
+                ``BrowserbaseStepContext`` before the page is read. Return
+                False to record the step without its page and the site's
+                responses: the step still runs and its trace still has its
+                arguments and result, but it cannot be replayed on its own.
+                Its span carries ``browserbase.capture_skipped`` metadata.
+            capture_bodies_from: Domains whose response bodies are recorded,
+                such as ``["example.com"]``, which also covers its subdomains.
+                Omitted, every domain's are. Other responses are recorded with
+                their address, status, and headers and marked
+                ``bodySkipped``, their bodies never read from the browser. A
+                replay refuses them and lists them in ``unrecordedRequests``.
+            skip_bodies_from: Domains whose response bodies are never
+                recorded, marked the same way. Takes precedence over
+                ``capture_bodies_from``.
+            capture_timeout: Most seconds a step waits for its page to be
+                recorded, in all: for the recording connection, then for the
+                page before and after the step. Omitted, a step waits up to 10
+                seconds for the connection and 8 for each read. Set, the
+                connection opens in the background, so a step that comes
+                before it is ready runs at once, and the steps after it are
+                recorded once it is. A step that runs out of time is recorded
+                without its page, with ``browserbase.capture_skipped``
+                metadata on its span saying why (``connecting`` or
+                ``timeout``), and cannot be replayed on its own.
+            request_body_key: A dedicated secret a request body the page sends
+                is hashed with (HMAC-SHA256), after ``redact`` with its step's
+                ``BrowserbaseStepContext``, so a replay can tell which recorded
+                answer to give it. Only the hash is recorded; the key never is,
+                so a short secret in a body cannot be found from its hash by
+                trying every value. Use the same key everywhere steps are
+                recorded and replayed, and keep it when other keys rotate: it
+                is not the Browserbase API key, which is never used for this.
+                Omitted, bodies are recorded without a hash, a warning says so
+                once, and a replay answers requests to the same address in the
+                order they were recorded. A replay whose key differs from the
+                one a step was recorded with, or that has none, warns, ignores
+                that step's hashes, answers by recorded order, and sets
+                ``browserbase.request_hash_ignored`` metadata on its trace.
+                Steps recorded before this key existed keep their unkeyed
+                hashes, and replay as before.
 
         Raises:
             ImportError: If ``websockets`` is not installed
+            ValueError: If ``capture_timeout`` is negative, a domain is not a
+                domain name, or ``request_body_key`` is empty.
+            TypeError: If ``metadata`` is neither a dict nor a function,
+                ``capture_bodies_from`` or ``skip_bodies_from`` is one string,
+                or ``request_body_key`` is neither a str nor bytes.
         """
         try:
             import websockets.asyncio.client  # noqa: F401
@@ -2432,6 +2547,12 @@ class Bitfab:
             browserbase_client=browserbase_client,
             mock_steps_on_replay=mock_steps_on_replay,
             redact=redact,
+            metadata=metadata,
+            should_record=should_record,
+            capture_bodies_from=capture_bodies_from,
+            skip_bodies_from=skip_bodies_from,
+            capture_timeout=capture_timeout,
+            request_body_key=request_body_key,
         )
 
     def get_langgraph_callback_handler(self, trace_function_key: str):
@@ -2877,6 +2998,7 @@ class Bitfab:
         trigger: Any = None,
         data: Any = None,
         category_ids: Sequence[str] | None = None,
+        external_id: str | None = None,
     ) -> str:
         """Save a scenario with no trace behind it, from a description alone or with an input.
 
@@ -2908,25 +3030,65 @@ class Bitfab:
             data: Any further facts the case depends on, stored on the
                 scenario.
             category_ids: Categories to file the scenario under.
+            external_id: Your own stable name for the scenario, such as the
+                ``id`` of a LiveKit scenario. Seeding again with the same
+                ``external_id`` for the same function returns that scenario
+                instead of adding another: unchanged when everything sent is
+                the same, else updated in place, keeping its assertions,
+                datasets, and runs. Omitted, every call adds a new scenario.
+                Must not be blank when passed.
 
         Returns:
             The scenario ID, usable with ``replay(scenario_ids=[...])``.
 
         Raises:
-            ValueError: When ``description`` is blank, ``name`` is passed
-                blank, or the input is too large to record, before any
-                request.
+            ValueError: When ``description`` is blank, ``name`` or
+                ``external_id`` is passed blank, or the input is too large to
+                record, before any request.
         """
+        return self._seed_scenario(
+            trace_function_key,
+            description=description,
+            name=name,
+            args=args,
+            kwargs=kwargs,
+            sandboxes=sandboxes,
+            trigger=trigger,
+            data=data,
+            category_ids=category_ids,
+            external_id=external_id,
+        )["id"]
+
+    def _seed_scenario(
+        self,
+        trace_function_key: str,
+        *,
+        description: str,
+        name: str | None = None,
+        args: Sequence[Any] | None = None,
+        kwargs: Mapping[str, Any] | None = None,
+        sandboxes: Mapping[str, Any] | None = None,
+        trigger: Any = None,
+        data: Any = None,
+        category_ids: Sequence[str] | None = None,
+        external_id: str | None = None,
+    ) -> dict[str, str]:
         if not description.strip():
             raise ValueError("seed_scenario needs a description.")
         if name is not None and not name.strip():
             raise ValueError("seed_scenario needs a name when one is passed.")
+        if external_id is not None and not external_id.strip():
+            raise ValueError(
+                "seed_scenario needs an external_id with text when one is passed."
+            )
         body: dict[str, Any] = {
             "traceFunctionKey": trace_function_key,
             "description": description,
         }
         if name is not None:
             body["name"] = name
+        if external_id is not None:
+            body["externalId"] = external_id
         if args is not None or kwargs is not None:
             body.update(self._scenario_input(trace_function_key, args, kwargs))
         if sandboxes:
@@ -2945,7 +3107,10 @@ class Bitfab:
                 "this scenario just created it. If the key is mistyped, seed the "
                 "scenario again under the right key.",
             )
-        return response["scenario"]["id"]
+        return {
+            "id": response["scenario"]["id"],
+            "outcome": response.get("outcome") or "created",
+        }
 
     def _scenario_input(
         self,
@@ -5701,6 +5866,7 @@ class Bitfab:
         exclude: Collection[str] = (),
         include_wrappers: bool = False,
         include_packages: Collection[str] = (),
+        max_depth: int | None = None,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         """Records a root span AND a span for every first-party function
         called beneath it, at any depth, without wrapping them.
@@ -5801,6 +5967,10 @@ class Bitfab:
                 ``max_payload_bytes_per_function``, and ``exclude`` and nodes
                 with capture off still omit them. A name that is not installed,
                 or is part of the standard library, warns once and is ignored.
+            max_depth: Deprecated and ignored. Discovery has no depth limit;
+                bound a trace with ``max_captured_subtree_spans`` instead.
+                Passing it raises a ``DeprecationWarning``, and it will be
+                removed in the next minor release.
 
         Returns:
             A decorator wrapping a function to trace it and its call subtree.
@@ -5810,6 +5980,8 @@ class Bitfab:
             ValueError: If ``include_packages`` names a Bitfab package.
             TypeError: If ``include_packages`` is a single string.
         """
+        if max_depth is not None:
+            _warn_max_depth_removed()
         span_type = type
         excluded = frozenset(exclude)
         libraries = tuple(
@@ -7556,6 +7728,7 @@ class BitfabFunction:
         exclude: Collection[str] = (),
         include_wrappers: bool = False,
         include_packages: Collection[str] = (),
+        max_depth: int | None = None,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         """Create a trace decorator bound to this function's key.
 
@@ -7591,11 +7764,15 @@ class BitfabFunction:
             include_packages: Installed packages whose calls are recorded
                 like first-party calls, added to
                 ``Bitfab(include_packages=...)``. See ``client.trace``.
+            max_depth: Deprecated and ignored, with a ``DeprecationWarning``.
+                Use ``max_captured_subtree_spans``. See ``client.trace``.
 
         Returns:
             A decorator wrapping a function as an automatically expanded trace
             root under this handle's trace function key.
         """
+        if max_depth is not None:
+            _warn_max_depth_removed()
         return self._client.trace(
             self._trace_function_key,
             name=name,
@@ -7758,7 +7935,13 @@ class BitfabFunction:
         *,
         browserbase_client: Any = None,
         mock_steps_on_replay: bool = True,
-        redact: Callable[[str], str] | None = None,
+        redact: Callable[..., str] | None = None,
+        metadata: Any = None,
+        should_record: Callable[[Any], bool] | None = None,
+        capture_bodies_from: Collection[str] | None = None,
+        skip_bodies_from: Collection[str] = (),
+        capture_timeout: float | None = None,
+        request_body_key: str | bytes | None = None,
     ) -> BitfabBrowserbaseIntegration:
         """Get the experimental Browserbase integration bound to this key.
 
@@ -7771,6 +7954,12 @@ class BitfabFunction:
             browserbase_client=browserbase_client,
             mock_steps_on_replay=mock_steps_on_replay,
             redact=redact,
+            metadata=metadata,
+            should_record=should_record,
+            capture_bodies_from=capture_bodies_from,
+            skip_bodies_from=skip_bodies_from,
+            capture_timeout=capture_timeout,
+            request_body_key=request_body_key,
         )
 
     def get_deep_agents_integration(

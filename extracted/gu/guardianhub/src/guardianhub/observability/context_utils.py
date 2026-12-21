@@ -113,6 +113,20 @@ def anchor_span_id(session_id: str) -> int:
     return root_anchor_span_id(str(session_id))
 
 
+def _is_plumbing(span: Any) -> bool:
+    """The current span is an HTTP server or client span (FastAPI, httpx, ...): it stays out of Langfuse
+    (trace_routing.INFRASTRUCTURE_SCOPES), so spans under it would hang under a parent Langfuse never gets. Work
+    started inside a request (an agent's /v1/mission/propose starting its workflow) is re-anchored instead."""
+    scope = getattr(span, "instrumentation_scope", None) or getattr(span, "instrumentation_info", None)
+    if scope is None:
+        return False
+    try:
+        from guardianhub.observability.trace_routing import INFRASTRUCTURE_SCOPES
+        return getattr(scope, "name", None) in INFRASTRUCTURE_SCOPES
+    except Exception:
+        return False
+
+
 def span_hex(span_id: int) -> str:
     return f"{span_id:016x}"
 
@@ -134,8 +148,9 @@ def mission_context(session_id: Optional[str], base_ctx: Optional[context.Contex
     trace_id = _mission_trace_int(session_id)
     if not trace_id:
         return None
-    current = trace.get_current_span(base_ctx).get_span_context()
-    if current.is_valid and current.trace_id == trace_id:
+    span = trace.get_current_span(base_ctx)
+    current = span.get_span_context()
+    if current.is_valid and current.trace_id == trace_id and not _is_plumbing(span):
         return None
     parent = SpanContext(trace_id=trace_id, span_id=anchor_span_id(str(session_id)), is_remote=True,
                          trace_flags=TraceFlags(TraceFlags.SAMPLED))

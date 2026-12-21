@@ -15,18 +15,23 @@ from cayu._resource_store_surface import model_store_surface
 from cayu.tasks._series_store import (
     advance_series,
     advances_after,
+    as_withdrawn,
     finished_occurrence,
+    keeps_queued,
+    leftover_occurrence,
     needs_occurrence,
     paused_series_state,
     saved_series_state,
     series_page,
+    withdrawable,
+    withdrawal,
 )
 from cayu.tasks.continuation_claims import (
     TaskContinuationExpectation,
     prepare_continuation_expectation,
     require_expected_continuation,
 )
-from cayu.tasks.series import TaskSeries, TaskSeriesState
+from cayu.tasks.series import TaskSeries, TaskSeriesReconciliation, TaskSeriesState
 
 if TYPE_CHECKING:
     from cayu.tasks.groups import (
@@ -599,6 +604,7 @@ class SQLiteTaskStore(TaskStore):
     supports_native_task_index: ClassVar[bool] = True
     supports_session_closure_claims: ClassVar[bool] = True
     supports_session_retention_epochs: ClassVar[bool] = True
+    supports_session_retention_plan_release: ClassVar[bool] = True
     verified_work_mutations_are_cancellation_quiescent: ClassVar[bool] = True
 
     def __init__(
@@ -3974,9 +3980,71 @@ class SQLiteTaskStore(TaskStore):
         self._save_task_series_unlocked(state)
         return state
 
-    async def save_task_series(self, series: TaskSeries) -> TaskSeriesState:
+    def _requeue_task_series_unlocked(
+        self, existing: TaskSeriesState, state: TaskSeriesState, queued: Task, now: datetime
+    ) -> TaskSeriesState:
+        """Move a saved series' queued occurrence, one nothing started, to its definition."""
+        planned, following = advance_series(
+            state, after=now, now=now, load=self._load_task_unlocked
+        )
+        if keeps_queued(state, planned, following, queued, now=now):
+            if state.series == existing.series:
+                return existing
+            self._save_task_series_unlocked(state)
+            return state
+        created = None
+        if not state.paused:
+            state, created = advance_series(
+                state,
+                after=now,
+                now=now,
+                load=lambda task_id: (
+                    as_withdrawn(queued)
+                    if task_id == queued.id
+                    else self._load_task_unlocked(task_id)
+                ),
+            )
+        if created is not None:
+            self._insert_task_unlocked(created)
+            self._record_task_transition_unlocked(None, created)
+        # Stored first, so the cancellation finds the series already past ``queued``.
+        self._save_task_series_unlocked(state)
+        request, error = withdrawal(queued)
+        self._cancel_scheduled_task_unlocked(request, error=error)
+        return state
+
+    def _queued_occurrence_unlocked(self, state: TaskSeriesState | None) -> Task | None:
+        if state is None or state.next_task_id is None:
+            return None
+        return self._load_task_unlocked(state.next_task_id)
+
+    def _save_task_series_requeued_unlocked(
+        self, series: TaskSeries, now: datetime
+    ) -> TaskSeriesState:
+        existing = self._load_task_series_unlocked(series.series_id)
+        state = saved_series_state(existing, series, now=now)
+        if existing is None:
+            planned, created = advance_series(
+                state, after=None, now=now, load=self._load_task_unlocked
+            )
+            found = self._queued_occurrence_unlocked(planned)
+            if found is not None and leftover_occurrence(state, created, found, now=now):
+                return self._requeue_task_series_unlocked(state, state, found, now)
+            return self._settle_task_series_unlocked(state, after=None)
+        queued = self._queued_occurrence_unlocked(existing)
+        if queued is not None and withdrawable(queued, now=now):
+            return self._requeue_task_series_unlocked(existing, state, queued, now)
+        if state.series == existing.series and not needs_occurrence(existing, queued):
+            return existing
+        return self._settle_task_series_unlocked(state, after=now)
+
+    async def save_task_series(
+        self, series: TaskSeries, *, requeue: bool = False
+    ) -> TaskSeriesState:
         async with self._lock:
             with self._verified_transaction_unlocked():
+                if requeue:
+                    return self._save_task_series_requeued_unlocked(series, self._clock())
                 existing = self._load_task_series_unlocked(series.series_id)
                 state = saved_series_state(existing, series, now=self._clock())
                 return self._settle_task_series_unlocked(
@@ -4007,13 +4075,41 @@ class SQLiteTaskStore(TaskStore):
                 state = paused_series_state(existing, paused=paused, now=self._clock())
                 return self._settle_task_series_unlocked(state, after=self._clock())
 
-    async def delete_task_series(self, series_id: str) -> bool:
+    def _delete_task_series_unlocked(self, series_id: str, *, withdraw_queued: bool) -> bool:
+        state = self._load_task_series_unlocked(series_id) if withdraw_queued else None
+        cursor = self._connection.execute(
+            "DELETE FROM cayu_task_series WHERE series_id = ?", (series_id,)
+        )
+        queued = self._queued_occurrence_unlocked(state)
+        if queued is not None and withdrawable(queued, now=self._clock()):
+            request, error = withdrawal(queued)
+            self._cancel_scheduled_task_unlocked(request, error=error)
+        return cursor.rowcount == 1
+
+    async def delete_task_series(self, series_id: str, *, withdraw_queued: bool = False) -> bool:
         async with self._lock:
             with self._verified_transaction_unlocked():
-                cursor = self._connection.execute(
-                    "DELETE FROM cayu_task_series WHERE series_id = ?", (series_id,)
+                return self._delete_task_series_unlocked(series_id, withdraw_queued=withdraw_queued)
+
+    async def reconcile_task_series(
+        self, wanted: tuple[TaskSeries, ...], *, prefix: str
+    ) -> TaskSeriesReconciliation:
+        async with self._lock:
+            with self._verified_transaction_unlocked():
+                now = self._clock()
+                states = tuple(
+                    self._save_task_series_requeued_unlocked(series, now) for series in wanted
                 )
-                return cursor.rowcount == 1
+                kept = {series.series_id for series in wanted}
+                rows = self._connection.execute(
+                    "SELECT series_id FROM cayu_task_series WHERE substr(series_id, 1, ?) = ? "
+                    "ORDER BY series_id",
+                    (len(prefix), prefix),
+                ).fetchall()
+                retired = tuple(row[0] for row in rows if row[0] not in kept)
+                for series_id in retired:
+                    self._delete_task_series_unlocked(series_id, withdraw_queued=True)
+                return TaskSeriesReconciliation(series=states, retired=retired)
 
     async def list_task_series(self, *, limit: int = 100, offset: int = 0) -> list[TaskSeriesState]:
         limit, offset = series_page(limit, offset)
@@ -4120,80 +4216,79 @@ class SQLiteTaskStore(TaskStore):
         if type(request) is not TaskScheduleCancelRequest:
             raise TypeError("A typed task schedule cancellation is required.")
         request = revalidate_model_input(request, TaskScheduleCancelRequest)
-        digest = schedule_mutation_digest(request)
         async with self._lock:
             with self._verified_transaction_unlocked():
-                row = self._connection.execute(
-                    "SELECT receipt_json FROM cayu_task_schedule_receipts "
-                    "WHERE task_id = ? AND operation_id = ?",
-                    (request.task_id, request.operation_id),
-                ).fetchone()
-                if row is not None:
-                    retained = TaskScheduleReceipt.model_validate_json(row[0])
-                    if retained.request_sha256 != digest:
-                        raise TaskScheduleConflict(
-                            "Schedule operation identity has different content."
-                        )
-                    return retained
-                prior = self._require_task_unlocked(request.task_id)
-                state = require_schedule_mutation(prior, request.expected_revision)
-                updated = self._finish_task_in_transaction_unlocked(
-                    prior.id, TaskStatus.CANCELLED, result=None, error=None
-                )
-                updated = updated.model_copy(
-                    update={
-                        "schedule": state.model_copy(
-                            update={"revision": schedule_revision_after(state)}
-                        )
-                    }
-                )
-                self._update_task_snapshot_unlocked(updated)
-                # Native retry cancellation may have persisted a receipt in this
-                # same transaction. Its task must name the accepted schedule revision.
-                if updated.retry_series is not None and updated.status is TaskStatus.CANCELLED:
-                    assert updated.status_payload is not None
-                    settlement_key = updated.status_payload["settlement_idempotency_key"]
-                    row = self._connection.execute(
-                        "SELECT receipt_json FROM cayu_task_retry_settlements "
-                        "WHERE task_id = ? AND idempotency_key = ?",
-                        (updated.id, settlement_key),
-                    ).fetchone()
-                    if row is None:
-                        raise TaskScheduleConflict("Retry cancellation has no settlement evidence.")
-                    settled = TaskRetrySettlementResult.model_validate_json(row[0])
-                    if settled.task.model_copy(update={"schedule": updated.schedule}) != updated:
-                        raise TaskScheduleConflict("Retry settlement has contradictory authority.")
-                    settled = settled.model_copy(update={"task": updated})
-                    self._connection.execute(
-                        "UPDATE cayu_task_retry_settlements SET receipt_json = ? "
-                        "WHERE task_id = ? AND idempotency_key = ?",
-                        (
-                            sqlite_records.json_dumps(settled.model_dump(mode="json")),
-                            updated.id,
-                            settlement_key,
-                        ),
-                    )
-                receipt = schedule_receipt(
-                    updated,
-                    request,
-                    now=updated.updated_at,
-                    kind=TaskScheduleEventType.CANCELLED
-                    if updated.status is TaskStatus.CANCELLED
-                    else TaskScheduleEventType.CANCELLATION_REQUESTED,
-                )
-                self._record_task_transition_unlocked(
-                    prior, updated, operation_id=request.operation_id
-                )
-                self._connection.execute(
-                    "INSERT INTO cayu_task_schedule_receipts (task_id, operation_id, receipt_json) "
-                    "VALUES (?, ?, ?)",
-                    (
-                        updated.id,
-                        request.operation_id,
-                        sqlite_records.json_dumps(receipt.model_dump(mode="json")),
-                    ),
-                )
-                return receipt
+                return self._cancel_scheduled_task_unlocked(request, error=None)
+
+    def _cancel_scheduled_task_unlocked(
+        self, request: TaskScheduleCancelRequest, *, error: dict[str, Any] | None
+    ) -> TaskScheduleReceipt:
+        digest = schedule_mutation_digest(request)
+        row = self._connection.execute(
+            "SELECT receipt_json FROM cayu_task_schedule_receipts "
+            "WHERE task_id = ? AND operation_id = ?",
+            (request.task_id, request.operation_id),
+        ).fetchone()
+        if row is not None:
+            retained = TaskScheduleReceipt.model_validate_json(row[0])
+            if retained.request_sha256 != digest:
+                raise TaskScheduleConflict("Schedule operation identity has different content.")
+            return retained
+        prior = self._require_task_unlocked(request.task_id)
+        state = require_schedule_mutation(prior, request.expected_revision)
+        updated = self._finish_task_in_transaction_unlocked(
+            prior.id, TaskStatus.CANCELLED, result=None, error=error
+        )
+        updated = updated.model_copy(
+            update={
+                "schedule": state.model_copy(update={"revision": schedule_revision_after(state)})
+            }
+        )
+        self._update_task_snapshot_unlocked(updated)
+        # Native retry cancellation may have persisted a receipt in this
+        # same transaction. Its task must name the accepted schedule revision.
+        if updated.retry_series is not None and updated.status is TaskStatus.CANCELLED:
+            assert updated.status_payload is not None
+            settlement_key = updated.status_payload["settlement_idempotency_key"]
+            row = self._connection.execute(
+                "SELECT receipt_json FROM cayu_task_retry_settlements "
+                "WHERE task_id = ? AND idempotency_key = ?",
+                (updated.id, settlement_key),
+            ).fetchone()
+            if row is None:
+                raise TaskScheduleConflict("Retry cancellation has no settlement evidence.")
+            settled = TaskRetrySettlementResult.model_validate_json(row[0])
+            if settled.task.model_copy(update={"schedule": updated.schedule}) != updated:
+                raise TaskScheduleConflict("Retry settlement has contradictory authority.")
+            settled = settled.model_copy(update={"task": updated})
+            self._connection.execute(
+                "UPDATE cayu_task_retry_settlements SET receipt_json = ? "
+                "WHERE task_id = ? AND idempotency_key = ?",
+                (
+                    sqlite_records.json_dumps(settled.model_dump(mode="json")),
+                    updated.id,
+                    settlement_key,
+                ),
+            )
+        receipt = schedule_receipt(
+            updated,
+            request,
+            now=updated.updated_at,
+            kind=TaskScheduleEventType.CANCELLED
+            if updated.status is TaskStatus.CANCELLED
+            else TaskScheduleEventType.CANCELLATION_REQUESTED,
+        )
+        self._record_task_transition_unlocked(prior, updated, operation_id=request.operation_id)
+        self._connection.execute(
+            "INSERT INTO cayu_task_schedule_receipts (task_id, operation_id, receipt_json) "
+            "VALUES (?, ?, ?)",
+            (
+                updated.id,
+                request.operation_id,
+                sqlite_records.json_dumps(receipt.model_dump(mode="json")),
+            ),
+        )
+        return receipt
 
     async def next_task_schedule_wakeup(self, query: TaskQuery | None = None) -> TaskScheduleWakeup:
         query = copy_task_query(query)
@@ -4592,6 +4687,7 @@ class SQLiteTaskStore(TaskStore):
         session_instance_id: str,
         run_epoch: int,
         expected_session_instance_id: str | None = None,
+        release_plan_id: str | None = None,
     ) -> None:
         from cayu.tasks._session_retention_fence import (
             require_retention_predecessor,
@@ -4616,7 +4712,7 @@ class SQLiteTaskStore(TaskStore):
                     session_instance_id,
                     expected_session_instance_id,
                 )
-                run_epoch = max(run_epoch, 0 if floor is None else floor[0])
+                floor_epoch = max(run_epoch, 0 if floor is None else floor[0])
                 self._connection.execute(
                     "UPDATE cayu_task_session_retention_epochs SET retired = 1 "
                     "WHERE session_id = ? AND session_instance_id != ? AND retired = 0",
@@ -4625,7 +4721,7 @@ class SQLiteTaskStore(TaskStore):
                 self._connection.execute(
                     "INSERT INTO cayu_task_session_retention_epochs (session_id, session_instance_id, run_epoch) VALUES (?, ?, ?) "
                     "ON CONFLICT(session_id, session_instance_id) DO UPDATE SET run_epoch=excluded.run_epoch",
-                    (session_id, session_instance_id, run_epoch),
+                    (session_id, session_instance_id, floor_epoch),
                 )
                 row = self._connection.execute(
                     "SELECT claim_json FROM cayu_task_session_closure_claims WHERE session_id = ?",
@@ -4635,6 +4731,7 @@ class SQLiteTaskStore(TaskStore):
                     TaskSessionClosureClaim.model_validate_json(row[0]),
                     session_instance_id,
                     run_epoch,
+                    release_plan_id=release_plan_id,
                 ):
                     self._connection.execute(
                         "DELETE FROM cayu_task_session_closure_claims WHERE session_id = ?",
@@ -6527,15 +6624,23 @@ class SQLiteTaskStore(TaskStore):
                         request,
                         "Task retry cancellation reconciliation lost its fenced transition.",
                     )
+                successor = receipt.successor
+                if successor is not None:
+                    from cayu.storage._sqlite_task_graphs import register_retry_successor
+
+                    self._insert_task_unlocked(successor)
+                    register_retry_successor(self, settled, successor)
                 self._record_task_transition_unlocked(
                     task,
                     settled,
                     settled_execution=claimed_execution(task),
                 )
-                successor = receipt.successor
                 if successor is not None:
-                    self._insert_task_unlocked(successor)
-                    self._record_task_transition_unlocked(None, successor)
+                    self._record_task_transition_unlocked(
+                        successor,
+                        self._require_task_unlocked(successor.id),
+                        event_admission=True,
+                    )
                 self._connection.execute(
                     "INSERT INTO cayu_task_retry_settlements "
                     "(task_id, idempotency_key, request_sha256, receipt_json, committed_at) "

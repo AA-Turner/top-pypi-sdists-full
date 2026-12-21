@@ -1,0 +1,13 @@
+import numpy as np
+from typing import Any
+from numpy.typing import ArrayLike
+
+__all__ = ["Gamut"]
+
+class Gamut:
+    size: int
+
+    def __init__(self, lab: ArrayLike) -> None: ...
+    def contains(self, lab: ArrayLike) -> np.ndarray: ...
+    def __contains__(self, lab: Any) -> bool: ...
+    def __repr__(self) -> str: ...

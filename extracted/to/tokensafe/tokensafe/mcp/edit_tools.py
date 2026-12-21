@@ -1,215 +1,127 @@
 """Apply-edits, structural line edits, and rename handlers."""
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
-import atexit
-from collections import OrderedDict
-import contextvars
-import fnmatch
-import hashlib
-import json
 import os
 import re
-import stat
-import sys
-import threading
-import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import (
+    Any,
+    Dict,
+    List,
+    Optional,
+    Tuple,
+)
 
-from tokensafe import call_context as _call_context
+_NON_CODE_IMPACT_EXTS = frozenset({
+    ".json", ".md", ".markdown", ".rst", ".txt", ".yaml", ".yml", ".toml",
+    ".ini", ".cfg", ".conf", ".env", ".lock", ".sum", ".csv", ".tsv",
+    ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf",
+    ".woff", ".woff2", ".ttf", ".eot", ".map", ".html", ".css", ".scss",
+})
+
+_VERIFY_FAIL_RE = re.compile(
+    r"(?:^---\s*FAIL:|^FAIL\b|^FAILED\b|AssertionError|Error:|panic:|Traceback\s*\(|^\s*E\s+|^\s*[✗×✖]\s)",
+    re.MULTILINE,
+)
+
+_VERIFY_NOISE_RE = re.compile(
+    r"(?:Using local SQLite database at |\[Mailer\] No email credentials configured)",
+)
+
+_RECENT_EDIT_FILE: Dict[Tuple[str, str], Tuple[float, str]] = {}
+_REVIEW_HINTED_SESSIONS: set = set()
+_BATCH_EDIT_CREDITED: Dict[Tuple[str, str], int] = {}
+_BATCH_EDIT_CREDITED_MAX = 1024
+
+
+def _cap_batch_edit_orig(session_id: str, abs_path: str, file_tokens: int, edit_tokens: int) -> int:
+    """Cap per-(session, file) estimated savings for repeated edits to one file."""
+    proposed = max(0, int(file_tokens or 0) - int(edit_tokens or 0))
+    if proposed <= 0 or not abs_path:
+        return int(edit_tokens or 0)
+    sid = str(session_id or "")
+    try:
+        key = (sid, os.path.realpath(abs_path))
+    except OSError:
+        key = (sid, os.path.abspath(abs_path))
+    already = _BATCH_EDIT_CREDITED.get(key, 0)
+    credit = max(0, proposed - already)
+    if proposed > already:
+        if len(_BATCH_EDIT_CREDITED) >= _BATCH_EDIT_CREDITED_MAX:
+            _BATCH_EDIT_CREDITED.clear()
+        _BATCH_EDIT_CREDITED[key] = proposed
+    return int(edit_tokens or 0) + credit
+
+
+def _compact_verify_output(out_txt: str, limit: int = 1800) -> Tuple[str, bool]:
+    """Compact failing inline verify output while keeping actual failure anchors.
+
+    Blind head+tail slicing dropped `--- FAIL: ...` in the middle of Go test
+    logs while keeping noisy SQLite/Mailer lines. Keep a window around failure
+    anchors plus the final summary lines first; fall back to head+tail only
+    when no failure anchor is present.
+    """
+    if len(out_txt) <= limit:
+        return out_txt, False
+    lines = out_txt.splitlines()
+    anchors = [i for i, ln in enumerate(lines) if _VERIFY_FAIL_RE.search(ln)]
+    if not anchors:
+        head = out_txt[:900].rstrip()
+        tail = out_txt[-700:].lstrip()
+        return f"{head}\n{tail}", True
+    keep_idx = set()
+    for a in anchors:
+        for i in range(max(0, a - 1), min(len(lines), a + 6)):
+            keep_idx.add(i)
+    for i in range(max(0, len(lines) - 5), len(lines)):
+        keep_idx.add(i)
+    selected = []
+    prev = -2
+    total_len = 0
+    for i in sorted(keep_idx):
+        ln = lines[i]
+        if _VERIFY_NOISE_RE.search(ln) and not _VERIFY_FAIL_RE.search(ln):
+            continue
+        if prev != -2 and i > prev + 1:
+            selected.append("...")
+            total_len += 4
+        if total_len + len(ln) + 1 > limit and selected:
+            break
+        selected.append(ln)
+        total_len += len(ln) + 1
+        prev = i
+    if not selected:
+        head = out_txt[:900].rstrip()
+        tail = out_txt[-700:].lstrip()
+        return f"{head}\n{tail}", True
+    return "\n".join(selected), True
+
 from tokensafe import oumv_policy
-from tokensafe import route_index
 from tokensafe import ssl_context as _ssl_context  # noqa: F401
-from tokensafe.agent_firewall import AgentFirewall
-from tokensafe.binary_files import describe_binary, is_binary_file
-from tokensafe.command_sanitizer import CommandSanitizer
-from tokensafe.compactor import PromptCompactor
-from tokensafe.dashboard import Dashboard
-from tokensafe.dependency_prefetcher import DependencyPrefetcher
-from tokensafe.diff_slicer import DiffSlicer
-from tokensafe.governor import ContextBudget
 from tokensafe.graph_engine import GraphEngine
-from tokensafe.guard import TokenSafeGuard
-from tokensafe.history_compactor import HistoryCompactor
-from tokensafe.license_manager import LicenseManager
-from tokensafe.loop_detector import LoopDetector
-from tokensafe.metrics import MetricsTracker
-from tokensafe.paths import (
-    get_active_workspace,
-    is_installed_package_dir,
-    is_plugin_or_system_dir,
-    safe_getcwd,
-)
-from tokensafe.schema_slicer import SchemaSlicer
-from tokensafe.scoped_search import ScopedSearch
-from tokensafe.session_context import current_root, current_session_id
-from tokensafe.skeletonizer import Skeletonizer
-from tokensafe.slicer import ToolSlicer
-from tokensafe.team_cache import TeamCache
+from tokensafe.paths import is_plugin_or_system_dir
 from tokensafe.tokenizer import count_tokens
-from tokensafe.win_paths import is_within
-from tokensafe.workspace_roots import (
-    client_roots,
-    known_roots,
-    primary_client_root,
-    rebase_edits,
-    register_roots,
-    resolve_input_path,
-    roots_from_list_result,
-    set_client_roots,
-)
-
-from tokensafe.mcp import _shared
+from tokensafe.workspace_roots import rebase_edits
 from tokensafe.mcp._shared import (
     get_dispatch_fn,
-    SERVER_INFO,
-    _MCP_CLIENT_NAME,
-    _HOST_CONVERSATION,
-    _HOST_BINDING_REASON,
-    _TOOLS_LISTED,
-    _EPOCH_GEN,
-    _IN_PROCESS_DELIVERED,
-    _KNOWN_POINTER_CLIENTS,
-    _DELIVERED_SESSION,
-    _DELIVERED_MAX_ENTRIES,
-    _DELIVERED_SESSION_CACHE,
-    _DELIVERED_SESSION_CACHE_MAX,
-    _DELIVERED_FLUSH_DELAY,
-    _DELIVERED_LOCK,
-    _delivered_dirty,
-    _delivered_last_write,
-    _delivered_timer,
-    _delivered_snapshot_path,
-    _delivered_key,
-    _ensure_delivered_loaded,
-    _ensure_delivered_loaded_locked,
-    _save_delivered_snapshot,
-    _flush_delivered_snapshot,
-    _schedule_delivered_save,
-    _read_cache_key,
-    _resolve_read_cache_path,
-    _remember_delivered,
-    _forget_delivered_for_read,
-    _bump_delivered_epoch,
-    _set_mcp_client,
-    _host_agent_hint,
     _mcp_session_id,
-    _delivered_session_id,
     _window_key,
-    _LAST_GOOD_WORKSPACE,
-    _remember_workspace_root,
-    _cwd_is_workspace,
     _workspace_root,
-    _recent_hook_workspace,
-    _FOREIGN_ROOT_NOTIFIED,
-    _OUMV_USED_SESSIONS,
-    _oumv_session_key,
-    _note_oumv_used,
     _oumv_used_in_session,
     _foreign_root_note,
-    _plausible_project_root,
-    _oumv_default_workspace,
-    _client_supports_pointers,
-    _REPO_MARKER_NAMES,
-    _multi_repo_children,
     _resolve_project_root,
-    _shared_batch_root,
-    _oumv_request_id,
-    _oumv_workspace_arg,
-    MCP_TOOL_TIMEOUT,
-    MCP_GRAPH_TIMEOUT,
-    _GRAPH_TOOLS,
     _input_error,
     _apply_edit_miss_kind,
-    _dict_error,
     _fallback_error,
-    _NoOpTracker,
-    _SafeTrackerProxy,
     _get_safe_tracker,
-    _safe_int,
     _LAST_READ_WINDOWS,
     _LAST_READ_WINDOWS_LOCK,
-    _MAX_READ_WINDOWS,
-    _IMAGE_DELIVERED,
-    _MAX_IMAGE_DELIVERED,
-    _READ_SNAPSHOTS,
-    _MAX_READ_SNAPSHOTS,
-    _file_signature,
-    _remap_windows,
     _sync_read_windows,
-    _remember_symbol_window,
-    _remember_read_window,
-    _remember_rendered_windows,
     _invalidate_read_windows,
     _slice_coverage,
-    _slice_dedup_response,
-    _read_line_slice,
-    _resolve_dep_mode,
-    _graph_for_read,
-    _default_read_text,
-    _runtime_identity,
-    _quota_banner_if_due,
-    _tier_quota_limit_msg,
-    _oumv_primary_mode,
-    _oumv_read_mode,
-    _oumv_workspace_from_args,
-    _oumv_live,
-    _oumv_supported_path,
-    _quota_paused_result,
-    _oumv_cold_graph_response,
-    _oumv_await_warm,
-    _oumv_graph_warm,
-    _oumv_warm_async,
-    _oumv_brief_text,
-    _oumv_observe_text,
-    _oumv_record_delegated,
-    _parse_if_modified_since,
-    _stamp_matches,
-    _version_token,
-    _parse_diff_since,
-    _render_diff_read,
-    _redact_result_secrets,
-    _ENVELOPE_HEADROOM_BYTES,
-    _wire_bytes,
-    _fit_prefix,
-    _fit_suffix,
-    _is_expand_call,
-    _SLICE_TOOLS,
-    _drop_slice_prelude,
-    _symbol_norm,
-    _symbol_declaration,
-    _DECL_LINE_RE,
-    _declaration_matchers,
-    _enclosed_by_owner,
-    _rendered_block_end,
-    _TOP_LEVEL_RE,
-    _find_rendered_declaration,
-    _verbatim_symbol_block,
-    _declaration_missing_note,
-    _focus_source_block,
-    _JSON_TOP_KEYS,
-    _json_clip,
-    _json_compact,
-    _fold_json_preview,
-    _fold_text_for_guard,
-    _cap_mcp_output_size,
-    _RESPONSE_BUDGET_BYTES,
-    _slice_continuation,
-    _page_range_slice,
-    _expand_page_bytes,
-    _expand_page_lines,
     _verify_default_enabled,
     _default_verify_timeout,
     _tool_timeout,
-    _LAST_ACTIVITY,
-    _RELOAD_PENDING,
-    _SERVER_ACTIVE,
-    _CLIENT_HAS_ROOTS,
-    _env_float,
-    _WORKER_SLOTS,
-    _SERVER_CLOSED,
-    BASE_DIR,
     fget,
-    fset,
-    gset,
 )
 
 
@@ -359,6 +271,34 @@ def _example_path_from(args: Any) -> str:
     return "src/app.py"
 
 
+def _suggested_root_for(args: Any, default_ws: Optional[str] = None) -> str:
+    """Infer the repo root from absolute paths in `args` before falling back to `default_ws`."""
+    try:
+        from tokensafe.workspace_roots import _discover_repo_root
+        abs_paths: List[str] = []
+        if isinstance(args, dict):
+            for key in ("path", "file_path", "file", "filename", "target_file"):
+                val = args.get(key)
+                if isinstance(val, str) and val.strip() and os.path.isabs(val.strip()):
+                    abs_paths.append(val.strip())
+            edits = args.get("edits")
+            if isinstance(edits, list):
+                for edit in edits:
+                    if isinstance(edit, dict):
+                        val = edit.get("path")
+                        if isinstance(val, str) and val.strip() and os.path.isabs(val.strip()):
+                            abs_paths.append(val.strip())
+        if abs_paths:
+            discovered = _discover_repo_root(abs_paths)
+            if discovered:
+                return discovered
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.edit_tools', _ts_exc)
+    if isinstance(args, dict) and (args.get("root") or args.get("cwd")):
+        return str(args.get("root") or args.get("cwd"))
+    return default_ws or "/abs/repo"
+
+
 def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
     try:
         from tokensafe.batch_editor import execute_batch_edits
@@ -376,8 +316,8 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                         optimized_tokens=0,
                         details={"tool": "apply_edits"},
                     )
-                except Exception:
-                    pass
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('mcp.edit_tools', _ts_exc)
                 return fget("_input_error", _input_error)(
                     "apply_edits",
                     "arguments arrived empty: the host could not parse the payload, so no file was touched",
@@ -432,6 +372,29 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                 edits[0]["path"] = alias_vals[0]
         if isinstance(edits, list):
             for index, edit in enumerate(edits):
+                if edit is None:
+                    try:
+                        fget("_get_safe_tracker", _get_safe_tracker)().record_event(
+                            session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                            event_type="PARSE_DROP",
+                            original_tokens=0,
+                            optimized_tokens=0,
+                            details={"tool": "apply_edits", "index": index, "reason": "null_edit_entry"},
+                        )
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('mcp.edit_tools', _ts_exc)
+                    suggested_root = _suggested_root_for(args, fget("_workspace_root", _workspace_root)())
+                    return fget("_input_error", _input_error)(
+                        "apply_edits",
+                        f"edits[{index}] arrived as null: the host dropped or could not parse this edit entry, so no file was touched",
+                        fix=("retry with ONE small hunk via apply_edits(path=..., edits=[{hunks:[{start_line, end_line, replacement}]}]) "
+                             "with short target/replacement (no raw-newline string)"),
+                        example={
+                            "root": suggested_root,
+                            "path": _example_path_from(args),
+                            "edits": [{"path": _example_path_from(args), "hunks": [{"target": ["old"], "replacement": ["new"]}]}],
+                        },
+                    )
                 if not (isinstance(edit, dict) and str(edit.get("path") or "").strip()):
                     try:
                         fget("_get_safe_tracker", _get_safe_tracker)().record_event(
@@ -441,9 +404,9 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                             optimized_tokens=0,
                             details={"tool": "apply_edits", "index": index},
                         )
-                    except Exception:
-                        pass
-                    suggested_root = args.get("root") or args.get("cwd") or fget("_workspace_root", _workspace_root)() or "/abs/repo"
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('mcp.edit_tools', _ts_exc)
+                    suggested_root = _suggested_root_for(args, fget("_workspace_root", _workspace_root)())
                     return fget("_input_error", _input_error)(
                         "apply_edits",
                         f"edits[{index}].path is required (or pass a top-level path)",
@@ -460,7 +423,10 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
         # verify='off' -- exactly what it had already sent. Promote a uniform
         # per-edit verify and name misplaced top-level keys instead of silently
         # accepting them.
-        _EDIT_KEYS = {"path", "hunks", "create", "overwrite", "file", "filename", "target_file"}
+        _EDIT_KEYS = {
+            "path", "hunks", "create", "overwrite", "file", "filename", "target_file",
+            "op", "start", "end", "from", "to", "dest", "old", "new",
+        }
         _TOP_LEVEL_KEYS = {"verify", "verify_timeout_sec", "strict_verify", "best_effort",
                            "dry_run", "cwd", "root"}
         misplaced = []
@@ -480,7 +446,7 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                 "apply_edits",
                 f"{', '.join(misplaced)} must be a top-level parameter of apply_edits, not a field inside an edit object",
                 fix="move verify/strict_verify/best_effort/dry_run/cwd/root/verify_timeout_sec to the top level next to `edits`",
-                example={"root": args.get("root") or args.get("cwd") or fget("_workspace_root", _workspace_root)() or "/abs/repo",
+                example={"root": _suggested_root_for(args, fget("_workspace_root", _workspace_root)()),
                          "verify": "off",
                          "edits": [{"path": _example_path_from(args), "hunks": [{"target": "old", "replacement": ["new"]}]}]},
             )
@@ -533,8 +499,8 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
         try:
             _outer_budget = fget("_tool_timeout", _tool_timeout)("apply_edits", args)
             verify_timeout = min(verify_timeout, max(3, int(_outer_budget - 4.0)))
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.edit_tools', _ts_exc)
         strict_verify = bool(args.get("strict_verify", False))
         raw_cwd = args.get("root") or args.get("cwd")
         active_ws = fget("_workspace_root", _workspace_root)()
@@ -548,7 +514,7 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                 "apply_edits",
                 abs_err,
                 fix="pass `root`/`cwd` pointing to one repository root with repo-relative paths inside it",
-                example={"root": active_ws or "/abs/repo", "edits": [{"path": _example_path_from(args), "hunks": [{"target": "old", "replacement": ["new"]}]}]},
+                example={"root": _suggested_root_for(args, active_ws), "edits": [{"path": _example_path_from(args), "hunks": [{"target": "old", "replacement": ["new"]}]}]},
             )
         if abs_base:
             cwd = abs_base
@@ -575,6 +541,88 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                 fix="pass `root`/`cwd` pointing to your project repository",
             )
         foreign_note = fget("_foreign_root_note", _foreign_root_note)(cwd)
+
+        # Expand text-free structural ops (op=delete|move|rename) inside edits[]
+        # into normal line-range hunks using the same planners and safety checks
+        # as the legacy delete_range/move_range/rename_symbol aliases.
+        if isinstance(edits, list) and any(isinstance(e, dict) and e.get("op") for e in edits):
+            from tokensafe.batch_editor import plan_delete_range, plan_move_range, plan_rename_symbol
+            real_cwd = os.path.realpath(cwd)
+            expanded_edits = []
+            for index, edit in enumerate(edits):
+                if not isinstance(edit, dict) or not edit.get("op"):
+                    expanded_edits.append(edit)
+                    continue
+                op_raw = str(edit.get("op") or "").strip().lower()
+                op_norm = {
+                    "delete": "delete", "delete_range": "delete",
+                    "move": "move", "move_range": "move",
+                    "rename": "rename", "rename_symbol": "rename",
+                }.get(op_raw)
+                if not op_norm:
+                    return fget("_input_error", _input_error)(
+                        "apply_edits",
+                        f"edits[{index}].op={edit.get('op')!r} is unsupported",
+                        fix="use op='delete', op='move', or op='rename' (or omit op and pass hunks)",
+                    )
+                if edit.get("hunks") or edit.get("create") is not None:
+                    return fget("_input_error", _input_error)(
+                        "apply_edits",
+                        f"edits[{index}] combines op='{op_norm}' with hunks/create",
+                        fix="pass either op (structural edit) or hunks/create in an edit entry, not both",
+                    )
+                rel_path = str(edit.get("path") or "").strip()
+                abs_path = os.path.realpath(os.path.join(real_cwd, rel_path))
+                if os.path.commonpath([real_cwd, abs_path]) != real_cwd:
+                    return fget("_input_error", _input_error)(
+                        "apply_edits",
+                        f"edits[{index}].path escapes root: {rel_path}",
+                        fix="pass a path inside root",
+                    )
+                try:
+                    with open(abs_path, "rb") as fh:
+                        source_text = fh.read().decode("utf-8")
+                except FileNotFoundError:
+                    return fget("_input_error", _input_error)(
+                        "apply_edits",
+                        f"file not found: {rel_path}",
+                        fix="check the path relative to root",
+                        example={"root": cwd, "edits": [{"path": rel_path, "op": op_norm}]},
+                    )
+                except UnicodeDecodeError:
+                    return fget("_input_error", _input_error)(
+                        "apply_edits",
+                        f"file is not valid UTF-8: {rel_path}",
+                        fix="convert it explicitly before editing; the editor never rewrites non-UTF-8 bytes",
+                    )
+                except Exception as exc:
+                    return fget("_input_error", _input_error)(
+                        "apply_edits",
+                        f"failed to read file: {exc}",
+                        fix="check the path and permissions",
+                    )
+                if op_norm == "delete":
+                    plan_hunks, plan_err = plan_delete_range(source_text, edit.get("start"), edit.get("end"))
+                elif op_norm == "move":
+                    plan_hunks, plan_err = plan_move_range(source_text, edit.get("from"), edit.get("to"), edit.get("dest"))
+                else:
+                    plan_hunks, plan_err = plan_rename_symbol(source_text, edit.get("old"), edit.get("new"))
+                if plan_err:
+                    if op_norm == "rename":
+                        return fget("_input_error", _input_error)(
+                            "apply_edits",
+                            plan_err,
+                            fix="op='rename' requires identifiers matching [A-Za-z_$][A-Za-z0-9_$]*; for paths or version strings use hunks with replace_all: true",
+                            example={"edits": [{"path": rel_path, "hunks": [{"target": [str(edit.get("old") or "")], "replacement": [str(edit.get("new") or "")], "replace_all": True}]}]},
+                        )
+                    return fget("_input_error", _input_error)(
+                        "apply_edits",
+                        plan_err,
+                        fix="check the line numbers, or use hunks for a free-form edit",
+                        example={"root": cwd, "edits": [{"path": rel_path, "op": op_norm}]},
+                    )
+                expanded_edits.append({"path": rel_path, "hunks": plan_hunks})
+            edits = expanded_edits
 
         # Deterministic recovery for a repeated hunk target: if the session just
         # read a window that contains exactly one occurrence, scope the hunk to
@@ -659,8 +707,8 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                     try:
                         from tokensafe.file_state import FileState
                         FileState.record_seen(_abs_path)
-                    except Exception:
-                        pass
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('mcp.edit_tools', _ts_exc)
                     # The diff baseline must describe the bytes the client will
                     # diff against next, i.e. the post-edit file. Storing it only
                     # on read made `diff_since=ver=<post>` compare with the
@@ -679,8 +727,8 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                                 sha256=str(_info.get("version") or ""),
                                 tracker=fget("_get_safe_tracker", _get_safe_tracker)(),
                             )
-                    except Exception:
-                        pass
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('mcp.edit_tools', _ts_exc)
         if res.get("blocked"):
             tracker.record_event(
                 session_id=fget("_mcp_session_id", _mcp_session_id)(),
@@ -785,6 +833,8 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                         f"  ↳ syntax: {_syntax.get('status')} "
                         f"({_syntax.get('tool') or 'none'})"
                     )
+                    if _syntax.get("warning"):
+                        lines.append(f"  ↳ syntax warning: {_syntax['warning']}")
         for note in scope_notes:
             lines.append(f"  ↳ {note}")
         for warning in res.get("warnings") or []:
@@ -813,8 +863,13 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                 _display_argv = _argv
                 _extra = ""
                 if len(_argv) > 10:
-                    _display_argv = _argv[:8]
-                    _extra = f" (+{len(_argv) - 8} more)"
+                    _pytest_head = [a for a in _argv[:4] if not a.endswith(".py")]
+                    if "pytest" in _argv[:4] and _pytest_head:
+                        _display_argv = _pytest_head
+                        _extra = f" (+{len(_argv) - len(_pytest_head)} mapped tests)"
+                    else:
+                        _display_argv = _argv[:8]
+                        _extra = f" (+{len(_argv) - 8} more)"
                 verify_advisory = (
                     f"  ↳ verification skipped (verify='off'); project test command: "
                     f"{_shlex.join(_display_argv)}{_extra} [{_source}]"
@@ -841,7 +896,7 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                     f"({detail}{v.get('note') or 'no verdict'})"
                 )
             else:
-                status_sym = '✔ PASS' if v.get('passed') else '✖ FAIL'
+                status_sym = '✔ PASS (fresh, no re-run needed)' if v.get('passed') else '✖ FAIL'
                 if v.get('reused'):
                     status_sym = '✔ PASS (reused)'
                 lines.append(f"\nInline Verify ({v.get('command')}{origin_note}): {status_sym} (exit {v.get('exit_code')}, {v.get('duration_seconds', 0)}s)")
@@ -869,8 +924,8 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                         optimized_tokens=0,
                         details={'seconds': v.get('slow_seconds')},
                     )
-                except Exception:
-                    pass
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('mcp.edit_tools', _ts_exc)
             if verify_implicit:
                 lines.append("  ↳ verify ran by default (verify='auto'); pass verify='off' to skip it")
             if v.get("output"):
@@ -881,34 +936,168 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                         _vh, _ = stash_block(out_txt, source="inline_verify")
                     except Exception:
                         _vh = ""
-                    head = out_txt[:900].rstrip()
-                    tail = out_txt[-700:].lstrip()
+                    _compacted, _was_cut = _compact_verify_output(out_txt, limit=1800)
                     note_h = f" (full output stashed as #{_vh}; run_helper(action='expand', hash='{_vh}'))" if _vh else ""
-                    out_txt = f"{head}\n... [truncated {len(out_txt) - 1600} chars]{note_h}\n{tail}"
+                    if _was_cut:
+                        out_txt = f"{_compacted}\n... [compacted from {len(out_txt)} chars]{note_h}"
                 lines.append("```text\n" + out_txt + "\n```")
             elif v.get("error"):
                 lines.append(f"Error: {v['error']}")
 
-        # Static blast radius (warm graph only): one advisory line, no crawl.
-        # Branded as oumv and pointing at the one call that returns the full
-        # dependent list; the agent already has the counts, so this costs no
-        # extra round trip.
+        # Deterministic OUMV routing (skip CSS/docs/config/i18n) + static blast
+        # radius + live oumv/verify for behavioral edits under verify='auto'.
         impact_backed = False
         oumv_supported = False
+        oumv_route = "skip"
+        oumv_verified_live = False
+        live_verdicts: List[Dict[str, Any]] = []
         if res.get("edits_applied") and applied_files:
             try:
-                from tokensafe.retrofit import detect_project_stack_cached
-                stack = detect_project_stack_cached(cwd)
-                oumv_supported = bool(
-                    any((stack.get(kind) or {}).get("oumv_supported") for kind in ("frontend", "backend"))
-                    or any(
-                        p.get("oumvSupported")
-                        for p in (stack.get("packages") or [])
-                        if isinstance(p, dict)
-                    )
-                )
+                from tokensafe.oumv_router import classify_edit
+                hunks_by_path: Dict[str, Any] = {}
+                for _e in (edits or []):
+                    if isinstance(_e, dict) and _e.get("path"):
+                        hunks_by_path[str(_e["path"])] = _e.get("hunks") or []
+                for _item in applied_files[:10]:
+                    _rel = str(_item.get("path") or "").strip()
+                    if not _rel:
+                        continue
+                    _abs = _rel if os.path.isabs(_rel) else os.path.join(cwd, _rel)
+                    _v = classify_edit(cwd, _abs, hunks=hunks_by_path.get(_rel))
+                    live_verdicts.append(_v)
+                    if _v["route"] != "skip":
+                        oumv_supported = True
+                    if _v["route"] == "live_eligible":
+                        oumv_route = "live_eligible"
+                    elif _v["route"] == "static" and oumv_route == "skip":
+                        oumv_route = "static"
             except Exception:
                 oumv_supported = False
+            if not oumv_supported and not live_verdicts:
+                try:
+                    from tokensafe.retrofit import detect_project_stack_cached
+                    stack = detect_project_stack_cached(cwd)
+                    oumv_supported = bool(
+                        any((stack.get(kind) or {}).get("oumv_supported") for kind in ("frontend", "backend"))
+                        or any(
+                            p.get("oumvSupported")
+                            for p in (stack.get("packages") or [])
+                            if isinstance(p, dict)
+                        )
+                    )
+                    if oumv_supported:
+                        oumv_route = "static"
+                except Exception:
+                    oumv_supported = False
+        # Auto-live OUMV verify on behavioral edits (respects auto|attach|off & Solo+ policy).
+        # guest/free edits never fail — live verify degrades cleanly to static with a notice.
+        if (res.get("edits_applied") and applied_files and not dry_run and not verify_off
+                and oumv_route == "live_eligible"):
+            try:
+                from tokensafe import dev_supervisor, oumv_policy
+                from tokensafe.oumv_gateway import OUMVGateway
+                elig = [v for v in live_verdicts if v.get("route") == "live_eligible"]
+                first = elig[0] if elig else None
+                if first and first.get("repo_root"):
+                    rt_root = first["repo_root"]
+                    rt_pkg = first.get("pkg") or {}
+                    rt_role = rt_pkg.get("role") or "auto"
+                    rt_state = dev_supervisor.ensure_live_runtime(
+                        rt_root, wait_sec=4.0, pkg=rt_pkg, target_role=rt_role,
+                    )
+                    if rt_state.get("state") == "live":
+                        if oumv_policy.is_read_only():
+                            lines.append(
+                                "  ↳ OUMV Verify (live): ⚠ live verify requires Solo+ "
+                                "(edit succeeded; static checks remain active)"
+                            )
+                        else:
+                            v_target = ""
+                            try:
+                                _warm_rt = fget("GraphEngine", GraphEngine).get_cached(rt_root)
+                                if _warm_rt is not None and rt_role == "backend":
+                                    from tokensafe.review_router import _find_routes_for_files
+                                    _rels = [v["rel_path"] for v in elig if v.get("repo_root") == rt_root and v.get("rel_path")]
+                                    _routes = _find_routes_for_files(rt_root, _warm_rt, _rels[:3])
+                                    if _routes:
+                                        _r = _routes[0]
+                                        v_target = f"{_r.get('verb') or 'GET'} {_r.get('route') or ''}".strip()
+                            except Exception:
+                                v_target = ""
+                            if not v_target:
+                                v_target = first.get("rel_path") or os.path.basename(str(applied_files[0].get("path") or ""))
+                            if v_target:
+                                vr = OUMVGateway.verify(
+                                    target=v_target, runtime=rt_role, workspace_dir=rt_root,
+                                )
+                                if isinstance(vr, dict) and vr.get("mode") != "OFFLINE_STATIC_VERIFY":
+                                    ok = vr.get("passed") is not False and not vr.get("error") and vr.get("status") not in ("failed", "unsupported")
+                                    mark = "✔ PASS" if ok else "✖ FAIL"
+                                    extra_bits: List[str] = []
+                                    if vr.get("statusCode") is not None:
+                                        extra_bits.append(f"HTTP {vr['statusCode']}")
+                                    if vr.get("rolledBack") or vr.get("rollbackStatus"):
+                                        extra_bits.append("rolledBack")
+                                    if vr.get("reused"):
+                                        extra_bits.append("reused · sha256")
+                                    suffix = f" ({', '.join(extra_bits)})" if extra_bits else ""
+                                    lines.append(f"\nOUMV Verify (live · {v_target}): {mark}{suffix}")
+                                    oumv_verified_live = True
+                                    if not vr.get("reused"):
+                                        _first_rel = first.get("rel_path") or ""
+                                        try:
+                                            from tokensafe.verify_ledger import record_verification
+                                            record_verification(
+                                                rt_root,
+                                                rel_path=_first_rel,
+                                                target=v_target,
+                                                passed=bool(ok),
+                                                live=True,
+                                                mode="live",
+                                                role=str(rt_role),
+                                                source="apply_edits",
+                                                status="PASSED" if ok else "FAILED",
+                                                status_code=vr.get("statusCode") if isinstance(vr.get("statusCode"), int) else None,
+                                                rolled_back=bool(vr.get("rolledBack") or vr.get("rollbackStatus")),
+                                            )
+                                        except Exception as _exc:
+                                            try:
+                                                from tokensafe.error_telemetry import record_swallowed
+                                                record_swallowed("edit_tools.verify_ledger", _exc)
+                                            except Exception as _ts_exc:
+                                                _ts_record_swallowed('mcp.edit_tools', _ts_exc)
+                                        try:
+                                            tracker.record_event(
+                                                session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                                                event_type="OUMV_VERIFIED",
+                                                original_tokens=0,
+                                                optimized_tokens=0,
+                                                details={
+                                                    "repo_root": os.path.realpath(os.path.abspath(rt_root)),
+                                                    "file": _first_rel[:200],
+                                                    "target": v_target[:160],
+                                                    "passed": bool(ok),
+                                                    "live": True,
+                                                    "role": rt_role,
+                                                },
+                                            )
+                                        except Exception as _exc:
+                                            try:
+                                                from tokensafe.error_telemetry import record_swallowed
+                                                record_swallowed("edit_tools.record_verified", _exc)
+                                            except Exception as _ts_exc:
+                                                _ts_record_swallowed('mcp.edit_tools', _ts_exc)
+                    elif rt_state.get("state") == "starting":
+                        lines.append(
+                            f"  ↳ OUMV Verify: ⏳ live runtime starting in background; "
+                            f"run oumv(action='verify', target='{first.get('rel_path') or ''}') once ready"
+                        )
+            except Exception as _exc:
+                try:
+                    from tokensafe.error_telemetry import record_swallowed
+                    record_swallowed("edit_tools.auto_live_verify", _exc)
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('mcp.edit_tools', _ts_exc)
         try:
             if res.get("edits_applied") and applied_files:
                 warm = fget("GraphEngine", GraphEngine).get_cached(cwd)
@@ -917,65 +1106,75 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                     # never block this response on a cold crawl.
                     try:
                         fget("GraphEngine", GraphEngine).warm_async(cwd)
-                    except Exception:
-                        pass
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('mcp.edit_tools', _ts_exc)
                 if warm is not None:
-                    session_id = fget("_mcp_session_id", _mcp_session_id)()
-                    total_importers = 0
-                    total_callers = 0
-                    examples = []
-                    for item in applied_files[:5]:
-                        rel_file = str(item.get("path") or "").strip()
-                        if not rel_file:
-                            continue
-                        summary = warm.get_file_impact_summary(rel_file, limit=3)
-                        counts = summary.get("counts") or {}
-                        total_importers += int(counts.get("importers") or 0)
-                        total_callers += int(counts.get("callers") or 0)
-                        examples.extend(summary.get("importers") or [])
-                    if warm is not None:
-                        # Printed even at 0/0: silence now means "no graph",
-                        # not "no impact".
-                        parts = [f"{total_importers} importer(s)",
-                                 f"{total_callers} static caller(s)"]
+                    code_applied = [
+                        item for item in applied_files[:5]
+                        if os.path.splitext(str(item.get("path") or ""))[1].lower() not in _NON_CODE_IMPACT_EXTS
+                    ]
+                    if code_applied:
+                        session_id = fget("_mcp_session_id", _mcp_session_id)()
+                        total_importers = 0
+                        total_callers = 0
+                        examples = []
+                        for item in code_applied:
+                            rel_file = str(item.get("path") or "").strip()
+                            if not rel_file:
+                                continue
+                            summary = warm.get_file_impact_summary(rel_file, limit=3)
+                            counts = summary.get("counts") or {}
+                            total_importers += int(counts.get("importers") or 0)
+                            total_callers += int(counts.get("callers") or 0)
+                            examples.extend(summary.get("importers") or [])
                         dead: List[str] = []
-                        for item in applied_files[:5]:
+                        for item in code_applied:
                             rel_file = str(item.get("path") or "")
                             before_syms = _pre_symbols.get(rel_file)
                             if rel_file and before_syms:
                                 for name in warm.unreferenced_symbols(rel_file, before_syms)[:3]:
                                     if name not in dead:
                                         dead.append(name)
-                        impact_line = f"  ↳ oumv impact (static): {', '.join(parts)}"
-                        if dead:
-                            impact_line += (f"; removed {', '.join(dead)}: 0 references "
-                                            f"left (dead code candidate)")
-                        if examples:
-                            impact_line += f" — e.g. {', '.join(sorted(set(examples))[:3])}"
-                        target_file = str(applied_files[0].get("path") or "").strip()
-                        if target_file:
-                            impact_line += (
-                                f"; full list: oumv(action='understand', query='impact', "
-                                f"target='{target_file}')"
-                            )
-                        lines.insert(0, impact_line)
-                        impact_backed = True
-                        tracker.record_event(
-                            session_id=session_id,
-                            event_type="IMPACT_HINT",
-                            original_tokens=0,
-                            optimized_tokens=0,
-                            details={
-                                "files": [str(i.get("path")) for i in applied_files[:5]],
-                                "importers": total_importers,
-                                "callers": total_callers,
-                                "dead_symbols": dead,
-                                "oumv_backed": True,
+                        if total_importers > 0 or total_callers > 0 or dead:
+                            parts = [f"{total_importers} importer(s)",
+                                     f"{total_callers} static caller(s)"]
+                            impact_line = f"  ↳ oumv impact (static): {', '.join(parts)}"
+                            if dead:
+                                impact_line += (f"; removed {', '.join(dead)}: 0 references "
+                                                f"left (dead code candidate)")
+                            if examples:
+                                impact_line += f" — e.g. {', '.join(sorted(set(examples))[:3])}"
+                            target_file = str(code_applied[0].get("path") or "").strip()
+                            if target_file:
+                                active_ws = fget("_workspace_root", _workspace_root)() or ""
+                                ws_arg = ""
+                                try:
+                                    if cwd and (not active_ws or os.path.realpath(cwd) != os.path.realpath(active_ws)):
+                                        ws_arg = f", workspace_dir='{cwd}'"
+                                except Exception:
+                                    ws_arg = ""
+                                impact_line += (
+                                    f"; full list: oumv(action='understand', query='impact', "
+                                    f"target='{target_file}'{ws_arg})"
+                                )
+                            lines.insert(0, impact_line)
+                            impact_backed = True
+                            tracker.record_event(
+                                session_id=session_id,
+                                event_type="IMPACT_HINT",
+                                original_tokens=0,
+                                optimized_tokens=0,
+                                details={
+                                    "files": [str(i.get("path")) for i in applied_files[:5]],
+                                    "importers": total_importers,
+                                    "callers": total_callers,
+                                    "dead_symbols": dead,
+                                    "oumv_backed": True,
                                 "oumv_supported": oumv_supported,
                             },
                         )
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.edit_tools', _ts_exc)
 
         # In-band teach: a payload that arrived as a multi-line JSON string
         # parsed this time, but the next one may not. The host rejects an
@@ -984,9 +1183,8 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
         if multiline_fields:
             lines.append(
                 f"\n↳ hint: {multiline_fields} hunk field(s) carried raw multi-line strings; "
-                "send target/replacement as arrays of lines, or omit target and use "
-                "start_line+end_line for large blocks — a raw newline inside a JSON string "
-                "can make the whole call unparseable before TokenSafe sees it."
+                "prefer arrays of lines (with target or start_line+end_line; keep each hunk small) "
+                "— a raw newline inside a JSON string can make the whole call unparseable before TokenSafe sees it."
             )
             try:
                 tracker.record_event(
@@ -996,8 +1194,27 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                     optimized_tokens=0,
                     details={"fields": multiline_fields},
                 )
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mcp.edit_tools', _ts_exc)
+
+        # Zero-schema-tax discovery: once per session, after a multi-file edit,
+        # mention the pre-PR review gatekeeper.
+        try:
+            _applied_n = int(res.get("applied_count") or 0)
+            _rsid = fget("_mcp_session_id", _mcp_session_id)() or ""
+            if (
+                not dry_run
+                and _applied_n >= 3
+                and _rsid not in _REVIEW_HINTED_SESSIONS
+            ):
+                if len(_REVIEW_HINTED_SESSIONS) > 128:
+                    _REVIEW_HINTED_SESSIONS.clear()
+                _REVIEW_HINTED_SESSIONS.add(_rsid)
+                lines.append(
+                    "\n↳ hint: 3+ files modified — run_helper(action='review') checks secrets, risk tier, and tests before PR."
+                )
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.edit_tools', _ts_exc)
 
         if string_replacements:
             try:
@@ -1008,26 +1225,67 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                     optimized_tokens=0,
                     details={'hunks': string_replacements},
                 )
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mcp.edit_tools', _ts_exc)
         out_msg = {"content": [{"type": "text", "text": "\n".join(lines)}]}
         if applied_files:
-            # Dashboards must see batch edits: without this the batch editor is
-            # invisible in metrics while every single-file edit is counted.
+            # Flatten line-array hunks properly (str(list) counted Python repr
+            # punctuation) and bound the estimated whole-file rewrite baseline
+            # by the actual file sizes on disk instead of `edit_tokens * 8`.
+            def _hunk_text(val: Any) -> str:
+                if val is None:
+                    return ""
+                if isinstance(val, list):
+                    return "\n".join(str(x) for x in val)
+                return str(val)
+
             payload_text = "".join(
-                str(h.get("target") or "") + str(h.get("replacement") or "")
+                _hunk_text(h.get("target")) + _hunk_text(h.get("replacement"))
                 for e in (edits or []) if isinstance(e, dict)
                 for h in (e.get("hunks") or []) if isinstance(h, dict)
             ) + "".join(
-                str(e.get("create") or "") for e in (edits or []) if isinstance(e, dict)
+                _hunk_text(e.get("create")) for e in (edits or []) if isinstance(e, dict)
             )
             edit_tokens = fget("count_tokens", count_tokens)(payload_text)
-            # Same convention as SCOPED_SEARCH: serial per-file round-trips cost
-            # roughly an order of magnitude more than the consolidated payload.
+            _cur_sid = fget("_mcp_session_id", _mcp_session_id)()
+            # Auto-resolve prior repeat-edit failures for files that just applied cleanly.
+            if not dry_run:
+                try:
+                    from tokensafe.mistakes import MistakesLedger
+                    for _af in applied_files:
+                        _rel_af = str(_af.get("path") or "")
+                        if _rel_af:
+                            MistakesLedger.resolve_file_failures(_rel_af, source_prefix="mcp_repeat", project_root=cwd)
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('mcp.edit_tools', _ts_exc)
+            # Cap per-(session, file) estimated savings so repeated edits to the
+            # same file do not re-credit its whole size on every call.
+            total_file_tokens = 0
+            per_file_alloc: List[Tuple[str, int]] = []
+            for _af in applied_files:
+                _rel_af = str(_af.get("path") or "")
+                if not _rel_af or _af.get("is_create"):
+                    continue
+                _abs_af = _rel_af if os.path.isabs(_rel_af) else os.path.join(cwd, _rel_af)
+                try:
+                    _ft = max(0, os.path.getsize(_abs_af) // 4)
+                    total_file_tokens += _ft
+                    per_file_alloc.append((_abs_af, _ft))
+                except OSError:
+                    continue
+            if len(per_file_alloc) == 1:
+                orig_est = _cap_batch_edit_orig(_cur_sid, per_file_alloc[0][0], per_file_alloc[0][1], edit_tokens)
+            elif per_file_alloc and total_file_tokens > 0:
+                orig_est = edit_tokens
+                for _abs_af, _ft in per_file_alloc:
+                    _share = int(round(edit_tokens * (_ft / total_file_tokens)))
+                    orig_est += max(0, _cap_batch_edit_orig(_cur_sid, _abs_af, _ft, _share) - _share)
+            else:
+                orig_est = edit_tokens
             tracker.record_event(
-                session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                session_id=_cur_sid,
                 event_type="BATCH_EDIT",
-                original_tokens=edit_tokens * 8,
+                original_tokens=orig_est,
                 optimized_tokens=edit_tokens,
                 details={
                     "files": len(applied_files),
@@ -1040,6 +1298,8 @@ def handle_apply_edits(name: str, args: dict, tracker: Any, quota: dict, is_quot
                     "oumv_backed": impact_backed,
                     "oumv_informed": fget("_oumv_used_in_session", _oumv_used_in_session)(cwd),
                     "oumv_supported": oumv_supported,
+                    "oumv_route": oumv_route,
+                    "oumv_verified_live": oumv_verified_live,
                 },
             )
         edits_kept_red_verify = bool(
@@ -1078,10 +1338,31 @@ def handle_edit_file_variants(name: str, args: dict, tracker: Any, quota: dict, 
         # project directory (see _structural_edit_target).
         synthetic = {k: v for k, v in args.items() if k not in ("hunks", "path")}
         synthetic["edits"] = [{"path": file_path, "hunks": hunks_in}]
-        # No blanket bypass: a range the caller never read still needs the
-        # explicit flag, exactly as apply_edits requires. Injecting it here
-        # made the guard unenforceable through edit_file.
-        return get_dispatch_fn()("apply_edits", synthetic)
+        result = get_dispatch_fn()("apply_edits", synthetic)
+        # Hint to batch when multiple single-file edit_file calls target
+        # different files in the same session/root within a short burst window.
+        try:
+            if isinstance(result, dict) and not result.get("isError"):
+                import time as _time
+                _sid = fget("_mcp_session_id", _mcp_session_id)() or ""
+                _root_key = os.path.realpath(str(args.get("root") or args.get("cwd") or fget("_workspace_root", _workspace_root)() or ""))
+                _key = (_sid, _root_key)
+                _now = _time.monotonic()
+                _prev = _RECENT_EDIT_FILE.get(_key)
+                _RECENT_EDIT_FILE[_key] = (_now, file_path)
+                if len(_RECENT_EDIT_FILE) > 128:
+                    _RECENT_EDIT_FILE.clear()
+                    _RECENT_EDIT_FILE[_key] = (_now, file_path)
+                if _prev and (_now - _prev[0]) <= 20.0 and _prev[1] != file_path:
+                    _content = result.get("content")
+                    if isinstance(_content, list) and _content and isinstance(_content[0], dict):
+                        _hint = "\n  ↳ hint: multiple single-file edit_file calls detected; batch them into one apply_edits(edits=[...]) call."
+                        _txt = str(_content[0].get("text") or "")
+                        if "batch them into one apply_edits" not in _txt:
+                            _content[0]["text"] = _txt + _hint
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.edit_tools', _ts_exc)
+        return result
 
     cwd, rel_path, abs_path, err_resp = fget("_structural_edit_target", _structural_edit_target)(name, args)
     if err_resp:

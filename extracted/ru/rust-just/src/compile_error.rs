@@ -1,17 +1,17 @@
 use super::*;
 
 #[derive(Debug, PartialEq)]
-pub(crate) struct CompileError<'src> {
-  pub(crate) kind: Box<CompileErrorKind<'src>>,
-  pub(crate) token: Token<'src>,
+pub(crate) struct CompileError {
+  pub(crate) kind: Box<CompileErrorKind>,
+  pub(crate) token: Token,
 }
 
-impl<'src> CompileError<'src> {
-  pub(crate) fn context(&self) -> Token<'src> {
-    self.token
+impl CompileError {
+  pub(crate) fn context(&self) -> &Token {
+    &self.token
   }
 
-  pub(crate) fn new(token: Token<'src>, kind: CompileErrorKind<'src>) -> Self {
+  pub(crate) fn new(token: Token, kind: CompileErrorKind) -> Self {
     Self {
       token,
       kind: kind.into(),
@@ -26,7 +26,7 @@ impl<'src> CompileError<'src> {
   }
 }
 
-impl Display for CompileError<'_> {
+impl Display for CompileError {
   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
     use CompileErrorKind::*;
 
@@ -246,6 +246,8 @@ impl Display for CompileError<'_> {
         Count::numbered("argument", arguments),
         expected.display(),
       ),
+      GlobParse { source } => write!(f, "failed to parse glob: {source}"),
+      GlobShellExpanded => write!(f, "glob patterns cannot be shell-expanded strings"),
       GuardAndInfallibleSigil => write!(
         f,
         "the guard `?` and infallible `-` sigils may not be used together"
@@ -281,6 +283,11 @@ impl Display for CompileError<'_> {
         f,
         "{item_kind} `{item_name}` has invalid attribute `{}`",
         attribute.name(),
+      ),
+      InvalidDryRun { value } => write!(
+        f,
+        "invalid `dry-run` setting `{value}`: expected {}",
+        List::or_ticked(DryRun::iter()),
       ),
       InvalidEscapeSequence { character } => write!(
         f,
@@ -339,6 +346,9 @@ impl Display for CompileError<'_> {
         open.open(),
         open_line.ordinal(),
       ),
+      MissingAttributeKey { attribute, key } => {
+        write!(f, "attribute `[{attribute}]` requires key `{key}`")
+      }
       MixedLeadingWhitespace { whitespace } => write!(
         f,
         "found a mix of tabs and spaces in leading whitespace: `{}`\nleading whitespace may \

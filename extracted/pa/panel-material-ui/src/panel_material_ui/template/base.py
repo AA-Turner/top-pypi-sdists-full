@@ -20,7 +20,15 @@ from param.parameterized import edit_constant
 
 from .. import _utils
 from .._utils import _read_icon
-from ..base import BASE_TEMPLATE, MaterialComponent, ThemedTransform, _env, align_session_theme, aligning_session_theme
+from ..base import (
+    BASE_TEMPLATE,
+    MaterialComponent,
+    ThemedTransform,
+    _env,
+    align_session_theme,
+    aligning_session_theme,
+    custom_bokeh_theme,
+)
 from ..theme import APPLE_ICON_VAR, FAVICON_VAR, THEME_MANAGED_VAR
 from ..widgets.base import MaterialWidget
 
@@ -36,6 +44,7 @@ _INTERNAL_DIRS = tuple(
 )
 
 SIDEBAR_VARIANTS = ["persistent", "temporary", "permanent", "auto"]
+
 
 @functools.cache
 def parse_template(tmpl, *args, **kwargs):
@@ -93,6 +102,20 @@ class Page(MaterialComponent, ResourceComponent):
     app_bar_width = param.ClassSelector(default=None, class_=(int, str, dict), precedence=-1, doc="""
         Deprecated alias for ``header_width``.""")
 
+    apple_touch_icon = param.ClassSelector(default=None, class_=(str, pathlib.Path), doc="""
+        The Apple touch icon of the page (file path, URL or data URI). Updates
+        the document's ``<link rel="apple-touch-icon">`` tag live when changed.
+        Falls back to ``meta.apple_touch_icon`` when unset.""")
+
+    breakpoint: t.Literal["xs", "sm", "md", "lg", "xl"] | None = param.Selector(
+        default=None,
+        objects=["xs", "sm", "md", "lg", "xl"],
+        allow_None=True,
+        readonly=True,
+        doc="""
+        Current Material UI viewport breakpoint ('xs', 'sm', 'md', 'lg' or 'xl'),
+        updated live from the browser via matchMedia. None before rendering.""")  # type: ignore[assignment]
+
     busy = param.Boolean(default=False, readonly=True, doc="Whether the page is busy.")
 
     busy_indicator: t.Literal["circular", "linear"] | None = param.Selector(default="linear", objects=["circular", "linear", None], doc="""
@@ -116,7 +139,10 @@ class Page(MaterialComponent, ResourceComponent):
 
     contextbar_width = param.Integer(default=250, doc="Width of the contextbar")
 
-    favicon = param.ClassSelector(default=None, class_=(str, pathlib.Path), doc="The favicon of the page.")
+    favicon = param.ClassSelector(default=None, class_=(str, pathlib.Path), doc="""
+        The favicon of the page (file path, URL or data URI). Updates the
+        document's ``<link rel="icon">`` tag live when changed. Falls back to
+        ``meta.icon`` when unset.""")
 
     header = Children(doc="Items rendered in the header.")
 
@@ -138,6 +164,11 @@ class Page(MaterialComponent, ResourceComponent):
 
     main = Children(doc="Items rendered in the main area.")
 
+    main_sidebar = Children(doc="""
+        Items beside the main area, below the header. Unlike the page sidebar,
+        this column belongs to the current section. It stays interactive while
+        ``pending='main'`` and is hidden with the content for ``'section'``.""")
+
     main_width = param.ClassSelector(default=None, class_=(int, str, dict), doc="""
         Maximum width of the main content area. When set, the main content is
         clamped to this width and centered to improve readability. Accepts a
@@ -148,10 +179,31 @@ class Page(MaterialComponent, ResourceComponent):
 
     meta = param.ClassSelector(default=None, class_=Meta, doc="Meta tags and other HTML head elements.")
 
+    leave_confirmation = param.Boolean(default=False, doc="""
+        Whether the browser prompts for confirmation before leaving, reloading
+        or closing the page.""")
+
     logo = param.ClassSelector(default=None, class_=(str, pathlib.Path, dict), doc="""
         Logo to render in the header. Can be a string, a pathlib.Path, or a dictionary with
         breakpoints as keys, e.g. {'sm': 'logo_mobile.png', 'md': 'logo.png'} or themes as keys, e.g.
         {'dark': 'logo_dark.png', 'light': 'logo.png'}.""")
+
+    pending: t.Literal["main", "section"] | None = param.Selector(
+        default=None, objects=["main", "section"], allow_None=True, doc="""
+        Show navigation progress in place of the main content ('main') or
+        both the main content and main_sidebar ('section'). Set to None to
+        reveal the content. While pending, the header busy indicator is
+        suppressed. The whole-page loading overlay is independent.""")  # type: ignore[assignment]
+
+    pending_delay = param.Integer(default=300, bounds=(0, None), doc="""
+        Milliseconds from the start of navigation until the spinner appears.""")
+
+    pending_slow = Children(doc="""
+        Items to show instead of the loading label after pending_slow_delay,
+        for example a message and a Retry button with an app-defined callback.""")
+
+    pending_slow_delay = param.Integer(default=15000, bounds=(0, None), doc="""
+        Milliseconds from the start of navigation until pending_slow appears.""")
 
     rail = Children(doc="""
         Items rendered in a navigation rail, a narrow column docked to the
@@ -159,6 +211,21 @@ class Page(MaterialComponent, ResourceComponent):
         destinations. Below the 'sm' breakpoint the rail is hidden and its
         items are rendered at the top of the sidebar drawer instead, opened
         from the header's menu button.""")
+
+    rail_collapse_button = param.Boolean(default=True, doc="""
+        Whether the navigation rail ends with a button that collapses it.
+        Turn it off to collapse the rail only from code or the Ctrl/Cmd+\\
+        shortcut.""")
+
+    rail_open = param.Boolean(default=True, doc="""
+        Whether the navigation rail is shown on screens at or above the 'sm'
+        breakpoint. The button at the bottom of the rail and Ctrl/Cmd+\\
+        collapse it, giving its width back to the page, and a button at the
+        left of the header shows it again. Below 'sm' the rail is part of the
+        sidebar drawer and this has no effect. Watch it to remember a user's
+        choice. A served Page takes the shortcut from anywhere, an inline one
+        only while focus is inside it. On layouts that type \\ with
+        AltGr/Option the shortcut is the key left of Enter instead.""")
 
     rail_width = param.Integer(default=80, bounds=(0, None), doc="Width of the navigation rail.")
 
@@ -191,19 +258,21 @@ class Page(MaterialComponent, ResourceComponent):
 
     theme_toggle = param.Boolean(default=True, doc="Whether to show a theme toggle button.")
 
-    title = param.String(doc="Title of the application.")
-
-    _custom_theme = param.List(default=[])
+    title = param.String(doc="""
+        Title of the application. Updates ``document.title`` live when changed
+        on a full-page app.""")
 
     _syncing_header_width = False
 
     _esm_base = "Page.jsx"
-    _rename = {"app_bar_width": None, "config": None, "meta": None, "favicon": None, "apple_touch_icon": None, "template": None}
+    _rename = {"app_bar_width": None, "config": None, "meta": None, "template": None}
     _source_transforms = {
         "header": None,
         "contextbar": None,
         "sidebar": None,
         "main": None,
+        "main_sidebar": None,
+        "pending_slow": None,
         "rail": None,
     }
 
@@ -329,25 +398,49 @@ class Page(MaterialComponent, ResourceComponent):
             else:
                 logo = _read_icon(logo)
             params['logo'] = logo
+        for icon_param, meta_param in (('favicon', 'icon'), ('apple_touch_icon', 'apple_touch_icon')):
+            if icon_param in params:
+                icon = params[icon_param] or getattr(self.meta, meta_param)
+                params[icon_param] = str(_read_icon(icon)) if icon else None
         return params
+
+    def _init_params(self) -> dict[str, t.Any]:
+        params = super()._init_params()
+        # Unset icons still sync, so the meta icons they fall back to reach the client.
+        for icon_param in ('favicon', 'apple_touch_icon'):
+            params.setdefault(icon_param, None)
+        return params
+
+    def _process_property_change(self, props):
+        props = super()._process_property_change(props)
+        # The icons are server file paths read and inlined by
+        # _process_param_change, so a client write would let any browser
+        # read image files from the server.
+        for icon_param in ('apple_touch_icon', 'favicon', 'logo'):
+            props.pop(icon_param, None)
+        return props
+
+    @param.depends('meta', watch=True)
+    def _update_meta_icons(self):
+        events = [
+            param.parameterized.Event(
+                what='value', name=icon_param, obj=self, cls=type(self),
+                old=value, new=value, type='triggered'
+            )
+            for icon_param in ('favicon', 'apple_touch_icon')
+            if not (value := getattr(self, icon_param))
+        ]
+        if events:
+            self._param_change(*events)
 
     def _populate_template_variables(self, template_variables):
         template_variables['meta'] = self.meta
         if favicon := self.favicon or self.meta.icon:
             template_variables[FAVICON_VAR] = template_variables['favicon'] = _read_icon(favicon)
-        if apple_touch_icon := self.meta.apple_touch_icon:
+        if apple_touch_icon := self.apple_touch_icon or self.meta.apple_touch_icon:
             template_variables[APPLE_ICON_VAR] = template_variables['apple_touch_icon'] = _read_icon(apple_touch_icon)
         template_variables['resources'] = self.resolve_resources()
         template_variables[THEME_MANAGED_VAR] = template_variables['is_page'] = True
-
-    def get_root(
-        self, doc: Document | None = None, comm: Comm | None = None,
-        preprocess: bool = True
-    ) -> Model:
-        root = super().get_root(doc, comm, preprocess)
-        if doc and doc.theme is not self._design.theme.bokeh_theme:
-            root.data._custom_theme = list(doc.theme._json.get("attrs", {}))
-        return root
 
     def _get_model(
         self, doc: Document, root: Model | None = None,
@@ -440,6 +533,14 @@ class ThemeToggle(MaterialWidget):
     _esm_base = "ThemeToggle.jsx"
     _esm_transforms = [ThemedTransform]
     _rename = {"theme_toggle": None}
+
+    def _get_model(
+        self, doc: Document, root: Model | None = None,
+        parent: Model | None = None, comm: Comm | None = None
+    ) -> Model:
+        model = super()._get_model(doc, root, parent, comm)
+        model.data._custom_theme = custom_bokeh_theme(doc, self._design)
+        return model
 
     def __init__(self, **params):
         explicit = 'value' in params or 'theme' in params

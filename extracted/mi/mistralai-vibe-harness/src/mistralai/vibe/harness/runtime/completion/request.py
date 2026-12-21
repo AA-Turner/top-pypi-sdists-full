@@ -38,7 +38,7 @@ from ...core.protocol import (
     tool_call_wire_arguments,
 )
 from ...session_values import CONTEXT_BLOCK_END, CONTEXT_BLOCK_START, escape_context_end_tag
-from ..content import embedded_file_label, says_nothing
+from ..content import embedded_file_label, says_nothing, web_image_link
 from ..image_sources import image_source_uri
 from ..logging import get_logger
 from .connector_references import MountedConnector, show_connector_references
@@ -349,8 +349,11 @@ def _escape_block(block: ContentBlock) -> ContentBlock:
     its resource, as `<\/Context`.
 
     Text that writes the end tag would close its `<Context>` block early, and the model would
-    read what follows as the user's words. Text escaped this way already stays as it is.
+    read what follows as the user's words. Text escaped this way already stays as it is. A web
+    image reaches the model as its link, so it is escaped as that link, alt text included.
     """
+    if isinstance(block, ImageContentBlock) and (link := web_image_link(block)) is not None:
+        return _escape_block(link)
     if isinstance(block, TextContentBlock):
         return block.model_copy(update={"text": escape_context_end_tag(block.text)})
     if isinstance(block, ResourceLinkContentBlock):
@@ -483,7 +486,13 @@ def _build_completion_content(content: Sequence[object]) -> CompletionMessageCon
     return parts
 
 
-def _build_completion_image_part(block: ImageContentBlock) -> CompletionImageContentPart:
+def _build_completion_image_part(
+    block: ImageContentBlock,
+) -> CompletionImageContentPart | CompletionResourceLinkContentPart:
+    link = web_image_link(block)
+    if link is not None:
+        # No resolver reads a web image: a model that reads images reads its link (ADR 0045).
+        return _build_completion_resource_link_part(link)
     source = image_source_uri(block)
     if source is not None:
         # Its bytes are put in before the provider call (`image_source_resolution`).

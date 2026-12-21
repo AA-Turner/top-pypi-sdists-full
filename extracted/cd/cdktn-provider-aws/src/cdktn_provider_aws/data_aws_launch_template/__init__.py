@@ -1,7 +1,7 @@
 r'''
 # `data_aws_launch_template`
 
-Refer to the Terraform Registry for docs: [`data_aws_launch_template`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template).
+Refer to the Terraform Registry for docs: [`data_aws_launch_template`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsLaunchTemplate(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplate",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template aws_launch_template}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template aws_launch_template}.'''
 
     def __init__(
         self,
@@ -69,16 +69,16 @@ class DataAwsLaunchTemplate(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template aws_launch_template} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template aws_launch_template} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param filter: filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#filter DataAwsLaunchTemplate#filter}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#id DataAwsLaunchTemplate#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#region DataAwsLaunchTemplate#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#tags DataAwsLaunchTemplate#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#timeouts DataAwsLaunchTemplate#timeouts}
+        :param filter: filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#filter DataAwsLaunchTemplate#filter}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#id DataAwsLaunchTemplate#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#region DataAwsLaunchTemplate#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#tags DataAwsLaunchTemplate#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#timeouts DataAwsLaunchTemplate#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -122,7 +122,7 @@ class DataAwsLaunchTemplate(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsLaunchTemplate to import.
-        :param import_from_id: The id of the existing DataAwsLaunchTemplate that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsLaunchTemplate that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsLaunchTemplate to import is found.
         '''
         if __debug__:
@@ -149,7 +149,7 @@ class DataAwsLaunchTemplate(
     @jsii.member(jsii_name="putTimeouts")
     def put_timeouts(self, *, read: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param read: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#read DataAwsLaunchTemplate#read}.
+        :param read: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#read DataAwsLaunchTemplate#read}.
         '''
         value = DataAwsLaunchTemplateTimeouts(read=read)
 
@@ -247,8 +247,8 @@ class DataAwsLaunchTemplate(
 
     @builtins.property
     @jsii.member(jsii_name="enclaveOptions")
-    def enclave_options(self) -> "DataAwsLaunchTemplateEnclaveOptionsList":
-        return typing.cast("DataAwsLaunchTemplateEnclaveOptionsList", jsii.get(self, "enclaveOptions"))
+    def enclave_options(self) -> "DataAwsLaunchTemplateMonitoringList":
+        return typing.cast("DataAwsLaunchTemplateMonitoringList", jsii.get(self, "enclaveOptions"))
 
     @builtins.property
     @jsii.member(jsii_name="filter")
@@ -1009,12 +1009,12 @@ class DataAwsLaunchTemplateConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param filter: filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#filter DataAwsLaunchTemplate#filter}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#id DataAwsLaunchTemplate#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#region DataAwsLaunchTemplate#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#tags DataAwsLaunchTemplate#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#timeouts DataAwsLaunchTemplate#timeouts}
+        :param filter: filter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#filter DataAwsLaunchTemplate#filter}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#id DataAwsLaunchTemplate#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#region DataAwsLaunchTemplate#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#tags DataAwsLaunchTemplate#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#timeouts DataAwsLaunchTemplate#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1135,14 +1135,14 @@ class DataAwsLaunchTemplateConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLaunchTemplateFilter"]]]:
         '''filter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#filter DataAwsLaunchTemplate#filter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#filter DataAwsLaunchTemplate#filter}
         '''
         result = self._values.get("filter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["DataAwsLaunchTemplateFilter"]]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#id DataAwsLaunchTemplate#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#id DataAwsLaunchTemplate#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1152,7 +1152,7 @@ class DataAwsLaunchTemplateConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.'''
         result = self._values.get("name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1160,14 +1160,14 @@ class DataAwsLaunchTemplateConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#region DataAwsLaunchTemplate#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#region DataAwsLaunchTemplate#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#tags DataAwsLaunchTemplate#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#tags DataAwsLaunchTemplate#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1175,7 +1175,7 @@ class DataAwsLaunchTemplateConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["DataAwsLaunchTemplateTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#timeouts DataAwsLaunchTemplate#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#timeouts DataAwsLaunchTemplate#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["DataAwsLaunchTemplateTimeouts"], result)
@@ -1440,90 +1440,6 @@ class DataAwsLaunchTemplateEnclaveOptions:
         )
 
 
-class DataAwsLaunchTemplateEnclaveOptionsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateEnclaveOptionsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6db710d29b0bb03b3d0832efe9c35b9a21bb748f5bfcbd29a45892a44c903ed7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLaunchTemplateEnclaveOptionsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6d56f5a037981b6877a5f3b77e9a2add812b3c8431b3e770131e7ac97a01d192)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLaunchTemplateEnclaveOptionsOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsLaunchTemplateEnclaveOptionsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateEnclaveOptionsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__834de55035aafb2be213772ace73b06c268511249a85cd78f7e14fe00e01e338)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="enabled")
-    def enabled(self) -> "_cdktn_78ede62e.IResolvable":
-        return typing.cast("_cdktn_78ede62e.IResolvable", jsii.get(self, "enabled"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["DataAwsLaunchTemplateEnclaveOptions"]:
-        return typing.cast(typing.Optional["DataAwsLaunchTemplateEnclaveOptions"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsLaunchTemplateEnclaveOptions"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d927fa4b321cc5e64d26f59f811b8ce70578ae965072a4c059a412aee1ce9224)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateFilter",
     jsii_struct_bases=[],
@@ -1537,8 +1453,8 @@ class DataAwsLaunchTemplateFilter:
         values: typing.Sequence[builtins.str],
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.
-        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#values DataAwsLaunchTemplate#values}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.
+        :param values: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#values DataAwsLaunchTemplate#values}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6722ff8817c93302d04155a6002792507fdffeddf491d1a10768c3874084b3ca)
@@ -1551,14 +1467,14 @@ class DataAwsLaunchTemplateFilter:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#name DataAwsLaunchTemplate#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def values(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#values DataAwsLaunchTemplate#values}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#values DataAwsLaunchTemplate#values}.'''
         result = self._values.get("values")
         assert result is not None, "Required property 'values' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -2206,97 +2122,6 @@ class DataAwsLaunchTemplateInstanceRequirementsAcceleratorCount:
         )
 
 
-class DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__168d4379aa9a7f28fe04f6dd3f67466b14f0e5bb84332a2154521f6b33573696)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d0fed8b2edf96c7781e4932c2ef906947d61c9e120ab541d37dad9b3018d7bff)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4105f028f1ba1ec93c3913bd6feb8db792d60d051356f111efcbc8da30f7d02d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="max")
-    def max(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "max"))
-
-    @builtins.property
-    @jsii.member(jsii_name="min")
-    def min(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "min"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsLaunchTemplateInstanceRequirementsAcceleratorCount"]:
-        return typing.cast(typing.Optional["DataAwsLaunchTemplateInstanceRequirementsAcceleratorCount"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsLaunchTemplateInstanceRequirementsAcceleratorCount"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a22b04230b2bd125ac059e5d35892b00b0b189246aef403baf42b6cf64239788)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMib",
     jsii_struct_bases=[],
@@ -2318,97 +2143,6 @@ class DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMib:
         )
 
 
-class DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b41b2ec7652c17a879bd69ec181a5eecb8f695439730ac721a692862f7428456)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__472d3a1a16fe833859aef36441e3bfe5ffd87e48496a78c6a598d40749cd36ee)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__186a3962f878d25c535a2cb7592b371f682ac4e0e7312029572495f1a0e6214e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="max")
-    def max(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "max"))
-
-    @builtins.property
-    @jsii.member(jsii_name="min")
-    def min(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "min"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMib"]:
-        return typing.cast(typing.Optional["DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMib"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMib"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4c605ed79f423bb00b8e70ff43a755485159080f72292b14e93f5433d951f428)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbps",
     jsii_struct_bases=[],
@@ -2428,97 +2162,6 @@ class DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbps:
         return "DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbps(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d78fab69de91560c9cbdedcacda513c92975b380044de7ca9995e58122eacdf5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3736853c3b686903b03f404c64d750a1a923d788f13a3e349e7390264dc019ce)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7f74c0253bbc2d9cd18ab0fe534d2e582df09ef7ac81711fd930d026340fc98e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="max")
-    def max(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "max"))
-
-    @builtins.property
-    @jsii.member(jsii_name="min")
-    def min(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "min"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbps"]:
-        return typing.cast(typing.Optional["DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbps"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbps"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__54d5289d09ea4f02c0a84d2941bcb893142c09246e82145e9b4a6454dc5fa377)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DataAwsLaunchTemplateInstanceRequirementsList(
@@ -2577,97 +2220,6 @@ class DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpu:
         return "DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpu(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e1594526d9f467e0a81643c640a3ad9b5ac68f9a1e0b81f892e7c005703e9b0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__876ed49edc0333c3aa13b74677d49647a84aa3013c1d995f11dffe5eb41a33e3)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bde189e58e4fa741523abbaae2c84b91bcce67ea17b1a8dd1cb0f596b78757e3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="max")
-    def max(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "max"))
-
-    @builtins.property
-    @jsii.member(jsii_name="min")
-    def min(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "min"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpu"]:
-        return typing.cast(typing.Optional["DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpu"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpu"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ab9153b73a7875a3ddf9b9ac872c80e21552ebea0b65a370422bd155ac4433a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2803,97 +2355,6 @@ class DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbps:
         )
 
 
-class DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c1cd4321db46e7f8eeeb3751f9e9221784e34b8cd117822591da45d8c7ad2fff)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2016e88595742a5500b225581d546d178d27c90395e4dc6ced84afd3cdd72e83)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__52315b76db8a454f73c2f4202f836b90c3b9b3b174721a05193fbf7547adcfba)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="max")
-    def max(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "max"))
-
-    @builtins.property
-    @jsii.member(jsii_name="min")
-    def min(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "min"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbps"]:
-        return typing.cast(typing.Optional["DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbps"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbps"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dfb9a042ce37a54e5774523ec9770327c45cf209aa66da70bb1714771af9708d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCount",
     jsii_struct_bases=[],
@@ -2913,97 +2374,6 @@ class DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCount:
         return "DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCount(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5d5e70f6eff1d5db5057b0b8e28af61afbbe4c5bb217efa88aeeb760752e237b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__68ca91f60d82325d649a16244da30b8b752677b128526a117b9c591af93d404e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db06a2cea1404c028bb4e7a65ecf26c8577f3ec8156d4ffd2861f44b3a2b72cd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="max")
-    def max(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "max"))
-
-    @builtins.property
-    @jsii.member(jsii_name="min")
-    def min(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "min"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCount"]:
-        return typing.cast(typing.Optional["DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCount"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCount"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b46ffa18570f6344f0002cacf44e1260c3ed7e71980a18a450af615d4440fb95)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DataAwsLaunchTemplateInstanceRequirementsOutputReference(
@@ -3036,8 +2406,8 @@ class DataAwsLaunchTemplateInstanceRequirementsOutputReference(
     @jsii.member(jsii_name="acceleratorCount")
     def accelerator_count(
         self,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountList":
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountList", jsii.get(self, "acceleratorCount"))
+    ) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryMibList":
+        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryMibList", jsii.get(self, "acceleratorCount"))
 
     @builtins.property
     @jsii.member(jsii_name="acceleratorManufacturers")
@@ -3053,8 +2423,8 @@ class DataAwsLaunchTemplateInstanceRequirementsOutputReference(
     @jsii.member(jsii_name="acceleratorTotalMemoryMib")
     def accelerator_total_memory_mib(
         self,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibList":
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibList", jsii.get(self, "acceleratorTotalMemoryMib"))
+    ) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryMibList":
+        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryMibList", jsii.get(self, "acceleratorTotalMemoryMib"))
 
     @builtins.property
     @jsii.member(jsii_name="acceleratorTypes")
@@ -3075,8 +2445,8 @@ class DataAwsLaunchTemplateInstanceRequirementsOutputReference(
     @jsii.member(jsii_name="baselineEbsBandwidthMbps")
     def baseline_ebs_bandwidth_mbps(
         self,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsList":
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsList", jsii.get(self, "baselineEbsBandwidthMbps"))
+    ) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryMibList":
+        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryMibList", jsii.get(self, "baselineEbsBandwidthMbps"))
 
     @builtins.property
     @jsii.member(jsii_name="burstablePerformance")
@@ -3117,8 +2487,8 @@ class DataAwsLaunchTemplateInstanceRequirementsOutputReference(
     @jsii.member(jsii_name="memoryGibPerVcpu")
     def memory_gib_per_vcpu(
         self,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuList":
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuList", jsii.get(self, "memoryGibPerVcpu"))
+    ) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryMibList":
+        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryMibList", jsii.get(self, "memoryGibPerVcpu"))
 
     @builtins.property
     @jsii.member(jsii_name="memoryMib")
@@ -3129,15 +2499,15 @@ class DataAwsLaunchTemplateInstanceRequirementsOutputReference(
     @jsii.member(jsii_name="networkBandwidthGbps")
     def network_bandwidth_gbps(
         self,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsList":
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsList", jsii.get(self, "networkBandwidthGbps"))
+    ) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryMibList":
+        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryMibList", jsii.get(self, "networkBandwidthGbps"))
 
     @builtins.property
     @jsii.member(jsii_name="networkInterfaceCount")
     def network_interface_count(
         self,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountList":
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountList", jsii.get(self, "networkInterfaceCount"))
+    ) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryMibList":
+        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryMibList", jsii.get(self, "networkInterfaceCount"))
 
     @builtins.property
     @jsii.member(jsii_name="onDemandMaxPricePercentageOverLowestPrice")
@@ -3158,13 +2528,13 @@ class DataAwsLaunchTemplateInstanceRequirementsOutputReference(
     @jsii.member(jsii_name="totalLocalStorageGb")
     def total_local_storage_gb(
         self,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbList":
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbList", jsii.get(self, "totalLocalStorageGb"))
+    ) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryMibList":
+        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryMibList", jsii.get(self, "totalLocalStorageGb"))
 
     @builtins.property
     @jsii.member(jsii_name="vcpuCount")
-    def vcpu_count(self) -> "DataAwsLaunchTemplateInstanceRequirementsVcpuCountList":
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsVcpuCountList", jsii.get(self, "vcpuCount"))
+    def vcpu_count(self) -> "DataAwsLaunchTemplateInstanceRequirementsMemoryMibList":
+        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsMemoryMibList", jsii.get(self, "vcpuCount"))
 
     @builtins.property
     @jsii.member(jsii_name="internalValue")
@@ -3205,97 +2575,6 @@ class DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGb:
         )
 
 
-class DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bbc054c0f9509cc3d11d3fc3a4861cfa8ed453995fe8eb2afe37e4cc529acb82)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5f5b17ed9c5a65322f3b4ff51ff1395dc1cf15df5757eae2b716c13616b2a3f6)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__accb1f845220066ed332ee786d0cd6dafb07d383f127ecca943c461f93d0fccd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="max")
-    def max(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "max"))
-
-    @builtins.property
-    @jsii.member(jsii_name="min")
-    def min(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "min"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGb"]:
-        return typing.cast(typing.Optional["DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGb"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGb"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__134506f6c50ea99eb168f21e088b3d8da7d09433375048951f8207c01563f72b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsVcpuCount",
     jsii_struct_bases=[],
@@ -3315,97 +2594,6 @@ class DataAwsLaunchTemplateInstanceRequirementsVcpuCount:
         return "DataAwsLaunchTemplateInstanceRequirementsVcpuCount(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsLaunchTemplateInstanceRequirementsVcpuCountList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsVcpuCountList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c33dfc310415a94d329d824863b419ccd6f7a8e6eb95d778b7393ab95699f545)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsLaunchTemplateInstanceRequirementsVcpuCountOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1ac4ea10160cb0581b1010220a8674e083bb6a813dcc7bdbb58d2d69fa2f20d5)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsLaunchTemplateInstanceRequirementsVcpuCountOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsLaunchTemplateInstanceRequirementsVcpuCountOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsLaunchTemplate.DataAwsLaunchTemplateInstanceRequirementsVcpuCountOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cfcb0878cd8491269d9922c2a92bcda321bded0c278080993826890b54b956a4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="max")
-    def max(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "max"))
-
-    @builtins.property
-    @jsii.member(jsii_name="min")
-    def min(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "min"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsLaunchTemplateInstanceRequirementsVcpuCount"]:
-        return typing.cast(typing.Optional["DataAwsLaunchTemplateInstanceRequirementsVcpuCount"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsLaunchTemplateInstanceRequirementsVcpuCount"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30c0d14feb171170869a7c15577cec95d1a85626c9ea10df8ac3aea30850fa19)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4809,7 +3997,7 @@ class DataAwsLaunchTemplateTagSpecificationsOutputReference(
 class DataAwsLaunchTemplateTimeouts:
     def __init__(self, *, read: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param read: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#read DataAwsLaunchTemplate#read}.
+        :param read: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#read DataAwsLaunchTemplate#read}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0e3e03772974b459938bb90459797375da3cda64b6a9652486e6b6aa974860da)
@@ -4820,7 +4008,7 @@ class DataAwsLaunchTemplateTimeouts:
 
     @builtins.property
     def read(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/launch_template#read DataAwsLaunchTemplate#read}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/launch_template#read DataAwsLaunchTemplate#read}.'''
         result = self._values.get("read")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4917,8 +4105,6 @@ __all__ = [
     "DataAwsLaunchTemplateCreditSpecificationList",
     "DataAwsLaunchTemplateCreditSpecificationOutputReference",
     "DataAwsLaunchTemplateEnclaveOptions",
-    "DataAwsLaunchTemplateEnclaveOptionsList",
-    "DataAwsLaunchTemplateEnclaveOptionsOutputReference",
     "DataAwsLaunchTemplateFilter",
     "DataAwsLaunchTemplateFilterList",
     "DataAwsLaunchTemplateFilterOutputReference",
@@ -4936,34 +4122,18 @@ __all__ = [
     "DataAwsLaunchTemplateInstanceMarketOptionsSpotOptionsOutputReference",
     "DataAwsLaunchTemplateInstanceRequirements",
     "DataAwsLaunchTemplateInstanceRequirementsAcceleratorCount",
-    "DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountList",
-    "DataAwsLaunchTemplateInstanceRequirementsAcceleratorCountOutputReference",
     "DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMib",
-    "DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibList",
-    "DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMibOutputReference",
     "DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbps",
-    "DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsList",
-    "DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbpsOutputReference",
     "DataAwsLaunchTemplateInstanceRequirementsList",
     "DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpu",
-    "DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuList",
-    "DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpuOutputReference",
     "DataAwsLaunchTemplateInstanceRequirementsMemoryMib",
     "DataAwsLaunchTemplateInstanceRequirementsMemoryMibList",
     "DataAwsLaunchTemplateInstanceRequirementsMemoryMibOutputReference",
     "DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbps",
-    "DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsList",
-    "DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbpsOutputReference",
     "DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCount",
-    "DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountList",
-    "DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCountOutputReference",
     "DataAwsLaunchTemplateInstanceRequirementsOutputReference",
     "DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGb",
-    "DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbList",
-    "DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGbOutputReference",
     "DataAwsLaunchTemplateInstanceRequirementsVcpuCount",
-    "DataAwsLaunchTemplateInstanceRequirementsVcpuCountList",
-    "DataAwsLaunchTemplateInstanceRequirementsVcpuCountOutputReference",
     "DataAwsLaunchTemplateLicenseSpecification",
     "DataAwsLaunchTemplateLicenseSpecificationList",
     "DataAwsLaunchTemplateLicenseSpecificationOutputReference",
@@ -5256,35 +4426,6 @@ def _typecheckingstub__2f542d5133f49dfded911d3c1710c23da22050fcf751767d816aee7d2
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__6db710d29b0bb03b3d0832efe9c35b9a21bb748f5bfcbd29a45892a44c903ed7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6d56f5a037981b6877a5f3b77e9a2add812b3c8431b3e770131e7ac97a01d192(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__834de55035aafb2be213772ace73b06c268511249a85cd78f7e14fe00e01e338(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d927fa4b321cc5e64d26f59f811b8ce70578ae965072a4c059a412aee1ce9224(
-    value: typing.Optional[DataAwsLaunchTemplateEnclaveOptions],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__6722ff8817c93302d04155a6002792507fdffeddf491d1a10768c3874084b3ca(
     *,
     name: builtins.str,
@@ -5456,93 +4597,6 @@ def _typecheckingstub__db98434d2e86ffba9ed51bdea2840e046490b6c698a1eeb063def7dbb
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__168d4379aa9a7f28fe04f6dd3f67466b14f0e5bb84332a2154521f6b33573696(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d0fed8b2edf96c7781e4932c2ef906947d61c9e120ab541d37dad9b3018d7bff(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4105f028f1ba1ec93c3913bd6feb8db792d60d051356f111efcbc8da30f7d02d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a22b04230b2bd125ac059e5d35892b00b0b189246aef403baf42b6cf64239788(
-    value: typing.Optional[DataAwsLaunchTemplateInstanceRequirementsAcceleratorCount],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b41b2ec7652c17a879bd69ec181a5eecb8f695439730ac721a692862f7428456(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__472d3a1a16fe833859aef36441e3bfe5ffd87e48496a78c6a598d40749cd36ee(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__186a3962f878d25c535a2cb7592b371f682ac4e0e7312029572495f1a0e6214e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4c605ed79f423bb00b8e70ff43a755485159080f72292b14e93f5433d951f428(
-    value: typing.Optional[DataAwsLaunchTemplateInstanceRequirementsAcceleratorTotalMemoryMib],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d78fab69de91560c9cbdedcacda513c92975b380044de7ca9995e58122eacdf5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3736853c3b686903b03f404c64d750a1a923d788f13a3e349e7390264dc019ce(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7f74c0253bbc2d9cd18ab0fe534d2e582df09ef7ac81711fd930d026340fc98e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__54d5289d09ea4f02c0a84d2941bcb893142c09246e82145e9b4a6454dc5fa377(
-    value: typing.Optional[DataAwsLaunchTemplateInstanceRequirementsBaselineEbsBandwidthMbps],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__ca980bc47b3d37e6b31e3fc52e2f8fed5159654208b33965c7765a0831bee978(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -5553,35 +4607,6 @@ def _typecheckingstub__ca980bc47b3d37e6b31e3fc52e2f8fed5159654208b33965c7765a083
 
 def _typecheckingstub__86351af8651eb480da9b682634066c9dcdac97cab1efb309b590e4a4e6269f01(
     index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e1594526d9f467e0a81643c640a3ad9b5ac68f9a1e0b81f892e7c005703e9b0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__876ed49edc0333c3aa13b74677d49647a84aa3013c1d995f11dffe5eb41a33e3(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bde189e58e4fa741523abbaae2c84b91bcce67ea17b1a8dd1cb0f596b78757e3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ab9153b73a7875a3ddf9b9ac872c80e21552ebea0b65a370422bd155ac4433a(
-    value: typing.Optional[DataAwsLaunchTemplateInstanceRequirementsMemoryGibPerVcpu],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -5615,64 +4640,6 @@ def _typecheckingstub__d7da867836f5d33b1ff9ba8841acf9d9633a3b8b8c9c6daa733b9705a
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__c1cd4321db46e7f8eeeb3751f9e9221784e34b8cd117822591da45d8c7ad2fff(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2016e88595742a5500b225581d546d178d27c90395e4dc6ced84afd3cdd72e83(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__52315b76db8a454f73c2f4202f836b90c3b9b3b174721a05193fbf7547adcfba(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dfb9a042ce37a54e5774523ec9770327c45cf209aa66da70bb1714771af9708d(
-    value: typing.Optional[DataAwsLaunchTemplateInstanceRequirementsNetworkBandwidthGbps],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5d5e70f6eff1d5db5057b0b8e28af61afbbe4c5bb217efa88aeeb760752e237b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__68ca91f60d82325d649a16244da30b8b752677b128526a117b9c591af93d404e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db06a2cea1404c028bb4e7a65ecf26c8577f3ec8156d4ffd2861f44b3a2b72cd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b46ffa18570f6344f0002cacf44e1260c3ed7e71980a18a450af615d4440fb95(
-    value: typing.Optional[DataAwsLaunchTemplateInstanceRequirementsNetworkInterfaceCount],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__4bc2beb7611e3ab71e18bbdca41b7e5222d5a810eca8475c79d46333f65e34b3(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -5684,64 +4651,6 @@ def _typecheckingstub__4bc2beb7611e3ab71e18bbdca41b7e5222d5a810eca8475c79d46333f
 
 def _typecheckingstub__2c3cd8c937227083a126ff230e2f93da99ee3f191798ea69cbe87e938452f986(
     value: typing.Optional[DataAwsLaunchTemplateInstanceRequirements],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bbc054c0f9509cc3d11d3fc3a4861cfa8ed453995fe8eb2afe37e4cc529acb82(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5f5b17ed9c5a65322f3b4ff51ff1395dc1cf15df5757eae2b716c13616b2a3f6(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__accb1f845220066ed332ee786d0cd6dafb07d383f127ecca943c461f93d0fccd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__134506f6c50ea99eb168f21e088b3d8da7d09433375048951f8207c01563f72b(
-    value: typing.Optional[DataAwsLaunchTemplateInstanceRequirementsTotalLocalStorageGb],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c33dfc310415a94d329d824863b419ccd6f7a8e6eb95d778b7393ab95699f545(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1ac4ea10160cb0581b1010220a8674e083bb6a813dcc7bdbb58d2d69fa2f20d5(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cfcb0878cd8491269d9922c2a92bcda321bded0c278080993826890b54b956a4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30c0d14feb171170869a7c15577cec95d1a85626c9ea10df8ac3aea30850fa19(
-    value: typing.Optional[DataAwsLaunchTemplateInstanceRequirementsVcpuCount],
 ) -> None:
     """Type checking stubs"""
     pass

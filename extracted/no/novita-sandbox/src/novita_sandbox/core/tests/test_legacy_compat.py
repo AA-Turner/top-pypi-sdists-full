@@ -238,8 +238,7 @@ def test_sandbox_beta_create_legacy_auto_pause_false_omits_lifecycle(monkeypatch
             "json": {
                 "templateID": "base",
                 "autoPause": False,
-                "metadata": {},
-                "timeout": 300,
+                "metadata": {"long_running": "true"},
                 "envVars": {},
                 "secure": True,
                 "allowInternetAccess": True,
@@ -248,7 +247,7 @@ def test_sandbox_beta_create_legacy_auto_pause_false_omits_lifecycle(monkeypatch
     )
 
 
-def test_sandbox_create_legacy_explicit_secure_false_is_preserved(monkeypatch):
+def test_sandbox_create_legacy_forwards_secure(monkeypatch):
     calls = []
 
     class Response:
@@ -278,15 +277,15 @@ def test_sandbox_create_legacy_explicit_secure_false_is_preserved(monkeypatch):
 
     Sandbox.create(
         template="base",
-        secure=False,
+        secure=True,
         api_key="test-api-key",
         domain="sandbox.novita.ai",
     )
 
-    assert calls[0][1]["json"]["secure"] is False
+    assert calls[0][1]["json"]["secure"] is True
 
 
-def test_sandbox_create_modern_default_secure_true_is_preserved(monkeypatch):
+def test_sandbox_create_modern_defaults_secure_to_true(monkeypatch):
     calls = []
 
     class ParsedSandbox:
@@ -312,7 +311,7 @@ def test_sandbox_create_modern_default_secure_true_is_preserved(monkeypatch):
         domain="us-phx-1.sandbox.novita.ai",
     )
 
-    assert calls[0][1]["body"].secure is True
+    assert calls[0][1]["body"].to_dict()["secure"] is True
 
 
 @pytest.mark.parametrize(
@@ -406,7 +405,7 @@ def test_sandbox_create_legacy_ignores_lifecycle(monkeypatch):
     ("auto_pause", "lifecycle", "expected_lifecycle"),
     [
         (False, None, None),
-        (True, None, {"on_timeout": "pause", "auto_resume": False}),
+        (True, None, None),
         (
             False,
             {"on_timeout": "pause", "auto_resume": True},
@@ -798,8 +797,7 @@ async def test_async_sandbox_beta_create_legacy_auto_pause_false_omits_lifecycle
             "json": {
                 "templateID": "base",
                 "autoPause": False,
-                "metadata": {},
-                "timeout": 300,
+                "metadata": {"long_running": "true"},
                 "envVars": {},
                 "secure": True,
                 "allowInternetAccess": True,
@@ -809,7 +807,7 @@ async def test_async_sandbox_beta_create_legacy_auto_pause_false_omits_lifecycle
 
 
 @pytest.mark.asyncio
-async def test_async_sandbox_create_legacy_explicit_secure_false_is_preserved(
+async def test_async_sandbox_create_legacy_forwards_secure(
     monkeypatch,
 ):
     calls = []
@@ -841,16 +839,16 @@ async def test_async_sandbox_create_legacy_explicit_secure_false_is_preserved(
 
     await AsyncSandbox.create(
         template="base",
-        secure=False,
+        secure=True,
         api_key="test-api-key",
         domain="sandbox.novita.ai",
     )
 
-    assert calls[0][1]["json"]["secure"] is False
+    assert calls[0][1]["json"]["secure"] is True
 
 
 @pytest.mark.asyncio
-async def test_async_sandbox_create_modern_default_secure_true_is_preserved(
+async def test_async_sandbox_create_modern_defaults_secure_to_true(
     monkeypatch,
 ):
     calls = []
@@ -882,7 +880,7 @@ async def test_async_sandbox_create_modern_default_secure_true_is_preserved(
         domain="us-phx-1.sandbox.novita.ai",
     )
 
-    assert calls[0][1]["body"].secure is True
+    assert calls[0][1]["body"].to_dict()["secure"] is True
 
 
 @pytest.mark.asyncio
@@ -973,7 +971,7 @@ async def test_async_sandbox_create_legacy_ignores_lifecycle(monkeypatch):
     ("auto_pause", "lifecycle", "expected_lifecycle"),
     [
         (False, None, None),
-        (True, None, {"on_timeout": "pause", "auto_resume": False}),
+        (True, None, None),
         (
             False,
             {"on_timeout": "pause", "auto_resume": True},
@@ -1442,9 +1440,9 @@ def test_sandbox_connect_legacy_returns_composite_sandbox_id(monkeypatch):
     assert calls == [
         {
             "json": {
-                "timeout": 300,
                 "autoPause": False,
                 "secure": True,
+                "timeout": 300,
                 "allowPublicTraffic": False,
             }
         }
@@ -1492,7 +1490,7 @@ def test_sandbox_connect_legacy_without_client_id_returns_raw_sandbox_id(monkeyp
     )
 
     assert sandbox.sandbox_id == "sandbox-id"
-    assert calls == [{"json": {"timeout": 300, "autoPause": False}}]
+    assert calls == [{"json": {"autoPause": False, "timeout": 300}}]
 
 
 @pytest.mark.asyncio
@@ -1537,9 +1535,9 @@ async def test_async_sandbox_connect_legacy_returns_composite_sandbox_id(monkeyp
     assert calls == [
         {
             "json": {
-                "timeout": 300,
                 "autoPause": False,
                 "secure": False,
+                "timeout": 300,
                 "allowPublicTraffic": True,
             }
         }

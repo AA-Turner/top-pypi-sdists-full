@@ -3,6 +3,8 @@
 import typing
 
 import typing_extensions
+from .doc_ai_job_failure import DocAiJobFailureParams
+from .doc_ai_status_document import DocAiStatusDocumentParams
 from .doc_ai_usage import DocAiUsageParams
 
 
@@ -63,7 +65,9 @@ class DocAiJobStatusResponseParams(typing_extensions.TypedDict):
     Path to fetch the results from.
     """
 
-    documents: typing_extensions.NotRequired[typing.Sequence[typing.Dict[str, typing.Any]]]
+    documents: typing_extensions.NotRequired[typing.Sequence[DocAiStatusDocumentParams]]
     """
-    For a batch, one entry per submitted document with its own `job_id`, `status` and URLs.
+    Parse and Extract: always present, one entry per document, with its status, language and any error. Split and Classify: present when you sent several documents, with each document's own `job_id` and URLs.
     """
+
+    error: typing_extensions.NotRequired[DocAiJobFailureParams]

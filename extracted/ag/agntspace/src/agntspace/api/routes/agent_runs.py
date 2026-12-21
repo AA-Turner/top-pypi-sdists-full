@@ -15,8 +15,9 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, SecretStr
 
+from agntspace.agent_runs.github_app import AppError
 from agntspace.agent_runs.model import RUN_STATUSES, EventError
 from agntspace.agent_runs.service import RunNotFoundError
 
@@ -36,6 +37,13 @@ class CiRunTarget(BaseModel):
 class CiSettings(BaseModel):
     repos: list[str]
     wsl_distro: str = "auto"
+    disabled: dict[str, list[str]] | None = None
+
+
+class AppConnection(BaseModel):
+    app_id: str
+    installations: list[str]
+    private_key: SecretStr = SecretStr("")
 
 
 def _svc(request: Request):  # noqa: ANN202
@@ -56,7 +64,18 @@ def _not_found(run_id: str) -> HTTPException:
 async def ingest_events(request: Request, body: EventBatch) -> dict:
     """Apply a batch of run/step/log/heartbeat events atomically."""
     try:
-        return await _svc(request).ingest(body.events)
+        result = await _svc(request).ingest(body.events)
+        source = getattr(request.app.state, "ci_source", None)
+        if getattr(source, "learning", None):
+            for event, row in zip(body.events, result["results"], strict=False):
+                if event.get("type") == "run.started" and event.get("repo") and event.get("agent") != "local-check":
+                    try:
+                        advice = await source.brief(str(event["repo"]), str(event.get("title", "")))
+                        if advice:
+                            row["guidance"] = advice
+                    except Exception:
+                        log.warning("Learning brief unavailable for a started run", exc_info=True)
+        return result
     except EventError as exc:
         status = 404 if exc.code == "unknown_run" else 422
         raise HTTPException(status_code=status, detail={"code": exc.code, "message": str(exc)}) from exc
@@ -187,6 +206,215 @@ async def ci_lessons_served(request: Request, repo: str, days: int = 30) -> dict
     return await _lessons_source(request).lessons_served(repo, days)
 
 
+class LessonReview(BaseModel):
+    repo: str
+    case: str
+    revision: str
+    version: int = Field(ge=0)
+    category: str = ""
+    cause: str = ""
+    rule: str = ""
+    trigger: str = ""
+    required: str = ""
+    retire: bool = False
+    profile: str = "paths"
+    ci_job: str = ""
+    ci_step: str = ""
+    avoid: str = ""
+    maintenance: int = Field(default=0, ge=0, le=100000)
+    merge_into: str = ""
+    merge_version: int = 0
+
+
+class LessonCheck(BaseModel):
+    adoption: str = ""
+    seconds: float = Field(default=0, ge=0, le=3600)
+    agent: str = ""
+    session: str = ""
+    terms: list[str] = Field(default_factory=list, max_length=256)
+    candidate: LessonReview | None = None
+    tree: str = ""
+    receipt: str = ""
+    results: dict[str, str] = Field(default_factory=dict)
+    preview: bool = False
+    repo: str
+    task: str = ""
+    paths: list[str] | None = Field(default=None, max_length=10000)
+
+
+def _learning_source(request: Request, repo: str) -> tuple[Any, str]:
+    src = _lessons_source(request)
+    name = next((r for r in src.configured_repos() if r.lower() == repo.lower()), None)
+    if not name or not src.learning or not src.enabled(name, "lessons"):
+        raise HTTPException(409, detail={"code": "learning_off", "message":
+            "Enable monitoring and Draft lessons for this repository in Settings > Integrations > GitHub."})
+    return src, name
+
+
+class RegistryEdit(BaseModel):
+    repo: str
+    uid: str = ""
+    version: int = Field(default=0, ge=0)
+    title: str = Field(min_length=1, max_length=1000)
+    instruction: str = Field(min_length=1, max_length=30000)
+
+
+@router.get("/ci/learning/lessons")
+async def learning_lessons(request: Request, repo: str, query: str = "", offset: int = 0, uid: str = "") -> dict:
+    import asyncio
+
+    src, name = _learning_source(request, repo)
+    if offset < 0:
+        raise HTTPException(422, detail="Invalid offset")
+    try:
+        result = await asyncio.to_thread(src.learning.registry.browse, name, query, offset, uid)
+        result["sync_error"] = bool(src.repos.get(name, {}).get("registry_error"))
+        return result
+    except ValueError as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+
+
+@router.get("/ci/learning/lessons/publication")
+async def preview_lesson_publication(request: Request, repo: str) -> dict:
+    import asyncio
+
+    import httpx
+
+    from agntspace.agent_runs.ci_source import GitHubError
+    from agntspace.agent_runs.lesson_publication import prepare
+
+    src, name = _learning_source(request, repo)
+    state = src.repos.get(name, {})
+    stats = state.get("lessons") or {}
+    if (not stats or state.get("registry_error") or "lessons" in state.get("errors", {})
+            or stats.get("skipped_files") or stats.get("entries_capped")):
+        raise HTTPException(409, detail="Wait for a complete GitHub lesson import before reviewing.")
+    try:
+        plan = await prepare(src.learning.registry, name, src._fetch)
+        return await asyncio.to_thread(plan.review)
+    except (ValueError, GitHubError) as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except (KeyError, TypeError, httpx.HTTPError) as exc:
+        raise HTTPException(502, detail="Could not verify the GitHub mirror. Retry the preview.") from exc
+
+
+@router.put("/ci/learning/lessons")
+async def edit_learning_lesson(request: Request, body: RegistryEdit) -> dict:
+    import asyncio
+
+    src, name = _learning_source(request, body.repo)
+    try:
+        row = await asyncio.to_thread(src.learning.registry.edit, name, body.uid, body.version,
+                                      body.title, body.instruction)
+        return {"id": row["id"], "version": row["version"]}
+    except ValueError as exc:
+        raise HTTPException(409, detail={"code": "lesson_conflict", "message": str(exc)}) from exc
+
+
+@router.get("/ci/learning")
+async def learning_dashboard(request: Request, repo: str, compare: bool = False, remedy: str = "") -> dict:
+    src, name = _learning_source(request, repo)
+    if remedy:
+        import asyncio
+        import re
+
+        from agntspace.agent_runs import learning_remedy, learning_replay
+
+        lesson = (await asyncio.to_thread(src.learning.read, name)).get(remedy)
+        if not lesson or lesson["state"] in {"retired", "reopened"} or not src.enabled(name, "investigate"):
+            raise HTTPException(409, detail="Choose an active reviewed rule with inspection enabled.")
+        evidence = lesson["evidence"]
+        replay = learning_replay.backtest(src.learning.samples.get(name, []), remedy, evidence, lesson, fixtures=True)
+        bundle = learning_remedy.generate(remedy, lesson, replay)
+        latest = src.learning.pending.get(name, {}).get(remedy) or evidence
+        head, recovery = latest.get("head"), latest.get("recovery_head")
+        if head and recovery and recovery != head and all(re.fullmatch("[0-9a-f]{40}", s) for s in (head, recovery)):
+            try:
+                data = await src._fetch(f"repos/{name}/compare/{head}...{recovery}")
+                bundle["recovery_patch"] = learning_remedy.recovery_patch(data, latest.get("files", []))
+            except Exception:
+                bundle["warning"] = "Could not read the recovery comparison."
+        return bundle
+    sources = tuple(r for r in src.configured_repos() if src.enabled(r, "lessons")
+                    and src.enabled(r, "investigate")) if compare and src.enabled(name, "investigate") else ()
+    result = await src.learning.dashboard(name, sources)
+    lessons = src.repos.get(name, {}).get("lessons") or {}
+    result["unparsed"] = bool(lessons.get("files") and not lessons.get("entries"))
+    result["inspecting"] = src.enabled(name, "investigate")
+    return result
+
+
+@router.put("/ci/learning")
+async def review_lesson(request: Request, body: LessonReview) -> dict:
+    src, name = _learning_source(request, body.repo)
+    try:
+        saved = await src.learning.review(name, body.case, body.revision, body.version, body.model_dump(), body.retire)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "lesson_review", "message": str(exc)}) from exc
+    src.wake()
+    return saved
+
+
+@router.post("/ci/learning/check")
+async def check_lesson(request: Request, body: LessonCheck) -> dict:
+    src, name = _learning_source(request, body.repo)
+    if body.agent:
+        try:
+            return await src.learning.offer(name, body.agent, body.session, body.terms)
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
+    if body.candidate:
+        from agntspace.agent_runs.continuous import validate
+        from agntspace.agent_runs.learning_replay import backtest
+
+        candidate = body.candidate
+        row = src.learning.pending.get(name, {}).get(candidate.case)
+        if (not body.preview or not src.enabled(name, "investigate") or candidate.repo != name
+                or not row or candidate.revision != row["revision"]):
+            raise HTTPException(409, detail="Refresh the finding before replay.")
+        try:
+            rule = validate(candidate.model_dump(), src.learning.now().date().isoformat())
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
+        return backtest(src.learning.samples.get(name, []), candidate.case, row, rule)
+    if body.paths is not None and not body.preview:
+        try:
+            return await src.learning.preflight(name, body.paths, body.tree, body.receipt, body.results, body.adoption, body.seconds)
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "check_changed", "message": str(exc)}) from exc
+    items = await src.brief(name, body.task, body.paths, preview=body.preview)
+    return {"repo": name, "items": items, "blocked": any(i["result"] == "blocked" for i in items)}
+
+
+@router.get("/ci/github-app")
+async def github_status(request: Request) -> dict:
+    src = _lessons_source(request)
+    return {
+        **src.github_app.status(), "chosen": src.configured_repos(),
+        "disabled": src.disabled_features(), "wsl_distro": src.configured_distro(),
+        "fallback": "token" if src.snapshot()["token_saved"] else "gh",
+    }
+
+
+@router.put("/ci/github-app")
+async def github_connect(request: Request, body: AppConnection) -> dict:
+    src = _lessons_source(request)
+    try:
+        result = await src.github_app.connect(body.app_id, body.installations, body.private_key.get_secret_value())
+    except AppError as exc:
+        raise HTTPException(status_code=422, detail={"code": "github_app", "message": str(exc)}) from exc
+    src.reset_auth()
+    return result
+
+
+@router.delete("/ci/github-app")
+async def github_disconnect(request: Request) -> dict:
+    src = _lessons_source(request)
+    await src.github_app.disconnect()
+    src.reset_auth()
+    return {"disconnected": True}
+
+
 @router.get("/ci/repo-choices")
 async def ci_repo_choices(request: Request) -> dict:
     """Repositories to offer in Sources: this machine's runners' and the GitHub account's."""
@@ -203,6 +431,8 @@ async def ci_settings(request: Request, body: CiSettings) -> dict:
     if src is None:
         raise HTTPException(status_code=503, detail={"code": "service_unavailable", "message": "No GitHub Actions source"})
     try:
+        if body.disabled is not None:
+            return src.save_settings(repos=body.repos, wsl_distro=body.wsl_distro.strip(), disabled=body.disabled)
         return src.save_settings(repos=body.repos, wsl_distro=body.wsl_distro.strip())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail={"code": "invalid_settings", "message": str(exc)}) from exc

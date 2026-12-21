@@ -90,10 +90,13 @@ def sign_table(
 
     pv = DataFrame(p_values, copy=True) if not isinstance(p_values, DataFrame) else p_values.copy()
 
-    ns = pv >= 0.05
-    three = (pv < 0.001) & (pv >= 0)
-    two = (pv < 0.01) & (pv >= 0.001)
-    one = (pv < 0.05) & (pv >= 0.01)
+    levels = [
+        pv >= 0.05,
+        (pv < 0.001) & (pv >= 0),
+        (pv < 0.01) & (pv >= 0.001),
+        (pv < 0.05) & (pv >= 0.01),
+    ]
+    ns, three, two, one = (level.fillna(False).astype(bool) for level in levels)
 
     pv = pv.astype(str)
     pv[ns] = "NS"
@@ -717,7 +720,7 @@ def critical_difference_diagram(
             points_right[::-1],
             xpos=points_right.iloc[-1] + text_h_margin,
             label_fmt=label_fmt_right,
-            color_palette=list(reversed(color_palette))
+            color_palette=color_palette[: len(ranks)][::-1]
             if (hue is None and isinstance(color_palette, list))
             else color_palette,
             label_props={"ha": "left", **label_props},

@@ -9,13 +9,29 @@
 from typing import Annotated, Literal, Protocol, Self, TypeGuard, runtime_checkable
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from ...agent_messages import AgentCommandInput, AgentResultInput, EncryptedAgentInput
 from ...core import protocol as core_protocol
-from ...session_values import CancelledCause, OutputType
+from ...session_values import EXPERIMENTAL, CancelledCause, OutputType
 from ..genai import GenAISpanParent, GenAITraceParent
 from ..model import RuntimeModel
+
+
+class TurnLineage(RuntimeModel):
+    """Where a Turn sits among its Session Tree's Turns, for telemetry only.
+
+    ``root_turn_id`` is the Turn at the top: the Turn itself, unless its parent's Turn started it
+    with a task or a message. ``parent_turn_id`` is that parent's Turn, None at the top. A Turn that
+    a child's result or end, a process end, or the app's own input starts is at the top.
+
+    This model is experimental: a minor release can change it without a compatibility path.
+    """
+
+    model_config = ConfigDict(json_schema_extra=EXPERIMENTAL)
+
+    root_turn_id: Annotated[str, Field(min_length=1)]
+    parent_turn_id: str | None = Field(default=None, exclude_if=lambda turn_id: turn_id is None)
 
 
 class ContextMessage(RuntimeModel):
@@ -209,6 +225,13 @@ class AgentMessageCommand(RuntimeModel):
     genai_trace_parent: GenAISpanParent | None = Field(
         default=None, exclude_if=lambda parent: parent is None
     )
+    # The lineage of the Turn a parent's task or message starts: its sending Turn's. Carried to
+    # the Start only; None when a hop predates it, and then the started Turn's lineage is unknown.
+    turn_lineage: TurnLineage | None = Field(
+        default=None,
+        exclude_if=lambda lineage: lineage is None,
+        json_schema_extra=EXPERIMENTAL,
+    )
 
     @model_validator(mode="after")
     def validate_result_provenance(self) -> Self:
@@ -318,10 +341,12 @@ def is_busy_rejection(
 
 
 class SessionCommandBusy(RuntimeModel):
-    """A `SendMessageCommand` refused while the active Turn takes no user input.
+    """A command refused while the Session cannot take it yet.
 
-    Core accepts no message while the Turn's initial `pre_agent_turn` Hook is
-    pending. Nothing was applied, so the same command can be retried.
+    Returned for a `SendMessageCommand` while the active Turn's initial
+    `pre_agent_turn` Hook is pending, or for a command submitted while the
+    Session is rewinding (or stopping background processes under its rewind
+    guard). Nothing was applied, so the same command can be retried.
     """
 
     type: Literal["busy"] = "busy"

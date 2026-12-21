@@ -1171,7 +1171,12 @@ class RateConverter:
     stages at construction time (see file header for the selection table).
     Setting compensate=1 appends a closed-form Molnar-Vucic CIC
     droop-compensating FIR after any CIC stage, which improves passband
-    flatness at the cost of one extra FIR stage.
+    flatness at the cost of one extra FIR stage. Threads: execute(),
+    execute_ctrl() and execute_ctrl_push() release the Python GIL, so
+    independent instances run in parallel from Python threads. One instance is
+    NOT safe to share between threads: two concurrent calls on it race on its
+    filter state. Use one instance per thread (just-makeit#3073 tracks refusing
+    a concurrent call instead).
 
     Parameters
     ----------
@@ -1180,7 +1185,7 @@ class RateConverter:
         (dp_resamp_rate_ok()).
     compensate : int, default 0
         Non-zero to append a CIC passband-droop compensating FIR after any CIC
-        stage.
+        stage. Its design band and residual are in dp_ciccompmf().
 
     Raises
     ------
@@ -1460,6 +1465,15 @@ class RateConverter:
         """
     @rate.setter
     def rate(self, value: float) -> None: ...
+    @property
+    def group_delay(self) -> float:
+        """The converter's group delay, in its input samples: output `k`,
+        counted from create or `reset()`, carries input `k / rate -
+        group_delay`. The sum of each stage's own delay divided by the rate
+        before it, with the droop compensator's centre when one was built. With
+        a pulse it is the figure with no control applied.
+        """
+
     @property
     def clipped(self) -> bool:
         """True if any planned CIC stage has clipped its input since the last
@@ -1945,6 +1959,15 @@ class MatchedRateConverter:
         """
     @rate.setter
     def rate(self, value: float) -> None: ...
+    @property
+    def group_delay(self) -> float:
+        """The converter's group delay, in its input samples: output `k`,
+        counted from create or `reset()`, carries input `k / rate -
+        group_delay`. The sum of each stage's own delay divided by the rate
+        before it, with the droop compensator's centre when one was built. With
+        a pulse it is the figure with no control applied.
+        """
+
     @property
     def clipped(self) -> bool:
         """True if any planned CIC stage has clipped its input since the last
@@ -2542,6 +2565,15 @@ def ciccompmf(N: int, R: int, M: int) -> NDArray[np.float64]:
     (output) rate and should be applied after the CIC stage. DC gain is
     exactly 1.0. Odd M gives symmetric linear-phase taps; even M gives
     half-sample-shifted linear-phase taps.
+
+    The design is maximally flat at DC and is meant for a band. With the
+    planner's order-4 CIC and 7 taps (DP_RC_CIC_ORDER and DP_RC_COMP_NTAPS
+    in RateConverter_core.c), |CIC * compensator| is at most 0.20 dB over 0
+    .. 0.25 fs_out for every ratio the planner produces (R = 8 .. 2048),
+    where the uncompensated droop is 3.59 to 3.65 dB. Beyond the band the
+    residual grows: at 0.40 fs_out it is 2.76 to 2.81 dB (uncompensated
+    9.54 to 9.68 dB), and at 0.50 fs_out 7.84 to 7.97 dB (uncompensated
+    15.47 to 15.69 dB). test_resample_core.c pins these numbers.
 
     Parameters
     ----------

@@ -1,4 +1,5 @@
 import ast
+import types
 
 from mistralai.workflows import activity, workflow
 from mistralai.workflows.core._graph import (
@@ -1238,3 +1239,96 @@ def test_asyncio_sleep_emits_sleep_node() -> None:
     sleeps = [n for n in graph.nodes if n.type == "sleep"]
     assert len(sleeps) == 1
     assert "5" in sleeps[0].name
+
+
+class _LazyProxy:
+    """Stands in for ``structlog.get_logger()``: binds on first attribute access."""
+
+    def __init__(self) -> None:
+        self.accessed: list[str] = []
+
+    def __getattr__(self, name: str) -> object:
+        self.accessed.append(name)
+        return lambda *args, **kwargs: None
+
+
+LAZY_LOGGER = _LazyProxy()
+CLASS_LAZY_LOGGER = _LazyProxy()
+
+
+class _ActivityHolder:
+    static_activity = staticmethod(_captured_graph_activity)
+
+
+def _lazy_module_getattr(name: str) -> object:
+    if name == "lazy_activity":
+        return _captured_graph_activity
+    raise AttributeError(name)
+
+
+LAZY_MODULE = types.ModuleType("lazy_module")
+LAZY_MODULE.__getattr__ = _lazy_module_getattr  # type: ignore[method-assign]
+
+
+@workflow.define(name="lazy_module_workflow")
+class LazyModuleWorkflow:
+    @workflow.entrypoint
+    async def run(self, value: str) -> str:
+        return await LAZY_MODULE.lazy_activity(value)
+
+
+class _Service:
+    send = staticmethod(_captured_graph_activity)
+
+    def __init__(self) -> None:
+        self.notify = _captured_graph_activity
+
+
+SERVICE = _Service()
+
+
+@workflow.define(name="service_instance_workflow")
+class ServiceInstanceWorkflow:
+    @workflow.entrypoint
+    async def run(self, value: str) -> str:
+        await SERVICE.notify(value)
+        return await SERVICE.send(value)
+
+
+@workflow.define(name="lazy_proxy_workflow")
+class LazyProxyWorkflow:
+    logger = CLASS_LAZY_LOGGER
+
+    @workflow.entrypoint
+    async def run(self, value: str) -> str:
+        LAZY_LOGGER.info("starting")
+        return await _ActivityHolder.static_activity(value)
+
+
+class TestDynamicAttributeResolution:
+    def test_graph_build_does_not_trigger_lazy_attribute_access(self) -> None:
+        LAZY_LOGGER.accessed.clear()
+        CLASS_LAZY_LOGGER.accessed.clear()
+
+        build_graph_dynamically(LazyProxyWorkflow)
+
+        assert LAZY_LOGGER.accessed == []
+        assert CLASS_LAZY_LOGGER.accessed == []
+
+    def test_resolves_activity_behind_staticmethod(self) -> None:
+        graph = build_graph_dynamically(LazyProxyWorkflow)
+
+        assert [node.name for node in graph.nodes if node.type == "activity"] == ["captured_graph_activity"]
+
+    def test_resolves_activity_from_lazy_module_export(self) -> None:
+        graph = build_graph_dynamically(LazyModuleWorkflow)
+
+        assert [node.name for node in graph.nodes if node.type == "activity"] == ["captured_graph_activity"]
+
+    def test_resolves_activities_held_by_a_module_level_instance(self) -> None:
+        graph = build_graph_dynamically(ServiceInstanceWorkflow)
+
+        assert [node.name for node in graph.nodes if node.type == "activity"] == [
+            "captured_graph_activity",
+            "captured_graph_activity",
+        ]

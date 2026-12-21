@@ -107,6 +107,12 @@ def sync_detailed(
     caller's own account answers `200` with the same body (idempotent). Requires `domains.dns.manage`,
     the same authority that governs the records this makes editable.
 
+    DOMAINCLAIM: when another account holds the name with an **unproven** claim (never delegated, never
+    served, no recorded proof) and the caller publishes its own TXT record `_zinn-verify.<fqdn>` (the
+    value the `409` message gives), that claim yields and this connect proceeds; the other account is
+    told with its own TXT record and is never named. A proven or registered holder never yields, and the
+    `409` stands. `POST /v1/sites` applies the same rule.
+
     ⛔ There is deliberately **no `product_line` field**: it is derived server-side from the org's
     subscriptions, because it decides whether shared fleet A/AAAA records are hidden from this customer.
     Accepting it would let a Footprint-Free customer connect a domain as `mainstream` and read the fleet
@@ -151,6 +157,12 @@ def sync(
     caller's own account answers `200` with the same body (idempotent). Requires `domains.dns.manage`,
     the same authority that governs the records this makes editable.
 
+    DOMAINCLAIM: when another account holds the name with an **unproven** claim (never delegated, never
+    served, no recorded proof) and the caller publishes its own TXT record `_zinn-verify.<fqdn>` (the
+    value the `409` message gives), that claim yields and this connect proceeds; the other account is
+    told with its own TXT record and is never named. A proven or registered holder never yields, and the
+    `409` stands. `POST /v1/sites` applies the same rule.
+
     ⛔ There is deliberately **no `product_line` field**: it is derived server-side from the org's
     subscriptions, because it decides whether shared fleet A/AAAA records are hidden from this customer.
     Accepting it would let a Footprint-Free customer connect a domain as `mainstream` and read the fleet
@@ -189,6 +201,12 @@ async def asyncio_detailed(
     account (a `409` — worded so it never confirms another tenant holds it). A name already in the
     caller's own account answers `200` with the same body (idempotent). Requires `domains.dns.manage`,
     the same authority that governs the records this makes editable.
+
+    DOMAINCLAIM: when another account holds the name with an **unproven** claim (never delegated, never
+    served, no recorded proof) and the caller publishes its own TXT record `_zinn-verify.<fqdn>` (the
+    value the `409` message gives), that claim yields and this connect proceeds; the other account is
+    told with its own TXT record and is never named. A proven or registered holder never yields, and the
+    `409` stands. `POST /v1/sites` applies the same rule.
 
     ⛔ There is deliberately **no `product_line` field**: it is derived server-side from the org's
     subscriptions, because it decides whether shared fleet A/AAAA records are hidden from this customer.
@@ -231,6 +249,12 @@ async def asyncio(
     account (a `409` — worded so it never confirms another tenant holds it). A name already in the
     caller's own account answers `200` with the same body (idempotent). Requires `domains.dns.manage`,
     the same authority that governs the records this makes editable.
+
+    DOMAINCLAIM: when another account holds the name with an **unproven** claim (never delegated, never
+    served, no recorded proof) and the caller publishes its own TXT record `_zinn-verify.<fqdn>` (the
+    value the `409` message gives), that claim yields and this connect proceeds; the other account is
+    told with its own TXT record and is never named. A proven or registered holder never yields, and the
+    `409` stands. `POST /v1/sites` applies the same rule.
 
     ⛔ There is deliberately **no `product_line` field**: it is derived server-side from the org's
     subscriptions, because it decides whether shared fleet A/AAAA records are hidden from this customer.

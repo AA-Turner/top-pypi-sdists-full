@@ -1,7 +1,7 @@
 r'''
 # `aws_keyspaces_table`
 
-Refer to the Terraform Registry for docs: [`aws_keyspaces_table`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table).
+Refer to the Terraform Registry for docs: [`aws_keyspaces_table`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class KeyspacesTable(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.keyspacesTable.KeyspacesTable",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table aws_keyspaces_table}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table aws_keyspaces_table}.'''
 
     def __init__(
         self,
@@ -78,25 +78,25 @@ class KeyspacesTable(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table aws_keyspaces_table} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table aws_keyspaces_table} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param keyspace_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#keyspace_name KeyspacesTable#keyspace_name}.
-        :param schema_definition: schema_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#schema_definition KeyspacesTable#schema_definition}
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#table_name KeyspacesTable#table_name}.
-        :param capacity_specification: capacity_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#capacity_specification KeyspacesTable#capacity_specification}
-        :param client_side_timestamps: client_side_timestamps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#client_side_timestamps KeyspacesTable#client_side_timestamps}
-        :param comment: comment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#comment KeyspacesTable#comment}
-        :param default_time_to_live: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#default_time_to_live KeyspacesTable#default_time_to_live}.
-        :param encryption_specification: encryption_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#encryption_specification KeyspacesTable#encryption_specification}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#id KeyspacesTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param point_in_time_recovery: point_in_time_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#point_in_time_recovery KeyspacesTable#point_in_time_recovery}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#region KeyspacesTable#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#tags KeyspacesTable#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#tags_all KeyspacesTable#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#timeouts KeyspacesTable#timeouts}
-        :param ttl: ttl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#ttl KeyspacesTable#ttl}
+        :param keyspace_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#keyspace_name KeyspacesTable#keyspace_name}.
+        :param schema_definition: schema_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#schema_definition KeyspacesTable#schema_definition}
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#table_name KeyspacesTable#table_name}.
+        :param capacity_specification: capacity_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#capacity_specification KeyspacesTable#capacity_specification}
+        :param client_side_timestamps: client_side_timestamps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#client_side_timestamps KeyspacesTable#client_side_timestamps}
+        :param comment: comment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#comment KeyspacesTable#comment}
+        :param default_time_to_live: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#default_time_to_live KeyspacesTable#default_time_to_live}.
+        :param encryption_specification: encryption_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#encryption_specification KeyspacesTable#encryption_specification}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#id KeyspacesTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param point_in_time_recovery: point_in_time_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#point_in_time_recovery KeyspacesTable#point_in_time_recovery}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#region KeyspacesTable#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#tags KeyspacesTable#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#tags_all KeyspacesTable#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#timeouts KeyspacesTable#timeouts}
+        :param ttl: ttl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#ttl KeyspacesTable#ttl}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -149,7 +149,7 @@ class KeyspacesTable(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the KeyspacesTable to import.
-        :param import_from_id: The id of the existing KeyspacesTable that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing KeyspacesTable that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the KeyspacesTable to import is found.
         '''
         if __debug__:
@@ -169,9 +169,9 @@ class KeyspacesTable(
         write_capacity_units: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param read_capacity_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#read_capacity_units KeyspacesTable#read_capacity_units}.
-        :param throughput_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#throughput_mode KeyspacesTable#throughput_mode}.
-        :param write_capacity_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#write_capacity_units KeyspacesTable#write_capacity_units}.
+        :param read_capacity_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#read_capacity_units KeyspacesTable#read_capacity_units}.
+        :param throughput_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#throughput_mode KeyspacesTable#throughput_mode}.
+        :param write_capacity_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#write_capacity_units KeyspacesTable#write_capacity_units}.
         '''
         value = KeyspacesTableCapacitySpecification(
             read_capacity_units=read_capacity_units,
@@ -184,7 +184,7 @@ class KeyspacesTable(
     @jsii.member(jsii_name="putClientSideTimestamps")
     def put_client_side_timestamps(self, *, status: builtins.str) -> None:
         '''
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
         '''
         value = KeyspacesTableClientSideTimestamps(status=status)
 
@@ -193,7 +193,7 @@ class KeyspacesTable(
     @jsii.member(jsii_name="putComment")
     def put_comment(self, *, message: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param message: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#message KeyspacesTable#message}.
+        :param message: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#message KeyspacesTable#message}.
         '''
         value = KeyspacesTableComment(message=message)
 
@@ -207,8 +207,8 @@ class KeyspacesTable(
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param kms_key_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#kms_key_identifier KeyspacesTable#kms_key_identifier}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.
+        :param kms_key_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#kms_key_identifier KeyspacesTable#kms_key_identifier}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.
         '''
         value = KeyspacesTableEncryptionSpecification(
             kms_key_identifier=kms_key_identifier, type=type
@@ -223,7 +223,7 @@ class KeyspacesTable(
         status: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
         '''
         value = KeyspacesTablePointInTimeRecovery(status=status)
 
@@ -239,10 +239,10 @@ class KeyspacesTable(
         static_column: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["KeyspacesTableSchemaDefinitionStaticColumn", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param column: column block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#column KeyspacesTable#column}
-        :param partition_key: partition_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#partition_key KeyspacesTable#partition_key}
-        :param clustering_key: clustering_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#clustering_key KeyspacesTable#clustering_key}
-        :param static_column: static_column block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#static_column KeyspacesTable#static_column}
+        :param column: column block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#column KeyspacesTable#column}
+        :param partition_key: partition_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#partition_key KeyspacesTable#partition_key}
+        :param clustering_key: clustering_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#clustering_key KeyspacesTable#clustering_key}
+        :param static_column: static_column block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#static_column KeyspacesTable#static_column}
         '''
         value = KeyspacesTableSchemaDefinition(
             column=column,
@@ -262,9 +262,9 @@ class KeyspacesTable(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#create KeyspacesTable#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#delete KeyspacesTable#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#update KeyspacesTable#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#create KeyspacesTable#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#delete KeyspacesTable#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#update KeyspacesTable#update}.
         '''
         value = KeyspacesTableTimeouts(create=create, delete=delete, update=update)
 
@@ -273,7 +273,7 @@ class KeyspacesTable(
     @jsii.member(jsii_name="putTtl")
     def put_ttl(self, *, status: builtins.str) -> None:
         '''
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
         '''
         value = KeyspacesTableTtl(status=status)
 
@@ -355,10 +355,8 @@ class KeyspacesTable(
 
     @builtins.property
     @jsii.member(jsii_name="clientSideTimestamps")
-    def client_side_timestamps(
-        self,
-    ) -> "KeyspacesTableClientSideTimestampsOutputReference":
-        return typing.cast("KeyspacesTableClientSideTimestampsOutputReference", jsii.get(self, "clientSideTimestamps"))
+    def client_side_timestamps(self) -> "KeyspacesTableTtlOutputReference":
+        return typing.cast("KeyspacesTableTtlOutputReference", jsii.get(self, "clientSideTimestamps"))
 
     @builtins.property
     @jsii.member(jsii_name="comment")
@@ -586,9 +584,9 @@ class KeyspacesTableCapacitySpecification:
         write_capacity_units: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param read_capacity_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#read_capacity_units KeyspacesTable#read_capacity_units}.
-        :param throughput_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#throughput_mode KeyspacesTable#throughput_mode}.
-        :param write_capacity_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#write_capacity_units KeyspacesTable#write_capacity_units}.
+        :param read_capacity_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#read_capacity_units KeyspacesTable#read_capacity_units}.
+        :param throughput_mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#throughput_mode KeyspacesTable#throughput_mode}.
+        :param write_capacity_units: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#write_capacity_units KeyspacesTable#write_capacity_units}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9ddf8044acd5cad88da29b824fe9df5c41e8e5a465ae398fec3d29d975f8b56c)
@@ -605,19 +603,19 @@ class KeyspacesTableCapacitySpecification:
 
     @builtins.property
     def read_capacity_units(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#read_capacity_units KeyspacesTable#read_capacity_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#read_capacity_units KeyspacesTable#read_capacity_units}.'''
         result = self._values.get("read_capacity_units")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def throughput_mode(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#throughput_mode KeyspacesTable#throughput_mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#throughput_mode KeyspacesTable#throughput_mode}.'''
         result = self._values.get("throughput_mode")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def write_capacity_units(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#write_capacity_units KeyspacesTable#write_capacity_units}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#write_capacity_units KeyspacesTable#write_capacity_units}.'''
         result = self._values.get("write_capacity_units")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -740,7 +738,7 @@ class KeyspacesTableCapacitySpecificationOutputReference(
 class KeyspacesTableClientSideTimestamps:
     def __init__(self, *, status: builtins.str) -> None:
         '''
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cfe33f9ec5830fedcd854300405980e0955e913ed8a4371606d70ca5eb9ee086)
@@ -751,7 +749,7 @@ class KeyspacesTableClientSideTimestamps:
 
     @builtins.property
     def status(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.'''
         result = self._values.get("status")
         assert result is not None, "Required property 'status' is missing"
         return typing.cast(builtins.str, result)
@@ -768,59 +766,6 @@ class KeyspacesTableClientSideTimestamps:
         )
 
 
-class KeyspacesTableClientSideTimestampsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.keyspacesTable.KeyspacesTableClientSideTimestampsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e71acbb0068d7e7221c9d311e1290ab71b15a521f747ea095e2ed1a2abc54a40)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="statusInput")
-    def status_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "statusInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="status")
-    def status(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "status"))
-
-    @status.setter
-    def status(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c90a717583e5084b7f8e6ef42c34c6994eb02f6043468eccc0b3fa2f15567cc2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "status", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["KeyspacesTableClientSideTimestamps"]:
-        return typing.cast(typing.Optional["KeyspacesTableClientSideTimestamps"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["KeyspacesTableClientSideTimestamps"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__49d8202b5a67af5a4c619c541ca89c10949bcc85eb7bfd7930fec7d57e5ce496)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.keyspacesTable.KeyspacesTableComment",
     jsii_struct_bases=[],
@@ -829,7 +774,7 @@ class KeyspacesTableClientSideTimestampsOutputReference(
 class KeyspacesTableComment:
     def __init__(self, *, message: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param message: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#message KeyspacesTable#message}.
+        :param message: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#message KeyspacesTable#message}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f809dd2e9bff4b75d9fa5c7d7ae7b4ca1bffa07f63826bfab55e9cadf5456930)
@@ -840,7 +785,7 @@ class KeyspacesTableComment:
 
     @builtins.property
     def message(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#message KeyspacesTable#message}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#message KeyspacesTable#message}.'''
         result = self._values.get("message")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -973,21 +918,21 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param keyspace_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#keyspace_name KeyspacesTable#keyspace_name}.
-        :param schema_definition: schema_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#schema_definition KeyspacesTable#schema_definition}
-        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#table_name KeyspacesTable#table_name}.
-        :param capacity_specification: capacity_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#capacity_specification KeyspacesTable#capacity_specification}
-        :param client_side_timestamps: client_side_timestamps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#client_side_timestamps KeyspacesTable#client_side_timestamps}
-        :param comment: comment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#comment KeyspacesTable#comment}
-        :param default_time_to_live: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#default_time_to_live KeyspacesTable#default_time_to_live}.
-        :param encryption_specification: encryption_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#encryption_specification KeyspacesTable#encryption_specification}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#id KeyspacesTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param point_in_time_recovery: point_in_time_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#point_in_time_recovery KeyspacesTable#point_in_time_recovery}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#region KeyspacesTable#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#tags KeyspacesTable#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#tags_all KeyspacesTable#tags_all}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#timeouts KeyspacesTable#timeouts}
-        :param ttl: ttl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#ttl KeyspacesTable#ttl}
+        :param keyspace_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#keyspace_name KeyspacesTable#keyspace_name}.
+        :param schema_definition: schema_definition block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#schema_definition KeyspacesTable#schema_definition}
+        :param table_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#table_name KeyspacesTable#table_name}.
+        :param capacity_specification: capacity_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#capacity_specification KeyspacesTable#capacity_specification}
+        :param client_side_timestamps: client_side_timestamps block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#client_side_timestamps KeyspacesTable#client_side_timestamps}
+        :param comment: comment block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#comment KeyspacesTable#comment}
+        :param default_time_to_live: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#default_time_to_live KeyspacesTable#default_time_to_live}.
+        :param encryption_specification: encryption_specification block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#encryption_specification KeyspacesTable#encryption_specification}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#id KeyspacesTable#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param point_in_time_recovery: point_in_time_recovery block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#point_in_time_recovery KeyspacesTable#point_in_time_recovery}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#region KeyspacesTable#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#tags KeyspacesTable#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#tags_all KeyspacesTable#tags_all}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#timeouts KeyspacesTable#timeouts}
+        :param ttl: ttl block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#ttl KeyspacesTable#ttl}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1143,7 +1088,7 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def keyspace_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#keyspace_name KeyspacesTable#keyspace_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#keyspace_name KeyspacesTable#keyspace_name}.'''
         result = self._values.get("keyspace_name")
         assert result is not None, "Required property 'keyspace_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1152,7 +1097,7 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def schema_definition(self) -> "KeyspacesTableSchemaDefinition":
         '''schema_definition block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#schema_definition KeyspacesTable#schema_definition}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#schema_definition KeyspacesTable#schema_definition}
         '''
         result = self._values.get("schema_definition")
         assert result is not None, "Required property 'schema_definition' is missing"
@@ -1160,7 +1105,7 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def table_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#table_name KeyspacesTable#table_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#table_name KeyspacesTable#table_name}.'''
         result = self._values.get("table_name")
         assert result is not None, "Required property 'table_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1171,7 +1116,7 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["KeyspacesTableCapacitySpecification"]:
         '''capacity_specification block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#capacity_specification KeyspacesTable#capacity_specification}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#capacity_specification KeyspacesTable#capacity_specification}
         '''
         result = self._values.get("capacity_specification")
         return typing.cast(typing.Optional["KeyspacesTableCapacitySpecification"], result)
@@ -1182,7 +1127,7 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["KeyspacesTableClientSideTimestamps"]:
         '''client_side_timestamps block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#client_side_timestamps KeyspacesTable#client_side_timestamps}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#client_side_timestamps KeyspacesTable#client_side_timestamps}
         '''
         result = self._values.get("client_side_timestamps")
         return typing.cast(typing.Optional["KeyspacesTableClientSideTimestamps"], result)
@@ -1191,14 +1136,14 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def comment(self) -> typing.Optional["KeyspacesTableComment"]:
         '''comment block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#comment KeyspacesTable#comment}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#comment KeyspacesTable#comment}
         '''
         result = self._values.get("comment")
         return typing.cast(typing.Optional["KeyspacesTableComment"], result)
 
     @builtins.property
     def default_time_to_live(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#default_time_to_live KeyspacesTable#default_time_to_live}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#default_time_to_live KeyspacesTable#default_time_to_live}.'''
         result = self._values.get("default_time_to_live")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1208,14 +1153,14 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["KeyspacesTableEncryptionSpecification"]:
         '''encryption_specification block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#encryption_specification KeyspacesTable#encryption_specification}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#encryption_specification KeyspacesTable#encryption_specification}
         '''
         result = self._values.get("encryption_specification")
         return typing.cast(typing.Optional["KeyspacesTableEncryptionSpecification"], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#id KeyspacesTable#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#id KeyspacesTable#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1229,7 +1174,7 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["KeyspacesTablePointInTimeRecovery"]:
         '''point_in_time_recovery block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#point_in_time_recovery KeyspacesTable#point_in_time_recovery}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#point_in_time_recovery KeyspacesTable#point_in_time_recovery}
         '''
         result = self._values.get("point_in_time_recovery")
         return typing.cast(typing.Optional["KeyspacesTablePointInTimeRecovery"], result)
@@ -1238,20 +1183,20 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#region KeyspacesTable#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#region KeyspacesTable#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#tags KeyspacesTable#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#tags KeyspacesTable#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#tags_all KeyspacesTable#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#tags_all KeyspacesTable#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1259,7 +1204,7 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["KeyspacesTableTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#timeouts KeyspacesTable#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#timeouts KeyspacesTable#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["KeyspacesTableTimeouts"], result)
@@ -1268,7 +1213,7 @@ class KeyspacesTableConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def ttl(self) -> typing.Optional["KeyspacesTableTtl"]:
         '''ttl block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#ttl KeyspacesTable#ttl}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#ttl KeyspacesTable#ttl}
         '''
         result = self._values.get("ttl")
         return typing.cast(typing.Optional["KeyspacesTableTtl"], result)
@@ -1298,8 +1243,8 @@ class KeyspacesTableEncryptionSpecification:
         type: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param kms_key_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#kms_key_identifier KeyspacesTable#kms_key_identifier}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.
+        :param kms_key_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#kms_key_identifier KeyspacesTable#kms_key_identifier}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__37f35384c9ec41b19fc276b116da0c00381c734c0ae7df830100b8dd9e67cdc2)
@@ -1313,13 +1258,13 @@ class KeyspacesTableEncryptionSpecification:
 
     @builtins.property
     def kms_key_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#kms_key_identifier KeyspacesTable#kms_key_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#kms_key_identifier KeyspacesTable#kms_key_identifier}.'''
         result = self._values.get("kms_key_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1423,7 +1368,7 @@ class KeyspacesTableEncryptionSpecificationOutputReference(
 class KeyspacesTablePointInTimeRecovery:
     def __init__(self, *, status: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c4d353ba8c4baa6d3f68928dee706ddc7942d858feac3f583626026a55524f11)
@@ -1434,7 +1379,7 @@ class KeyspacesTablePointInTimeRecovery:
 
     @builtins.property
     def status(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.'''
         result = self._values.get("status")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1527,10 +1472,10 @@ class KeyspacesTableSchemaDefinition:
         static_column: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["KeyspacesTableSchemaDefinitionStaticColumn", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param column: column block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#column KeyspacesTable#column}
-        :param partition_key: partition_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#partition_key KeyspacesTable#partition_key}
-        :param clustering_key: clustering_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#clustering_key KeyspacesTable#clustering_key}
-        :param static_column: static_column block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#static_column KeyspacesTable#static_column}
+        :param column: column block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#column KeyspacesTable#column}
+        :param partition_key: partition_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#partition_key KeyspacesTable#partition_key}
+        :param clustering_key: clustering_key block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#clustering_key KeyspacesTable#clustering_key}
+        :param static_column: static_column block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#static_column KeyspacesTable#static_column}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d84f3e45946fa1468b7296dd672117e964d14e432f51c8207da557f92942cc95)
@@ -1553,7 +1498,7 @@ class KeyspacesTableSchemaDefinition:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KeyspacesTableSchemaDefinitionColumn"]]:
         '''column block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#column KeyspacesTable#column}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#column KeyspacesTable#column}
         '''
         result = self._values.get("column")
         assert result is not None, "Required property 'column' is missing"
@@ -1565,7 +1510,7 @@ class KeyspacesTableSchemaDefinition:
     ) -> typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KeyspacesTableSchemaDefinitionPartitionKey"]]:
         '''partition_key block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#partition_key KeyspacesTable#partition_key}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#partition_key KeyspacesTable#partition_key}
         '''
         result = self._values.get("partition_key")
         assert result is not None, "Required property 'partition_key' is missing"
@@ -1577,7 +1522,7 @@ class KeyspacesTableSchemaDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KeyspacesTableSchemaDefinitionClusteringKey"]]]:
         '''clustering_key block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#clustering_key KeyspacesTable#clustering_key}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#clustering_key KeyspacesTable#clustering_key}
         '''
         result = self._values.get("clustering_key")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KeyspacesTableSchemaDefinitionClusteringKey"]]], result)
@@ -1588,7 +1533,7 @@ class KeyspacesTableSchemaDefinition:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KeyspacesTableSchemaDefinitionStaticColumn"]]]:
         '''static_column block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#static_column KeyspacesTable#static_column}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#static_column KeyspacesTable#static_column}
         '''
         result = self._values.get("static_column")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["KeyspacesTableSchemaDefinitionStaticColumn"]]], result)
@@ -1613,8 +1558,8 @@ class KeyspacesTableSchemaDefinition:
 class KeyspacesTableSchemaDefinitionClusteringKey:
     def __init__(self, *, name: builtins.str, order_by: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.
-        :param order_by: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#order_by KeyspacesTable#order_by}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.
+        :param order_by: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#order_by KeyspacesTable#order_by}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__27982153fbacd935c044eb63f87fbb4e96c3f3ca2dba0802afe72e0ed68463cf)
@@ -1627,14 +1572,14 @@ class KeyspacesTableSchemaDefinitionClusteringKey:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def order_by(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#order_by KeyspacesTable#order_by}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#order_by KeyspacesTable#order_by}.'''
         result = self._values.get("order_by")
         assert result is not None, "Required property 'order_by' is missing"
         return typing.cast(builtins.str, result)
@@ -1791,8 +1736,8 @@ class KeyspacesTableSchemaDefinitionClusteringKeyOutputReference(
 class KeyspacesTableSchemaDefinitionColumn:
     def __init__(self, *, name: builtins.str, type: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7e73353cceba7fc98493113cedb4004ec31702a541f20b7c7e221e0c7c060504)
@@ -1805,14 +1750,14 @@ class KeyspacesTableSchemaDefinitionColumn:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def type(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#type KeyspacesTable#type}.'''
         result = self._values.get("type")
         assert result is not None, "Required property 'type' is missing"
         return typing.cast(builtins.str, result)
@@ -2113,7 +2058,7 @@ class KeyspacesTableSchemaDefinitionOutputReference(
 class KeyspacesTableSchemaDefinitionPartitionKey:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2c5b1be3fa037bc79dd531c29bf077f24d999ce0b4f67e9e43b2b466d5ee4cd3)
@@ -2124,7 +2069,7 @@ class KeyspacesTableSchemaDefinitionPartitionKey:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -2264,7 +2209,7 @@ class KeyspacesTableSchemaDefinitionPartitionKeyOutputReference(
 class KeyspacesTableSchemaDefinitionStaticColumn:
     def __init__(self, *, name: builtins.str) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__308712ee5502986980f5df61d3a939798536b3e85eb37c92139cbf2baeb6152a)
@@ -2275,7 +2220,7 @@ class KeyspacesTableSchemaDefinitionStaticColumn:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#name KeyspacesTable#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -2421,9 +2366,9 @@ class KeyspacesTableTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#create KeyspacesTable#create}.
-        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#delete KeyspacesTable#delete}.
-        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#update KeyspacesTable#update}.
+        :param create: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#create KeyspacesTable#create}.
+        :param delete: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#delete KeyspacesTable#delete}.
+        :param update: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#update KeyspacesTable#update}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ff23861c63717cd4afa068e810b2c66f87985465919491dbd367cd22800753e2)
@@ -2440,19 +2385,19 @@ class KeyspacesTableTimeouts:
 
     @builtins.property
     def create(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#create KeyspacesTable#create}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#create KeyspacesTable#create}.'''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def delete(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#delete KeyspacesTable#delete}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#delete KeyspacesTable#delete}.'''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#update KeyspacesTable#update}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#update KeyspacesTable#update}.'''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2577,7 +2522,7 @@ class KeyspacesTableTimeoutsOutputReference(
 class KeyspacesTableTtl:
     def __init__(self, *, status: builtins.str) -> None:
         '''
-        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
+        :param status: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8859b555e0740ed0fbd684ca563fd3d3370ec41a6c5cfb9d2e7d6afb7b225bd5)
@@ -2588,7 +2533,7 @@ class KeyspacesTableTtl:
 
     @builtins.property
     def status(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/keyspaces_table#status KeyspacesTable#status}.'''
         result = self._values.get("status")
         assert result is not None, "Required property 'status' is missing"
         return typing.cast(builtins.str, result)
@@ -2660,7 +2605,6 @@ __all__ = [
     "KeyspacesTableCapacitySpecification",
     "KeyspacesTableCapacitySpecificationOutputReference",
     "KeyspacesTableClientSideTimestamps",
-    "KeyspacesTableClientSideTimestampsOutputReference",
     "KeyspacesTableComment",
     "KeyspacesTableCommentOutputReference",
     "KeyspacesTableConfig",
@@ -2814,25 +2758,6 @@ def _typecheckingstub__679e71cb61881b4fc91fe8e363fb2b58435063fe4eb16c137648d8aa3
 def _typecheckingstub__cfe33f9ec5830fedcd854300405980e0955e913ed8a4371606d70ca5eb9ee086(
     *,
     status: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e71acbb0068d7e7221c9d311e1290ab71b15a521f747ea095e2ed1a2abc54a40(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c90a717583e5084b7f8e6ef42c34c6994eb02f6043468eccc0b3fa2f15567cc2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__49d8202b5a67af5a4c619c541ca89c10949bcc85eb7bfd7930fec7d57e5ce496(
-    value: typing.Optional[KeyspacesTableClientSideTimestamps],
 ) -> None:
     """Type checking stubs"""
     pass

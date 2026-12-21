@@ -3,7 +3,7 @@ export default `table.panel-df{border-collapse:collapse;border-spacing:0;color:v
       in srgb,
       var(--design-surface-text-color, var(--panel-on-surface-color)) 15%,
       transparent
-    );font-weight:500;white-space:nowrap;}.panel-df tbody{display:table-row-group;vertical-align:middle;}.panel-df tbody th{font-weight:500;}.panel-df tbody tr td,.panel-df tbody tr th{border-bottom:1px solid
+    );font-weight:500;text-align:inherit;white-space:nowrap;}.panel-df tbody{display:table-row-group;vertical-align:middle;}.panel-df tbody th{font-weight:500;}.panel-df tbody tr td,.panel-df tbody tr th{border-bottom:1px solid
     color-mix(
       in srgb,
       var(--design-surface-text-color, var(--panel-on-surface-color)) 8%,

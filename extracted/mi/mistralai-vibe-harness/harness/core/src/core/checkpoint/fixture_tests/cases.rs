@@ -167,7 +167,7 @@ fn align_synthetic_turn_context(state: &mut HarnessState) {
     let committed_or_terminal = match &state.turn {
         TurnState::Active(active) => !active.is_awaiting_pre_agent_hook(),
         TurnState::Terminal { .. } => true,
-        TurnState::Idle | TurnState::Compacting { .. } => false,
+        TurnState::Idle | TurnState::PostCompaction(_) | TurnState::Compacting { .. } => false,
     };
     if committed_or_terminal {
         state

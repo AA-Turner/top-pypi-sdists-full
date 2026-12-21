@@ -187,7 +187,8 @@ def register_image_source_resolver(scheme: str, resolver: ImageSourceResolver) -
     does nothing. Only a trusted caller makes a source image, per call
     (``to_core_content(image_reference_schemes=...)``), such as the Agents SDK's own resource
     tools: a registry for every Session of the process is safe, because content no trusted caller
-    made never holds a source image.
+    made never holds a source image other than a web image, which never reaches a resolver: the
+    request already holds its link (``content.web_image_link``).
     """
 
     key = scheme.strip().lower()

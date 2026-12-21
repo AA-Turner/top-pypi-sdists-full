@@ -1,6 +1,8 @@
+from datetime import date
 from unittest import TestCase
 
 from django.template import TemplateSyntaxError
+from django.utils.safestring import mark_safe
 
 from .forms import (
     render_field,
@@ -151,6 +153,42 @@ class CustomizedWidgetTest(TestCase):
         res = render_field("with_attrs", "remove_attr", "foo")
         assertNotIn("foo", res)
 
+    def test_remove_attr_keeps_other_attrs(self):
+        res = render_field("with_attrs", "remove_attr", "foo")
+        assertIn('egg="spam"', res)
+        assertIn('id="id_with_attrs"', res)
+
+    def test_remove_attr_does_not_change_the_form(self):
+        res = render_form(
+            '{{ form.with_attrs|remove_attr:"foo" }}{{ form.with_attrs }}'
+        )
+        self.assertEqual(res.count('foo="baz"'), 1)
+
+    def test_remove_required(self):
+        res = render_form('{{ form.simple|remove_attr:"required" }}{{ form.simple }}')
+        self.assertEqual(res.count("required"), 1)
+        self.assertEqual(res.count("<input"), 2)
+
+    def test_remove_attr_chaining(self):
+        res = render_field("with_cls", "remove_attr", "class", "add_class", "foo")
+        assertIn('class="foo"', res)
+        res = render_field("with_cls", "add_class", "foo", "remove_attr", "class")
+        assertIn('class="foo"', res)
+        res = render_field("simple", "attr", "foo:bar", "remove_attr", "required")
+        assertIn('foo="bar"', res)
+        assertNotIn("required", res)
+        res = render_field("simple", "remove_attr", "required", "attr", "type:email")
+        assertIn('type="email"', res)
+        assertNotIn("required", res)
+
+    def test_remove_attr_with_render_field(self):
+        res = render_form(
+            '{% render_field form.with_attrs|remove_attr:"foo" class+="bar" %}'
+        )
+        assertNotIn("foo", res)
+        assertIn('class="bar"', res)
+        assertIn('egg="spam"', res)
+
 
 class FieldReuseTest(TestCase):
     def test_field_double_rendering_simple(self):
@@ -172,6 +210,110 @@ class FieldReuseTest(TestCase):
         )
         self.assertEqual(res.count("class0"), 3)
         self.assertEqual(res.count("bar"), 1)
+
+
+class TweakedFieldReuseTest(TestCase):
+    def test_filter_result_rendered_twice(self):
+        res = render_form(
+            '{% with field=form.simple|attr:"foo:bar" %}'
+            "{{ field }}{{ field }}{% endwith %}{{ form.simple }}"
+        )
+        self.assertEqual(res.count('foo="bar"'), 2)
+        self.assertEqual(res.count("<input"), 3)
+
+    def test_chained_filter_result_rendered_twice(self):
+        res = render_form(
+            '{% with field=form.simple|attr:"foo:bar"|add_class:"baz" %}'
+            "{{ field }}{{ field }}{% endwith %}"
+        )
+        self.assertEqual(res.count('foo="bar"'), 2)
+        self.assertEqual(res.count('class="baz"'), 2)
+
+    def test_filter_result_passed_to_tag_twice(self):
+        res = render_form(
+            '{% with field=form.simple|attr:"foo:bar" %}'
+            '{% render_field field class="a" %}{% render_field field class="b" %}'
+            "{% endwith %}"
+        )
+        self.assertEqual(res.count('foo="bar"'), 2)
+        self.assertEqual(res.count('class="a"'), 1)
+        self.assertEqual(res.count('class="b"'), 1)
+
+
+class HiddenInitialTest(TestCase):
+    def test_hidden_initial_is_not_tweaked(self):
+        res = render_field("with_initial", "attr", "id:foo", "add_class", "bar")
+        self.assertEqual(res.count('id="foo"'), 1)
+        self.assertEqual(res.count('class="bar"'), 1)
+        assertIn('id="initial-id_with_initial"', res)
+
+    def test_hidden_initial_with_render_field(self):
+        res = render_form('{% render_field form.with_initial id="foo" class+="bar" %}')
+        self.assertEqual(res.count('id="foo"'), 1)
+        self.assertEqual(res.count('class="bar"'), 1)
+        assertIn('id="initial-id_with_initial"', res)
+
+    def test_hidden_initial_with_remove_attr(self):
+        res = render_field("with_initial", "remove_attr", "required", "attr", "a:b")
+        assertNotIn("required", res)
+        self.assertEqual(res.count('a="b"'), 1)
+        assertIn('type="hidden" name="initial-with_initial"', res)
+
+
+class InputTypeReuseTest(TestCase):
+    def test_filter_does_not_change_later_renderings(self):
+        res = render_form('{{ form.simple|attr:"type:email" }}{{ form.simple }}')
+        self.assertEqual(res.count('type="email"'), 1)
+        self.assertEqual(res.count('type="text"'), 1)
+
+    def test_tag_does_not_change_later_renderings(self):
+        res = render_form(
+            '{% render_field form.simple type="email" %}'
+            "{% render_field form.simple %}{{ form.simple }}"
+        )
+        self.assertEqual(res.count('type="email"'), 1)
+        self.assertEqual(res.count('type="text"'), 2)
+
+    def test_tag_changes_type_twice(self):
+        res = render_form(
+            '{% render_field form.simple type="email" %}'
+            '{% render_field form.simple id="other" type="hidden" %}'
+        )
+        self.assertEqual(res.count('type="email"'), 1)
+        self.assertEqual(res.count('type="hidden"'), 1)
+
+    def test_widget_of_the_form_is_not_changed(self):
+        form = MyForm()
+        render_form('{% render_field form.simple type="email" %}', form=form)
+        render_form('{{ form.simple|attr:"type:email" }}', form=form)
+        self.assertEqual(form.fields["simple"].widget.input_type, "text")
+
+    def test_other_widgets_keep_their_type(self):
+        res = render_form(
+            '{% with field=form.simple|attr:"type:email" %}'
+            "{{ field.as_hidden }}{{ field.as_textarea }}{{ field }}{% endwith %}"
+        )
+        self.assertEqual(res.count('type="hidden"'), 1)
+        self.assertEqual(res.count("<textarea"), 1)
+        self.assertEqual(res.count('type="email"'), 1)
+
+    def test_hidden_initial_keeps_its_type(self):
+        res = render_field("with_initial", "attr", "type:email")
+        assertIn('type="email" name="with_initial"', res)
+        assertIn('type="hidden" name="initial-with_initial"', res)
+        res = render_form('{% render_field form.with_initial type="email" %}')
+        assertIn('type="email" name="with_initial"', res)
+        assertIn('type="hidden" name="initial-with_initial"', res)
+
+    def test_first_type_wins(self):
+        res = render_field("simple", "attr", "type:email", "attr", "type:url")
+        assertIn('type="email"', res)
+        res = render_form('{% render_field form.simple|attr:"type:email" type="url" %}')
+        assertIn('type="email"', res)
+
+    def test_tag_type_without_field(self):
+        res = render_form('{% render_field form.nothing type="email" %}')
+        self.assertEqual(res, "")
 
 
 class SimpleRenderFieldTagTest(TestCase):
@@ -352,6 +494,68 @@ class RenderFieldTagFieldReuseTest(TestCase):
         res = render_form('{% render_field form.simple foo="bar" v-model="username" %}')
         self.assertEqual(res.count('v-model="username"'), 1)
 
+    def test_render_field_nested_quotes(self):
+        res = render_form(
+            "{% render_field form.simple ::class=\"{'is-invalid': formFields.username.errors.length}\" %}"
+        )
+        assertIn(
+            ':class="{&#x27;is-invalid&#x27;: formFields.username.errors.length}"', res
+        )
+
+    def test_render_field_nested_double_quotes_in_single(self):
+        res = render_form(
+            "{% render_field form.simple ::class='{\"is-invalid\": formFields.username.errors.length}' %}"
+        )
+        assertIn(
+            ':class="{&quot;is-invalid&quot;: formFields.username.errors.length}"', res
+        )
+
+    def test_quotes_in_expression(self):
+        res = render_form(
+            """{% render_field form.simple x-bind::required="makeRequired == 'yes'" %}"""
+        )
+        assertIn('x-bind:required="makeRequired == &#x27;yes&#x27;"', res)
+
+    def test_escaped_quotes(self):
+        res = render_form(r"""{% render_field form.simple title="a \"b\" c" %}""")
+        assertIn('title="a &quot;b&quot; c"', res)
+
+    def test_filter_with_quoted_argument(self):
+        res = render_form(
+            """{% render_field form.simple value=day|date:"Y-m-d" %}""",
+            day=date(2026, 1, 2),
+        )
+        assertIn('value="2026-01-02"', res)
+
+    def test_filter_argument_with_spaces(self):
+        res = render_form(
+            """{% render_field form.simple value=day|date:"j N Y" %}""",
+            day=date(2026, 1, 2),
+        )
+        assertIn('value="2 Jan. 2026"', res)
+        res = render_form(
+            """{% render_field form.simple title="a b"|default:"c d" %}"""
+        )
+        assertIn('title="a b"', res)
+
+    def test_translated_value(self):
+        res = render_form(
+            """{% render_field form.simple placeholder=_("Type here") %}"""
+        )
+        assertIn('placeholder="Type here"', res)
+
+    def test_text_after_closing_quote_is_an_error(self):
+        with self.assertRaises(TemplateSyntaxError):
+            render_form("""{% render_field form.simple foo="bar"baz %}""")
+
+    def test_attribute_without_a_value_is_an_error(self):
+        with self.assertRaises(TemplateSyntaxError):
+            render_form("{% render_field form.simple foo %}")
+
+    def test_unclosed_quote_is_an_error(self):
+        with self.assertRaises(TemplateSyntaxError):
+            render_form("""{% render_field form.simple foo="bar %}""")
+
 
 class RenderFieldTagUseTemplateVariableTest(TestCase):
     def test_use_template_variable_in_parameters(self):
@@ -360,6 +564,66 @@ class RenderFieldTagUseTemplateVariableTest(TestCase):
         )
         assertIn('egg="spam pahaz"', res)
         assertIn('placeholder="With attrs"', res)
+
+
+class RenderFieldTagBooleanAttributeTest(TestCase):
+    def test_checked_true_renders_bare_attribute(self):
+        res = render_form(
+            "{% render_field form.flag checked=is_checked %}", is_checked=True
+        )
+        assertIn("checked", res)
+        assertNotIn('checked="True"', res)
+
+    def test_checked_false_omits_attribute(self):
+        res = render_form(
+            "{% render_field form.flag checked=is_checked %}", is_checked=False
+        )
+        assertNotIn("checked", res)
+
+    def test_literal_booleans(self):
+        res = render_form("{% render_field form.flag checked=True %}")
+        assertIn(" checked ", res)
+        res = render_form("{% render_field form.flag checked=False %}")
+        assertNotIn("checked", res)
+
+    def test_boolean_without_field(self):
+        res = render_form("{% render_field form.nothing checked=True %}")
+        self.assertEqual(res, "")
+
+    def test_quoted_boolean_is_a_string(self):
+        res = render_form('{% render_field form.simple aria-hidden="False" %}')
+        assertIn('aria-hidden="False"', res)
+
+    def test_appended_value_is_a_string(self):
+        res = render_form("{% render_field form.with_cls class+=number %}", number=5)
+        assertIn('class="class0 5"', res)
+        res = render_form("{% render_field form.with_cls class+=flag %}", flag=True)
+        assertIn('class="class0 True"', res)
+
+
+class RenderFieldTagEscapingTest(TestCase):
+    def test_literal_is_escaped(self):
+        res = render_form('{% render_field form.simple title="<a & b>" %}')
+        assertIn('title="&lt;a &amp; b&gt;"', res)
+
+    def test_safe_variable_is_escaped(self):
+        res = render_form(
+            "{% render_field form.simple title=value %}",
+            value=mark_safe('" onfocus="alert(1)'),
+        )
+        assertIn('title="&quot; onfocus=&quot;alert(1)"', res)
+
+    def test_safe_filter_is_escaped(self):
+        res = render_form(
+            "{% render_field form.simple title=value|safe %}", value='"><script>'
+        )
+        assertNotIn("<script>", res)
+
+    def test_appended_value_is_escaped(self):
+        res = render_form(
+            "{% render_field form.simple class+=value %}", value=mark_safe('a" b="c')
+        )
+        assertIn('class="a&quot; b=&quot;c"', res)
 
 
 class RenderFieldFilter_field_type_widget_type_Test(TestCase):
@@ -452,3 +716,38 @@ class RadioFieldTest(TestCase):
         self.assertEqual(res.count("id_2"), 1)
         self.assertEqual(res.count("c_1"), 1)
         self.assertEqual(res.count("c_2"), 1)
+
+    def test_choice_rendered_twice(self):
+        res = render_form(
+            '{% with choice=form.radio.0|attr:"foo:bar" %}'
+            "{{ choice }}|{{ choice }}{% endwith %}"
+        )
+        first, second = res.split("|")
+        self.assertEqual(first, second)
+        assertIn('foo="bar"', first)
+
+    def test_choices_are_not_changed(self):
+        res = render_form(
+            '{% for choice in form.radio %}{{ choice|add_class:"foo" }}{% endfor %}'
+            '{% for choice in form.radio %}{{ choice|add_class:"foo" }}{% endfor %}'
+            "{% for choice in form.radio %}{{ choice.tag }}{% endfor %}"
+        )
+        self.assertEqual(res.count('class="foo"'), 4)
+        self.assertEqual(res.count("<input"), 6)
+
+    def test_replace_type(self):
+        res = render_choice_field("radio", 0, "attr", "type:checkbox")
+        assertIn('type="checkbox"', res)
+        assertNotIn('type="radio"', res)
+
+    def test_chaining(self):
+        res = render_choice_field("radio", 0, "add_class", "foo", "add_class", "bar")
+        assertIn('class="bar foo"', res)
+        res = render_choice_field("radio", 0, "attr", "foo:1", "attr", "foo:2")
+        assertIn('foo="1"', res)
+
+    def test_remove_attr(self):
+        res = render_choice_field("radio", 0, "remove_attr", "required")
+        assertIn('id="id_radio_0"', res)
+        assertNotIn("required", res)
+        assertIn("required", render_form("{{ form.radio.0 }}"))

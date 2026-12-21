@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any, TextIO
 
+from bitfab.exit_status import exit_status
 from bitfab.function_signature import describe_registered_function, register_functions
 from bitfab.replay_cli import _load_registry
 from bitfab.replay_registry import ReplayRegistration, ReplayRegistry
@@ -118,7 +119,7 @@ def run_register_main(
     try:
         result = run_register_command(argv, stdout=stdout, stderr=stderr)
     except SystemExit as error:
-        return int(error.code or 0)
+        return exit_status(error, stderr)
     except Exception as error:
         print(str(error), file=stderr)
         return 1

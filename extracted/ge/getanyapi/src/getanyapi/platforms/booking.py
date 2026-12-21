@@ -156,7 +156,7 @@ class BookingNamespace:
         as normalized JSON.
 
         Example:
-            res = client.booking.search(adults=2, checkIn="2027-01-19", checkOut="2027-01-21", limit=3, query="New York")
+            res = client.booking.search(adults=2, checkIn="2027-01-20", checkOut="2027-01-22", limit=3, query="New York")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "booking.search", dict(input), options
@@ -183,7 +183,7 @@ class AsyncBookingNamespace:
         as normalized JSON.
 
         Example:
-            res = client.booking.search(adults=2, checkIn="2027-01-19", checkOut="2027-01-21", limit=3, query="New York")
+            res = client.booking.search(adults=2, checkIn="2027-01-20", checkOut="2027-01-22", limit=3, query="New York")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "booking.search", dict(input), options

@@ -11,6 +11,7 @@ from mistralai.workflows.core._events.event_context import EVENT_PUBLISH_FAILED_
 from mistralai.workflows.core._events.event_route_publisher import EventRoutePublisher
 from mistralai.workflows.protocol.v2.worker import (
     EVENT_ROUTE_TOKEN_EXPIRED_CODE,
+    EVENT_ROUTE_TOKEN_HEADER,
     EVENT_ROUTE_TOKEN_INVALID_CODE,
     EVENT_ROUTE_TOKEN_SCOPE_UNSUPPORTED_CODE,
 )
@@ -93,6 +94,75 @@ class TestEventContextRouteSelection:
             ]
             * 2
         )
+
+
+class _ExpiringRouteTokens:
+    """Mints a new route token per request and reports the first ``expired_sends`` sent tokens as expired."""
+
+    def __init__(self, expired_sends: int) -> None:
+        self.expired_sends = expired_sends
+        self.sent_tokens: list[str] = []
+        self._minted = 0
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v2/workflows/workers/event-route-token":
+            self._minted += 1
+            return httpx.Response(200, json={"route_token": f"route-token-{self._minted}", "expires_in_seconds": 60})
+        if request.url.path == "/v2/workflows/events":
+            self.sent_tokens.append(request.headers[EVENT_ROUTE_TOKEN_HEADER])
+            if len(self.sent_tokens) > self.expired_sends:
+                return httpx.Response(200, json={})
+            return httpx.Response(
+                HTTPStatus.UNAUTHORIZED,
+                json={"detail": "Event route token expired", "code": EVENT_ROUTE_TOKEN_EXPIRED_CODE},
+            )
+        raise AssertionError(f"Unexpected request path: {request.url.path}")
+
+
+class TestExpiredRouteTokenPastTheRetryBudget:
+    """Under heavy traffic a request can wait for a pooled connection longer than its route token lives.
+
+    The attempt that spends the retry budget can then fail on a token that expired before the API saw the events.
+    """
+
+    async def test_events_are_sent_again_on_a_fresh_token(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.setattr(event_context_module, "_PUBLISH_RETRY_BUDGET_SECONDS", 0)
+        retried_batch_sizes: list[int] = []
+        monkeypatch.setattr(event_context_module, "record_event_publish_retry", retried_batch_sizes.append)
+        api = _ExpiringRouteTokens(expired_sends=2)
+
+        async with _event_context_harness(api) as event_context:
+            await event_context.publish_event(create_test_workflow_event())
+
+        assert api.sent_tokens == ["route-token-1", "route-token-2", "route-token-3"]
+        # The send past the budget is a retry like any other: counted, and logged.
+        assert retried_batch_sizes == [1]
+        assert any("past its retry budget" in r.getMessage() for r in caplog.records)
+
+    async def test_a_token_that_keeps_expiring_fails_the_attempt_and_is_logged(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.setattr(event_context_module, "_PUBLISH_RETRY_BUDGET_SECONDS", 0)
+        retried_batch_sizes: list[int] = []
+        monkeypatch.setattr(event_context_module, "record_event_publish_retry", retried_batch_sizes.append)
+        api = _ExpiringRouteTokens(expired_sends=5)
+        event = create_test_workflow_event()
+
+        async with _event_context_harness(api) as event_context:
+            with pytest.raises(ApplicationError, match="HTTP 401: Event route token expired") as exc_info:
+                await event_context.publish_event(event)
+
+        assert exc_info.value.type == EVENT_PUBLISH_FAILED_ERROR_TYPE
+        assert not exc_info.value.non_retryable
+        assert api.sent_tokens == ["route-token-1", "route-token-2", "route-token-3", "route-token-4"]
+        # Once for the send past the budget, once for the failed attempt raised to be retried.
+        assert retried_batch_sizes == [1, 1]
+        [record] = [
+            r for r in caplog.records if "Workflow event failed to publish within its retry budget" in r.getMessage()
+        ]
+        assert event.event_type in record.getMessage()
 
 
 class TestSharedRouteTokenManager:

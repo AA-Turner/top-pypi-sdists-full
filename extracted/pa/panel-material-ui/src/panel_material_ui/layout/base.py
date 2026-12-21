@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import typing as t
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 
 import param
@@ -21,8 +21,15 @@ from panel.pane import Markdown, panel
 from panel.util import edit_readonly, escape, isIn, param_name
 from panel.viewable import Child, Children, Viewable
 
-from ..base import COLORS, ColorType, MaterialComponent
-from ..widgets import ToggleIcon
+from ..base import (
+    COLORS,
+    ColorType,
+    HoldHeightTransform,
+    LoadingTransform,
+    MaterialComponent,
+    ThemedTransform,
+)
+from ..widgets import Button, ToggleIcon
 
 if t.TYPE_CHECKING:
     from bokeh.document import Document
@@ -53,7 +60,12 @@ class MaterialLayout(MaterialComponent, SizingModeMixin):
 
     __abstract = True
 
+    _esm_transforms = [HoldHeightTransform, LoadingTransform, ThemedTransform]
+
     _source_transforms = {"objects": None}
+
+    # Parameters that trigger sizing inference. An empty tuple disables inference.
+    _sizing_events: t.ClassVar[tuple[str, ...]] = ("objects",)
 
     def __init__(self, *objects, **params):
         if objects:
@@ -65,11 +77,17 @@ class MaterialLayout(MaterialComponent, SizingModeMixin):
         parent: Model | None = None, comm: Comm | None = None
     ) -> Model:
         model = super()._get_model(doc, root, parent, comm)
-        props = dict(model.properties_with_values())
-        props["sizing_mode"] = self.sizing_mode
-        sizing_mode = self._compute_sizing_mode(model.data.objects, props)
-        model.update(**sizing_mode)
+        if self._sizing_events:
+            props = dict(model.properties_with_values())
+            props["sizing_mode"] = self.sizing_mode
+            self._apply_sizing(model, props)
         return model
+
+    def _apply_sizing(self, model: Model, props: dict[str, t.Any]) -> None:
+        sizing = self._compute_sizing_mode(model.data.objects, props)
+        changed = {k: v for k, v in sizing.items() if getattr(model, k) != v}
+        if changed:
+            model.update(**changed)
 
     def _update_model(
         self, events: dict[str, param.parameterized.Event], msg: dict[str, t.Any],
@@ -79,16 +97,13 @@ class MaterialLayout(MaterialComponent, SizingModeMixin):
         # children whenever they change, not only on the initial render.
         with hold(doc):
             super()._update_model(events, msg, root, model, doc, comm)
-            if 'objects' not in events:
+            if not any(e in events for e in self._sizing_events):
                 return
             props = {
                 prop: getattr(model, prop)
                 for prop in ('sizing_mode', 'styles', 'width', 'min_width', 'margin')
             }
-            sizing_mode = self._compute_sizing_mode(model.data.objects, props)
-            changed = {k: v for k, v in sizing_mode.items() if getattr(model, k) != v}
-            if changed:
-                model.update(**changed)
+            self._apply_sizing(model, props)
 
 
 class MaterialListLike(MaterialLayout, ListLike):
@@ -148,6 +163,33 @@ class MaterialNamedListLike(MaterialLayout, NamedListLike):
         # ALERT: Ensure that name update happens first, should be
         #        replaced by watch precedence support in param
         self.param.watchers['objects']['value'].reverse()
+
+    # Panel's NamedListLike.labels returns tuple[str, ...], but a header
+    # supplied as a component has no string label here, so entries may be None.
+    @property  # type: ignore[override]
+    def labels(self) -> tuple[str | None, ...]:
+        """
+        The labels (e.g. tab or section titles) of the objects, in order.
+
+        An entry is None when its header was supplied as a component
+        rather than a string. Assign a sequence with one label per object
+        to relabel them in place; a None entry keeps a component header.
+        """
+        return tuple(self._names)
+
+    @labels.setter
+    def labels(self, labels: Iterable[str | None]) -> None:
+        labels = list(labels)
+        if len(labels) != len(self):
+            raise ValueError(
+                f'{type(self).__name__} has {len(self)} objects, but '
+                f'{len(labels)} labels were supplied.'
+            )
+        headers = [*self._headers, *([None] * (len(self) - len(self._headers)))]
+        self[:] = [
+            (header if label is None and header is not None else label, obj)
+            for label, header, obj in zip(labels, headers, self.objects, strict=True)
+        ]
 
     def _update_items(self, objects, headers, names, **params) -> None:
         # Updating the names and headers in the same batch as the objects
@@ -325,7 +367,7 @@ class Column(MaterialListLike):
         Triggered when the scroll-to-latest button is clicked.""")
 
     _event = "dom_event"
-    _rename = {"scroll_button_click": None}
+    _rename: t.ClassVar[Mapping[str, str | None]] = {"scroll_button_click": None}
 
     _direction = "vertical"
     _esm_base = "Box.jsx"
@@ -368,6 +410,13 @@ class Feed(Column):
         When scrolled halfway into the buffer, the feed will automatically
         load additional objects while unloading objects on the opposite side.""")
 
+    keep_in_view = param.Boolean(default=True, doc="""
+        Whether to keep the child the user last clicked or typed in visible
+        when its height changes, e.g. when it switches to a taller tab. The
+        feed scrolls just enough to show the whole child, or aligns its top
+        when it is taller than the feed. Scrolling the feed or following the
+        latest output stops it until the next interaction.""")
+
     scroll: t.Literal["both-auto", "y-auto", "x-auto", "both", "x", "y"] | bool = param.Selector(
         default="y",
         objects=[False, True, "both-auto", "y-auto", "x-auto", "both", "x", "y"],
@@ -387,6 +436,12 @@ class Feed(Column):
     visible_range = param.Range(readonly=True, doc="""
         Read-only upper and lower bounds of the currently visible feed objects.
         This range is automatically updated based on scrolling.""")
+
+    _message_count = param.Integer(default=None, allow_refs=True, doc="""
+        Internal chat message total, excluding the placeholder. None for ordinary feeds.""")
+
+    _window_start = param.Integer(default=0, doc="""
+        Index of the first child in the browser's buffered window.""")
 
     _esm_base = "Feed.jsx"
     _rename: t.ClassVar[dict[str, str | None]] = {
@@ -427,7 +482,7 @@ class Feed(Column):
 
     def _trigger_view_latest(self, event):
         if (
-            event.type == "triggered" or not self.view_latest or
+            event.type == "triggered" or not self.view_latest or self._message_count is not None or
             not event.new or event.new[-1] in event.old
         ):
             return
@@ -492,6 +547,8 @@ class Feed(Column):
         from panel.pane.base import RerenderError
         new_models, old_models = [], []
         self._last_synced = self._synced_range
+        if self._message_count is not None:
+            parent.data._window_start = self._last_synced[0]
 
         current_objects = list(self.objects)  # type: ignore[call-overload]
         ref = root.ref["id"]
@@ -549,7 +606,9 @@ class Feed(Column):
             If this is not set, it will always scroll to the latest while setting this to 0 disables scrolling.
         """
         rerender = bool(self._last_synced and self._last_synced[-1] < len(self.objects))
-        if rerender:
+        # A limited request must not replace the reader's window before the
+        # browser has decided whether to follow. It reports at_latest if it does.
+        if rerender and (scroll_limit is None or self._message_count is None):
             self._move_to_latest()
         self._send_msg({"type": "scroll_latest", "rerender": rerender, "scroll_limit": scroll_limit})
 
@@ -615,10 +674,11 @@ class FlexBox(MaterialListLike):
     _constants = {"direction": "flex"}
 
     def __init__(self, *objects, **params):
-        # Children with no fixed size would otherwise collapse the container to zero width
-        if 'sizing_mode' not in params:
-            direction = params.get('flex_direction', self.flex_direction)
-            params['sizing_mode'] = 'stretch_width' if direction.startswith('row') else 'stretch_height'
+        # Children with no fixed size would otherwise collapse a row to zero width.
+        # Columns keep their content height: stretching them made nested columns
+        # split the parent's height and, with flex_wrap='wrap', lay out side by side.
+        if 'sizing_mode' not in params and params.get('flex_direction', self.flex_direction).startswith('row'):
+            params['sizing_mode'] = 'stretch_width'
         super().__init__(*objects, **params)
 
 
@@ -699,6 +759,9 @@ class FloatPanel(MaterialListLike, PaperMixin):
     ], doc="Current window state of the floating panel.")  # type: ignore[assignment]
 
     _esm_base = "FloatPanel.jsx"
+
+    # The surface floats above the page, so its height never moves the layout.
+    _esm_transforms = [LoadingTransform, ThemedTransform]
 
 
 class Container(MaterialListLike):
@@ -913,7 +976,7 @@ class Card(MaterialNamedListLike, PaperMixin):
     _direction = "vertical"
     _esm_base = "Card.jsx"
 
-    _rename = {"objects": "objects", "title": "title", "header": "header"}
+    _rename: t.ClassVar[Mapping[str, str | None]] = {"objects": "objects", "title": "title", "header": "header"}
 
     def select(self, selector: type | Callable[[Viewable], bool] | None = None) -> list[Viewable]:
         return ([] if self.header is None else self.header.select(selector)) + super().select(selector)
@@ -971,7 +1034,7 @@ class Details(MaterialNamedListLike, PaperMixin):
     _direction = "vertical"
     _esm_base = "Details.jsx"
 
-    _rename = {"objects": "objects", "title": "title", "header": "header"}
+    _rename: t.ClassVar[Mapping[str, str | None]] = {"objects": "objects", "title": "title", "header": "header"}
 
     def select(self, selector: type | Callable[[Viewable], bool] | None = None) -> list[Viewable]:
         return ([] if self.header is None else self.header.select(selector)) + super().select(selector)
@@ -1143,8 +1206,9 @@ class Tabs(MaterialDynamicNamedListLike):
 
 class Divider(MaterialListLike):
     """
-    A `Divider` draws a horizontal rule (a `<hr>` tag in HTML) to separate
-    multiple components in a layout.
+    A `Divider` separates components with a horizontal or vertical line.
+    By default it spans the width of a `Column` or, for a vertical
+    divider, the height of a `Row`.
 
     :References:
 
@@ -1153,7 +1217,7 @@ class Divider(MaterialListLike):
 
     :Example:
 
-    >>> Divider(sizing_mode="stretch_width")
+    >>> Column("Above", Divider(), "Below")
     """
 
     orientation: t.Literal["horizontal", "vertical"] = param.Selector(
@@ -1165,6 +1229,31 @@ class Divider(MaterialListLike):
         doc="Variant style of the divider.")  # type: ignore[assignment]
 
     _esm_base = "Divider.jsx"
+
+    # Labels should not determine which axis stretches.
+    _sizing_events = ()
+
+    _stylesheets = [*MaterialListLike._stylesheets, '.divider { display: grid; height: 100%; align-items: start; }']
+
+    def __init__(self, *objects, **params):
+        # Ignore global sizing, but let Panel infer fixed sizing from explicit dimensions.
+        if not (
+            params.get('width') is not None and params.get('height') is not None and
+            params.get('width_policy') is None and params.get('height_policy') is None
+        ):
+            params.setdefault('sizing_mode', type(self).sizing_mode)
+        super().__init__(*objects, **params)
+
+    def _process_param_change(self, params: dict[str, t.Any]) -> dict[str, t.Any]:
+        props = super()._process_param_change(params)
+        # Stretch the rule without making its parent layout responsive.
+        if {'orientation', 'sizing_mode', 'width', 'height', 'width_policy', 'height_policy'} & params.keys():
+            props.update(width_policy=self.width_policy, height_policy=self.height_policy)
+            axis = 'width' if self.orientation == 'horizontal' else 'height'
+            policy = f'{axis}_policy'
+            if self.sizing_mode is None and getattr(self, axis) is None and props[policy] == 'auto':
+                props[policy] = 'max'
+        return props
 
 
 class Alert(MaterialListLike):
@@ -1217,7 +1306,52 @@ class Alert(MaterialListLike):
         return super()._process_param_change(params)
 
 
-class Backdrop(MaterialListLike):
+_OVERLAY_HOST = {
+    "sizing_mode": "fixed", "width": 0, "height": 0, "margin": 0, "min_width": None,
+    "min_height": None, "max_width": None, "max_height": None, "aspect_ratio": None,
+}
+
+
+class MaterialOverlay(MaterialListLike):
+    """
+    Baseclass for layouts that render their objects in an overlay.
+
+    The overlay is drawn on top of the page, so the element it is declared
+    in must not take up space in the surrounding layout, nor report the
+    sizes of the objects to it. The layout parameters therefore never reach
+    the host model, which is kept at zero size; the sizing mode inferred
+    from the objects is made available to the overlay as `_sizing_mode`.
+    """
+
+    _sizing_mode = param.String(default=None, allow_None=True, doc="""
+        The sizing mode of the overlay surface.""")
+
+    _sizing_events: t.ClassVar[tuple[str, ...]] = ("objects", "sizing_mode", "width", "height")
+
+    _esm_transforms = [LoadingTransform, ThemedTransform]
+
+    __abstract = True
+
+    def _get_properties(self, doc: Document | None) -> dict[str, t.Any]:
+        props = super()._get_properties(doc)
+        props.update(_OVERLAY_HOST)
+        return props
+
+    def _process_param_change(self, params: dict[str, t.Any]) -> dict[str, t.Any]:
+        # Layout changes are replaced rather than dropped so the update still
+        # reaches _update_model, which re-infers the overlay's sizing mode.
+        params = super()._process_param_change(params)
+        params.update({k: v for k, v in _OVERLAY_HOST.items() if k in params})
+        return params
+
+    def _apply_sizing(self, model: Model, props: dict[str, t.Any]) -> None:
+        props = dict(props, sizing_mode=self.sizing_mode, margin=self.margin)
+        sizing_mode = self._compute_sizing_mode(model.data.objects, props).get("sizing_mode")
+        if model.data._sizing_mode != sizing_mode:
+            model.data._sizing_mode = sizing_mode
+
+
+class Backdrop(MaterialOverlay):
     """
     The `Backdrop` component can be used to create a semi-transparent overlay over the application's UI.
     It is often used to focus attention on a specific part of the interface,
@@ -1241,7 +1375,7 @@ class Backdrop(MaterialListLike):
     _esm_base = "Backdrop.jsx"
 
 
-class Dialog(MaterialListLike):
+class Dialog(MaterialOverlay):
     """
     The `Dialog` can be used to display important content in a modal-like overlay that requires
     user interaction. It is often used for tasks such as confirmations, forms, or displaying
@@ -1253,10 +1387,10 @@ class Dialog(MaterialListLike):
     - https://mui.com/material-ui/react-dialog/
 
     :Example:
-    >>> close = Button(on_click=lambda _: dialog.param.update(open=False), label='Close', variant='text')  # type: ignore
-    >>> dialog = Dialog("This is a modal", title="Dialog", actions=[close])
-    >>> button = Button(on_click=lambda _: dialog.param.update(open=True), label=f'Open {Dialog.name}')
-    >>> pn.Column(button, dialog).servable()
+    >>> close = pn.ui.Button(on_click=lambda _: dialog.param.update(open=False), label='Close', variant='text')
+    >>> dialog = pn.ui.Dialog("This is a modal", title="Dialog", actions=[close])
+    >>> button = pn.ui.Button(on_click=lambda _: dialog.param.update(open=True), label='Open Dialog')
+    >>> pn.ui.Column(button, dialog).servable()
     """
 
     actions = Children(default=[], doc="""
@@ -1272,8 +1406,22 @@ class Dialog(MaterialListLike):
     full_screen = param.Boolean(default=False, doc="""
         Whether the dialog should be full screen.""")
 
+    initial_focus = param.String(default="auto", doc="""
+        Focus the first editable field on open ('auto'), a widget with the
+        given CSS class, or the dialog itself ('paper'). The names 'auto'
+        and 'paper' are reserved and cannot target CSS classes. Closing the
+        dialog returns focus to the opener.""")
+
+    label = param.String(default=None, doc="""
+        Accessible name for a dialog without a title.""")
+
     open = param.Boolean(default=False, doc="""
         Whether the dialog is open.""")
+
+    primary_action = Child(  # type: ignore[call-overload]  # Panel's overload omits class_.
+        class_=Button, default=None, doc="""
+        Button displayed after the other actions. Enter in a single-line
+        text field clicks it when it is visible and enabled.""")
 
     title = param.String(default="", doc="""
         The title of the dialog.""")
@@ -1305,9 +1453,9 @@ class Drawer(MaterialListLike):
     - https://mui.com/material-ui/react-drawer/
 
     :Example:
-    >>> drawer = Drawer("This is a drawer")
-    >>> button = Button(on_click=lambda _: drawer.param.update(open=True), label='Open Drawer')
-    >>> pn.Column(button, drawer).servable()
+    >>> drawer = pn.ui.Drawer("This is a drawer")
+    >>> button = pn.ui.Button(on_click=lambda _: drawer.param.update(open=True), label='Open Drawer')
+    >>> pn.ui.Column(button, drawer).servable()
     """
 
     anchor: t.Literal["left", "right", "top", "bottom"] = param.Selector(
@@ -1322,10 +1470,24 @@ class Drawer(MaterialListLike):
         default="middle", objects=["start", "middle", "end"],
         doc="Position of the toggle tab along the drawer edge (only applies to 'docked' variant).")  # type: ignore[assignment]
 
+    initial_focus = param.String(default="auto", doc="""
+        Focus the first editable field ('auto'), a widget with the given
+        CSS class, or the drawer itself ('paper') when a temporary drawer
+        opens. The names 'auto' and 'paper' are reserved and cannot target
+        CSS classes. Closing the drawer returns focus to the opener.""")
+
     inline = param.Boolean(default=False, doc="""
         Whether the drawer is positioned inline within its parent container rather than
-        fixed/absolute to the page. When True, the drawer participates in normal flow
-        layout and pushes or shrinks sibling items.""")
+        fixed/absolute to the page. When True, a persistent, permanent or docked drawer
+        participates in normal flow layout and pushes or shrinks sibling items, while a
+        temporary drawer overlays its parent container as a modal scoped to it: the
+        backdrop covers only that container and closes the drawer on click, and Escape
+        closes it while focus is inside it. The overlay is positioned against the
+        parent container itself, so in a scrolling container it scrolls with the content.""")
+
+    label = param.String(default=None, doc="""
+        Accessible name of the drawer. A labeled persistent, permanent or
+        docked drawer is a region landmark.""")
 
     size = param.Integer(default=250, doc="""
         The width (for left/right anchors) or height (for top/bottom anchors) of the drawer.""")
@@ -1341,6 +1503,7 @@ class Drawer(MaterialListLike):
 
     def __init__(self, *objects, **params):
         self._on_transition_callbacks: list[Callable[[bool], t.Any]] = []
+        self._forced_size: tuple[int | None, int | None] | None = None
         super().__init__(*objects, **params)
 
     def on_transition(self, callback: Callable[[bool], t.Any]) -> None:
@@ -1374,14 +1537,25 @@ class Drawer(MaterialListLike):
 
     @param.depends("variant", "inline", "anchor", watch=True, on_init=True)
     def _force_zero_dimensions(self):
-        if not self.inline:
+        if not self.inline or self.variant == "temporary":
+            # A scoped inline temporary drawer overlays its parent and takes no space.
             if self.variant in ("temporary", "docked"):
+                if self._forced_size is None:
+                    self._forced_size = (self.width, self.height)
                 self.param.update(width=0, height=0, sizing_mode="fixed")
         else:
+            # Restore the size the drawer had before it was forced to zero while
+            # temporary or docked, in the same update so the frontend re-sizes the
+            # host along with inline.
+            reset = {}
+            if self._forced_size is not None:
+                width, height = self._forced_size
+                reset = {"width": width, "height": height}
+                self._forced_size = None
             if self.anchor in ("left", "right"):
-                self.param.update(sizing_mode="stretch_height")
+                self.param.update(sizing_mode="stretch_height", **reset)
             else:
-                self.param.update(sizing_mode="stretch_width")
+                self.param.update(sizing_mode="stretch_width", **reset)
 
     def create_toggle(
         self,
@@ -1410,7 +1584,7 @@ class Drawer(MaterialListLike):
         return toggle
 
 
-class Popup(MaterialListLike):
+class Popup(MaterialOverlay):
     """
     The `Popup` component displays content in an anchored overlay that
     requires user interaction. It is commonly used for contextual

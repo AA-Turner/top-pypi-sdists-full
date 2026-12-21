@@ -18,12 +18,18 @@ pub fn run(args: impl Iterator<Item = impl Into<OsString> + Clone>) -> Result<()
     .map(|config| (config.color, config.verbosity))
     .unwrap_or_default();
 
-  let loader = Loader::new();
-
   config
     .and_then(|config| {
       SignalHandler::install(config.verbosity)?;
-      config.subcommand.execute(&config, &loader)
+      config.subcommand.execute(&config)
+    })
+    .or_else(|error| {
+      if error.is_help() {
+        println!("{}", error.color_display(color.stdout()));
+        Ok(())
+      } else {
+        Err(error)
+      }
     })
     .map_err(|error| {
       if !verbosity.quiet() && error.print_message() {

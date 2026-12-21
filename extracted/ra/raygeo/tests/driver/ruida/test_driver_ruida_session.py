@@ -187,16 +187,29 @@ class TestJobs:
 
     async def test_run_raw_sends_commands(self, rig):
         session, emulator, events = rig
-        await session.run_raw("SPEED_LASER_1 100.0mm/S\nEND_JOB")
+        script = "SPEED_LASER_1 100.0mm/S\nEND_JOB"
+        expected = bytes(encode_script(script.splitlines())).hex()
+        before = len(emulator.commands)
+        await session.run_raw(script)
         await events.wait_for(DriverEvent.JobFinished)
-        assert emulator.commands
+        assert expected in emulator.commands[before:]
 
     async def test_empty_script_still_finishes(self, rig):
         _session, emulator, events = rig
+        # The background query loop can poll status while the job finishes.
+        poll = [
+            "GET_SETTING MEM_MACHINE_STATUS",
+            "GET_SETTING MEM_CURRENT_POSITION_X",
+            "GET_SETTING MEM_CURRENT_POSITION_Y",
+            "GET_SETTING MEM_CURRENT_POSITION_Z",
+            "GET_SETTING MEM_CURRENT_POSITION_U",
+        ]
+        status_poll = bytes(encode_script(poll)).hex()
         before = len(emulator.commands)
         await _session.run("", {}, [])
         await events.wait_for(DriverEvent.JobFinished)
-        assert len(emulator.commands) == before
+        for command in emulator.commands[before:]:
+            assert command == status_poll
 
 
 class TestLiveCommands:

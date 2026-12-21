@@ -13,7 +13,7 @@ class CIECAM02:
 
     def __init__(
         self,
-        white_point: ArrayLike,
+        white_point: ArrayLike | str,
         adapting_luminance: float = 64.0,
         background: float = 20.0,
         surround: str = "average",

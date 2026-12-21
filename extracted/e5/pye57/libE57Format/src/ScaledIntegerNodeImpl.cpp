@@ -36,20 +36,9 @@ namespace e57
    ScaledIntegerNodeImpl::ScaledIntegerNodeImpl( ImageFileImplWeakPtr destImageFile,
                                                  int64_t rawValue, int64_t minimum, int64_t maximum,
                                                  double scale, double offset ) :
-      NodeImpl( destImageFile ),
-      value_( rawValue ), minimum_( minimum ), maximum_( maximum ), scale_( scale ),
-      offset_( offset )
+      NodeImpl( destImageFile ), value_( rawValue ), minimum_( minimum ), maximum_( maximum ),
+      scale_( scale ), offset_( offset )
    {
-      // don't checkImageFileOpen, NodeImpl() will do it
-
-      // Enforce the given bounds on raw value
-      if ( rawValue < minimum || maximum < rawValue )
-      {
-         throw E57_EXCEPTION2( ErrorValueOutOfBounds, "this->pathName=" + this->pathName() +
-                                                         " rawValue=" + toString( rawValue ) +
-                                                         " minimum=" + toString( minimum ) +
-                                                         " maximum=" + toString( maximum ) );
-      }
    }
 
    ScaledIntegerNodeImpl::ScaledIntegerNodeImpl( ImageFileImplWeakPtr destImageFile,
@@ -62,16 +51,17 @@ namespace e57
       maximum_( static_cast<int64_t>( std::floor( ( scaledMaximum - offset ) / scale + .5 ) ) ),
       scale_( scale ), offset_( offset )
    {
-      // don't checkImageFileOpen, NodeImpl() will do it
+   }
 
-      // Enforce the given bounds on raw value
-      if ( scaledValue < scaledMinimum || scaledMaximum < scaledValue )
+   // Throw an exception if the value is not within bounds.
+   void ScaledIntegerNodeImpl::validateValue() const
+   {
+      if ( value_ < minimum_ || value_ > maximum_ )
       {
          throw E57_EXCEPTION2( ErrorValueOutOfBounds,
-                               "this->pathName=" + this->pathName() +
-                                  " scaledValue=" + toString( scaledValue ) +
-                                  " scaledMinimum=" + toString( scaledMinimum ) +
-                                  " scaledMaximum=" + toString( scaledMaximum ) );
+                               "(ScaledIntegerNode) this->pathName=" + this->pathName() +
+                                  " value=" + toString( value_ ) + " minimum=" +
+                                  toString( minimum_ ) + " maximum=" + toString( maximum_ ) );
       }
    }
 
@@ -82,7 +72,7 @@ namespace e57
       // Same node type?
       if ( ni->type() != TypeScaledInteger )
       {
-         return ( false );
+         return false;
       }
 
       // Downcast to shared_ptr<ScaledIntegerNodeImpl>
@@ -92,31 +82,31 @@ namespace e57
       // minimum must match
       if ( minimum_ != ii->minimum_ )
       {
-         return ( false );
+         return false;
       }
 
       // maximum must match
       if ( maximum_ != ii->maximum_ )
       {
-         return ( false );
+         return false;
       }
 
       // scale must match
       if ( scale_ != ii->scale_ )
       {
-         return ( false );
+         return false;
       }
 
       // offset must match
       if ( offset_ != ii->offset_ )
       {
-         return ( false );
+         return false;
       }
 
       // ignore value_, doesn't have to match
 
       // Types match
-      return ( true );
+      return true;
    }
 
    bool ScaledIntegerNodeImpl::isDefined( const ustring &pathName )
@@ -130,7 +120,7 @@ namespace e57
    int64_t ScaledIntegerNodeImpl::rawValue()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( value_ );
+      return value_;
    }
 
    double ScaledIntegerNodeImpl::scaledValue()
@@ -142,7 +132,7 @@ namespace e57
    int64_t ScaledIntegerNodeImpl::minimum()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( minimum_ );
+      return minimum_;
    }
 
    double ScaledIntegerNodeImpl::scaledMinimum()
@@ -154,7 +144,7 @@ namespace e57
    int64_t ScaledIntegerNodeImpl::maximum()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( maximum_ );
+      return maximum_;
    }
 
    double ScaledIntegerNodeImpl::scaledMaximum()
@@ -166,13 +156,13 @@ namespace e57
    double ScaledIntegerNodeImpl::scale()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( scale_ );
+      return scale_;
    }
 
    double ScaledIntegerNodeImpl::offset()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( offset_ );
+      return offset_;
    }
 
    void ScaledIntegerNodeImpl::checkLeavesInSet( const StringSet &pathNames,
@@ -237,8 +227,7 @@ namespace e57
    void ScaledIntegerNodeImpl::dump( int indent, std::ostream &os ) const
    {
       // don't checkImageFileOpen
-      os << space( indent ) << "type:        ScaledInteger"
-         << " (" << type() << ")" << std::endl;
+      os << space( indent ) << "type:        ScaledInteger" << " (" << type() << ")" << std::endl;
       NodeImpl::dump( indent, os );
       os << space( indent ) << "rawValue:    " << value_ << std::endl;
       os << space( indent ) << "minimum:     " << minimum_ << std::endl;

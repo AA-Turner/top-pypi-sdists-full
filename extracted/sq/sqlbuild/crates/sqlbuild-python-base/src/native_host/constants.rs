@@ -16,9 +16,6 @@ pub const SENSOR_CONTEXT_PARAMETER: &str = "ctx";
 
 pub const AUTHORING_MODULE: &str = "dagnet.orchestration_declarations.models.authoring";
 
-/// Frames of these modules construct declarations on the author's behalf.
-pub const CONSTRUCTING_MODULES: [&str; 2] = [AUTHORING_MODULE, "dataclasses"];
-
 /// The authoring classes publication imports calendar and sensor modules for.
 pub const CALENDAR_CLASS: &str = "Calendar";
 
@@ -64,7 +61,7 @@ pub(crate) const ADAPTER_BASE_MODULE: &str = "sqlbuild.adapter.contract.classes.
 pub(crate) const ADAPTER_BASE_CLASS: &str = "BaseAdapter";
 pub(crate) const CONNECT_METHOD: &str = "connect";
 /// `ABANDONABLE_THREAD_PREFIX` of the discovered item pool, which names its threads with it.
-pub(crate) const STEP_THREAD_PREFIX: &str = "sqlbuild-item";
+pub(crate) const STEP_THREAD_PREFIX: &str = "dagnet-item";
 
 /// The warehouse dialect whose tests SQLBabel converts to run in the local DuckDB.
 pub const CONVERTED_DIALECT: &str = "snowflake";

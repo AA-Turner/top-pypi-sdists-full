@@ -1,7 +1,7 @@
 r'''
 # `data_aws_bedrock_use_case_for_model_access`
 
-Refer to the Terraform Registry for docs: [`data_aws_bedrock_use_case_for_model_access`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/bedrock_use_case_for_model_access).
+Refer to the Terraform Registry for docs: [`data_aws_bedrock_use_case_for_model_access`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/bedrock_use_case_for_model_access).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsBedrockUseCaseForModelAccess(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsBedrockUseCaseForModelAccess.DataAwsBedrockUseCaseForModelAccess",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/bedrock_use_case_for_model_access aws_bedrock_use_case_for_model_access}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/bedrock_use_case_for_model_access aws_bedrock_use_case_for_model_access}.'''
 
     def __init__(
         self,
@@ -63,7 +63,7 @@ class DataAwsBedrockUseCaseForModelAccess(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/bedrock_use_case_for_model_access aws_bedrock_use_case_for_model_access} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/bedrock_use_case_for_model_access aws_bedrock_use_case_for_model_access} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
@@ -104,7 +104,7 @@ class DataAwsBedrockUseCaseForModelAccess(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsBedrockUseCaseForModelAccess to import.
-        :param import_from_id: The id of the existing DataAwsBedrockUseCaseForModelAccess that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/bedrock_use_case_for_model_access#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsBedrockUseCaseForModelAccess that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/bedrock_use_case_for_model_access#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsBedrockUseCaseForModelAccess to import is found.
         '''
         if __debug__:

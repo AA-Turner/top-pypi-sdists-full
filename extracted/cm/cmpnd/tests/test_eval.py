@@ -88,12 +88,12 @@ def _make_mock_signature(input_fields, output_fields):
 
 def _make_mock_program(signature):
     """Create a mock DSPy program with a signature."""
-    predictor = mock.MagicMock()
-    predictor.signature = signature
 
-    program = mock.MagicMock()
-    program.__class__.__name__ = "TestProgram"
-    program.predictors = mock.MagicMock(return_value=[("predict", predictor)])
+    class TestProgram(dspy.Module):
+        pass
+
+    program = mock.create_autospec(TestProgram, instance=True)
+    program.predictors.return_value = [mock.create_autospec(dspy.Predict, instance=True, signature=signature)]
     return program
 
 
@@ -382,9 +382,7 @@ class TestEvalExampleInputFiltering:
         }
 
         # Create mock program that returns the signature
-        mock_program = mock.MagicMock()
-        mock_program.__class__.__name__ = "TestProgram"
-        mock_program.predictors = mock.MagicMock(return_value=[("predict", mock.MagicMock(signature=mock_signature))])
+        mock_program = _make_mock_program(mock_signature)
 
         # The example states its own split: three inputs, and `match` the label.
         mock_example = dspy.Example(

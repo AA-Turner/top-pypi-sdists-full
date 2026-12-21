@@ -11,7 +11,14 @@ T = TypeVar("T", bound="DeindexIsolationDiagnosis")
 
 @_attrs_define
 class DeindexIsolationDiagnosis:
-    """What the diagnosis found (the rule, the second check, how many paid checks)."""
+    """What the diagnosis found (the rule, the second check, how many paid checks) and, since the diagnosis report, the
+    free checks on the site: `not_indexed_since` (ISO date), `phishing` (`flagged` / `clean` / `not_scanned`) with
+    `phishing_verdict` and `phishing_reasons`, `downtime` (`found` / `clean` / `not_monitored`) with
+    `downtime_incidents` (7 days) and `downtime_reasons`, and `other_causes` (`phishing`, `downtime` or `none_found`). A
+    check that could not run says so (`not_scanned`, `not_monitored`), never `clean`. Isolations written before the
+    report carry none of these keys.
+
+    """
 
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

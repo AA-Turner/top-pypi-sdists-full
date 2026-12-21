@@ -44,7 +44,7 @@ from ..files import (
     sandbox_paths_overlap,
 )
 from ..in_process import InProcessRetry, call_in_process
-from ..paths import new_local_sandbox_id, resolve_host_workspace_path
+from ..paths import new_local_sandbox_id, read_host_workspace_file
 from ..port import (
     SANDBOX_ADAPTER_SLACK_SECONDS,
     SandboxExecuteRequest,
@@ -55,7 +55,7 @@ from ..port import (
     WorkflowSandboxUnavailableError,
     raising_file_not_found,
 )
-from ..provisioning import SandboxSetupScriptFailedError
+from ..provisioning import SANDBOX_SETUP_SCRIPT_OUTPUT_TAIL_CHARS, SandboxSetupScriptFailedError
 
 logger = get_logger(__name__)
 
@@ -494,14 +494,22 @@ def _run_local_docker_setup_script(
             )
         time.sleep(min(_LOCAL_DOCKER_SETUP_POLL_INTERVAL_SECONDS, remaining_seconds))
     if execution["ExitCode"] != 0:
-        output = (
-            output_path.read_text(encoding="utf-8", errors="replace")
-            if output_path.exists()
-            else ""
-        )
-        raise SandboxSetupScriptFailedError.from_output(
-            "Local Docker", execution["ExitCode"], output
-        )
+        # A process the script started can swap the output for a link, a FIFO or an unreadable
+        # file: report no output rather than a host file, and keep the exit code.
+        try:
+            output = read_host_workspace_file(
+                workspace,
+                request.workspace,
+                str(output_path_in_container),
+                # UTF-8 takes at most 4 bytes a character.
+                4 * SANDBOX_SETUP_SCRIPT_OUTPUT_TAIL_CHARS,
+                tail=True,
+            )
+        except (ValueError, RuntimeError, OSError):
+            output = b""
+        # As a text-mode read would, end each line with "\n": progress bars print a lone "\r".
+        text = output.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        raise SandboxSetupScriptFailedError.from_output("Local Docker", execution["ExitCode"], text)
     remove_file(setup_path)
     remove_file(output_path)
 
@@ -591,11 +599,13 @@ async def read_local_docker_file(
             _read_container_file, request.container_name, request.path, request.max_bytes
         )
     else:
-        path = resolve_host_workspace_path(request.host_workspace, request.workspace, request.path)
-        try:
-            content = await asyncio.to_thread(path.read_bytes)
-        except FileNotFoundError:
-            raise SandboxFileNotFoundError(request.path) from None
+        content = await asyncio.to_thread(
+            read_host_workspace_file,
+            request.host_workspace,
+            request.workspace,
+            request.path,
+            request.max_bytes,
+        )
     if len(content) > request.max_bytes:
         raise RuntimeError("Sandbox file exceeds max_bytes")
     return SandboxReadFileResult(

@@ -14,36 +14,8 @@ from pathlib import Path, PurePath
 from types import TracebackType
 from typing import Any, ClassVar, Literal, Protocol, Self, TextIO, TypedDict, overload
 
-from dagnet.diagnostics.models import ProcessResourceUsage
-from dagnet.provider.classes.container import ProviderContainer
 from dagnet.provider.classes.provider import Provider
-from dagnet.provider.classes.session import ProviderSession
-from dagnet.python_nodes.models import (
-    AuditCase,
-    ColumnLineageRef,
-    RetryPolicy,
-    SqlResourceRef,
-)
-from dagnet.python_nodes.types import PythonCheckSeverity
-from dagnet.runtime.compute_logs.models import (
-    CaptureByteCounts,
-    CaptureInventory,
-    CaptureMetadata,
-    ComputeLogReadChunk,
-    FinalCaptureMetadata,
-    PruneResult,
-)
-from dagnet.runtime.compute_logs.types import ComputeLogStream
-from dagnet.runtime.observability.classes.event_dispatcher import EventDispatcher
-from dagnet.runtime.observability.models import DiagnosticLog, LifecycleEvent
-from dagnet.runtime.observability.types import JSONValue
-from dagnet.runtime.output_capture.models import (
-    BoundCommandOutputSink,
-    CommandOutputCaptureSummary,
-    CommandOutputRecord,
-    OutputCaptureContext,
-)
-from dagnet.runtime.output_capture.types import CommandOutputStream
+
 from sqlbuild.adapter.contract.classes.base_adapter import (
     BaseAdapter,
 )
@@ -100,6 +72,7 @@ from sqlbuild.compiler.references.models import (
 from sqlbuild.cost.models import CostResourceContext, RunCostSummary, StatementExecutionTelemetry
 from sqlbuild.cost.types import CostStatus
 from sqlbuild.cursor_algebra.types import Bound, BoundSentinel, CursorScalar
+from sqlbuild.diagnostics.models import ProcessResourceUsage
 from sqlbuild.executor.auditing.models import (
     AuditExecutionResult,
 )
@@ -141,7 +114,25 @@ from sqlbuild.microbatches.models import (
     ReplayRequirementProjection,
 )
 from sqlbuild.microbatches.types import MicrobatchRecordType
+from sqlbuild.provider.classes.container import ProviderContainer
+from sqlbuild.provider.classes.session import ProviderSession
+from sqlbuild.python_nodes.models import (
+    AuditCase,
+    ColumnLineageRef,
+    RetryPolicy,
+    SqlResourceRef,
+)
+from sqlbuild.python_nodes.types import PythonCheckSeverity
 from sqlbuild.rule_engine.types import RuleCheck, RuleOptionValue
+from sqlbuild.runtime.compute_logs.models import (
+    CaptureByteCounts,
+    CaptureInventory,
+    CaptureMetadata,
+    ComputeLogReadChunk,
+    FinalCaptureMetadata,
+    PruneResult,
+)
+from sqlbuild.runtime.compute_logs.types import ComputeLogStream
 from sqlbuild.runtime.contracts.models import ConnectionHooks
 from sqlbuild.runtime.contracts.types import ExecutionResourceKind
 from sqlbuild.runtime.execution_history.models import (
@@ -157,6 +148,16 @@ from sqlbuild.runtime.execution_history.types import (
     LifecycleEventLogStorage,
     RunStorage,
 )
+from sqlbuild.runtime.observability.classes.event_dispatcher import EventDispatcher
+from sqlbuild.runtime.observability.models import DiagnosticLog, LifecycleEvent
+from sqlbuild.runtime.observability.types import JSONValue
+from sqlbuild.runtime.output_capture.models import (
+    BoundCommandOutputSink,
+    CommandOutputCaptureSummary,
+    CommandOutputRecord,
+    OutputCaptureContext,
+)
+from sqlbuild.runtime.output_capture.types import CommandOutputStream
 
 BUILD_IDENTITY: str
 HOST_ENTRIES: tuple[tuple[str, str, str], ...]
@@ -4304,8 +4305,7 @@ OPERATION_TARGET_KINDS: frozenset[str]
 RESOURCE_SKIP_CODES: frozenset[str]
 RESOURCE_SKIP_MODES: frozenset[str]
 
-def lifecycle_event_catalogued(*, schema_version: object, event_type: object) -> bool: ...
-def lifecycle_event_terminal(*, schema_version: int, event_type: str) -> bool: ...
+def lifecycle_event_terminal(*, schema_version: object, event_type: object) -> bool: ...
 def validate_lifecycle_schema_version(*, value: object) -> None: ...
 def freeze_lifecycle_json(*, value: object, path: str) -> JSONValue: ...
 def validate_execution_identity(*, identity: object) -> None: ...
@@ -6004,13 +6004,6 @@ def compute_microbatch_range(
     replaces_relation: bool = False,
     cursor_input_relations: tuple[CursorInputRelation, ...] = (),
 ) -> CursorBounds | None: ...
-def resolve_cursor_overrides(
-    *,
-    model: CompiledModelView,
-    cursor_overrides: CursorOverrides | None,
-    start_cursor_override: str | None,
-    end_cursor_override: str | None,
-) -> tuple[str | None, str | None]: ...
 def build_planner_relations_context(
     *,
     project: CompiledProjectView,
@@ -7658,6 +7651,7 @@ class CliEntrypointHandlers(NativeRecord):
     run_rules: Callable[..., int]
     run_scope: ScopeCommandHandler
     run_preview: Callable[..., int] | None
+    run_metrics: Callable[..., int] | None
     run_contract: Callable[..., int] | None
     run_refactor: Callable[..., int] | None
     run_recall: Callable[..., int] | None
@@ -7695,6 +7689,7 @@ class CliEntrypointHandlers(NativeRecord):
         run_rules: Callable[..., int],
         run_scope: ScopeCommandHandler,
         run_preview: Callable[..., int] | None = None,
+        run_metrics: Callable[..., int] | None = None,
         run_contract: Callable[..., int] | None = None,
         run_refactor: Callable[..., int] | None = None,
         run_recall: Callable[..., int] | None = None,
@@ -8423,6 +8418,7 @@ class CliCommand(StrEnum):
     LINEAGE = "lineage"
     QUERY = "query"
     PREVIEW = "preview"
+    METRICS = "metrics"
     COST = "cost"
     CLEAN = "clean"
     JANITOR = "janitor"
@@ -14295,6 +14291,7 @@ class ModelPlanEntry(NativeRecord):
     cursor_column: str | None
     cursor_type: str | None
     cursor_grain: str | None
+    append_cursor_inclusive: bool
     cursor_start: str | None
     cursor_end: str | None
     lookback: str | None
@@ -14400,6 +14397,7 @@ class ModelPlanEntry(NativeRecord):
         cursor_column: str | None = ...,
         cursor_type: str | None = ...,
         cursor_grain: str | None = ...,
+        append_cursor_inclusive: bool = ...,
         cursor_start: str | None = ...,
         cursor_end: str | None = ...,
         lookback: str | None = ...,
@@ -14571,6 +14569,7 @@ class SinkPlanEntry(NativeRecord):
     full_refresh: bool
     reload: bool
     explicit: bool
+    privilege_refusal: PlanWarning | None
     def __init__(
         self,
         key: CompiledObjectKey,
@@ -14582,6 +14581,7 @@ class SinkPlanEntry(NativeRecord):
         full_refresh: bool = ...,
         reload: bool = ...,
         explicit: bool = ...,
+        privilege_refusal: PlanWarning | None = ...,
     ) -> None: ...
 
 class SourceLoadPlanEntry(NativeRecord):

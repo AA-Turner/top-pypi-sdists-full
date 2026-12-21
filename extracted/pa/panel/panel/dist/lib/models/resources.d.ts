@@ -51,6 +51,16 @@ export declare function cdn_url(url: string): string | null;
  * unreachable.
  */
 export declare function resource_url(url: string): string;
+/**
+ * Resolves a relative url against the URL the page was loaded on.
+ *
+ * The server writes resource urls relative to the page that was loaded,
+ * but the browser resolves a relative url against the current URL when
+ * it requests it. Once an app changes the URL, e.g. to the path of the
+ * page it navigated to, a stylesheet or module requested from then on,
+ * including by a component rendered before, would otherwise miss.
+ */
+export declare function page_url(url: string): string;
 export declare class ResourceRegistry {
     readonly v: number;
     /** lib name -> promise resolving once the library is usable */
@@ -64,6 +74,7 @@ export declare class ResourceRegistry {
     /** export name -> resolved module handle */
     readonly exports: Map<string, any>;
     protected _shim: Promise<void> | null;
+    protected _shim_base: string | null;
     /**
      * Records resources that are already on the page, without fetching.
      *
@@ -118,6 +129,14 @@ export declare class ResourceRegistry {
      * Imports an ES module through es-module-shims, memoized by url.
      */
     import_module(url: string, shim?: string): Promise<any>;
+    /**
+     * Adds a component's import map to the page.
+     *
+     * es-module-shims rejects a whole map if any one specifier is already
+     * mapped to a different url, so specifiers an earlier component already
+     * claimed keep their existing mapping and only the remaining entries are
+     * added.
+     */
     add_import_map(map: any): void;
     protected _load(js: string[], modules: ModuleSpec[], elements?: string[]): Promise<void>;
     protected _load_scripts(urls: string[]): Promise<void>;

@@ -28,6 +28,9 @@ PROCESS_SERVER_MARKER = "--mistral-harness-process-server"
 POSIX_PTY_BOOTSTRAP_MARKER = "--mistral-harness-posix-pty-bootstrap"
 PROCESS_STOP_GRACE_SECONDS = 2.0
 PROCESS_FINALIZE_SECONDS = 1.0
+# How long past the server's own bound for an operation the client waits for the answer: the
+# server answers by its bound minus this, so the answer reaches the client before it gives up.
+PROCESS_RESPONSE_MARGIN_SECONDS = 1.0
 PROCESS_CLIENT_STARTUP_TIMEOUT_SECONDS = 10.0
 PROCESS_CLIENT_CONNECT_TIMEOUT_SECONDS = 3.0
 PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS = 10.0
@@ -52,10 +55,11 @@ type ProcessCommandEnvironment = Literal["unix", "git_bash", "powershell"]
 # and interleaves stderr with stdout. With `pipes`, the server keeps only the last
 # `STDERR_TAIL_BYTES` of stderr, apart from the output.
 type ProcessStdio = Literal["terminal", "pipes"]
-# `inherit` starts a child from the server's environment plus its `env`. `clean` starts it
-# from `CLEAN_ENV_PATH`, `LANG`, `HOME`, `TMPDIR` and the server's `CLEAN_ENV_NETWORK_NAMES`
-# (CA bundle and proxy) plus its `env`, so a stdio MCP server gets no other sandbox
-# variable. `clean` is not `filtered`: the request's `env` goes
+# `inherit` starts a child from the server's environment plus its `env`; on POSIX, the
+# backend's `PROCESS_ENV_DEFAULTS` fill the terminal and pager variables neither sets.
+# `clean` starts it from `CLEAN_ENV_PATH`, `LANG`, `HOME`, `TMPDIR` and the server's
+# `CLEAN_ENV_NETWORK_NAMES` (CA bundle and proxy) plus its `env`, so a stdio MCP server gets
+# no other sandbox variable. `clean` is not `filtered`: the request's `env` goes
 # in as given, LD_PRELOAD or NODE_OPTIONS included. The source's configuration is checked
 # before it reaches here: the plugin server rules of the Agents SDK allow only
 # known variables.
@@ -166,6 +170,13 @@ class Handshake:
             bundle_digest=require_str(payload, "bundleDigest"),
             start_nonce=require_str(payload, "startNonce"),
         )
+
+
+def process_stop_response_timeout_seconds(response_timeout_seconds: float) -> float:
+    return max(
+        response_timeout_seconds,
+        2 * PROCESS_STOP_GRACE_SECONDS + PROCESS_FINALIZE_SECONDS + PROCESS_RESPONSE_MARGIN_SECONDS,
+    )
 
 
 def process_shutdown_response_timeout_seconds(

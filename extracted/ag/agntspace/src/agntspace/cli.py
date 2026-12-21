@@ -2929,13 +2929,75 @@ def chat(
 # ═══════════════════════════════════════════
 
 
+def _review_inbox_undo(client, endpoint: str, version: str) -> None:
+    """Review one receipt and keep both its token and the approval proof out of shell history."""
+    response = client.get(endpoint, params={"channel": "all", "limit": 1})
+    response.raise_for_status()
+    queue = response.json()
+    safety = queue["safety"]
+    if queue["mode"] != "preview" or safety["status"] != "review" or safety["version"] != version:
+        raise ValueError
+    rows = [r for r in safety["receipts"] if r["state"] == "filed"]
+    if not rows:
+        raise typer.BadParameter("No filed receipts are available for review.")
+    for i, row in enumerate(rows, 1):
+        if row["channel"] not in ("personal", "archer", "library", "downloads") or not all(
+            isinstance(row[k], str) and row[k] and row[k].isprintable() for k in ("name", "destination")
+        ):
+            raise ValueError
+        typer.echo(f"{i}. {row['name']} in {row['destination']}")
+    choice = typer.prompt("Receipt number (0 cancels)", type=int, default=0)
+    if choice == 0:
+        typer.echo("Review cancelled.")
+        return
+    if not 1 <= choice <= len(rows):
+        raise typer.BadParameter("Choose a listed receipt number.")
+    row = rows[choice - 1]
+    if not re.fullmatch("[a-f0-9]{64}", row["token"]):
+        raise ValueError
+
+    def request(action: str, **fields: Any) -> dict:
+        response = client.put(
+            endpoint + "/setup",
+            json={"action": action, "version": version, "token": row["token"], **fields},
+            headers={"X-AgntSpace-Inboxes": "local"},
+        )
+        response.raise_for_status()
+        data = response.json()
+        if data["mode"] != "preview" or data["version"] != version:
+            raise ValueError
+        return data
+
+    review = request("review_undo")["undo_review"]
+    if (
+        any(review[k] != row[k] for k in ("name", "channel", "destination"))
+        or type(review["size"]) is not int or review["size"] < 0
+        or not re.fullmatch("[a-f0-9]{64}", review["sha256"])
+        or not re.fullmatch("[a-f0-9]{64}", review["proof"])
+        or not re.fullmatch("[0-9]+", review["issued_ns"])
+        or review["valid_seconds"] != 300
+    ):
+        raise ValueError
+    origin = row["channel"].title() + ("" if row["channel"] == "downloads" else " / !Inbox")
+    typer.echo(f"Return {row['name']} from {row['destination']} -> {origin}")
+    typer.echo("The system change time differs. Its cause is unknown.")
+    typer.echo(f"File ID, modified time, size ({review['size']} bytes) and SHA-256 match.")
+    typer.echo(review["sha256"])
+    typer.echo("This review lasts five minutes. The scheduler checks the file again before moving it.")
+    if not typer.confirm("Queue this reversal?", default=False):
+        typer.echo("Review cancelled.")
+        return
+    request("approve_undo", review={k: review[k] for k in ("proof", "issued_ns")})
+    typer.echo("Reversal queued. If still pending after five minutes, cancel it and review again.")
+
+
 @app.command("file-inboxes")
 def file_inboxes_cli(
     channel: str = typer.Option("all", "--channel"),
     view: str = typer.Option("all", "--view", help="all, review or matched"),
     offset: int = typer.Option(0, "--offset", min=0),
     setup: bool = typer.Option(False, "--setup", help="Show local folders, rules and version"),
-    action: str = typer.Option("", "--action", help="save, enable, pause or disconnect"),
+    action: str = typer.Option("", "--action", help="save, enable, pause, disconnect or review_undo"),
     version: str = typer.Option("", "--version", help="Version from --setup"),
     rules: Path | None = typer.Option(None, "--rules", help="JSON rules map for save"),
 ) -> None:
@@ -2949,6 +3011,23 @@ def file_inboxes_cli(
     if action:
         if not version or (action == "save") != bool(rules):
             raise typer.BadParameter("Use --version and supply --rules only for save.")
+        if action == "approve_undo":
+            raise typer.BadParameter("Start with --action review_undo and confirm the selected receipt.")
+        if action == "review_undo":
+            import httpx
+
+            if node.scheme not in ("http", "https") or node.path or node.query or node.fragment:
+                raise typer.BadParameter("Select the local device before reviewing file inboxes.")
+            # Pin the loopback origin for the entire prompt, including approval.
+            try:
+                with httpx.Client(
+                    base_url=node.geturl(), trust_env=False, follow_redirects=False,
+                    verify=_http_verify(), timeout=60,
+                ) as client:
+                    return _review_inbox_undo(client, endpoint, version)
+            except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+                typer.echo("Could not verify the review. Check the current local receipt before retrying.", err=True)
+                raise typer.Exit(1) from exc
         body: dict[str, Any] = {"action": action, "version": version}
         if rules:
             body["rules"] = json.loads(rules.read_text(encoding="utf-8-sig"))
@@ -18010,6 +18089,8 @@ def runs_start(
         new_id = _report(lambda: rep.queue_run(title=title, run_id=run_id, **meta))
     else:
         new_id = _report(lambda: rep.start_run(title=title, run_id=run_id, **meta))
+        for item in getattr(rep, "guidance", []) or []:
+            typer.echo(f"Repository guidance [{item['category']}]: {item['rule']}", err=True)
     console.print(new_id, markup=False)
 
 
@@ -18335,9 +18416,375 @@ def runs_kpis(
         )
 
 
+@runs_app.command("learning")
+def runs_learning(
+    repo: str = typer.Argument(..., help="owner/name"),
+    review: Path | None = typer.Option(None, "--review", exists=True, dir_okay=False, help="Reviewed lesson JSON"),
+) -> None:
+    """List evidence and effectiveness, or submit a reviewed rule against a specific revision."""
+    if review:
+        fields = json.loads(review.read_text(encoding="utf-8"))
+        data = _runs_call(_put, "/api/agent-runs/ci/learning", {**fields, "repo": repo})
+    else:
+        data = _runs_call(_get, "/api/agent-runs/ci/learning", {"repo": repo})
+    console.print_json(data=data)
+
+
+@runs_app.command("learning-hook")
+def runs_learning_hook(agent: str = typer.Argument(...)) -> None:
+    """Codex / Claude Code UserPromptSubmit adapter. Never block a prompt."""
+    import sys
+
+    from agntspace.agent_runs import learning_agents
+
+    try:
+        event = json.load(sys.stdin)
+        body = learning_agents.request(agent, event)
+        result = learning_agents.context(_post("/api/agent-runs/ci/learning/check", body, timeout=4))
+    except Exception:
+        result = {}
+    typer.echo(json.dumps(result))
+
+
+@runs_app.command("learning-hooks")
+def runs_learning_hooks(agent: str = typer.Argument(...), install: bool = typer.Option(False, "--install")) -> None:
+    """Preview a prompt adapter or install it in this monitored GitHub checkout."""
+    from agntspace.agent_runs import learning_agents
+    from agntspace.agent_runs.learning_checks import git
+
+    if agent not in learning_agents.FILES:
+        raise typer.BadParameter("Choose codex or claude.")
+    if not install:
+        typer.echo(json.dumps(learning_agents.adapter_config(agent), indent=2))
+        return
+    root = Path(git("rev-parse", "--show-toplevel").decode().strip())
+    remote = learning_agents.origin(root)
+    repo = learning_agents.canonical_origin(root)
+    _runs_call(_get, "/api/agent-runs/ci/learning", {"repo": repo})
+    if remote.casefold() != repo.casefold():
+        git("config", "--local", "agntspace.learningOrigin", f"{remote} {repo}")
+    learning_agents.install(root, agent)
+    typer.echo(f"Added {agent} prompt hook for {repo}. Review the configuration before trusting it.")
+
+
+@runs_app.command("remedy")
+def runs_remedy(case: str = typer.Argument(...), output: Path = typer.Argument(...)) -> None:
+    """Prepare a draft and local patches in a new directory. No apply, push or PR."""
+    from agntspace.agent_runs import learning_agents, learning_remedy
+
+    repo = learning_agents.origin(Path.cwd())
+    bundle = _runs_call(_get, "/api/agent-runs/ci/learning", {"repo": repo, "remedy": case})
+    checks = learning_remedy.export(output, bundle)
+    typer.echo(json.dumps({"checks": checks, "warning": bundle.get("warning")}))
+
+
+@runs_app.command("import-lessons")
+def runs_import_lessons(
+    directory: Path = typer.Argument(..., exists=True, file_okay=False),
+    vault: Path | None = typer.Option(None, "--vault", exists=True, file_okay=False),
+) -> None:
+    """Seed the central registry from a trusted private export without overwriting edits."""
+    from agntspace.agent_runs.lesson_registry import LessonRegistry
+    from agntspace.infra.config import get_settings
+
+    registry = LessonRegistry(vault or get_settings().root_dir)
+    files = sorted(directory.glob("*/catalog.json"))
+    if not files:
+        raise typer.BadParameter("Expected per-repository folders containing catalog.json and assessment.json")
+    for path in files:
+        report = registry.import_catalog(json.loads(path.read_text(encoding="utf-8")),
+                                         json.loads(path.with_name("assessment.json").read_text(encoding="utf-8")))
+        typer.echo(json.dumps(report))
+
+
+@runs_app.command("lesson-pr")
+def runs_lesson_pr(
+    repo: str = typer.Argument(..., help="One monitored GitHub owner/name"),
+    review: str = typer.Option("", "--review", help="Reviewed plan ID. Still requires terminal confirmation."),
+    document: str = typer.Option("", "--document", help="Separate document review ID from the same preview."),
+    issue: int = typer.Option(0, "--issue", help="Open website issue number."),
+    build_sha256: str = typer.Option("", "--build-sha256", help="SHA-256 of the passing website build log."),
+    test_sha256: str = typer.Option("", "--test-sha256", help="SHA-256 of the passing website test log."),
+) -> None:
+    """Preview a mirror diff or explicitly approve a single draft pull request."""
+    import asyncio
+    import subprocess
+    import sys
+
+    from agntspace.agent_runs.ci_source import CiSource
+    from agntspace.agent_runs.lesson_publication import GitHubCLI, prepare, publish
+    from agntspace.agent_runs.lesson_registry import LessonRegistry, key
+    from agntspace.infra.config import get_settings
+    from agntspace.infra.settings_service import SettingsService
+
+    settings = get_settings()
+    registry = LessonRegistry(settings.root_dir)
+
+    def enabled(name):
+        src = CiSource(settings_service=SettingsService(settings.config_path))
+        return name in {key(r) for r in src.configured_repos()} and src.enabled(name, "lessons")
+
+    evidence = (issue, build_sha256, test_sha256)
+
+    def show_diff(patch):
+        for line in patch.splitlines():
+            typer.echo("".join(c if c.isprintable() else ascii(c)[1:-1] for c in line))
+
+    def confirm(actor, plan, phrase):
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            return ""
+        typer.echo(f"GitHub account {actor}. Publish {plan.count} lessons to {plan.visibility} {plan.repo}.")
+        typer.echo(f"Create {plan.branch} and a draft PR targeting {ascii(plan.base)} at {plan.head}.")
+        if plan.document:
+            if phrase.startswith("approve document "):
+                typer.echo("Review the additional document and draft PR text. This step alone publishes nothing.")
+                show_diff(plan.document["patch"])
+                show_diff(plan.body)
+                if issue:
+                    typer.echo(f"Confirm #{issue} covers this mirror and both log hashes are from passing checks for this change.")
+            else:
+                typer.echo(f"Publish the mirror together with {plan.document['path']}.")
+        typer.echo("Publication shares these changes with repository readers and may trigger CI.")
+        return input(f"Type {phrase} to approve, or press Enter to cancel: ")
+
+    try:
+        if not enabled(key(repo)):
+            raise ValueError("Choose a monitored repository with lessons enabled.")
+        client = GitHubCLI()
+        if document and not review:
+            raise ValueError("A document ID alone cannot authorize publication.")
+        if review:
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise ValueError("Approval requires an interactive terminal.")
+            url = asyncio.run(publish(
+                registry, repo, review, confirm, client, enabled,
+                document_id=document, evidence=evidence,
+            ))
+            typer.echo(url)
+        else:
+            plan = asyncio.run(prepare(registry, repo, client.request, evidence=evidence))
+            preview = plan.review()
+            if sys.stdout.isatty():
+                patch = preview.pop("patch")
+                if preview["document"]:
+                    preview["document"].pop("patch")
+                typer.echo(json.dumps(preview, indent=2))
+                show_diff(patch)
+                if plan.document:
+                    show_diff(plan.document["patch"])
+                if plan.document and plan.document["missing"]:
+                    typer.echo(plan.document["missing"])
+                elif plan.governance["blocked"] and not plan.document_id:
+                    typer.echo("Publication stopped. Review the repository requirements separately.")
+                elif patch:
+                    command = f"agntspace runs lesson-pr {plan.repo} --review {plan.fingerprint}"
+                    if plan.document_id:
+                        command += f" --document {plan.document_id}"
+                    if issue:
+                        command += f" --issue {issue} --build-sha256 {build_sha256} --test-sha256 {test_sha256}"
+                    typer.echo("Review with " + command)
+                else:
+                    typer.echo("No changes to publish.")
+            else:
+                typer.echo(json.dumps(preview, indent=2))
+    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
+@runs_app.command("sync-lessons")
+def runs_sync_lessons(
+    repo: str = typer.Argument(..., help="GitHub owner/name of this checkout"),
+    vault: Path | None = typer.Option(None, "--vault", exists=True, file_okay=False),
+    apply: bool = typer.Option(False, "--apply", help="Update the registry and local mirror. No Git writes."),
+    resolve: list[str] | None = typer.Option(None, "--resolve", help="Conflict token=central or token=repository."),
+) -> None:
+    """Preview or apply two-way lesson synchronization from a local checkout."""
+    from agntspace.agent_runs.lesson_registry import LessonRegistry
+    from agntspace.agent_runs.lesson_sync import sync
+
+    choices = {}
+    for arg in resolve or []:
+        token, _, side = arg.partition("=")
+        if side not in ("central", "repository"):
+            raise typer.BadParameter("Expected token=central or token=repository")
+        choices[token] = side
+    from agntspace.infra.config import get_settings
+
+    registry = LessonRegistry(vault or get_settings().root_dir)
+    try:
+        result = sync(registry, repo, apply=apply, resolutions=choices)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(result, indent=2))
+    if result["conflicts"]:
+        raise typer.Exit(2)
+
+
+@runs_app.command("semantic-review")
+def runs_semantic_review(
+    catalog: Path = typer.Argument(..., exists=True, dir_okay=False),
+    pinned: bool = typer.Option(False, "--pinned"),
+) -> None:
+    """Compare local lessons using BGE-M3 on the loopback Ollama service."""
+    from agntspace.agent_runs.prevention_semantic import semantic_review
+
+    report = semantic_review(json.loads(catalog.read_text(encoding="utf-8")), pinned=pinned)
+    typer.echo(json.dumps(report, indent=2))
+
+
+@runs_app.command("relevance")
+def runs_relevance(
+    catalog: Path = typer.Argument(..., exists=True, dir_okay=False),
+    pinned: bool = typer.Option(False, "--pinned", help="Assess the source revision instead of the staged tree."),
+    search: str = typer.Option("", "--search", help="Filter the inventory, including retired lessons."),
+) -> None:
+    """Assess lesson relevance and show canonical guidance for repeated mistakes."""
+    from agntspace.agent_runs.prevention_runtime import relevance
+
+    report = relevance(json.loads(catalog.read_text(encoding="utf-8")), pinned=pinned, search=search)
+    typer.echo(json.dumps(report, indent=2))
+
+
+@runs_app.command("prevention")
+def runs_prevention(
+    catalog: Path = typer.Argument(..., exists=True, dir_okay=False),
+    task: str = typer.Option("", "--task"),
+    audit: bool = typer.Option(False, "--audit"),
+    execute: bool = typer.Option(False, "--execute", help="Run referenced pytest files in a trusted staged tree."),
+    receipts: Path | None = typer.Option(None, "--receipts", exists=True, dir_okay=False),
+    require_review: bool = typer.Option(False, "--require-review"),
+) -> None:
+    """Check a private prevention catalog offline against this repository's staged tree."""
+    from agntspace.agent_runs.prevention_runtime import scan
+
+    report = scan(
+        json.loads(catalog.read_text(encoding="utf-8")), task=task, audit=audit, execute=execute,
+        receipts=json.loads(receipts.read_text(encoding="utf-8")) if receipts else {},
+    )
+    typer.echo(json.dumps(report, indent=2))
+    if report["blocked"] or (require_review and report["review"]):
+        raise typer.Exit(2)
+
+
+@runs_app.command("protect")
+def runs_protect(
+    repo: str = typer.Argument(..., help="owner/name"),
+    task: str = typer.Option("", "--task"),
+    staged: bool = typer.Option(False, "--staged", help="Check staged paths. Exit 2 if a companion is missing."),
+    hook: bool = typer.Option(False, "--hook", help="Use exit 42 for a confirmed block in a Git hook."),
+    execute: bool = typer.Option(False, "--execute", help="Allow fixed checks to run trusted staged project code."),
+    adoption: str = typer.Option("", "--adoption", help="One-use reference from a Codex or Claude prompt brief."),
+) -> None:
+    """Get preventive guidance before work, or run the approved path checks before committing."""
+    import subprocess
+    import time
+
+    from agntspace.agent_runs.learning_checks import execute as run_profiles
+    from agntspace.agent_runs.learning_checks import git, index_snapshot
+
+    endpoint = "/api/agent-runs/ci/learning/check"
+    if staged or hook:
+        try:
+            tree, paths = index_snapshot()
+            body = {"repo": repo, "task": task, "paths": paths, "tree": tree}
+            if isinstance(adoption, str) and adoption:
+                body["adoption"] = adoption
+            plan = _runs_call(_post, endpoint, body, timeout=3 if hook else 30)
+            profiles = set()
+            for item in plan["items"]:
+                typer.echo(f"Review [{item['category']}] {item['rule']}", err=True)
+                if item["result"] == "pending":
+                    profiles.add(item["profile"])
+            started = time.monotonic()
+            results = run_profiles(profiles, tree) if execute else {}
+            body["seconds"] = round(time.monotonic() - started, 3)
+            if git("write-tree").decode().strip() != tree:
+                raise ValueError("The Git index changed. Run again.")
+            try:
+                data = _runs_call(_post, endpoint, {**body, "receipt": plan["receipt"], "results": results},
+                                  timeout=3 if hook else 30)
+            except typer.Exit as exc:
+                if hook and plan["items"]:
+                    raise typer.Exit(42) from exc
+                raise
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
+            typer.echo(f"Cannot verify staged checks: {exc}", err=True)
+            raise typer.Exit(42 if hook else 2) from exc
+    else:
+        data = _runs_call(_post, endpoint, {"repo": repo, "task": task})
+    for item in data["items"]:
+        typer.echo(f"{item['result']} [{item['category']}] {item['rule']}")
+        if item["result"] == "unavailable":
+            typer.echo("Verification incomplete. In a trusted checkout use --staged --execute with test dependencies installed.", err=True)
+        if item.get("required"):
+            typer.echo(f"  {item['trigger']} requires {item['required']}")
+        if item.get("avoid"):
+            typer.echo(f"  Previously unsuccessful: {item['avoid']}")
+    if data["blocked"]:
+        raise typer.Exit(42 if hook else 2)
+
+
+@runs_app.command("github-app")
+def runs_github_app(
+    app_id: str = typer.Option("", "--app-id"),
+    installation: list[str] = typer.Option([], "--installation", help="Repeat for each installation ID"),
+    key_file: Path | None = typer.Option(None, "--key-file", exists=True, dir_okay=False, readable=True),
+    disconnect: bool = typer.Option(False, "--disconnect"),
+) -> None:
+    """Show GitHub App access, connect with a PEM file, refresh or disconnect."""
+    path = "/api/agent-runs/ci/github-app"
+    if disconnect:
+        if app_id or installation or key_file:
+            raise typer.BadParameter("Use --disconnect on its own.")
+        result = _runs_call(_delete, path)
+    elif app_id or installation or key_file:
+        if not app_id or not installation:
+            raise typer.BadParameter("Supply --app-id and at least one --installation.")
+        if key_file and key_file.stat().st_size > 16384:
+            raise typer.BadParameter("Choose a GitHub App PEM key under 16 KB.")
+        result = _runs_call(_put, path, {
+            "app_id": app_id, "installations": installation,
+            "private_key": key_file.read_text(encoding="utf-8") if key_file else "",
+        }, timeout=120)
+    else:
+        result = _runs_call(_get, path)
+    console.print_json(data=result)
+
+
+@runs_app.command("ci-controls")
+def runs_ci_controls(
+    repo: str = typer.Argument(..., help="owner/name"),
+    investigate: bool | None = typer.Option(None, "--inspect/--no-inspect"),
+    lessons: bool | None = typer.Option(None, "--lessons/--no-lessons"),
+    actions: bool | None = typer.Option(None, "--actions/--no-actions"),
+) -> None:
+    """Show or change log inspection, draft proposals and manual pause/resume."""
+    from agntspace.agent_runs.ci_source import valid_repo
+
+    if not valid_repo(repo):
+        raise typer.BadParameter("Use owner/name.")
+    status = _runs_call(_get, "/api/agent-runs/ci/github-app")
+    disabled = status["disabled"]
+    updates = {"investigate": investigate, "lessons": lessons, "actions": actions}
+    if any(v is not None for v in updates.values()):
+        for feature, enabled in updates.items():
+            if enabled is None:
+                continue
+            rows = set(disabled[feature])
+            if enabled:
+                rows.discard(repo.lower())
+            else:
+                rows.add(repo.lower())
+            disabled[feature] = sorted(rows)
+        _runs_call(_put, "/api/agent-runs/ci/settings", {
+            "repos": status["chosen"], "wsl_distro": status["wsl_distro"], "disabled": disabled,
+        })
+    console.print_json(data={feature: repo.lower() not in rows for feature, rows in disabled.items()})
+
+
 @runs_app.command("ci-sources")
 def runs_ci_sources(
-    repo: list[str] = typer.Option(..., "--repo", help="owner/name to watch; repeat for several (up to 5)"),
+    repo: list[str] = typer.Option(..., "--repo", help="owner/name to watch; repeat for several (up to 8)"),
     wsl_distro: str = typer.Option(
         "auto",
         "--wsl-distro",

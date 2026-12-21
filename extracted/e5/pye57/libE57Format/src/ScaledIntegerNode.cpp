@@ -130,8 +130,7 @@ destImageFile. It is an error to attempt to attach the ScaledIntegerNode to a di
 @warning It is an error to give an @a rawValue outside the @a minimum / @a maximum bounds, even if
 the ScaledIntegerNode is destined to be used in a CompressedVectorNode prototype (where the @a
 rawValue will be ignored). If the ScaledIntegerNode is to be used in a prototype, it is recommended
-to specify a @a rawValue = 0 if 0 is within bounds, or a @a rawValue = @a minimum if 0 is not within
-bounds.
+to use the constructor which does not take a value parameter.
 
 @pre The @a destImageFile must be open (i.e. destImageFile.isOpen() must be true).
 @pre The @a destImageFile must have been opened in write mode (i.e. destImageFile.isWritable() must
@@ -139,10 +138,10 @@ be true).
 @pre minimum <= rawValue <= maximum
 @pre scale != 0
 
-@throw ::ErrorBadAPIArgument
-@throw ::ErrorImageFileNotOpen
-@throw ::ErrorFileReadOnly
-@throw ::ErrorValueOutOfBounds
+@throw ::ErrorBadAPIArgument (n/c)
+@throw ::ErrorImageFileNotOpen (n/c)
+@throw ::ErrorFileReadOnly (n/c)
+@throw ::ErrorValueOutOfBounds (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::rawValue, Node, CompressedVectorNode, CompressedVectorNode::prototype
@@ -153,6 +152,7 @@ ScaledIntegerNode::ScaledIntegerNode( const ImageFile &destImageFile, int64_t ra
    impl_(
       new ScaledIntegerNodeImpl( destImageFile.impl(), rawValue, minimum, maximum, scale, offset ) )
 {
+   impl_->validateValue();
 }
 
 ScaledIntegerNode::ScaledIntegerNode( const ImageFile &destImageFile, int rawValue, int64_t minimum,
@@ -160,6 +160,7 @@ ScaledIntegerNode::ScaledIntegerNode( const ImageFile &destImageFile, int rawVal
    impl_( new ScaledIntegerNodeImpl( destImageFile.impl(), static_cast<int64_t>( rawValue ),
                                      minimum, maximum, scale, offset ) )
 {
+   impl_->validateValue();
 }
 
 ScaledIntegerNode::ScaledIntegerNode( const ImageFile &destImageFile, int rawValue, int minimum,
@@ -168,6 +169,7 @@ ScaledIntegerNode::ScaledIntegerNode( const ImageFile &destImageFile, int rawVal
                                      static_cast<int64_t>( minimum ),
                                      static_cast<int64_t>( maximum ), scale, offset ) )
 {
+   impl_->validateValue();
 }
 
 /*!
@@ -189,8 +191,7 @@ floor((scaledValue - offset)/scale + .5) on each scaled parameters.
 @warning It is an error to give an @a rawValue outside the @a minimum / @a maximum bounds, even if
 the ScaledIntegerNode is destined to be used in a CompressedVectorNode prototype (where the @a
 rawValue will be ignored). If the ScaledIntegerNode is to be used in a prototype, it is recommended
-to specify a @a rawValue = 0 if 0 is within bounds, or a @a rawValue = @a minimum if 0 is not within
-bounds.
+to use the constructor which does not take a value parameter.
 
 @pre The @a destImageFile must be open (i.e. destImageFile.isOpen() must be true).
 @pre The @a destImageFile must have been opened in write mode (i.e. destImageFile.isWritable() must
@@ -198,10 +199,10 @@ be true).
 @pre scaledMinimum <= scaledValue <= scaledMaximum
 @pre scale != 0
 
-@throw ::ErrorBadAPIArgument
-@throw ::ErrorImageFileNotOpen
-@throw ::ErrorFileReadOnly
-@throw ::ErrorValueOutOfBounds
+@throw ::ErrorBadAPIArgument (n/c)
+@throw ::ErrorImageFileNotOpen (n/c)
+@throw ::ErrorFileReadOnly (n/c)
+@throw ::ErrorValueOutOfBounds (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::scaledValue, Node, CompressedVectorNode, CompressedVectorNode::prototype
@@ -211,6 +212,51 @@ ScaledIntegerNode::ScaledIntegerNode( const ImageFile &destImageFile, double sca
                                       double offset ) :
    impl_( new ScaledIntegerNodeImpl( destImageFile.impl(), scaledValue, scaledMinimum,
                                      scaledMaximum, scale, offset ) )
+{
+   impl_->validateValue();
+}
+
+/*!
+@brief Create an E57 element for storing a fixed point number element in a CompressedVectorNode
+prototype.
+
+@param [in] destImageFile The ImageFile where the new node will eventually be stored.
+@param [in] minimum The smallest value that the element may take.
+@param [in] maximum The largest value that the element may take.
+@param [in] scale The scaling factor used to compute a scaled value.
+@param [in] offset The offset factor used to compute a scaled value.
+
+@details
+A ScaledIntegerNode stores an integer value, a lower and upper bound, and two conversion factors. In
+the prototype node, the value is left as the default value of 0. The ScaledIntegerNode class
+corresponds to the ASTM E57 standard ScaledInteger element. See the class discussion at bottom of
+ScaledIntegerNode page for more details.
+
+The @a destImageFile indicates which ImageFile the ScaledIntegerNode will eventually be attached to.
+A node is attached to an ImageFile by adding it underneath the predefined root of the ImageFile
+(from ImageFile::root). It is not an error to fail to attach the ScaledIntegerNode to the @a
+destImageFile. It is an error to attempt to attach the ScaledIntegerNode to a different ImageFile.
+
+This version of the constructor is intended to be used when creating a CompressedVectorNode
+prototype node. It differs from the other constructors in that it does not take a value parameter,
+so it does not check bounds. This avoids an ::ErrorValueOutOfBounds exception when the minimum value
+passed in is greater than 0.
+
+@pre The @a destImageFile must be open (i.e. destImageFile.isOpen() must be true).
+@pre The @a destImageFile must have been opened in write mode (i.e. destImageFile.isWritable() must
+be true).
+@pre scale != 0
+
+@throw ::ErrorBadAPIArgument (n/c)
+@throw ::ErrorImageFileNotOpen (n/c)
+@throw ::ErrorFileReadOnly (n/c)
+@throw ::ErrorInternal All objects in undocumented state
+
+@see Node, CompressedVectorNode, CompressedVectorNode::prototype
+*/
+ScaledIntegerNode::ScaledIntegerNode( const ImageFile &destImageFile, int64_t minimum,
+                                      int64_t maximum, double scale, double offset ) :
+   impl_( new ScaledIntegerNodeImpl( destImageFile.impl(), 0, minimum, maximum, scale, offset ) )
 {
 }
 
@@ -276,7 +322,7 @@ bool ScaledIntegerNode::isAttached() const
 
 @return The raw unscaled integer value stored.
 
-@throw ::ErrorImageFileNotOpen
+@throw ::ErrorImageFileNotOpen (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::scaledValue, ScaledIntegerNode::minimum, ScaledIntegerNode::maximum
@@ -294,7 +340,7 @@ int64_t ScaledIntegerNode::rawValue() const
 
 @return The scaled value (rawValue*scale + offset) calculated from the rawValue stored.
 
-@throw ::ErrorImageFileNotOpen
+@throw ::ErrorImageFileNotOpen (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::rawValue
@@ -312,7 +358,7 @@ double ScaledIntegerNode::scaledValue() const
 
 @return The declared minimum that the rawValue may take.
 
-@throw ::ErrorImageFileNotOpen
+@throw ::ErrorImageFileNotOpen (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::maximum, ScaledIntegerNode::rawValue
@@ -330,7 +376,7 @@ int64_t ScaledIntegerNode::minimum() const
 
 @return The declared minimum that the rawValue may take.
 
-@throw ::ErrorImageFileNotOpen
+@throw ::ErrorImageFileNotOpen (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::scaledMaximum, ScaledIntegerNode::scaledValue
@@ -348,7 +394,7 @@ double ScaledIntegerNode::scaledMinimum() const
 
 @return The declared maximum that the rawValue may take.
 
-@throw ::ErrorImageFileNotOpen
+@throw ::ErrorImageFileNotOpen (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::minimum, ScaledIntegerNode::rawValue
@@ -366,7 +412,7 @@ int64_t ScaledIntegerNode::maximum() const
 
 @return The declared maximum that the rawValue may take.
 
-@throw ::ErrorImageFileNotOpen
+@throw ::ErrorImageFileNotOpen (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::scaledMinimum, ScaledIntegerNode::scaledValue
@@ -384,7 +430,7 @@ double ScaledIntegerNode::scaledMaximum() const // Added by SC
 
 @return The scaling factor used to compute scaledValue from rawValue.
 
-@throw ::ErrorImageFileNotOpen
+@throw ::ErrorImageFileNotOpen (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::scaledValue
@@ -402,7 +448,7 @@ double ScaledIntegerNode::scale() const
 
 @return The offset used to compute scaledValue from rawValue.
 
-@throw ::ErrorImageFileNotOpen
+@throw ::ErrorImageFileNotOpen (n/c)
 @throw ::ErrorInternal All objects in undocumented state
 
 @see ScaledIntegerNode::scaledValue
@@ -424,8 +470,8 @@ void ScaledIntegerNode::dump( int indent, std::ostream &os ) const
 #else
 void ScaledIntegerNode::dump( int indent, std::ostream &os ) const
 {
-   UNUSED( indent );
-   UNUSED( os );
+   E57_UNUSED( indent );
+   E57_UNUSED( os );
 }
 #endif
 
@@ -459,7 +505,7 @@ designs that need to avoid the exception, use Node::type() to determine the actu
 before downcasting. This function must be explicitly called (c++ compiler cannot insert it
 automatically).
 
-@throw ::ErrorBadNodeDowncast
+@throw ::ErrorBadNodeDowncast (n/c)
 
 @see Node::type(), ScaledIntegerNode::operator, Node()
 */

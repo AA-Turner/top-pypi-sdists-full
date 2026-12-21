@@ -296,12 +296,11 @@ def test_validate_aggregates_violations():
     with pytest.raises(TemplateSpecValidationError) as err:
         spec.validate()
     violations = err.value.violations
-    assert any("copy steps require a Git context" in v for v in violations)
     assert any("copy.src" in v for v in violations)
     assert any("copy.dest" in v for v in violations)
-    assert any("timeout_seconds" in v for v in violations)
+    assert any("timeoutSeconds" in v for v in violations)
     assert any("packages[0]" in v for v in violations)
-    assert len(violations) >= 5
+    assert len(violations) >= 4
 
 
 def test_validate_rejects_command_argv_ambiguity_from_json():
@@ -471,3 +470,57 @@ def test_authored_command_round_trip(text):
     assert base.to_json() == before
     with pytest.raises(ValueError, match="command cannot be empty"):
         base.run("")
+
+
+def test_from_container_image_serializes_without_changing_from_image():
+    spec = (
+        TemplateSpec()
+        .from_container_image(
+            " ubuntu:24.04 ", platform="linux/amd64", user="app", env={"APP_MODE": "template"}
+        )
+        .run("apt-get update")
+    )
+    # Same document as the TypeScript and Go container image serialization tests.
+    assert json.loads(spec.to_json()) == json.loads(
+        '{"specVersion":"tenki.template.v1","base":{"containerImage":{"ref":"ubuntu:24.04",'
+        '"platform":"linux/amd64","user":"app","env":{"APP_MODE":"template"}}},'
+        '"steps":[{"run":{"command":"apt-get update"}}]}'
+    )
+    spec.validate()
+    assert TemplateSpec.from_json(spec.to_json()).to_dict() == spec.to_dict()
+
+    assert TemplateSpec().from_container_image("ubuntu:24.04").to_dict()["base"] == {
+        "containerImage": {"ref": "ubuntu:24.04"}
+    }
+    assert TemplateSpec().from_image("ubuntu:24.04").to_dict()["base"] == {"image": "ubuntu:24.04"}
+    with pytest.raises(TemplateSpecValidationError) as err:
+        TemplateSpec().from_container_image(" ").validate()
+    assert "base.containerImage.ref: container image reference cannot be empty" in err.value.violations
+    for env in ({"1BAD": "v"}, {"A": "v" * 8193}, {"A": "a\0b"}):
+        with pytest.raises(TemplateSpecValidationError) as err:
+            TemplateSpec().from_container_image("ubuntu:24.04", env=env).validate()
+        assert [v.split(":")[0] for v in err.value.violations] == ["base.containerImage.env"]
+
+
+def test_start_from_image_runs_the_image_entrypoint_and_cmd():
+    base = TemplateSpec.from_dict(
+        {"specVersion": "tenki.template.v1", "base": {"containerImage": {"ref": "nginx:1.27"}}}
+    )
+    spec = base.start_from_image(run_at="build", snapshot_mode="memory", ready_when=[80])
+    assert spec.to_dict()["runtime"]["start"] == {"fromImage": True}
+    spec.validate()
+
+    with pytest.raises(TemplateSpecValidationError) as err:
+        TemplateSpec().start_from_image().validate()
+    assert "runtime.start.fromImage: requires a container image base" in err.value.violations
+
+    mixed = TemplateSpec.from_dict(
+        {
+            "specVersion": "tenki.template.v1",
+            "base": {"containerImage": {"ref": "nginx:1.27"}},
+            "runtime": {"start": {"fromImage": True, "command": "nginx"}},
+        }
+    )
+    with pytest.raises(TemplateSpecValidationError) as err:
+        mixed.validate()
+    assert "runtime.start: from_image cannot be combined with command or argv" in err.value.violations

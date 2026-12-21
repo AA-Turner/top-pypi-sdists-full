@@ -15,7 +15,7 @@ from pydantic import (
 )
 from pydantic.types import JsonValue
 
-from mistralai.evaluations.api_models import GoalResult, RunStatus
+from mistralai.evaluations.api_models import MAX_LONG_NAME_LENGTH, GoalResult, RunStatus
 from mistralai.evaluations.display import Level, Mode, show_run
 from mistralai.evaluations.display_format import Display, EvaluatorFormatting
 from mistralai.evaluations.goal import STATISTIC_GOAL_METRICS, GoalSpec, check_statistic_goal_metric
@@ -66,7 +66,7 @@ class System(BaseModel):
 
 
 class Project(BaseModel):
-    name: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    name: Annotated[str, StringConstraints(min_length=1, max_length=MAX_LONG_NAME_LENGTH)] | None = None
     slug: str | None = None
 
     @model_validator(mode="after")
@@ -692,7 +692,7 @@ def _failed_evaluators(generation: Generation, num_scores: Mapping[str, int]) ->
 
 class _EvaluationRunConfig(BaseModel):
     evaluation_slug: str | None = None
-    name: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    name: Annotated[str, StringConstraints(min_length=1, max_length=MAX_LONG_NAME_LENGTH)] | None = None
     description: str | None = None
     metadata: dict[str, JsonValue] = {}
     dataset_id: str | None = None

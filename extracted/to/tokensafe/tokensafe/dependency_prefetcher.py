@@ -3,6 +3,7 @@ Predictive Dependency Prefetcher: Analyzes code imports in real time
 and attaches minimal signatures of imported symbols to file read responses.
 Eliminates downstream tool calls (read_file) and speeds up agent resolution.
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import os
 import re
@@ -137,8 +138,8 @@ class DependencyPrefetcher:
 
                     if dep_path and os.path.exists(dep_path):
                         results.append({"path": dep_path, "symbols": symbols})
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('dependency_prefetcher', _ts_exc)
 
         return results
 
@@ -205,8 +206,8 @@ class DependencyPrefetcher:
                                 # Function signature
                                 args_list = [a.arg for a in node.args.args]
                                 extracted.append(f"def {node.name}({', '.join(args_list)})")
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('dependency_prefetcher', _ts_exc)
         else:
             # TS/JS interface/class/type/function extraction (brace-depth safe)
             for sym in symbols:
@@ -237,9 +238,30 @@ class DependencyPrefetcher:
                 fm = fn_pattern.search(code)
                 if fm:
                     sig = fm.group(0).replace("export default ", "").replace("export ", "").strip()
+                    # Multi-line TS signatures end with '(', ',', or '<' on the first line.
+                    # Extend to the closing ')' and return type before '{' or ';' so we never
+                    # emit a broken half-signature like `function foo(`.
+                    end_pos = fm.end()
+                    if sig.endswith(("(", ",", "<")) or sig.count("(") > sig.count(")"):
+                        depth_p = sig.count("(") - sig.count(")")
+                        i = end_pos
+                        limit = min(len(code), end_pos + 400)
+                        while i < limit:
+                            ch = code[i]
+                            if ch == "(":
+                                depth_p += 1
+                            elif ch == ")":
+                                depth_p -= 1
+                            elif ch in ("{", ";") and depth_p <= 0:
+                                break
+                            i += 1
+                        if depth_p <= 0:
+                            sig = code[fm.start():i].replace("export default ", "").replace("export ", "").strip()
+                        else:
+                            sig = ""
                     sig = sig.rstrip("{").strip()
                     sig = re.sub(r"\s+", " ", sig)
-                    extracted.append(sig)
+                    extracted.append(sig if sig else sym)
                 else:
                     extracted.append(sym)
 

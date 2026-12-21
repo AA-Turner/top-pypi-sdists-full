@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import colorsys
 import pathlib
+import warnings
+from typing import Any
 
 import numpy as np
 import param
@@ -18,10 +20,88 @@ from panel.theme.base import THEME_CSS, Design, Inherit, Theme
 from panel.theme.material import Material, MaterialDarkTheme, MaterialDefaultTheme
 from panel.util import relative_to
 from panel.viewable import Viewable
+from panel.widgets import Tabulator
+
+try:
+    from panel.theme.code import code_theme_palettes
+except ImportError:
+    code_theme_palettes = None  # type: ignore[assignment]
 
 # Panel 1.10 resolves generated widgets and loading resources through the
 # active Design, which replaces patching Panel's globals at import time.
 PANEL_DESIGN_HOOKS = hasattr(Design, 'component_mapping')
+
+MODES = ('light', 'dark')
+
+_code_theme_warned = False
+
+
+def _merge_theme_settings(shared: dict, overrides: dict) -> dict:
+    merged = shared.copy()
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(shared.get(key), dict):
+            value = _merge_theme_settings(shared[key], value)
+        merged[key] = value
+    return merged
+
+
+def resolve_code_theme(theme_config: Any) -> Any:
+    """
+    Returns a copy of a theme_config in which every code theme is replaced
+    by its palette for the color mode it applies to, mapping the name of
+    each --code-* variable, without the prefix, to its color.
+
+    The frontend only selects a mode when both light and dark are present.
+    Each mode inherits the top-level settings and can override them,
+    including the code theme.
+    """
+    global _code_theme_warned
+    if not isinstance(theme_config, dict):
+        return theme_config
+    halves = [
+        mode for mode in MODES
+        if isinstance(theme_config.get(mode), dict) and 'code' in theme_config[mode]
+    ]
+    if 'code' not in theme_config and not halves:
+        return theme_config
+    config = {k: v for k, v in theme_config.items() if k != 'code'}
+    if code_theme_palettes is None:
+        if not _code_theme_warned:
+            warnings.warn(
+                "A 'code' theme in theme_config requires a version of Panel that "
+                "provides panel.theme.code.code_theme_palettes, it is ignored.",
+                UserWarning, stacklevel=2
+            )
+            _code_theme_warned = True
+        for mode in halves:
+            config[mode] = {k: v for k, v in theme_config[mode].items() if k != 'code'}
+        return config
+    code = theme_config.get('code')
+    if code is None and not any(config[mode]['code'] is not None for mode in halves):
+        return config
+    palettes = None if code is None else code_theme_palettes(code)
+    shared = {k: v for k, v in config.items() if k not in MODES}
+    resolved = {}
+    for index, mode in enumerate(MODES):
+        overrides = config.get(mode)
+        half = _merge_theme_settings(shared, overrides if isinstance(overrides, dict) else {})
+        if half.get('code') is not None:
+            half['code'] = code_theme_palettes(half['code'])[index]
+        elif palettes:
+            half['code'] = palettes[index]
+        resolved[mode] = half
+    return resolved
+
+
+class ThemeConfig(param.Dict):
+    """
+    A theme_config, which validates its code themes when it is set.
+    """
+
+    def _validate(self, val):
+        super()._validate(val)
+        resolve_code_theme(val)
+
 
 # Panel's base template names these like its classic templates.
 FAVICON_VAR, APPLE_ICON_VAR, THEME_MANAGED_VAR = (
@@ -175,6 +255,16 @@ class MaterialDesign(Material):
         Markdown: {
             'stylesheets': [Inherit, 'css/markdown.css']
         },
+        # Tabulator's plain theme is the smallest base for css/tabulator.css
+        # to restyle; an explicitly passed theme is kept. The stylesheets are
+        # listed rather than inherited so that the Tabulator rules Material
+        # adds for its own look are replaced, not layered underneath.
+        Tabulator: {
+            'theme': 'default',
+            'stylesheets': [
+                s for s in Material.modifiers[Viewable]['stylesheets'] if s is not Inherit
+            ] + [MATERIAL_UI_ICONS, 'css/tabulator.css']
+        },
     }
 
     _resources = {}
@@ -196,6 +286,10 @@ class MaterialDesign(Material):
         is_server = bool(state.curdoc.session_context) if not state._is_pyodide and state.curdoc else False
         modifiers, child_modifiers = cls._resolve_modifiers(type(viewable), theme_type, is_server=is_server)  # type: ignore
         modifiers = dict(modifiers)
+        if isinstance(viewable, Tabulator) and viewable.theme not in ('default', viewable.param.theme.default):
+            # The pmui stylesheet would restyle an explicitly chosen Tabulator theme.
+            own = cls._resolve_stylesheets(['css/tabulator.css'], MaterialDesign, [])
+            modifiers['stylesheets'] = [s for s in modifiers['stylesheets'] if s not in own]
         if hasattr(viewable, '_esm_base'):
             del modifiers['stylesheets']
         else:

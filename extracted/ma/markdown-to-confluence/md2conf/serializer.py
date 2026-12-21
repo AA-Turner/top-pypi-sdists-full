@@ -8,9 +8,9 @@ Copyright 2022-2026, Levente Hunyadi
 
 import sys
 from datetime import datetime, timezone
-from typing import NewType, TypeVar, cast
+from typing import Final, NewType, TypeVar, cast
 
-from cattrs.preconf.orjson import make_converter  # spellchecker:disable-line
+from cattrs.preconf.json import JsonConverter, make_converter
 
 JsonType = None | bool | int | float | str | dict[str, "JsonType"] | list["JsonType"]
 JsonComposite = dict[str, "JsonType"] | list["JsonType"]
@@ -21,7 +21,7 @@ UnixTimestamp = NewType("UnixTimestamp", datetime)
 "Date and time transmitted as a UNIX timestamp in milliseconds rather than an ISO-8601 string."
 
 
-_converter = make_converter(forbid_extra_keys=False)
+_converter: Final[JsonConverter] = make_converter(forbid_extra_keys=False)
 
 
 if sys.version_info < (3, 11):
@@ -87,4 +87,4 @@ def object_to_json_payload(data: object) -> bytes:
     :returns: JSON string encoded in UTF-8.
     """
 
-    return _converter.dumps(data)
+    return _converter.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")

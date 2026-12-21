@@ -1082,6 +1082,22 @@ dp_gnu_compile_options(validate_corr2d_hypothesis_order PRIVATE -O3 -funroll-loo
 add_test(NAME validate_corr2d_hypothesis_order
          COMMAND validate_corr2d_hypothesis_order --check)
 
+# dp_parallel_rod measures what dp_parallel_for() and dp_pool_run() cost and
+# buy on the machine it runs on (docs/design/dp-parallel.md): overhead, wake
+# latency, lifecycle and the break-even work per share. CTest runs --check:
+# the structure, the calibration and a few cells, with no timing asserted.
+# native/tests for dp_test.h, native/benchmarks for jm_bench.h's clock.
+add_executable(validate_dp_parallel_rod
+               ${CMAKE_CURRENT_SOURCE_DIR}/dp_parallel_rod.c)
+target_include_directories(validate_dp_parallel_rod
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests
+                                   ${CMAKE_SOURCE_DIR}/native/benchmarks)
+target_link_libraries(validate_dp_parallel_rod PRIVATE Threads::Threads ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_dp_parallel_rod PRIVATE -O3)
+add_test(NAME validate_dp_parallel_rod
+         COMMAND validate_dp_parallel_rod --check)
+
 # The OFDM modulator's float32 error per transform length (ofdm.md section 7,
 # "the float32 error budget"). Links native/tests for dp_rng_test.h and
 # dp_test.h; ctest runs the --check subset (N = 64 and 704, each against its
@@ -1139,3 +1155,45 @@ target_include_directories(detection_rrc
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
                                    ${CMAKE_SOURCE_DIR}/native/tests)
 target_link_libraries(detection_rrc PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+
+# The delay-Doppler map's 16 surfaces (4 geometries x 2 schedules x
+# weighted or not), written whole by --dump so two builds compare with
+# `cmp`: the evidence that moving the column FFTs onto
+# dp_fft_execute_many_cf32 moved no bit (#3746). CTest runs --check: the
+# two schedules agree, and every value is finite. correlator_map.h is the
+# map's internal header, hence the source include directory.
+add_executable(validate_dd_map_surfaces
+               ${CMAKE_CURRENT_SOURCE_DIR}/dd_map_surfaces.c)
+target_include_directories(validate_dd_map_surfaces
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests
+                                   ${CMAKE_SOURCE_DIR}/native/src/correlator)
+target_link_libraries(validate_dd_map_surfaces PRIVATE doppler_lib_static ${DP_MATH_LIBRARY} Threads::Threads)
+add_test(NAME validate_dd_map_surfaces
+         COMMAND validate_dd_map_surfaces --check)
+
+# The matrix DFT certification: measures the design page's bound, the stored
+# phasors against the exact phase, and call and state independence. It reads
+# the stored phasors through the object's private header, so it is built with
+# native/src/dft_matrix on its include path. The CTest entry runs the regression
+# subset and emits the blocks; validate.py asserts the limits on the blocks.
+add_executable(validate_dft_matrix_certify
+               ${CMAKE_CURRENT_SOURCE_DIR}/dft_matrix_certify.c)
+target_include_directories(validate_dft_matrix_certify
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests
+                                   ${CMAKE_SOURCE_DIR}/native/src/dft_matrix)
+target_link_libraries(validate_dft_matrix_certify PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_dft_matrix_certify PRIVATE -O2 -ffp-contract=off)
+# clang notes that this overrides -ffast-math's contraction, which
+# is the intent. Silenced rather than answered with -fno-fast-math, which would
+# change the code the committed sweeps were recorded with.
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+  dp_gnu_compile_options(validate_dft_matrix_certify PRIVATE -Wno-overriding-option)
+endif()
+# The harness's environment block names the flags the numbers were built
+# with: native (-march=native, DOPPLER_NATIVE) or portable.
+target_compile_definitions(validate_dft_matrix_certify
+                           PRIVATE DP_BUILD_NATIVE=$<BOOL:${DOPPLER_NATIVE}>)
+add_test(NAME validate_dft_matrix_certify
+         COMMAND validate_dft_matrix_certify --check --emit)

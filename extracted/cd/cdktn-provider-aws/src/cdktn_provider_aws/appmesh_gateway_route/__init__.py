@@ -1,7 +1,7 @@
 r'''
 # `aws_appmesh_gateway_route`
 
-Refer to the Terraform Registry for docs: [`aws_appmesh_gateway_route`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route).
+Refer to the Terraform Registry for docs: [`aws_appmesh_gateway_route`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class AppmeshGatewayRoute(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRoute",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route aws_appmesh_gateway_route}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route aws_appmesh_gateway_route}.'''
 
     def __init__(
         self,
@@ -72,19 +72,19 @@ class AppmeshGatewayRoute(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route aws_appmesh_gateway_route} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route aws_appmesh_gateway_route} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#mesh_name AppmeshGatewayRoute#mesh_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
-        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#spec AppmeshGatewayRoute#spec}
-        :param virtual_gateway_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_gateway_name AppmeshGatewayRoute#virtual_gateway_name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#id AppmeshGatewayRoute#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#mesh_owner AppmeshGatewayRoute#mesh_owner}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#region AppmeshGatewayRoute#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#tags AppmeshGatewayRoute#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#tags_all AppmeshGatewayRoute#tags_all}.
+        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#mesh_name AppmeshGatewayRoute#mesh_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
+        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#spec AppmeshGatewayRoute#spec}
+        :param virtual_gateway_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_gateway_name AppmeshGatewayRoute#virtual_gateway_name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#id AppmeshGatewayRoute#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#mesh_owner AppmeshGatewayRoute#mesh_owner}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#region AppmeshGatewayRoute#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#tags AppmeshGatewayRoute#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#tags_all AppmeshGatewayRoute#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -131,7 +131,7 @@ class AppmeshGatewayRoute(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the AppmeshGatewayRoute to import.
-        :param import_from_id: The id of the existing AppmeshGatewayRoute that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing AppmeshGatewayRoute that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the AppmeshGatewayRoute to import is found.
         '''
         if __debug__:
@@ -152,10 +152,10 @@ class AppmeshGatewayRoute(
         priority: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param grpc_route: grpc_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#grpc_route AppmeshGatewayRoute#grpc_route}
-        :param http2_route: http2_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#http2_route AppmeshGatewayRoute#http2_route}
-        :param http_route: http_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#http_route AppmeshGatewayRoute#http_route}
-        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#priority AppmeshGatewayRoute#priority}.
+        :param grpc_route: grpc_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#grpc_route AppmeshGatewayRoute#grpc_route}
+        :param http2_route: http2_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#http2_route AppmeshGatewayRoute#http2_route}
+        :param http_route: http_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#http_route AppmeshGatewayRoute#http_route}
+        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#priority AppmeshGatewayRoute#priority}.
         '''
         value = AppmeshGatewayRouteSpec(
             grpc_route=grpc_route,
@@ -420,15 +420,15 @@ class AppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#mesh_name AppmeshGatewayRoute#mesh_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
-        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#spec AppmeshGatewayRoute#spec}
-        :param virtual_gateway_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_gateway_name AppmeshGatewayRoute#virtual_gateway_name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#id AppmeshGatewayRoute#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#mesh_owner AppmeshGatewayRoute#mesh_owner}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#region AppmeshGatewayRoute#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#tags AppmeshGatewayRoute#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#tags_all AppmeshGatewayRoute#tags_all}.
+        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#mesh_name AppmeshGatewayRoute#mesh_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
+        :param spec: spec block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#spec AppmeshGatewayRoute#spec}
+        :param virtual_gateway_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_gateway_name AppmeshGatewayRoute#virtual_gateway_name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#id AppmeshGatewayRoute#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#mesh_owner AppmeshGatewayRoute#mesh_owner}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#region AppmeshGatewayRoute#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#tags AppmeshGatewayRoute#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#tags_all AppmeshGatewayRoute#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -551,14 +551,14 @@ class AppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def mesh_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#mesh_name AppmeshGatewayRoute#mesh_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#mesh_name AppmeshGatewayRoute#mesh_name}.'''
         result = self._values.get("mesh_name")
         assert result is not None, "Required property 'mesh_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -567,7 +567,7 @@ class AppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def spec(self) -> "AppmeshGatewayRouteSpec":
         '''spec block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#spec AppmeshGatewayRoute#spec}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#spec AppmeshGatewayRoute#spec}
         '''
         result = self._values.get("spec")
         assert result is not None, "Required property 'spec' is missing"
@@ -575,14 +575,14 @@ class AppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def virtual_gateway_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_gateway_name AppmeshGatewayRoute#virtual_gateway_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_gateway_name AppmeshGatewayRoute#virtual_gateway_name}.'''
         result = self._values.get("virtual_gateway_name")
         assert result is not None, "Required property 'virtual_gateway_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#id AppmeshGatewayRoute#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#id AppmeshGatewayRoute#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -592,7 +592,7 @@ class AppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def mesh_owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#mesh_owner AppmeshGatewayRoute#mesh_owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#mesh_owner AppmeshGatewayRoute#mesh_owner}.'''
         result = self._values.get("mesh_owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -600,20 +600,20 @@ class AppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#region AppmeshGatewayRoute#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#region AppmeshGatewayRoute#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#tags AppmeshGatewayRoute#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#tags AppmeshGatewayRoute#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#tags_all AppmeshGatewayRoute#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#tags_all AppmeshGatewayRoute#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -649,10 +649,10 @@ class AppmeshGatewayRouteSpec:
         priority: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param grpc_route: grpc_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#grpc_route AppmeshGatewayRoute#grpc_route}
-        :param http2_route: http2_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#http2_route AppmeshGatewayRoute#http2_route}
-        :param http_route: http_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#http_route AppmeshGatewayRoute#http_route}
-        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#priority AppmeshGatewayRoute#priority}.
+        :param grpc_route: grpc_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#grpc_route AppmeshGatewayRoute#grpc_route}
+        :param http2_route: http2_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#http2_route AppmeshGatewayRoute#http2_route}
+        :param http_route: http_route block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#http_route AppmeshGatewayRoute#http_route}
+        :param priority: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#priority AppmeshGatewayRoute#priority}.
         '''
         if isinstance(grpc_route, dict):
             grpc_route = AppmeshGatewayRouteSpecGrpcRoute(**grpc_route)
@@ -680,7 +680,7 @@ class AppmeshGatewayRouteSpec:
     def grpc_route(self) -> typing.Optional["AppmeshGatewayRouteSpecGrpcRoute"]:
         '''grpc_route block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#grpc_route AppmeshGatewayRoute#grpc_route}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#grpc_route AppmeshGatewayRoute#grpc_route}
         '''
         result = self._values.get("grpc_route")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecGrpcRoute"], result)
@@ -689,7 +689,7 @@ class AppmeshGatewayRouteSpec:
     def http2_route(self) -> typing.Optional["AppmeshGatewayRouteSpecHttp2Route"]:
         '''http2_route block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#http2_route AppmeshGatewayRoute#http2_route}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#http2_route AppmeshGatewayRoute#http2_route}
         '''
         result = self._values.get("http2_route")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2Route"], result)
@@ -698,14 +698,14 @@ class AppmeshGatewayRouteSpec:
     def http_route(self) -> typing.Optional["AppmeshGatewayRouteSpecHttpRoute"]:
         '''http_route block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#http_route AppmeshGatewayRoute#http_route}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#http_route AppmeshGatewayRoute#http_route}
         '''
         result = self._values.get("http_route")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRoute"], result)
 
     @builtins.property
     def priority(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#priority AppmeshGatewayRoute#priority}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#priority AppmeshGatewayRoute#priority}.'''
         result = self._values.get("priority")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -734,8 +734,8 @@ class AppmeshGatewayRouteSpecGrpcRoute:
         match: typing.Union["AppmeshGatewayRouteSpecGrpcRouteMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         if isinstance(action, dict):
             action = AppmeshGatewayRouteSpecGrpcRouteAction(**action)
@@ -754,7 +754,7 @@ class AppmeshGatewayRouteSpecGrpcRoute:
     def action(self) -> "AppmeshGatewayRouteSpecGrpcRouteAction":
         '''action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
         '''
         result = self._values.get("action")
         assert result is not None, "Required property 'action' is missing"
@@ -764,7 +764,7 @@ class AppmeshGatewayRouteSpecGrpcRoute:
     def match(self) -> "AppmeshGatewayRouteSpecGrpcRouteMatch":
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         result = self._values.get("match")
         assert result is not None, "Required property 'match' is missing"
@@ -794,7 +794,7 @@ class AppmeshGatewayRouteSpecGrpcRouteAction:
         target: typing.Union["AppmeshGatewayRouteSpecGrpcRouteActionTarget", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
+        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
         '''
         if isinstance(target, dict):
             target = AppmeshGatewayRouteSpecGrpcRouteActionTarget(**target)
@@ -809,7 +809,7 @@ class AppmeshGatewayRouteSpecGrpcRouteAction:
     def target(self) -> "AppmeshGatewayRouteSpecGrpcRouteActionTarget":
         '''target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
         '''
         result = self._values.get("target")
         assert result is not None, "Required property 'target' is missing"
@@ -855,8 +855,8 @@ class AppmeshGatewayRouteSpecGrpcRouteActionOutputReference(
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
         '''
         value = AppmeshGatewayRouteSpecGrpcRouteActionTarget(
             virtual_service=virtual_service, port=port
@@ -907,8 +907,8 @@ class AppmeshGatewayRouteSpecGrpcRouteActionTarget:
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
         '''
         if isinstance(virtual_service, dict):
             virtual_service = AppmeshGatewayRouteSpecGrpcRouteActionTargetVirtualService(**virtual_service)
@@ -928,7 +928,7 @@ class AppmeshGatewayRouteSpecGrpcRouteActionTarget:
     ) -> "AppmeshGatewayRouteSpecGrpcRouteActionTargetVirtualService":
         '''virtual_service block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
         '''
         result = self._values.get("virtual_service")
         assert result is not None, "Required property 'virtual_service' is missing"
@@ -936,7 +936,7 @@ class AppmeshGatewayRouteSpecGrpcRouteActionTarget:
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -975,7 +975,7 @@ class AppmeshGatewayRouteSpecGrpcRouteActionTargetOutputReference(
     @jsii.member(jsii_name="putVirtualService")
     def put_virtual_service(self, *, virtual_service_name: builtins.str) -> None:
         '''
-        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
+        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
         '''
         value = AppmeshGatewayRouteSpecGrpcRouteActionTargetVirtualService(
             virtual_service_name=virtual_service_name
@@ -1044,7 +1044,7 @@ class AppmeshGatewayRouteSpecGrpcRouteActionTargetOutputReference(
 class AppmeshGatewayRouteSpecGrpcRouteActionTargetVirtualService:
     def __init__(self, *, virtual_service_name: builtins.str) -> None:
         '''
-        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
+        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fc976a29cf7e296d1f0c04c61c4929fcb590377fc003298bdeba0354b3c466de)
@@ -1055,7 +1055,7 @@ class AppmeshGatewayRouteSpecGrpcRouteActionTargetVirtualService:
 
     @builtins.property
     def virtual_service_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.'''
         result = self._values.get("virtual_service_name")
         assert result is not None, "Required property 'virtual_service_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1140,8 +1140,8 @@ class AppmeshGatewayRouteSpecGrpcRouteMatch:
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#service_name AppmeshGatewayRoute#service_name}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#service_name AppmeshGatewayRoute#service_name}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__40de0102cd2d5d605aa0be5f934208ac347b887efc61e27a23946ab22837ffac)
@@ -1155,14 +1155,14 @@ class AppmeshGatewayRouteSpecGrpcRouteMatch:
 
     @builtins.property
     def service_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#service_name AppmeshGatewayRoute#service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#service_name AppmeshGatewayRoute#service_name}.'''
         result = self._values.get("service_name")
         assert result is not None, "Required property 'service_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1281,7 +1281,7 @@ class AppmeshGatewayRouteSpecGrpcRouteOutputReference(
         target: typing.Union["AppmeshGatewayRouteSpecGrpcRouteActionTarget", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
+        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
         '''
         value = AppmeshGatewayRouteSpecGrpcRouteAction(target=target)
 
@@ -1295,8 +1295,8 @@ class AppmeshGatewayRouteSpecGrpcRouteOutputReference(
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#service_name AppmeshGatewayRoute#service_name}.
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#service_name AppmeshGatewayRoute#service_name}.
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
         '''
         value = AppmeshGatewayRouteSpecGrpcRouteMatch(
             service_name=service_name, port=port
@@ -1353,8 +1353,8 @@ class AppmeshGatewayRouteSpecHttp2Route:
         match: typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         if isinstance(action, dict):
             action = AppmeshGatewayRouteSpecHttp2RouteAction(**action)
@@ -1373,7 +1373,7 @@ class AppmeshGatewayRouteSpecHttp2Route:
     def action(self) -> "AppmeshGatewayRouteSpecHttp2RouteAction":
         '''action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
         '''
         result = self._values.get("action")
         assert result is not None, "Required property 'action' is missing"
@@ -1383,7 +1383,7 @@ class AppmeshGatewayRouteSpecHttp2Route:
     def match(self) -> "AppmeshGatewayRouteSpecHttp2RouteMatch":
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         result = self._values.get("match")
         assert result is not None, "Required property 'match' is missing"
@@ -1414,8 +1414,8 @@ class AppmeshGatewayRouteSpecHttp2RouteAction:
         rewrite: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteActionRewrite", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
-        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
+        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
+        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
         '''
         if isinstance(target, dict):
             target = AppmeshGatewayRouteSpecHttp2RouteActionTarget(**target)
@@ -1435,7 +1435,7 @@ class AppmeshGatewayRouteSpecHttp2RouteAction:
     def target(self) -> "AppmeshGatewayRouteSpecHttp2RouteActionTarget":
         '''target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
         '''
         result = self._values.get("target")
         assert result is not None, "Required property 'target' is missing"
@@ -1447,7 +1447,7 @@ class AppmeshGatewayRouteSpecHttp2RouteAction:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewrite"]:
         '''rewrite block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
         '''
         result = self._values.get("rewrite")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewrite"], result)
@@ -1464,110 +1464,6 @@ class AppmeshGatewayRouteSpecHttp2RouteAction:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteActionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b54ff59cfe3baad02c915968be5a053f772595246473d265932e454093fa39a0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putRewrite")
-    def put_rewrite(
-        self,
-        *,
-        hostname: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname", typing.Dict[builtins.str, typing.Any]]] = None,
-        path: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteActionRewritePath", typing.Dict[builtins.str, typing.Any]]] = None,
-        prefix: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
-        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
-        :param prefix: prefix block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteActionRewrite(
-            hostname=hostname, path=path, prefix=prefix
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putRewrite", [value]))
-
-    @jsii.member(jsii_name="putTarget")
-    def put_target(
-        self,
-        *,
-        virtual_service: typing.Union["AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService", typing.Dict[builtins.str, typing.Any]],
-        port: typing.Optional[jsii.Number] = None,
-    ) -> None:
-        '''
-        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteActionTarget(
-            virtual_service=virtual_service, port=port
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putTarget", [value]))
-
-    @jsii.member(jsii_name="resetRewrite")
-    def reset_rewrite(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRewrite", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="rewrite")
-    def rewrite(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference", jsii.get(self, "rewrite"))
-
-    @builtins.property
-    @jsii.member(jsii_name="target")
-    def target(self) -> "AppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference", jsii.get(self, "target"))
-
-    @builtins.property
-    @jsii.member(jsii_name="rewriteInput")
-    def rewrite_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewrite"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewrite"], jsii.get(self, "rewriteInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="targetInput")
-    def target_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTarget"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTarget"], jsii.get(self, "targetInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteAction"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteAction"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteAction"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b9ca20e7cb9e201f3610378cf21a423a04a42693765dfd1599803b54767b619a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionRewrite",
     jsii_struct_bases=[],
@@ -1582,9 +1478,9 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewrite:
         prefix: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
-        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
-        :param prefix: prefix block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
+        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        :param prefix: prefix block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
         '''
         if isinstance(hostname, dict):
             hostname = AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname(**hostname)
@@ -1611,7 +1507,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewrite:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"]:
         '''hostname block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
         '''
         result = self._values.get("hostname")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"], result)
@@ -1622,7 +1518,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewrite:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePath"]:
         '''path block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
         '''
         result = self._values.get("path")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePath"], result)
@@ -1633,7 +1529,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewrite:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"]:
         '''prefix block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
         '''
         result = self._values.get("prefix")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"], result)
@@ -1658,7 +1554,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewrite:
 class AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname:
     def __init__(self, *, default_target_hostname: builtins.str) -> None:
         '''
-        :param default_target_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.
+        :param default_target_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__87e62c5328e5c8e60371e866d7973ce174a43ac5610c5d35887fd4dba33b7b6e)
@@ -1669,7 +1565,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname:
 
     @builtins.property
     def default_target_hostname(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.'''
         result = self._values.get("default_target_hostname")
         assert result is not None, "Required property 'default_target_hostname' is missing"
         return typing.cast(builtins.str, result)
@@ -1686,190 +1582,6 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d50f8d08cefa567a2422114c205123ec5cbcda2d1ea6b373df997891eff61370)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultTargetHostnameInput")
-    def default_target_hostname_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "defaultTargetHostnameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultTargetHostname")
-    def default_target_hostname(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "defaultTargetHostname"))
-
-    @default_target_hostname.setter
-    def default_target_hostname(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fe9125612ba4aa4198be4d4dc597cf801f05443e6ebeab926119cb7fc0067ab6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "defaultTargetHostname", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d972992a4c5163ae3418b3d1c379910524091af3492f8f1528ebc817c1fe17ed)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4c1ac777fe94a623e74bdd9d75b8b077c7a000a4d99e486ca7d83251ebab1019)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putHostname")
-    def put_hostname(self, *, default_target_hostname: builtins.str) -> None:
-        '''
-        :param default_target_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname(
-            default_target_hostname=default_target_hostname
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putHostname", [value]))
-
-    @jsii.member(jsii_name="putPath")
-    def put_path(self, *, exact: builtins.str) -> None:
-        '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteActionRewritePath(exact=exact)
-
-        return typing.cast(None, jsii.invoke(self, "putPath", [value]))
-
-    @jsii.member(jsii_name="putPrefix")
-    def put_prefix(
-        self,
-        *,
-        default_prefix: typing.Optional[builtins.str] = None,
-        value: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param default_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.
-        '''
-        value_ = AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix(
-            default_prefix=default_prefix, value=value
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putPrefix", [value_]))
-
-    @jsii.member(jsii_name="resetHostname")
-    def reset_hostname(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetHostname", []))
-
-    @jsii.member(jsii_name="resetPath")
-    def reset_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPath", []))
-
-    @jsii.member(jsii_name="resetPrefix")
-    def reset_prefix(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPrefix", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="hostname")
-    def hostname(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference", jsii.get(self, "hostname"))
-
-    @builtins.property
-    @jsii.member(jsii_name="path")
-    def path(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference", jsii.get(self, "path"))
-
-    @builtins.property
-    @jsii.member(jsii_name="prefix")
-    def prefix(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference", jsii.get(self, "prefix"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hostnameInput")
-    def hostname_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"], jsii.get(self, "hostnameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="pathInput")
-    def path_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePath"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePath"], jsii.get(self, "pathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="prefixInput")
-    def prefix_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"], jsii.get(self, "prefixInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewrite"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewrite"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewrite"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__884c097d665f923c5824c4981072f5d5d8eb821f098259124287f12f693e855c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionRewritePath",
     jsii_struct_bases=[],
@@ -1878,7 +1590,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference(
 class AppmeshGatewayRouteSpecHttp2RouteActionRewritePath:
     def __init__(self, *, exact: builtins.str) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e63ad52fecd4936df7fdac6cd46b837f29f7533c127fb15589e5e469f828d533)
@@ -1889,7 +1601,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewritePath:
 
     @builtins.property
     def exact(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         assert result is not None, "Required property 'exact' is missing"
         return typing.cast(builtins.str, result)
@@ -1906,61 +1618,6 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewritePath:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__91008bfadbcf1aa8256c0554b2e1f180a2d7b3ef930f3ab299c8ba89ff8a5133)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="exactInput")
-    def exact_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "exactInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @exact.setter
-    def exact(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__53797ef412bc84d53d9a0bfafbfc21271d18d4c253b8cb95b014dac0560e963f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "exact", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePath"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePath"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePath"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__799b1904bb68f74ee4e2d88b2fbee4ec40d08cd4975844170f6dd7ee83b29e70)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix",
     jsii_struct_bases=[],
@@ -1974,8 +1631,8 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix:
         value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param default_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.
+        :param default_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__22c5f264b887fcba654a7c55e2c638057f7c760ac0e8d42f4157b542bb59a408)
@@ -1989,13 +1646,13 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix:
 
     @builtins.property
     def default_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.'''
         result = self._values.get("default_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.'''
         result = self._values.get("value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2011,86 +1668,6 @@ class AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2c8a56538ad123093f49a711efbc34fc2e886592ae10276876f5d478f8cb6196)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetDefaultPrefix")
-    def reset_default_prefix(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetDefaultPrefix", []))
-
-    @jsii.member(jsii_name="resetValue")
-    def reset_value(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetValue", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultPrefixInput")
-    def default_prefix_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "defaultPrefixInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultPrefix")
-    def default_prefix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "defaultPrefix"))
-
-    @default_prefix.setter
-    def default_prefix(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__70c0d75c69431458f2ca3ee15a987f07c82908e05b6d163b0393396362d67512)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "defaultPrefix", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9e0e94836e8e777525252704aa30cd8342a498751db6bec83c3d094931f0cd3d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6e640208b87e4103b661d91366165c86d2dc7e51a6ac152db0f3afe85daa0369)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionTarget",
     jsii_struct_bases=[],
@@ -2104,8 +1681,8 @@ class AppmeshGatewayRouteSpecHttp2RouteActionTarget:
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
         '''
         if isinstance(virtual_service, dict):
             virtual_service = AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService(**virtual_service)
@@ -2125,7 +1702,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionTarget:
     ) -> "AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService":
         '''virtual_service block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
         '''
         result = self._values.get("virtual_service")
         assert result is not None, "Required property 'virtual_service' is missing"
@@ -2133,7 +1710,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionTarget:
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2149,90 +1726,6 @@ class AppmeshGatewayRouteSpecHttp2RouteActionTarget:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__35ba16721fe7ad03d7efb6ff0518554aeb9945827248ad825acef2a3f24c4f43)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putVirtualService")
-    def put_virtual_service(self, *, virtual_service_name: builtins.str) -> None:
-        '''
-        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService(
-            virtual_service_name=virtual_service_name
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putVirtualService", [value]))
-
-    @jsii.member(jsii_name="resetPort")
-    def reset_port(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPort", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualService")
-    def virtual_service(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference", jsii.get(self, "virtualService"))
-
-    @builtins.property
-    @jsii.member(jsii_name="portInput")
-    def port_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "portInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualServiceInput")
-    def virtual_service_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService"], jsii.get(self, "virtualServiceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @port.setter
-    def port(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b0dd2796c2e826d724212e5920e4108b0b11a869f55feb9fcd05ebff0438b6d8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "port", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTarget"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTarget"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTarget"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e10e2905098d210e913764992ad2d2469fbb4bad7e18be1580bc15a4280501fc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService",
     jsii_struct_bases=[],
@@ -2241,7 +1734,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference(
 class AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService:
     def __init__(self, *, virtual_service_name: builtins.str) -> None:
         '''
-        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
+        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fe54f39c40d22adc366e2a748ba11fdab06a7ef19279d2ffe3fd25dfe39d02aa)
@@ -2252,7 +1745,7 @@ class AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService:
 
     @builtins.property
     def virtual_service_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.'''
         result = self._values.get("virtual_service_name")
         assert result is not None, "Required property 'virtual_service_name' is missing"
         return typing.cast(builtins.str, result)
@@ -2267,61 +1760,6 @@ class AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService:
         return "AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fe169db7ec1265d8a7526ee4d327bb087d30742ea095dd839d14f51853e2b325)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualServiceNameInput")
-    def virtual_service_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "virtualServiceNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualServiceName")
-    def virtual_service_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "virtualServiceName"))
-
-    @virtual_service_name.setter
-    def virtual_service_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5ad1f008a33f95b9c12256e5606f10e19027625be6ca1065095f7477787f71a8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "virtualServiceName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9091629b50fbeca94ef48ec60d49c86d906e2cd13343c38dfbaff6cd41c20d47)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2348,12 +1786,12 @@ class AppmeshGatewayRouteSpecHttp2RouteMatch:
         query_parameter: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
-        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
-        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
-        :param query_parameter: query_parameter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
+        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
+        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
+        :param query_parameter: query_parameter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
         '''
         if isinstance(hostname, dict):
             hostname = AppmeshGatewayRouteSpecHttp2RouteMatchHostname(**hostname)
@@ -2387,7 +1825,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatch:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]]]:
         '''header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
         '''
         result = self._values.get("header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]]], result)
@@ -2398,7 +1836,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatch:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHostname"]:
         '''hostname block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
         '''
         result = self._values.get("hostname")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHostname"], result)
@@ -2407,20 +1845,20 @@ class AppmeshGatewayRouteSpecHttp2RouteMatch:
     def path(self) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchPath"]:
         '''path block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
         '''
         result = self._values.get("path")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchPath"], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.'''
         result = self._values.get("prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2430,7 +1868,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatch:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]]]:
         '''query_parameter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
         '''
         result = self._values.get("query_parameter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]]], result)
@@ -2461,9 +1899,9 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeader:
         match: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
-        :param invert: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#invert AppmeshGatewayRoute#invert}.
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
+        :param invert: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#invert AppmeshGatewayRoute#invert}.
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         if isinstance(match, dict):
             match = AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch(**match)
@@ -2482,7 +1920,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeader:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -2491,7 +1929,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeader:
     def invert(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#invert AppmeshGatewayRoute#invert}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#invert AppmeshGatewayRoute#invert}.'''
         result = self._values.get("invert")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -2501,7 +1939,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeader:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"]:
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         result = self._values.get("match")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"], result)
@@ -2516,60 +1954,6 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeader:
         return "AppmeshGatewayRouteSpecHttp2RouteMatchHeader(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchHeaderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cf5788a8a2df7b151ab73f745bc5e7cc81cf11a99e5b4ae39a0c566a7373945d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__429bca5fdc5ce8b4d73d2e48594ac754b94f781895a4be2fc5dc07829ee7689f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2ee06470aafe08ad9fd540f4d8084b4458b49621a3e7ef6f2a0821f8bc79257b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2594,11 +1978,11 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch:
         suffix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
-        :param range: range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
-        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
+        :param range: range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
+        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
+        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
         '''
         if isinstance(range, dict):
             range = AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange(**range)
@@ -2623,13 +2007,13 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch:
 
     @builtins.property
     def exact(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.'''
         result = self._values.get("prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2639,20 +2023,20 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"]:
         '''range block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
         '''
         result = self._values.get("range")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"], result)
 
     @builtins.property
     def regex(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.'''
         result = self._values.get("regex")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def suffix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.'''
         result = self._values.get("suffix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2668,158 +2052,6 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c49a663c7fe1854ba52c8a1a63d50e629cd54633375481c566c7394fd525234e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putRange")
-    def put_range(self, *, end: jsii.Number, start: jsii.Number) -> None:
-        '''
-        :param end: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.
-        :param start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange(
-            end=end, start=start
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putRange", [value]))
-
-    @jsii.member(jsii_name="resetExact")
-    def reset_exact(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExact", []))
-
-    @jsii.member(jsii_name="resetPrefix")
-    def reset_prefix(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPrefix", []))
-
-    @jsii.member(jsii_name="resetRange")
-    def reset_range(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRange", []))
-
-    @jsii.member(jsii_name="resetRegex")
-    def reset_regex(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRegex", []))
-
-    @jsii.member(jsii_name="resetSuffix")
-    def reset_suffix(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSuffix", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="range")
-    def range(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference", jsii.get(self, "range"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exactInput")
-    def exact_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "exactInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="prefixInput")
-    def prefix_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "prefixInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="rangeInput")
-    def range_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"], jsii.get(self, "rangeInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="regexInput")
-    def regex_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "regexInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="suffixInput")
-    def suffix_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "suffixInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @exact.setter
-    def exact(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d670dd5f6d208251ab061a2949e587376712333cea775d5bda1974033592e998)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "exact", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="prefix")
-    def prefix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "prefix"))
-
-    @prefix.setter
-    def prefix(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dd906d687ec9e35e108c2eb29f45cb472a2b42bff4c0672b064f2e3200355163)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "prefix", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="regex")
-    def regex(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "regex"))
-
-    @regex.setter
-    def regex(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6fde6990f369288d9e20153edc39ec1f97948df0bacd62324518ec6381d2aa85)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "regex", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="suffix")
-    def suffix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "suffix"))
-
-    @suffix.setter
-    def suffix(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a7bdd536da8e658c3e54798b5c769783ea7a252b8e17d114834a0ba460c02151)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "suffix", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__82b32324d2aff42bb40c86b5e9012d4d375335ef26a40179c3e357a80339286f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange",
     jsii_struct_bases=[],
@@ -2828,8 +2060,8 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference(
 class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange:
     def __init__(self, *, end: jsii.Number, start: jsii.Number) -> None:
         '''
-        :param end: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.
-        :param start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.
+        :param end: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.
+        :param start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__fcc2945d86f27725c86196ccf3ef2b16ae33d61a5f152899cc72cb5bbbbb571d)
@@ -2842,14 +2074,14 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange:
 
     @builtins.property
     def end(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.'''
         result = self._values.get("end")
         assert result is not None, "Required property 'end' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def start(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.'''
         result = self._values.get("start")
         assert result is not None, "Required property 'start' is missing"
         return typing.cast(jsii.Number, result)
@@ -2866,206 +2098,6 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__886c39c40f8038d364d0120cacd3a6bc2fe098e2e224f2cba75c643029023839)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="endInput")
-    def end_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "endInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="startInput")
-    def start_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "startInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="end")
-    def end(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "end"))
-
-    @end.setter
-    def end(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ace3afb3d4995692cfd7df2898bd80ec3368a586c48eae93410c5690275e7d1c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "end", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="start")
-    def start(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "start"))
-
-    @start.setter
-    def start(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9af5b3b4dea80720fb548557662fe8fa131fc6a5ea69b024fb4daab109b49454)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "start", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__23b9650bf8d0ca459abaf691573c13a41491f008e4de69a83771da29d622a1ee)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c8ac99d0ea7d7990e2934d027af1d92ae2b0b3ffedfd8a29f0f4f679feb25ca5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putMatch")
-    def put_match(
-        self,
-        *,
-        exact: typing.Optional[builtins.str] = None,
-        prefix: typing.Optional[builtins.str] = None,
-        range: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange", typing.Dict[builtins.str, typing.Any]]] = None,
-        regex: typing.Optional[builtins.str] = None,
-        suffix: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
-        :param range: range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
-        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch(
-            exact=exact, prefix=prefix, range=range, regex=regex, suffix=suffix
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putMatch", [value]))
-
-    @jsii.member(jsii_name="resetInvert")
-    def reset_invert(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetInvert", []))
-
-    @jsii.member(jsii_name="resetMatch")
-    def reset_match(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMatch", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="match")
-    def match(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference", jsii.get(self, "match"))
-
-    @builtins.property
-    @jsii.member(jsii_name="invertInput")
-    def invert_input(
-        self,
-    ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], jsii.get(self, "invertInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="matchInput")
-    def match_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"], jsii.get(self, "matchInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="invert")
-    def invert(self) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], jsii.get(self, "invert"))
-
-    @invert.setter
-    def invert(
-        self,
-        value: typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f53b4fcad053a0d9c7bc7e16632b23ff414bab3bbcea1abcdd86f7fcc0bf32a4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "invert", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e803319e58efe0010bd6239df5aa00f1e31af7769dac355fb5fb7ac518df264)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a7e957750cfd0e6fdf96d557812a9bc2260f4dfee533b927639735314213ff63)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchHostname",
     jsii_struct_bases=[],
@@ -3079,8 +2111,8 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHostname:
         suffix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2dbdb201bf33e07408e5372be866a244d6c00a798c28188768dbb170d7fa4585)
@@ -3094,13 +2126,13 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHostname:
 
     @builtins.property
     def exact(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def suffix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.'''
         result = self._values.get("suffix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3116,292 +2148,6 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchHostname:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a86f7add122516887ce551d363bafce0779b0eb89015a78f170cef97514b11ea)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetExact")
-    def reset_exact(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExact", []))
-
-    @jsii.member(jsii_name="resetSuffix")
-    def reset_suffix(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetSuffix", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="exactInput")
-    def exact_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "exactInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="suffixInput")
-    def suffix_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "suffixInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @exact.setter
-    def exact(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8cd9f2dc0e1a721141b5a59d1413a0d3fb60b2a39bb92639dd4da21a2b1ba847)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "exact", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="suffix")
-    def suffix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "suffix"))
-
-    @suffix.setter
-    def suffix(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7c9de98c27506e552826c3518cae1d26eb6ac806c91015f3c33ed409f01e3e79)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "suffix", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHostname"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHostname"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHostname"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7b8de4acb8e4c1b56e33a8b1360fa243bf2fd1db9c88912e06f3e0c0259bdd1f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshGatewayRouteSpecHttp2RouteMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9fe8805ff8f62384bced1984c9fd98182845eeddb8017e9910254d689eb86d8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putHeader")
-    def put_header(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchHeader", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3f0f82f4b4950a7c85f3376529bf2593142f58316c807b448592aa0d67e5993e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putHeader", [value]))
-
-    @jsii.member(jsii_name="putHostname")
-    def put_hostname(
-        self,
-        *,
-        exact: typing.Optional[builtins.str] = None,
-        suffix: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteMatchHostname(
-            exact=exact, suffix=suffix
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putHostname", [value]))
-
-    @jsii.member(jsii_name="putPath")
-    def put_path(
-        self,
-        *,
-        exact: typing.Optional[builtins.str] = None,
-        regex: typing.Optional[builtins.str] = None,
-    ) -> None:
-        '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteMatchPath(exact=exact, regex=regex)
-
-        return typing.cast(None, jsii.invoke(self, "putPath", [value]))
-
-    @jsii.member(jsii_name="putQueryParameter")
-    def put_query_parameter(
-        self,
-        value: typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter", typing.Dict[builtins.str, typing.Any]]]],
-    ) -> None:
-        '''
-        :param value: -
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5be668200bc09c3fb7973c6058d3cdd3c9ac333acbd0bac92b3ab55bfc1cb00e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        return typing.cast(None, jsii.invoke(self, "putQueryParameter", [value]))
-
-    @jsii.member(jsii_name="resetHeader")
-    def reset_header(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetHeader", []))
-
-    @jsii.member(jsii_name="resetHostname")
-    def reset_hostname(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetHostname", []))
-
-    @jsii.member(jsii_name="resetPath")
-    def reset_path(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPath", []))
-
-    @jsii.member(jsii_name="resetPort")
-    def reset_port(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPort", []))
-
-    @jsii.member(jsii_name="resetPrefix")
-    def reset_prefix(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPrefix", []))
-
-    @jsii.member(jsii_name="resetQueryParameter")
-    def reset_query_parameter(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetQueryParameter", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="header")
-    def header(self) -> "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderList":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchHeaderList", jsii.get(self, "header"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hostname")
-    def hostname(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference", jsii.get(self, "hostname"))
-
-    @builtins.property
-    @jsii.member(jsii_name="path")
-    def path(self) -> "AppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference", jsii.get(self, "path"))
-
-    @builtins.property
-    @jsii.member(jsii_name="queryParameter")
-    def query_parameter(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList", jsii.get(self, "queryParameter"))
-
-    @builtins.property
-    @jsii.member(jsii_name="headerInput")
-    def header_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchHeader"]]], jsii.get(self, "headerInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hostnameInput")
-    def hostname_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHostname"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchHostname"], jsii.get(self, "hostnameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="pathInput")
-    def path_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchPath"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchPath"], jsii.get(self, "pathInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="portInput")
-    def port_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "portInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="prefixInput")
-    def prefix_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "prefixInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="queryParameterInput")
-    def query_parameter_input(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]]], jsii.get(self, "queryParameterInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @port.setter
-    def port(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ebe8ed75fd4b433157349a94cb13b34453703b8408b8b58390612d40b3a80fe3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "port", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="prefix")
-    def prefix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "prefix"))
-
-    @prefix.setter
-    def prefix(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d4345e0496395986271436ffae44294b1bfdf18c3f3c0e9b8a8faa61eabb7425)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "prefix", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatch"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d56a42f415c0ccecb84872ca6a53f5e8d5e7aa2193877dca7203bd25f706262d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchPath",
     jsii_struct_bases=[],
@@ -3415,8 +2161,8 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchPath:
         regex: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0a8c1a61794ebc6f6d684c218fef9d373333f2f7c3f0c4b81f6ba246becb0ca4)
@@ -3430,13 +2176,13 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchPath:
 
     @builtins.property
     def exact(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def regex(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.'''
         result = self._values.get("regex")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3452,86 +2198,6 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchPath:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__111643caefbaa692891573213698da1d5168242748f10be78a72743ae5e06012)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetExact")
-    def reset_exact(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExact", []))
-
-    @jsii.member(jsii_name="resetRegex")
-    def reset_regex(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetRegex", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="exactInput")
-    def exact_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "exactInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="regexInput")
-    def regex_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "regexInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @exact.setter
-    def exact(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7b602a7d6440c662782cc93cc3981fbe8d5b1b1cce029c3b9f6d85977149266a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "exact", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="regex")
-    def regex(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "regex"))
-
-    @regex.setter
-    def regex(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f11dfafeed0923fad72d823cd1c06b26147849b2820ad03e46ef25369d216aba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "regex", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchPath"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchPath"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchPath"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__81186c21c0dcf9e2d3ca75aabd738ceedd68ea91792304d98ee05a254fc9d2a8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter",
     jsii_struct_bases=[],
@@ -3545,8 +2211,8 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter:
         match: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         if isinstance(match, dict):
             match = AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch(**match)
@@ -3562,7 +2228,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -3573,7 +2239,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"]:
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         result = self._values.get("match")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"], result)
@@ -3590,60 +2256,6 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6ae14a8ce49c6d1f7b67ecd4acd1e78df16e6bb4e7dd5e5a4ab442ecdc1c7a01)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b490c6ae8297a16bc39e4749b6b0d9a5e07fa1beba2b94409bae0cea332a30b7)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d4ce10d9f4f5d8b20b94e68430cc3d1eb5968e1477f2abd5e26872e1b1e153ed)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch",
     jsii_struct_bases=[],
@@ -3652,7 +2264,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList(
 class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch:
     def __init__(self, *, exact: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__42d16adbbe304128f8651d3f6e64f9e816511d6545b6527e4be261112bd3350c)
@@ -3663,7 +2275,7 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch:
 
     @builtins.property
     def exact(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3679,256 +2291,6 @@ class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch:
         )
 
 
-class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a882724e491bca091b2facdd69dac5514700a45b88ff73216db7e6fc27bcd41)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="resetExact")
-    def reset_exact(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExact", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="exactInput")
-    def exact_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "exactInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @exact.setter
-    def exact(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__578ed17c0d4cbec2f78ab3e310c4735b3ee6d0fbc8a99d3dbfe4caf07753319b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "exact", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bb932b8b1f03e13e52ff99c3183a284fbbf94d5161d0d7dd2e53f940bfac1dc3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cfef4e9ad040557f336ff4c5cadf93ad3c8c674ed49a6170b88ab8e155911f8d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="putMatch")
-    def put_match(self, *, exact: typing.Optional[builtins.str] = None) -> None:
-        '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch(exact=exact)
-
-        return typing.cast(None, jsii.invoke(self, "putMatch", [value]))
-
-    @jsii.member(jsii_name="resetMatch")
-    def reset_match(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetMatch", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="match")
-    def match(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference", jsii.get(self, "match"))
-
-    @builtins.property
-    @jsii.member(jsii_name="matchInput")
-    def match_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"], jsii.get(self, "matchInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="nameInput")
-    def name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "nameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @name.setter
-    def name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e3c157f7919f619f774a8b2ad48d0b79f8adc82ca5c66fe36aef4208f30911fc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "name", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fadaea8d2aa5d5b5eae3ef48f10ea294439000bfe589cb97521a04be9fe79473)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class AppmeshGatewayRouteSpecHttp2RouteOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttp2RouteOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7476e00e4c0834a840dbc84e04575f621d350cd569d73bde3fd5d0089e098e90)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putAction")
-    def put_action(
-        self,
-        *,
-        target: typing.Union["AppmeshGatewayRouteSpecHttp2RouteActionTarget", typing.Dict[builtins.str, typing.Any]],
-        rewrite: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteActionRewrite", typing.Dict[builtins.str, typing.Any]]] = None,
-    ) -> None:
-        '''
-        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
-        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteAction(target=target, rewrite=rewrite)
-
-        return typing.cast(None, jsii.invoke(self, "putAction", [value]))
-
-    @jsii.member(jsii_name="putMatch")
-    def put_match(
-        self,
-        *,
-        header: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchHeader", typing.Dict[builtins.str, typing.Any]]]]] = None,
-        hostname: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchHostname", typing.Dict[builtins.str, typing.Any]]] = None,
-        path: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchPath", typing.Dict[builtins.str, typing.Any]]] = None,
-        port: typing.Optional[jsii.Number] = None,
-        prefix: typing.Optional[builtins.str] = None,
-        query_parameter: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter", typing.Dict[builtins.str, typing.Any]]]]] = None,
-    ) -> None:
-        '''
-        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
-        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
-        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
-        :param query_parameter: query_parameter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
-        '''
-        value = AppmeshGatewayRouteSpecHttp2RouteMatch(
-            header=header,
-            hostname=hostname,
-            path=path,
-            port=port,
-            prefix=prefix,
-            query_parameter=query_parameter,
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putMatch", [value]))
-
-    @builtins.property
-    @jsii.member(jsii_name="action")
-    def action(self) -> "AppmeshGatewayRouteSpecHttp2RouteActionOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteActionOutputReference", jsii.get(self, "action"))
-
-    @builtins.property
-    @jsii.member(jsii_name="match")
-    def match(self) -> "AppmeshGatewayRouteSpecHttp2RouteMatchOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteMatchOutputReference", jsii.get(self, "match"))
-
-    @builtins.property
-    @jsii.member(jsii_name="actionInput")
-    def action_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteAction"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteAction"], jsii.get(self, "actionInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="matchInput")
-    def match_input(self) -> typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatch"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2RouteMatch"], jsii.get(self, "matchInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(self) -> typing.Optional["AppmeshGatewayRouteSpecHttp2Route"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttp2Route"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttp2Route"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7bf9e4017efb65bfb30ea999d7c2a643753edb48521f2166a976f61a3afdfd9b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttpRoute",
     jsii_struct_bases=[],
@@ -3942,8 +2304,8 @@ class AppmeshGatewayRouteSpecHttpRoute:
         match: typing.Union["AppmeshGatewayRouteSpecHttpRouteMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         if isinstance(action, dict):
             action = AppmeshGatewayRouteSpecHttpRouteAction(**action)
@@ -3962,7 +2324,7 @@ class AppmeshGatewayRouteSpecHttpRoute:
     def action(self) -> "AppmeshGatewayRouteSpecHttpRouteAction":
         '''action block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
         '''
         result = self._values.get("action")
         assert result is not None, "Required property 'action' is missing"
@@ -3972,7 +2334,7 @@ class AppmeshGatewayRouteSpecHttpRoute:
     def match(self) -> "AppmeshGatewayRouteSpecHttpRouteMatch":
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         result = self._values.get("match")
         assert result is not None, "Required property 'match' is missing"
@@ -4003,8 +2365,8 @@ class AppmeshGatewayRouteSpecHttpRouteAction:
         rewrite: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttpRouteActionRewrite", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
-        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
+        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
+        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
         '''
         if isinstance(target, dict):
             target = AppmeshGatewayRouteSpecHttpRouteActionTarget(**target)
@@ -4024,7 +2386,7 @@ class AppmeshGatewayRouteSpecHttpRouteAction:
     def target(self) -> "AppmeshGatewayRouteSpecHttpRouteActionTarget":
         '''target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
         '''
         result = self._values.get("target")
         assert result is not None, "Required property 'target' is missing"
@@ -4036,7 +2398,7 @@ class AppmeshGatewayRouteSpecHttpRouteAction:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionRewrite"]:
         '''rewrite block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
         '''
         result = self._values.get("rewrite")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionRewrite"], result)
@@ -4082,9 +2444,9 @@ class AppmeshGatewayRouteSpecHttpRouteActionOutputReference(
         prefix: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttpRouteActionRewritePrefix", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
-        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
-        :param prefix: prefix block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
+        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        :param prefix: prefix block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
         '''
         value = AppmeshGatewayRouteSpecHttpRouteActionRewrite(
             hostname=hostname, path=path, prefix=prefix
@@ -4100,8 +2462,8 @@ class AppmeshGatewayRouteSpecHttpRouteActionOutputReference(
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
         '''
         value = AppmeshGatewayRouteSpecHttpRouteActionTarget(
             virtual_service=virtual_service, port=port
@@ -4120,8 +2482,8 @@ class AppmeshGatewayRouteSpecHttpRouteActionOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="target")
-    def target(self) -> "AppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference", jsii.get(self, "target"))
+    def target(self) -> "AppmeshGatewayRouteSpecGrpcRouteActionTargetOutputReference":
+        return typing.cast("AppmeshGatewayRouteSpecGrpcRouteActionTargetOutputReference", jsii.get(self, "target"))
 
     @builtins.property
     @jsii.member(jsii_name="rewriteInput")
@@ -4169,9 +2531,9 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewrite:
         prefix: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttpRouteActionRewritePrefix", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
-        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
-        :param prefix: prefix block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
+        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        :param prefix: prefix block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
         '''
         if isinstance(hostname, dict):
             hostname = AppmeshGatewayRouteSpecHttpRouteActionRewriteHostname(**hostname)
@@ -4198,7 +2560,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewrite:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionRewriteHostname"]:
         '''hostname block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
         '''
         result = self._values.get("hostname")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionRewriteHostname"], result)
@@ -4209,7 +2571,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewrite:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionRewritePath"]:
         '''path block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
         '''
         result = self._values.get("path")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionRewritePath"], result)
@@ -4220,7 +2582,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewrite:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionRewritePrefix"]:
         '''prefix block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}
         '''
         result = self._values.get("prefix")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionRewritePrefix"], result)
@@ -4245,7 +2607,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewrite:
 class AppmeshGatewayRouteSpecHttpRouteActionRewriteHostname:
     def __init__(self, *, default_target_hostname: builtins.str) -> None:
         '''
-        :param default_target_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.
+        :param default_target_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dd2168f97e67b561a3b74052ec6bf4cb95b45811638c7fc184a1d30be24ad8af)
@@ -4256,7 +2618,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewriteHostname:
 
     @builtins.property
     def default_target_hostname(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.'''
         result = self._values.get("default_target_hostname")
         assert result is not None, "Required property 'default_target_hostname' is missing"
         return typing.cast(builtins.str, result)
@@ -4351,7 +2713,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewriteOutputReference(
     @jsii.member(jsii_name="putHostname")
     def put_hostname(self, *, default_target_hostname: builtins.str) -> None:
         '''
-        :param default_target_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.
+        :param default_target_hostname: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_target_hostname AppmeshGatewayRoute#default_target_hostname}.
         '''
         value = AppmeshGatewayRouteSpecHttpRouteActionRewriteHostname(
             default_target_hostname=default_target_hostname
@@ -4362,7 +2724,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewriteOutputReference(
     @jsii.member(jsii_name="putPath")
     def put_path(self, *, exact: builtins.str) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
         '''
         value = AppmeshGatewayRouteSpecHttpRouteActionRewritePath(exact=exact)
 
@@ -4376,8 +2738,8 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewriteOutputReference(
         value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param default_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.
+        :param default_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.
         '''
         value_ = AppmeshGatewayRouteSpecHttpRouteActionRewritePrefix(
             default_prefix=default_prefix, value=value
@@ -4465,7 +2827,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewriteOutputReference(
 class AppmeshGatewayRouteSpecHttpRouteActionRewritePath:
     def __init__(self, *, exact: builtins.str) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a31f60cb26eef51b8abcf6891474012fcff7481304716e9fffdb99dbb0d599ec)
@@ -4476,7 +2838,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewritePath:
 
     @builtins.property
     def exact(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         assert result is not None, "Required property 'exact' is missing"
         return typing.cast(builtins.str, result)
@@ -4561,8 +2923,8 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewritePrefix:
         value: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param default_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.
+        :param default_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__41c066ffa731a7729e31708b244e1e2c609375ad0ff5ca741d784d622afc8076)
@@ -4576,13 +2938,13 @@ class AppmeshGatewayRouteSpecHttpRouteActionRewritePrefix:
 
     @builtins.property
     def default_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#default_prefix AppmeshGatewayRoute#default_prefix}.'''
         result = self._values.get("default_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def value(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#value AppmeshGatewayRoute#value}.'''
         result = self._values.get("value")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4691,8 +3053,8 @@ class AppmeshGatewayRouteSpecHttpRouteActionTarget:
         port: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param virtual_service: virtual_service block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
         '''
         if isinstance(virtual_service, dict):
             virtual_service = AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService(**virtual_service)
@@ -4712,7 +3074,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionTarget:
     ) -> "AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService":
         '''virtual_service block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service AppmeshGatewayRoute#virtual_service}
         '''
         result = self._values.get("virtual_service")
         assert result is not None, "Required property 'virtual_service' is missing"
@@ -4720,7 +3082,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionTarget:
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -4736,90 +3098,6 @@ class AppmeshGatewayRouteSpecHttpRouteActionTarget:
         )
 
 
-class AppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db6df76a224767b7337a9f3c6202c5be2a8f131da46ee47bf04cb3008568b7d2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @jsii.member(jsii_name="putVirtualService")
-    def put_virtual_service(self, *, virtual_service_name: builtins.str) -> None:
-        '''
-        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
-        '''
-        value = AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService(
-            virtual_service_name=virtual_service_name
-        )
-
-        return typing.cast(None, jsii.invoke(self, "putVirtualService", [value]))
-
-    @jsii.member(jsii_name="resetPort")
-    def reset_port(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetPort", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualService")
-    def virtual_service(
-        self,
-    ) -> "AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference", jsii.get(self, "virtualService"))
-
-    @builtins.property
-    @jsii.member(jsii_name="portInput")
-    def port_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "portInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualServiceInput")
-    def virtual_service_input(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService"], jsii.get(self, "virtualServiceInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @port.setter
-    def port(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dcefcaaf56ef41cb70c8a837b1749f78b81b5f30ad295007bab703db1b867676)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "port", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionTarget"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionTarget"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionTarget"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a2b29e566ca044c2a8f6fb73645bcf99f823254a5aa8202e82be3e813a17ba41)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService",
     jsii_struct_bases=[],
@@ -4828,7 +3106,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference(
 class AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService:
     def __init__(self, *, virtual_service_name: builtins.str) -> None:
         '''
-        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
+        :param virtual_service_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b3fc95db68cd1d66fa61b6cb270fc24f4ed497da3ec5f55d5a8963c0a582b1fa)
@@ -4839,7 +3117,7 @@ class AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService:
 
     @builtins.property
     def virtual_service_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#virtual_service_name AppmeshGatewayRoute#virtual_service_name}.'''
         result = self._values.get("virtual_service_name")
         assert result is not None, "Required property 'virtual_service_name' is missing"
         return typing.cast(builtins.str, result)
@@ -4854,61 +3132,6 @@ class AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService:
         return "AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.appmeshGatewayRoute.AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__244dbb7167bf8224559e071d78d334138189116253a1458f47fab3a7ab7383b2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualServiceNameInput")
-    def virtual_service_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "virtualServiceNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualServiceName")
-    def virtual_service_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "virtualServiceName"))
-
-    @virtual_service_name.setter
-    def virtual_service_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c5e35f2f9306d81002cf00fafcfa570589cd9a4962799d26bc9897ffa083bf83)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "virtualServiceName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService"]:
-        return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4f1df972c444ecdec022426761bd0ab9cc1ad94687910942c76fbb1f3d724c78)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4935,12 +3158,12 @@ class AppmeshGatewayRouteSpecHttpRouteMatch:
         query_parameter: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppmeshGatewayRouteSpecHttpRouteMatchQueryParameter", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
-        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
-        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
-        :param query_parameter: query_parameter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
+        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
+        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
+        :param query_parameter: query_parameter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
         '''
         if isinstance(hostname, dict):
             hostname = AppmeshGatewayRouteSpecHttpRouteMatchHostname(**hostname)
@@ -4974,7 +3197,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatch:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttpRouteMatchHeader"]]]:
         '''header block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
         '''
         result = self._values.get("header")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttpRouteMatchHeader"]]], result)
@@ -4985,7 +3208,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatch:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchHostname"]:
         '''hostname block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
         '''
         result = self._values.get("hostname")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchHostname"], result)
@@ -4994,20 +3217,20 @@ class AppmeshGatewayRouteSpecHttpRouteMatch:
     def path(self) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchPath"]:
         '''path block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
         '''
         result = self._values.get("path")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchPath"], result)
 
     @builtins.property
     def port(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.'''
         result = self._values.get("port")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.'''
         result = self._values.get("prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5017,7 +3240,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatch:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttpRouteMatchQueryParameter"]]]:
         '''query_parameter block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
         '''
         result = self._values.get("query_parameter")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["AppmeshGatewayRouteSpecHttpRouteMatchQueryParameter"]]], result)
@@ -5048,9 +3271,9 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeader:
         match: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatch", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
-        :param invert: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#invert AppmeshGatewayRoute#invert}.
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
+        :param invert: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#invert AppmeshGatewayRoute#invert}.
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         if isinstance(match, dict):
             match = AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatch(**match)
@@ -5069,7 +3292,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeader:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -5078,7 +3301,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeader:
     def invert(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#invert AppmeshGatewayRoute#invert}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#invert AppmeshGatewayRoute#invert}.'''
         result = self._values.get("invert")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -5088,7 +3311,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeader:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatch"]:
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         result = self._values.get("match")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatch"], result)
@@ -5181,11 +3404,11 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatch:
         suffix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
-        :param range: range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
-        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
+        :param range: range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
+        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
+        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
         '''
         if isinstance(range, dict):
             range = AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatchRange(**range)
@@ -5210,13 +3433,13 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatch:
 
     @builtins.property
     def exact(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.'''
         result = self._values.get("prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5226,20 +3449,20 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatch:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatchRange"]:
         '''range block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
         '''
         result = self._values.get("range")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatchRange"], result)
 
     @builtins.property
     def regex(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.'''
         result = self._values.get("regex")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def suffix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.'''
         result = self._values.get("suffix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5278,8 +3501,8 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatchOutputReference(
     @jsii.member(jsii_name="putRange")
     def put_range(self, *, end: jsii.Number, start: jsii.Number) -> None:
         '''
-        :param end: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.
-        :param start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.
+        :param end: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.
+        :param start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.
         '''
         value = AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatchRange(
             end=end, start=start
@@ -5415,8 +3638,8 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatchOutputReference(
 class AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatchRange:
     def __init__(self, *, end: jsii.Number, start: jsii.Number) -> None:
         '''
-        :param end: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.
-        :param start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.
+        :param end: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.
+        :param start: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c9c25d27a9291b17c04e1ed7fef83eb814b838ce65c6b29016b457eba989a14a)
@@ -5429,14 +3652,14 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatchRange:
 
     @builtins.property
     def end(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#end AppmeshGatewayRoute#end}.'''
         result = self._values.get("end")
         assert result is not None, "Required property 'end' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def start(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#start AppmeshGatewayRoute#start}.'''
         result = self._values.get("start")
         assert result is not None, "Required property 'start' is missing"
         return typing.cast(jsii.Number, result)
@@ -5562,11 +3785,11 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHeaderOutputReference(
         suffix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
-        :param range: range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
-        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
+        :param range: range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#range AppmeshGatewayRoute#range}
+        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
+        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
         '''
         value = AppmeshGatewayRouteSpecHttpRouteMatchHeaderMatch(
             exact=exact, prefix=prefix, range=range, regex=regex, suffix=suffix
@@ -5666,8 +3889,8 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHostname:
         suffix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__793802822d0e6acf81cf63a2bb63f9ec209e48c84ef4801e72a6939879738f20)
@@ -5681,13 +3904,13 @@ class AppmeshGatewayRouteSpecHttpRouteMatchHostname:
 
     @builtins.property
     def exact(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def suffix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.'''
         result = self._values.get("suffix")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5824,8 +4047,8 @@ class AppmeshGatewayRouteSpecHttpRouteMatchOutputReference(
         suffix: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param suffix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#suffix AppmeshGatewayRoute#suffix}.
         '''
         value = AppmeshGatewayRouteSpecHttpRouteMatchHostname(
             exact=exact, suffix=suffix
@@ -5841,8 +4064,8 @@ class AppmeshGatewayRouteSpecHttpRouteMatchOutputReference(
         regex: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
         '''
         value = AppmeshGatewayRouteSpecHttpRouteMatchPath(exact=exact, regex=regex)
 
@@ -6002,8 +4225,8 @@ class AppmeshGatewayRouteSpecHttpRouteMatchPath:
         regex: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
-        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param regex: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__535f8416152a43ab920965cb48a8a8175fb37749a9c46d14ae9439629b98e330)
@@ -6017,13 +4240,13 @@ class AppmeshGatewayRouteSpecHttpRouteMatchPath:
 
     @builtins.property
     def exact(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def regex(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#regex AppmeshGatewayRoute#regex}.'''
         result = self._values.get("regex")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6132,8 +4355,8 @@ class AppmeshGatewayRouteSpecHttpRouteMatchQueryParameter:
         match: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         if isinstance(match, dict):
             match = AppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch(**match)
@@ -6149,7 +4372,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatchQueryParameter:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#name AppmeshGatewayRoute#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -6160,7 +4383,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatchQueryParameter:
     ) -> typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch"]:
         '''match block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         result = self._values.get("match")
         return typing.cast(typing.Optional["AppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch"], result)
@@ -6239,7 +4462,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatchQueryParameterList(
 class AppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch:
     def __init__(self, *, exact: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5155056e54f0799434ea1a2e06b96095e04f2f3fd1361dab0e0f30665c87c0ee)
@@ -6250,7 +4473,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch:
 
     @builtins.property
     def exact(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.'''
         result = self._values.get("exact")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6354,7 +4577,7 @@ class AppmeshGatewayRouteSpecHttpRouteMatchQueryParameterOutputReference(
     @jsii.member(jsii_name="putMatch")
     def put_match(self, *, exact: typing.Optional[builtins.str] = None) -> None:
         '''
-        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
+        :param exact: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#exact AppmeshGatewayRoute#exact}.
         '''
         value = AppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch(exact=exact)
 
@@ -6441,8 +4664,8 @@ class AppmeshGatewayRouteSpecHttpRouteOutputReference(
         rewrite: typing.Optional[typing.Union["AppmeshGatewayRouteSpecHttpRouteActionRewrite", typing.Dict[builtins.str, typing.Any]]] = None,
     ) -> None:
         '''
-        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
-        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
+        :param target: target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#target AppmeshGatewayRoute#target}
+        :param rewrite: rewrite block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#rewrite AppmeshGatewayRoute#rewrite}
         '''
         value = AppmeshGatewayRouteSpecHttpRouteAction(target=target, rewrite=rewrite)
 
@@ -6460,12 +4683,12 @@ class AppmeshGatewayRouteSpecHttpRouteOutputReference(
         query_parameter: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["AppmeshGatewayRouteSpecHttpRouteMatchQueryParameter", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
-        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
-        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
-        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
-        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
-        :param query_parameter: query_parameter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
+        :param header: header block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#header AppmeshGatewayRoute#header}
+        :param hostname: hostname block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#hostname AppmeshGatewayRoute#hostname}
+        :param path: path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#path AppmeshGatewayRoute#path}
+        :param port: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#port AppmeshGatewayRoute#port}.
+        :param prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#prefix AppmeshGatewayRoute#prefix}.
+        :param query_parameter: query_parameter block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#query_parameter AppmeshGatewayRoute#query_parameter}
         '''
         value = AppmeshGatewayRouteSpecHttpRouteMatch(
             header=header,
@@ -6542,8 +4765,8 @@ class AppmeshGatewayRouteSpecOutputReference(
         match: typing.Union["AppmeshGatewayRouteSpecGrpcRouteMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         value = AppmeshGatewayRouteSpecGrpcRoute(action=action, match=match)
 
@@ -6557,8 +4780,8 @@ class AppmeshGatewayRouteSpecOutputReference(
         match: typing.Union["AppmeshGatewayRouteSpecHttp2RouteMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         value = AppmeshGatewayRouteSpecHttp2Route(action=action, match=match)
 
@@ -6572,8 +4795,8 @@ class AppmeshGatewayRouteSpecOutputReference(
         match: typing.Union["AppmeshGatewayRouteSpecHttpRouteMatch", typing.Dict[builtins.str, typing.Any]],
     ) -> None:
         '''
-        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
-        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
+        :param action: action block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#action AppmeshGatewayRoute#action}
+        :param match: match block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/appmesh_gateway_route#match AppmeshGatewayRoute#match}
         '''
         value = AppmeshGatewayRouteSpecHttpRoute(action=action, match=match)
 
@@ -6602,8 +4825,8 @@ class AppmeshGatewayRouteSpecOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="http2Route")
-    def http2_route(self) -> "AppmeshGatewayRouteSpecHttp2RouteOutputReference":
-        return typing.cast("AppmeshGatewayRouteSpecHttp2RouteOutputReference", jsii.get(self, "http2Route"))
+    def http2_route(self) -> "AppmeshGatewayRouteSpecHttpRouteOutputReference":
+        return typing.cast("AppmeshGatewayRouteSpecHttpRouteOutputReference", jsii.get(self, "http2Route"))
 
     @builtins.property
     @jsii.member(jsii_name="httpRoute")
@@ -6671,38 +4894,20 @@ __all__ = [
     "AppmeshGatewayRouteSpecGrpcRouteOutputReference",
     "AppmeshGatewayRouteSpecHttp2Route",
     "AppmeshGatewayRouteSpecHttp2RouteAction",
-    "AppmeshGatewayRouteSpecHttp2RouteActionOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteActionRewrite",
     "AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname",
-    "AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference",
-    "AppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteActionRewritePath",
-    "AppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix",
-    "AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteActionTarget",
-    "AppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService",
-    "AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteMatch",
     "AppmeshGatewayRouteSpecHttp2RouteMatchHeader",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderList",
     "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteMatchHostname",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteMatchPath",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference",
     "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList",
     "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference",
-    "AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference",
-    "AppmeshGatewayRouteSpecHttp2RouteOutputReference",
     "AppmeshGatewayRouteSpecHttpRoute",
     "AppmeshGatewayRouteSpecHttpRouteAction",
     "AppmeshGatewayRouteSpecHttpRouteActionOutputReference",
@@ -6715,9 +4920,7 @@ __all__ = [
     "AppmeshGatewayRouteSpecHttpRouteActionRewritePrefix",
     "AppmeshGatewayRouteSpecHttpRouteActionRewritePrefixOutputReference",
     "AppmeshGatewayRouteSpecHttpRouteActionTarget",
-    "AppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference",
     "AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService",
-    "AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference",
     "AppmeshGatewayRouteSpecHttpRouteMatch",
     "AppmeshGatewayRouteSpecHttpRouteMatchHeader",
     "AppmeshGatewayRouteSpecHttpRouteMatchHeaderList",
@@ -6998,19 +5201,6 @@ def _typecheckingstub__8a9e6d0ee4b7f8a29be864299fa4898257e11839eb054e34307ded7a3
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__b54ff59cfe3baad02c915968be5a053f772595246473d265932e454093fa39a0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b9ca20e7cb9e201f3610378cf21a423a04a42693765dfd1599803b54767b619a(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteAction],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__c54c563414948f4ba1ec87ed89da70a0b12db85e2daf56652b54cb401d839566(
     *,
     hostname: typing.Optional[typing.Union[AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname, typing.Dict[builtins.str, typing.Any]]] = None,
@@ -7027,60 +5217,9 @@ def _typecheckingstub__87e62c5328e5c8e60371e866d7973ce174a43ac5610c5d35887fd4dba
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__d50f8d08cefa567a2422114c205123ec5cbcda2d1ea6b373df997891eff61370(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fe9125612ba4aa4198be4d4dc597cf801f05443e6ebeab926119cb7fc0067ab6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d972992a4c5163ae3418b3d1c379910524091af3492f8f1528ebc817c1fe17ed(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4c1ac777fe94a623e74bdd9d75b8b077c7a000a4d99e486ca7d83251ebab1019(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__884c097d665f923c5824c4981072f5d5d8eb821f098259124287f12f693e855c(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteActionRewrite],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__e63ad52fecd4936df7fdac6cd46b837f29f7533c127fb15589e5e469f828d533(
     *,
     exact: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__91008bfadbcf1aa8256c0554b2e1f180a2d7b3ef930f3ab299c8ba89ff8a5133(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__53797ef412bc84d53d9a0bfafbfc21271d18d4c253b8cb95b014dac0560e963f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__799b1904bb68f74ee4e2d88b2fbee4ec40d08cd4975844170f6dd7ee83b29e70(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteActionRewritePath],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -7093,31 +5232,6 @@ def _typecheckingstub__22c5f264b887fcba654a7c55e2c638057f7c760ac0e8d42f4157b542b
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__2c8a56538ad123093f49a711efbc34fc2e886592ae10276876f5d478f8cb6196(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__70c0d75c69431458f2ca3ee15a987f07c82908e05b6d163b0393396362d67512(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9e0e94836e8e777525252704aa30cd8342a498751db6bec83c3d094931f0cd3d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6e640208b87e4103b661d91366165c86d2dc7e51a6ac152db0f3afe85daa0369(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d23ae279732eb4d457d545234e75092a216323410c89b2b1527d342e34e10c1c(
     *,
     virtual_service: typing.Union[AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService, typing.Dict[builtins.str, typing.Any]],
@@ -7126,47 +5240,9 @@ def _typecheckingstub__d23ae279732eb4d457d545234e75092a216323410c89b2b1527d342e3
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__35ba16721fe7ad03d7efb6ff0518554aeb9945827248ad825acef2a3f24c4f43(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b0dd2796c2e826d724212e5920e4108b0b11a869f55feb9fcd05ebff0438b6d8(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e10e2905098d210e913764992ad2d2469fbb4bad7e18be1580bc15a4280501fc(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteActionTarget],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__fe54f39c40d22adc366e2a748ba11fdab06a7ef19279d2ffe3fd25dfe39d02aa(
     *,
     virtual_service_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fe169db7ec1265d8a7526ee4d327bb087d30742ea095dd839d14f51853e2b325(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5ad1f008a33f95b9c12256e5606f10e19027625be6ca1065095f7477787f71a8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9091629b50fbeca94ef48ec60d49c86d906e2cd13343c38dfbaff6cd41c20d47(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -7192,26 +5268,6 @@ def _typecheckingstub__d785e8a03019ef300851e67124eae3cf06785469edeaa7db858b7e19f
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__cf5788a8a2df7b151ab73f745bc5e7cc81cf11a99e5b4ae39a0c566a7373945d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__429bca5fdc5ce8b4d73d2e48594ac754b94f781895a4be2fc5dc07829ee7689f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2ee06470aafe08ad9fd540f4d8084b4458b49621a3e7ef6f2a0821f8bc79257b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[AppmeshGatewayRouteSpecHttp2RouteMatchHeader]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__e5bf33544b07b4f593c9f07d57b35e35c9c7e6189e656c3f2e519daa2399fd96(
     *,
     exact: typing.Optional[builtins.str] = None,
@@ -7219,43 +5275,6 @@ def _typecheckingstub__e5bf33544b07b4f593c9f07d57b35e35c9c7e6189e656c3f2e519daa2
     range: typing.Optional[typing.Union[AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange, typing.Dict[builtins.str, typing.Any]]] = None,
     regex: typing.Optional[builtins.str] = None,
     suffix: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c49a663c7fe1854ba52c8a1a63d50e629cd54633375481c566c7394fd525234e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d670dd5f6d208251ab061a2949e587376712333cea775d5bda1974033592e998(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dd906d687ec9e35e108c2eb29f45cb472a2b42bff4c0672b064f2e3200355163(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6fde6990f369288d9e20153edc39ec1f97948df0bacd62324518ec6381d2aa85(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a7bdd536da8e658c3e54798b5c769783ea7a252b8e17d114834a0ba460c02151(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__82b32324d2aff42bb40c86b5e9012d4d375335ef26a40179c3e357a80339286f(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -7268,124 +5287,10 @@ def _typecheckingstub__fcc2945d86f27725c86196ccf3ef2b16ae33d61a5f152899cc72cb5bb
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__886c39c40f8038d364d0120cacd3a6bc2fe098e2e224f2cba75c643029023839(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ace3afb3d4995692cfd7df2898bd80ec3368a586c48eae93410c5690275e7d1c(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9af5b3b4dea80720fb548557662fe8fa131fc6a5ea69b024fb4daab109b49454(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__23b9650bf8d0ca459abaf691573c13a41491f008e4de69a83771da29d622a1ee(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c8ac99d0ea7d7990e2934d027af1d92ae2b0b3ffedfd8a29f0f4f679feb25ca5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f53b4fcad053a0d9c7bc7e16632b23ff414bab3bbcea1abcdd86f7fcc0bf32a4(
-    value: typing.Union[builtins.bool, _cdktn_78ede62e.IResolvable],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3e803319e58efe0010bd6239df5aa00f1e31af7769dac355fb5fb7ac518df264(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a7e957750cfd0e6fdf96d557812a9bc2260f4dfee533b927639735314213ff63(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, AppmeshGatewayRouteSpecHttp2RouteMatchHeader]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2dbdb201bf33e07408e5372be866a244d6c00a798c28188768dbb170d7fa4585(
     *,
     exact: typing.Optional[builtins.str] = None,
     suffix: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a86f7add122516887ce551d363bafce0779b0eb89015a78f170cef97514b11ea(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8cd9f2dc0e1a721141b5a59d1413a0d3fb60b2a39bb92639dd4da21a2b1ba847(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7c9de98c27506e552826c3518cae1d26eb6ac806c91015f3c33ed409f01e3e79(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7b8de4acb8e4c1b56e33a8b1360fa243bf2fd1db9c88912e06f3e0c0259bdd1f(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteMatchHostname],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9fe8805ff8f62384bced1984c9fd98182845eeddb8017e9910254d689eb86d8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3f0f82f4b4950a7c85f3376529bf2593142f58316c807b448592aa0d67e5993e(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[AppmeshGatewayRouteSpecHttp2RouteMatchHeader, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5be668200bc09c3fb7973c6058d3cdd3c9ac333acbd0bac92b3ab55bfc1cb00e(
-    value: typing.Union[_cdktn_78ede62e.IResolvable, typing.Sequence[typing.Union[AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter, typing.Dict[builtins.str, typing.Any]]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ebe8ed75fd4b433157349a94cb13b34453703b8408b8b58390612d40b3a80fe3(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d4345e0496395986271436ffae44294b1bfdf18c3f3c0e9b8a8faa61eabb7425(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d56a42f415c0ccecb84872ca6a53f5e8d5e7aa2193877dca7203bd25f706262d(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteMatch],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -7398,31 +5303,6 @@ def _typecheckingstub__0a8c1a61794ebc6f6d684c218fef9d373333f2f7c3f0c4b81f6ba246b
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__111643caefbaa692891573213698da1d5168242748f10be78a72743ae5e06012(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7b602a7d6440c662782cc93cc3981fbe8d5b1b1cce029c3b9f6d85977149266a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f11dfafeed0923fad72d823cd1c06b26147849b2820ad03e46ef25369d216aba(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__81186c21c0dcf9e2d3ca75aabd738ceedd68ea91792304d98ee05a254fc9d2a8(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteMatchPath],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__7afbea58c03f88afbb4b54bcff6a4675bca35e13e7212186aa7318461eaa1212(
     *,
     name: builtins.str,
@@ -7431,82 +5311,9 @@ def _typecheckingstub__7afbea58c03f88afbb4b54bcff6a4675bca35e13e7212186aa7318461
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__6ae14a8ce49c6d1f7b67ecd4acd1e78df16e6bb4e7dd5e5a4ab442ecdc1c7a01(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b490c6ae8297a16bc39e4749b6b0d9a5e07fa1beba2b94409bae0cea332a30b7(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d4ce10d9f4f5d8b20b94e68430cc3d1eb5968e1477f2abd5e26872e1b1e153ed(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__42d16adbbe304128f8651d3f6e64f9e816511d6545b6527e4be261112bd3350c(
     *,
     exact: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9a882724e491bca091b2facdd69dac5514700a45b88ff73216db7e6fc27bcd41(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__578ed17c0d4cbec2f78ab3e310c4735b3ee6d0fbc8a99d3dbfe4caf07753319b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bb932b8b1f03e13e52ff99c3183a284fbbf94d5161d0d7dd2e53f940bfac1dc3(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cfef4e9ad040557f336ff4c5cadf93ad3c8c674ed49a6170b88ab8e155911f8d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e3c157f7919f619f774a8b2ad48d0b79f8adc82ca5c66fe36aef4208f30911fc(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fadaea8d2aa5d5b5eae3ef48f10ea294439000bfe589cb97521a04be9fe79473(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, AppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7476e00e4c0834a840dbc84e04575f621d350cd569d73bde3fd5d0089e098e90(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7bf9e4017efb65bfb30ea999d7c2a643753edb48521f2166a976f61a3afdfd9b(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttp2Route],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -7655,47 +5462,9 @@ def _typecheckingstub__835377e4110bb8bdfc923ee342d05e943cd49fe23968d7ead8df31788
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__db6df76a224767b7337a9f3c6202c5be2a8f131da46ee47bf04cb3008568b7d2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dcefcaaf56ef41cb70c8a837b1749f78b81b5f30ad295007bab703db1b867676(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a2b29e566ca044c2a8f6fb73645bcf99f823254a5aa8202e82be3e813a17ba41(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttpRouteActionTarget],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__b3fc95db68cd1d66fa61b6cb270fc24f4ed497da3ec5f55d5a8963c0a582b1fa(
     *,
     virtual_service_name: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__244dbb7167bf8224559e071d78d334138189116253a1458f47fab3a7ab7383b2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c5e35f2f9306d81002cf00fafcfa570589cd9a4962799d26bc9897ffa083bf83(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4f1df972c444ecdec022426761bd0ab9cc1ad94687910942c76fbb1f3d724c78(
-    value: typing.Optional[AppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService],
 ) -> None:
     """Type checking stubs"""
     pass

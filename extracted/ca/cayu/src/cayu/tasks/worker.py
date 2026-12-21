@@ -146,6 +146,7 @@ from cayu.tasks._terminalization import (
     _keep_store_loss_recognizable,
     _settle_claim_or_requested_cancellation,
     _task_terminalization_error_is_acknowledgement_ambiguous,
+    _terminalize_claimed_task,
     _terminalize_claimed_task_or_detect_peer_winner,
     settle_task_retry_attempt_with_retry,
 )
@@ -752,7 +753,10 @@ async def run_task_worker(
       gets a durable cancellation request (code ``task_handler_timeout``) that
       settles when it returns. The limit is
       :class:`cayu.deadlines.HandlerTimeLimit`, which a hand-written worker can
-      use on its own. The limit ends one handler call, not the work: an
+      use on its own. A handler can also wrap its own work in a shorter one, for
+      example one per task type or input; when that limit ends the handler, the
+      task fails with the same evidence, and a task with a retry policy records a
+      retryable failed attempt. The limit ends one handler call, not the work: an
       application that creates a new task for the same event should pass
       ``TaskCreate(retry_key=...)`` so the key's ``TaskRetryBudget`` stops it.
       A task's event budget also ends its handler when it runs out. Tasks
@@ -2006,27 +2010,48 @@ async def _handle_with_heartbeat_owned(
                 )
             terminalization_label = "cancellation" if retry_cancellation_requested else "deadline"
             if retry_cancellation_requested and task.retry_series is None:
-                # The heartbeat may still be renewing (cancellation can win before dispatch,
-                # with no handler to stop it); the write presents the claim's generation,
-                # which renewals keep.
-                current = await task_store.load_task(task.id)
-                if current is None:
-                    raise RuntimeError(
-                        "Task cancellation lost its store-authoritative task after handler "
-                        "quiescence."
+
+                async def settle_ordinary_cancellation() -> None:
+                    # The heartbeat may still be renewing (cancellation can win before dispatch,
+                    # with no handler to stop it); the write presents the claim's generation,
+                    # which renewals keep.
+                    # The write has bounded retries, but the shielded lookup needs its own bound.
+                    deadline_s = max(float(lease_seconds), _MIN_TASK_DISPOSITION_DEADLINE_S)
+                    async with asyncio.timeout(deadline_s):
+                        current = await task_store.load_task(task.id)
+                    if current is None:
+                        raise RuntimeError(
+                            "Task cancellation lost its store-authoritative task after handler "
+                            "quiescence."
+                        )
+                    if (
+                        current.status is TaskStatus.CANCELLED
+                        and current.claim_generation == lease_authority.claim_generation
+                    ):
+                        # An attached session can settle the request as its handler exits.
+                        return
+                    request = _task_cancellation_terminalization_request(
+                        current,
+                        worker_id=worker_id,
+                        claim_generation=lease_authority.claim_generation,
                     )
-                request = _task_cancellation_terminalization_request(
-                    current,
-                    worker_id=worker_id,
-                    claim_generation=lease_authority.claim_generation,
-                )
-                if request is None:
-                    raise RuntimeError(
-                        "Task cancellation lost its durable request after handler quiescence."
+                    if request is None:
+                        raise RuntimeError(
+                            "Task cancellation lost its durable request after handler quiescence."
+                        )
+                    await _terminalize_claimed_task_or_detect_peer_winner(
+                        task_store,
+                        request,
                     )
-                await _terminalize_claimed_task_or_detect_peer_winner(
-                    task_store,
-                    request,
+
+                (
+                    _receipt,
+                    retry_elapsed_cancellation,
+                ) = await _complete_task_retry_terminalization_resisting_cancellation(
+                    settle_ordinary_cancellation(),
+                    label="cancellation",
+                    cancellation_baseline=cancellation_baseline,
+                    owner_cancellation=retry_elapsed_cancellation,
                 )
                 ownership_settled = True
                 if retry_elapsed_cancellation is not None:
@@ -2121,6 +2146,23 @@ async def _handle_with_heartbeat_owned(
                         pending=pending_runtime_task_failure,
                     )
                     handler_error = None
+                    return
+                own_limit = _handlers_own_time_limit(handler_error, time_limit)
+                if own_limit is not None:
+                    # A HandlerTimeLimit the handler set itself ended it: the same
+                    # evidence, and the same retryable attempt, as the worker's.
+                    handler_error = None
+                    await _fail_task_for_handler_time_limit(
+                        app,
+                        task_store,
+                        task,
+                        worker_id,
+                        own_limit,
+                        None,
+                        lease_authority,
+                        event_state=event_state,
+                        own_limit=True,
+                    )
                     return
                 if time_limit is not None and time_limit.expired:
                     fail = _fail_task_for_handler_time_limit(
@@ -2807,10 +2849,16 @@ async def _fail_task_for_handler_time_limit(
     lease_authority: _TaskLeaseAuthority,
     *,
     event_state: TaskRetryKeyState | None = None,
+    own_limit: bool = False,
 ) -> None:
-    """Fail a task whose handler outlived its time limit; log it if the failure landed."""
+    """Fail a task whose handler outlived its time limit; log it if the failure landed.
 
-    payload = _handler_time_limit_failure_payload(app, time_limit, handler_error)
+    ``own_limit`` says the handler set ``time_limit`` itself, around its own work.
+    """
+
+    payload = _handler_time_limit_failure_payload(
+        app, time_limit, handler_error, own_limit=own_limit
+    )
     note = ""
     if time_limit.source == "task_event":
         payload["code"] = "event_elapsed_exhausted"
@@ -5575,6 +5623,7 @@ async def _settle_pending_runtime_task_failure_owner(
         # Keep the elected failure mutation unchanged, but fence cancellation by
         # the stable claim: heartbeats may renew its lease during settlement.
         cancellation_claim_generation=lease_authority.claim_generation,
+        terminalize_cancellation=_terminalize_worker_cancellation,
     )
     expected_status = TaskStatus.CANCELLED if settled_by_cancellation else TaskStatus.FAILED
     if (
@@ -5923,13 +5972,16 @@ async def _enforce_task_retry_deadline_resisting_cancellation(
     )
 
 
+_TerminalResult = TypeVar("_TerminalResult")
+
+
 async def _complete_task_retry_terminalization_resisting_cancellation(
-    terminalization: Awaitable[TaskRetrySettlementResult | None],
+    terminalization: Awaitable[_TerminalResult],
     *,
     label: str,
     cancellation_baseline: int,
     owner_cancellation: asyncio.CancelledError | None,
-) -> tuple[TaskRetrySettlementResult | None, asyncio.CancelledError | None]:
+) -> tuple[_TerminalResult, asyncio.CancelledError | None]:
     """Finish an owned terminal write before redelivering caller cancellation."""
 
     owner_task = asyncio.current_task()
@@ -6117,18 +6169,47 @@ def _task_failure_payload(app: CayuApp, exc: Exception) -> dict[str, Any]:
     }
 
 
+def _handlers_own_time_limit(
+    handler_error: Exception, worker_limit: HandlerTimeLimit | None
+) -> HandlerTimeLimit | None:
+    """The limit the handler set itself that ended it, or ``None``.
+
+    A worker limit in its grace period only refuses new runs, so a shorter limit can
+    still be what ended the handler. Once the worker's limit cancelled the handler, or
+    the task's event ran out, that is the reason. A ``TaskGroup`` in the handler wraps
+    the error; a group that holds any other failure is an ordinary one.
+    """
+
+    limits = [
+        part.time_limit if isinstance(part, ExecutionDeadlineExceeded) else None
+        for part in iter_exception_tree(handler_error)
+        if not isinstance(part, BaseExceptionGroup)
+    ]
+    if not limits or any(limit is None or limit is worker_limit for limit in limits):
+        return None
+    raised_by = limits[0]
+    if worker_limit is not None and (
+        worker_limit.cancelled or (worker_limit.source == "task_event" and worker_limit.expired)
+    ):
+        return None
+    return raised_by
+
+
 def _handler_time_limit_failure_payload(
     app: CayuApp,
     time_limit: HandlerTimeLimit,
     handler_error: Exception | None,
+    *,
+    own_limit: bool = False,
 ) -> dict[str, Any]:
     """Describe a handler call that outlived its time limit, before a store await."""
 
+    subject = "Work the task handler limited itself" if own_limit else "The task handler"
     message = (
-        f"The task handler did not finish within its {time_limit.timeout_s:g}s time "
+        f"{subject} did not finish within its {time_limit.timeout_s:g}s time "
         "limit and was cancelled."
         if time_limit.cancelled
-        else f"The task handler passed {time_limit.soft_timeout_s:g}s of its "
+        else f"{subject} passed {time_limit.soft_timeout_s:g}s of its "
         f"{time_limit.timeout_s:g}s time limit, after which new runs are refused, and "
         "stopped without settling the task."
     )
@@ -6158,6 +6239,24 @@ def _redact_and_bound_task_failure_text(app: CayuApp, value: str) -> str:
         return redacted_value
     keep = _MAX_TASK_FAILURE_MESSAGE_BYTES - len(_TASK_FAILURE_TRUNCATION_MARKER.encode())
     return encoded_value[:keep].decode("utf-8", "ignore") + _TASK_FAILURE_TRUNCATION_MARKER
+
+
+async def _terminalize_worker_cancellation(
+    task_store: TaskStore, request: TaskTerminalizationRequest
+) -> Task:
+    """Join the cancellation write when a handler failure loses to an operator request."""
+
+    owner = asyncio.current_task()
+    assert owner is not None
+    terminal, cancellation = await _complete_task_retry_terminalization_resisting_cancellation(
+        _terminalize_claimed_task(task_store, request),
+        label="cancellation",
+        cancellation_baseline=owner.cancelling(),
+        owner_cancellation=None,
+    )
+    if cancellation is not None:
+        raise cancellation
+    return terminal
 
 
 async def _safe_fail_payload(
@@ -6231,6 +6330,7 @@ async def _safe_fail_payload(
                     claim_generation,
                 ),
             ),
+            terminalize_cancellation=_terminalize_worker_cancellation,
         )
         if peer_terminalization_won:
             return False

@@ -16,7 +16,8 @@ class GuestPostSiteOffersItem:
     """
     Attributes:
         type_ (None | str | Unset):
-        name (None | str | Unset):
+        name (None | str | Unset): The offer's name. On a `press_release_syndication` site every offer is named "Press-
+            release (PR) style placement", never "Guest post"; `type` keeps the feed's code.
         price_minor (int | None | Unset):
     """
 

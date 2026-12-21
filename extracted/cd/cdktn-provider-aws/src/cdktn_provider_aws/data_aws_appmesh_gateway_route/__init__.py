@@ -1,7 +1,7 @@
 r'''
 # `data_aws_appmesh_gateway_route`
 
-Refer to the Terraform Registry for docs: [`data_aws_appmesh_gateway_route`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route).
+Refer to the Terraform Registry for docs: [`data_aws_appmesh_gateway_route`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class DataAwsAppmeshGatewayRoute(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRoute",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route aws_appmesh_gateway_route}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route aws_appmesh_gateway_route}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class DataAwsAppmeshGatewayRoute(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route aws_appmesh_gateway_route} Data Source.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route aws_appmesh_gateway_route} Data Source.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#mesh_name DataAwsAppmeshGatewayRoute#mesh_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#name DataAwsAppmeshGatewayRoute#name}.
-        :param virtual_gateway_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#virtual_gateway_name DataAwsAppmeshGatewayRoute#virtual_gateway_name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#id DataAwsAppmeshGatewayRoute#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#mesh_owner DataAwsAppmeshGatewayRoute#mesh_owner}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#region DataAwsAppmeshGatewayRoute#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#tags DataAwsAppmeshGatewayRoute#tags}.
+        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#mesh_name DataAwsAppmeshGatewayRoute#mesh_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#name DataAwsAppmeshGatewayRoute#name}.
+        :param virtual_gateway_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#virtual_gateway_name DataAwsAppmeshGatewayRoute#virtual_gateway_name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#id DataAwsAppmeshGatewayRoute#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#mesh_owner DataAwsAppmeshGatewayRoute#mesh_owner}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#region DataAwsAppmeshGatewayRoute#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#tags DataAwsAppmeshGatewayRoute#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class DataAwsAppmeshGatewayRoute(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the DataAwsAppmeshGatewayRoute to import.
-        :param import_from_id: The id of the existing DataAwsAppmeshGatewayRoute that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing DataAwsAppmeshGatewayRoute that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the DataAwsAppmeshGatewayRoute to import is found.
         '''
         if __debug__:
@@ -358,13 +358,13 @@ class DataAwsAppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#mesh_name DataAwsAppmeshGatewayRoute#mesh_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#name DataAwsAppmeshGatewayRoute#name}.
-        :param virtual_gateway_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#virtual_gateway_name DataAwsAppmeshGatewayRoute#virtual_gateway_name}.
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#id DataAwsAppmeshGatewayRoute#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#mesh_owner DataAwsAppmeshGatewayRoute#mesh_owner}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#region DataAwsAppmeshGatewayRoute#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#tags DataAwsAppmeshGatewayRoute#tags}.
+        :param mesh_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#mesh_name DataAwsAppmeshGatewayRoute#mesh_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#name DataAwsAppmeshGatewayRoute#name}.
+        :param virtual_gateway_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#virtual_gateway_name DataAwsAppmeshGatewayRoute#virtual_gateway_name}.
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#id DataAwsAppmeshGatewayRoute#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param mesh_owner: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#mesh_owner DataAwsAppmeshGatewayRoute#mesh_owner}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#region DataAwsAppmeshGatewayRoute#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#tags DataAwsAppmeshGatewayRoute#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -480,28 +480,28 @@ class DataAwsAppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def mesh_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#mesh_name DataAwsAppmeshGatewayRoute#mesh_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#mesh_name DataAwsAppmeshGatewayRoute#mesh_name}.'''
         result = self._values.get("mesh_name")
         assert result is not None, "Required property 'mesh_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#name DataAwsAppmeshGatewayRoute#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#name DataAwsAppmeshGatewayRoute#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def virtual_gateway_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#virtual_gateway_name DataAwsAppmeshGatewayRoute#virtual_gateway_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#virtual_gateway_name DataAwsAppmeshGatewayRoute#virtual_gateway_name}.'''
         result = self._values.get("virtual_gateway_name")
         assert result is not None, "Required property 'virtual_gateway_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#id DataAwsAppmeshGatewayRoute#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#id DataAwsAppmeshGatewayRoute#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -511,7 +511,7 @@ class DataAwsAppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def mesh_owner(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#mesh_owner DataAwsAppmeshGatewayRoute#mesh_owner}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#mesh_owner DataAwsAppmeshGatewayRoute#mesh_owner}.'''
         result = self._values.get("mesh_owner")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -519,14 +519,14 @@ class DataAwsAppmeshGatewayRouteConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#region DataAwsAppmeshGatewayRoute#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#region DataAwsAppmeshGatewayRoute#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/appmesh_gateway_route#tags DataAwsAppmeshGatewayRoute#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/data-sources/appmesh_gateway_route#tags DataAwsAppmeshGatewayRoute#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1157,97 +1157,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteAction:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__06e07a3c7c120ff22ea57933cc82ea867848719ec9180f8a60fdd9cfca8b171a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e689d3cb934109e7ff77b830cdc2a723014edb09785bf31b19684b5d38b477a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7a964dff46a07f8d9b0fe89d09b544306bc194822a2f6b488698f0f630f09196)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="rewrite")
-    def rewrite(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteList", jsii.get(self, "rewrite"))
-
-    @builtins.property
-    @jsii.member(jsii_name="target")
-    def target(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetList", jsii.get(self, "target"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteAction"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteAction"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteAction"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__325bdb5f6c073ed62109321d35ca5dd2e0b56d586d42d86535f1eb2b4a86dc34)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewrite",
     jsii_struct_bases=[],
@@ -1290,192 +1199,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__170965626b226f83749ad062a737a5fbdcfb1f352b6f10eb7bf6d311580f7ed2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dee48ba42601defa1c11fb0228533ad268ea340ea5cc4c5fa69aeccc8a8b6266)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e3181635b28907c4c0b2cd9396a967e904afce709614d41d87f1791fb46ecab9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultTargetHostname")
-    def default_target_hostname(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "defaultTargetHostname"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__49470b060601b121aac6aeee7542f4be5cfc2caa530b434d4e7afe679e6807eb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6e82b2f2e374b22f12a07993b49013679f2c56e25a5a58c28fbe64262438aeac)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8584f84afb9a32f021f98aa3eafc1a613b76fc24d9c4560d27a43ed6cc608a64)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5430c9a2a7300844e6dfca7b68d18f2e6600ce02321483cf8afcf1f55f2146cd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="hostname")
-    def hostname(
-        self,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameList", jsii.get(self, "hostname"))
-
-    @builtins.property
-    @jsii.member(jsii_name="path")
-    def path(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathList", jsii.get(self, "path"))
-
-    @builtins.property
-    @jsii.member(jsii_name="prefix")
-    def prefix(
-        self,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixList", jsii.get(self, "prefix"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewrite"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewrite"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewrite"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ced728ad91456d3c5a3d33201005b0269782b54957a78a9f4fda593fb5e6fbce)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePath",
     jsii_struct_bases=[],
@@ -1495,92 +1218,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePath:
         return "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePath(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b859f56abe0f5818227ebc391eaedd2cccb241ca8c38321bf0499fad5ee32d03)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6ddfc512c416af45b4c0e9506aedf0d0ff8d6a2e363185041435a4129f776f07)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e05f4214072a3228608dcab1e1a9b499700dfce8128ac38aef3ced8cd167792e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePath"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePath"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePath"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e606e0dc20f91b4885a3fd7614c04633371db9f9325ee9366f04ceffc13410b7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1604,97 +1241,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf1a4d955aa33830ba7f5152e974613eecd3e08b1286edb84086cb671eb61d0e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__107e3258d93efea8bffffeb0daffa91fe9a764c250fcdf1320d37faac40bc49c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d878f4188a1d505ff7fc7770e6b453ec2418714dd23d601d529c7c1e39545e76)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="defaultPrefix")
-    def default_prefix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "defaultPrefix"))
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7a168bb77377883c47f7ea984e92440b204676f9190a4a0bdbe94c16067a5f1e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTarget",
     jsii_struct_bases=[],
@@ -1716,99 +1262,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTarget:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9cf00183fdd2cf9c273bda22b5ffa69b2c91a10e90ff0a4231962820d8f97156)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6d5c8cd6783b8f9dccff030aa228842a1b76fff3b08778b7bd8303ab8d0e1732)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__91b7244c963741cb5fbcdf007f026f9cd29e4549a52737738afe101f8fd86f65)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualService")
-    def virtual_service(
-        self,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceList", jsii.get(self, "virtualService"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTarget"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTarget"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTarget"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5770b924a8aead94b2d1ac225494991c38b8930d00cdb177f571498d1c278c93)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService",
     jsii_struct_bases=[],
@@ -1828,129 +1281,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService:
         return "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__38831e0298469482e13cdf6601c7db7965cf15460da94af2438ab7105149929d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__17ed605a2c1620da50e27433d29816018dfa1efa36d3d94de9f3c1fd7a0d4abc)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5582fae5562c4590bedbbebc94f698bcc66a4cdf0bb7a1fe76a1a2f82568088c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualServiceName")
-    def virtual_service_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "virtualServiceName"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__838b727f49656af90411c4923ff3b7b4fb7303e2a4c3b3d30e1d517b75bbfd2d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__759cc0ab2c1e049cf94689787fc2748ab1d5fc178fcace683a0346d7d36e79f4)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f74f22d5c79ebcd77fbdf49483e6308146c38df5b1dee1352d0b3d43a3881b4e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteOutputReference", jsii.invoke(self, "get", [index]))
 
 
 @jsii.data_type(
@@ -1995,43 +1325,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeader:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5014e974ed139e95f18f4ea0bf1e2699d4c0ae1f2f1a8934dd48c8299bcea8a3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6fa2352d9afb0dfdcc066d7f3f27d490b9f8b6418d0cd4cc33aa933dc8e7eb9e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference", jsii.invoke(self, "get", [index]))
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch",
     jsii_struct_bases=[],
@@ -2051,114 +1344,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch:
         return "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6e1ba8235a8af5019879fbbd0e9364e24fefcaff2bb0138a290580559e28cd5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__20c86af38cb3fc69e831b243ade98434cba8e3d89f3b77a98a11790a06c62af8)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cee455ec89b5e6285abb2fde675ae7d32a8e94493edb971739f4bdbc5283928c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @builtins.property
-    @jsii.member(jsii_name="prefix")
-    def prefix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "prefix"))
-
-    @builtins.property
-    @jsii.member(jsii_name="range")
-    def range(
-        self,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeList", jsii.get(self, "range"))
-
-    @builtins.property
-    @jsii.member(jsii_name="regex")
-    def regex(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "regex"))
-
-    @builtins.property
-    @jsii.member(jsii_name="suffix")
-    def suffix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "suffix"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4b0bb623d5782987e56929ea42b9c23767663b358451601490948041893e6802)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2182,156 +1367,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__776bd701e28f7d03ebfb1c0eca86f55cd33c90728172921ec06f135a2e0d1ecc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f66da0181e674858da1e406eba2b085558f4ecb6fb56aa4976517f8556349d47)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9788093190ce307fb3b84c01a460fb0155411d53bf16452def5d14bf94081c82)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="end")
-    def end(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "end"))
-
-    @builtins.property
-    @jsii.member(jsii_name="start")
-    def start(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "start"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__51a3261f755e0f1089c1a948883793283a642de45ee114181c4e0f4f8aa3a557)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8da71b7d0f46eb112a284d6b93a650e58d95ee746f2ba8d7c95d98c7a6d30b83)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="invert")
-    def invert(self) -> "_cdktn_78ede62e.IResolvable":
-        return typing.cast("_cdktn_78ede62e.IResolvable", jsii.get(self, "invert"))
-
-    @builtins.property
-    @jsii.member(jsii_name="match")
-    def match(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchList", jsii.get(self, "match"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeader"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeader"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeader"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c12cdd76d0e675fabc6b1c45403ec8de2e8abed6f0d8a7724be9f0cb675fc321)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostname",
     jsii_struct_bases=[],
@@ -2351,210 +1386,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostname:
         return "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostname(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1235f8166c3a5b555a65421d0b866c369d1a56529375d78933c9bc87b927c37e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__09f89bc8e68c7555de5a5f3c79cb4c8e259d73055f5c36cda0f02e5700f963b0)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d94631f013d037d4c745ccfee1ca563358a7091de006d31440fe779a164df38f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @builtins.property
-    @jsii.member(jsii_name="suffix")
-    def suffix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "suffix"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostname"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostname"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostname"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e15a8b3aa8480a19319c9ecff650ff6fa49df2203835b8c94016146b7f8c8f62)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c93e83874caaae33c3f5c35031898637e50893f1757c5c74120366d34138a8c5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__487db17024aab6284a1703da63100a950d598e079c740423515ff75d8ac3a081)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f62d4097fc34ecd05db210ba737826a899dfa5370761e221a88434954f405582)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="header")
-    def header(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderList", jsii.get(self, "header"))
-
-    @builtins.property
-    @jsii.member(jsii_name="hostname")
-    def hostname(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameList", jsii.get(self, "hostname"))
-
-    @builtins.property
-    @jsii.member(jsii_name="path")
-    def path(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathList", jsii.get(self, "path"))
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @builtins.property
-    @jsii.member(jsii_name="prefix")
-    def prefix(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "prefix"))
-
-    @builtins.property
-    @jsii.member(jsii_name="queryParameter")
-    def query_parameter(
-        self,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList", jsii.get(self, "queryParameter"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatch"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78021945f197d4df0e3f460539fb06c751907a12a01dfbc14c09aa19f423b058)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2578,97 +1409,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPath:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9e09de6d88d816b73f4e44d4fb5fd99cbc530257373204f32a1973c4671cfc39)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fafc9ace24db8010ebab2a20ee5d871a30d2817275e81f5979b68f812d784723)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ac47cd6c918291c17bfc025dd01684c23d710cd501c24f18a8fb6c164dbe74d5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @builtins.property
-    @jsii.member(jsii_name="regex")
-    def regex(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "regex"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPath"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPath"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPath"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e465258daf81b6187b116cfad0fa0adfa4fb20d7b22cc5e6103d392045c71ee9)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter",
     jsii_struct_bases=[],
@@ -2690,43 +1430,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__95b95fead48c90543370134fba03edc301cd73d23897b56708f0b7641574007b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3e54a0aeb736fded23527183687cfdfe5230883ff330ec7547b8b319d087e1e0)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference", jsii.invoke(self, "get", [index]))
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch",
     jsii_struct_bases=[],
@@ -2746,202 +1449,6 @@ class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch:
         return "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d615b4067931863d06faece4cff36c54fdf5db7983133db2e758b2be3c98a47)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24822392cb65369f4b9d37f5f34d976166f578cdd401a68d6095354761d7ce41)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cbffd972b9c8eb2b667f4cc77b05a8e22e12c7f151483e4c6f7049e9871b3c53)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b27f393a1662861158e5bd22a19493599ab8d0c583e40637f4c7851545fe1b11)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__10b3b1379f6bc8731ad34261489df6af539194654aacc68c270cdcc695292eb3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="match")
-    def match(
-        self,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchList", jsii.get(self, "match"))
-
-    @builtins.property
-    @jsii.member(jsii_name="name")
-    def name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "name"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__87f4ac85e1459b5e0ff566d4a726ad81570b666b2a03cc7cdd37fa1d35774971)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class DataAwsAppmeshGatewayRouteSpecHttp2RouteOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttp2RouteOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dc0a78c2448311ceb455b6e06a55f6f0efc356710959785d695f58c8a4e703de)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="action")
-    def action(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteActionList", jsii.get(self, "action"))
-
-    @builtins.property
-    @jsii.member(jsii_name="match")
-    def match(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchList", jsii.get(self, "match"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2Route"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2Route"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttp2Route"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c732ed5e101fb2047fbfe01721211874a7da418dd1be9c239cded9cee1ba2d5a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3056,8 +1563,8 @@ class DataAwsAppmeshGatewayRouteSpecHttpRouteActionOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="target")
-    def target(self) -> "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetList", jsii.get(self, "target"))
+    def target(self) -> "DataAwsAppmeshGatewayRouteSpecGrpcRouteActionTargetList":
+        return typing.cast("DataAwsAppmeshGatewayRouteSpecGrpcRouteActionTargetList", jsii.get(self, "target"))
 
     @builtins.property
     @jsii.member(jsii_name="internalValue")
@@ -3545,99 +2052,6 @@ class DataAwsAppmeshGatewayRouteSpecHttpRouteActionTarget:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__171c34f039b3d9e78129e6030abb7362c40bd6d8d944000011c8d6f012ea19f3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78574b5b06ba85f04af026e22497f2187b1d2bce743a4fb56bc7ce8dd19938dd)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__94be587f9a9c6e7a5326531b8b397aaa7d26e3ba19f72a244762eb1226f827b1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="port")
-    def port(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "port"))
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualService")
-    def virtual_service(
-        self,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceList", jsii.get(self, "virtualService"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttpRouteActionTarget"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttpRouteActionTarget"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttpRouteActionTarget"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2c3c53656f72282b8c8c1341dd7e9f99225670888a9822e7a316674c2499089c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService",
     jsii_struct_bases=[],
@@ -3657,92 +2071,6 @@ class DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService:
         return "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6dd9054a87a7e3c3818ce1db4262896ca1a8f217b3aae1e4939e2089115a9f43)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee6a719fb2a79bcbdb9873a23dca1748f1d64199d03c3c8bd4c6a7e98a716513)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ec18f3090b15ec1399b27c1e727a9eec037570afa879d62f58303e69b061898e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="virtualServiceName")
-    def virtual_service_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "virtualServiceName"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bde1d8f7df573769424c3e455a6222384738390d2ce2feadd1c354d19dd71697)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class DataAwsAppmeshGatewayRouteSpecHttpRouteList(
@@ -4577,92 +2905,6 @@ class DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch:
         )
 
 
-class DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a32d9379de3c6e7bb6a42c33b642c8704dc46f6b4e23693dd621d417563960a7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__191cb925a873bebf4112fb2d94c3e16b3174c5acbd4c01a0363ac9bd73f0f70e)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchOutputReference", jsii.invoke(self, "get", [index]))
-
-
-class DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.dataAwsAppmeshGatewayRoute.DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8dfb9440e66481f6df8135da371c47f5d47db43e88e13ed21f4d0095e78954c9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="exact")
-    def exact(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "exact"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch"]:
-        return typing.cast(typing.Optional["DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1c450d53e939c52f72d90343a66c82c5c91c2e53e7599435607593a6342ddc31)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 class DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterOutputReference(
     _cdktn_78ede62e.ComplexObject,
     metaclass=jsii.JSIIMeta,
@@ -4691,10 +2933,8 @@ class DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="match")
-    def match(
-        self,
-    ) -> "DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchList", jsii.get(self, "match"))
+    def match(self) -> "DataAwsAppmeshGatewayRouteSpecHttpRouteActionRewritePathList":
+        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttpRouteActionRewritePathList", jsii.get(self, "match"))
 
     @builtins.property
     @jsii.member(jsii_name="name")
@@ -4843,8 +3083,8 @@ class DataAwsAppmeshGatewayRouteSpecOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="http2Route")
-    def http2_route(self) -> "DataAwsAppmeshGatewayRouteSpecHttp2RouteList":
-        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttp2RouteList", jsii.get(self, "http2Route"))
+    def http2_route(self) -> "DataAwsAppmeshGatewayRouteSpecHttpRouteList":
+        return typing.cast("DataAwsAppmeshGatewayRouteSpecHttpRouteList", jsii.get(self, "http2Route"))
 
     @builtins.property
     @jsii.member(jsii_name="httpRoute")
@@ -4893,52 +3133,20 @@ __all__ = [
     "DataAwsAppmeshGatewayRouteSpecGrpcRouteOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2Route",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteAction",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewrite",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostnameOutputReference",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePath",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePathOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefixOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTarget",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualServiceOutputReference",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteList",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatch",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeader",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderList",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRangeOutputReference",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostname",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostnameOutputReference",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPath",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPathOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterList",
     "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchList",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatchOutputReference",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterOutputReference",
-    "DataAwsAppmeshGatewayRouteSpecHttp2RouteOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttpRoute",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteAction",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteActionList",
@@ -4956,11 +3164,7 @@ __all__ = [
     "DataAwsAppmeshGatewayRouteSpecHttpRouteActionRewritePrefixList",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteActionRewritePrefixOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTarget",
-    "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetList",
-    "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService",
-    "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceList",
-    "DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualServiceOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteList",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteMatch",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteMatchHeader",
@@ -4983,8 +3187,6 @@ __all__ = [
     "DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameter",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterList",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch",
-    "DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchList",
-    "DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatchOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterOutputReference",
     "DataAwsAppmeshGatewayRouteSpecHttpRouteOutputReference",
     "DataAwsAppmeshGatewayRouteSpecList",
@@ -5231,470 +3433,6 @@ def _typecheckingstub__31f09d4c836f4896a1bffa09d70e7c5a61efcc08ef089f0d37612a957
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__06e07a3c7c120ff22ea57933cc82ea867848719ec9180f8a60fdd9cfca8b171a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3e689d3cb934109e7ff77b830cdc2a723014edb09785bf31b19684b5d38b477a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7a964dff46a07f8d9b0fe89d09b544306bc194822a2f6b488698f0f630f09196(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__325bdb5f6c073ed62109321d35ca5dd2e0b56d586d42d86535f1eb2b4a86dc34(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteAction],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__170965626b226f83749ad062a737a5fbdcfb1f352b6f10eb7bf6d311580f7ed2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dee48ba42601defa1c11fb0228533ad268ea340ea5cc4c5fa69aeccc8a8b6266(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e3181635b28907c4c0b2cd9396a967e904afce709614d41d87f1791fb46ecab9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__49470b060601b121aac6aeee7542f4be5cfc2caa530b434d4e7afe679e6807eb(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewriteHostname],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6e82b2f2e374b22f12a07993b49013679f2c56e25a5a58c28fbe64262438aeac(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8584f84afb9a32f021f98aa3eafc1a613b76fc24d9c4560d27a43ed6cc608a64(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5430c9a2a7300844e6dfca7b68d18f2e6600ce02321483cf8afcf1f55f2146cd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ced728ad91456d3c5a3d33201005b0269782b54957a78a9f4fda593fb5e6fbce(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewrite],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b859f56abe0f5818227ebc391eaedd2cccb241ca8c38321bf0499fad5ee32d03(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6ddfc512c416af45b4c0e9506aedf0d0ff8d6a2e363185041435a4129f776f07(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e05f4214072a3228608dcab1e1a9b499700dfce8128ac38aef3ced8cd167792e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e606e0dc20f91b4885a3fd7614c04633371db9f9325ee9366f04ceffc13410b7(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePath],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf1a4d955aa33830ba7f5152e974613eecd3e08b1286edb84086cb671eb61d0e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__107e3258d93efea8bffffeb0daffa91fe9a764c250fcdf1320d37faac40bc49c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d878f4188a1d505ff7fc7770e6b453ec2418714dd23d601d529c7c1e39545e76(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7a168bb77377883c47f7ea984e92440b204676f9190a4a0bdbe94c16067a5f1e(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteActionRewritePrefix],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9cf00183fdd2cf9c273bda22b5ffa69b2c91a10e90ff0a4231962820d8f97156(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6d5c8cd6783b8f9dccff030aa228842a1b76fff3b08778b7bd8303ab8d0e1732(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__91b7244c963741cb5fbcdf007f026f9cd29e4549a52737738afe101f8fd86f65(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5770b924a8aead94b2d1ac225494991c38b8930d00cdb177f571498d1c278c93(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTarget],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__38831e0298469482e13cdf6601c7db7965cf15460da94af2438ab7105149929d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__17ed605a2c1620da50e27433d29816018dfa1efa36d3d94de9f3c1fd7a0d4abc(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5582fae5562c4590bedbbebc94f698bcc66a4cdf0bb7a1fe76a1a2f82568088c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__838b727f49656af90411c4923ff3b7b4fb7303e2a4c3b3d30e1d517b75bbfd2d(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteActionTargetVirtualService],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__759cc0ab2c1e049cf94689787fc2748ab1d5fc178fcace683a0346d7d36e79f4(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f74f22d5c79ebcd77fbdf49483e6308146c38df5b1dee1352d0b3d43a3881b4e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5014e974ed139e95f18f4ea0bf1e2699d4c0ae1f2f1a8934dd48c8299bcea8a3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6fa2352d9afb0dfdcc066d7f3f27d490b9f8b6418d0cd4cc33aa933dc8e7eb9e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6e1ba8235a8af5019879fbbd0e9364e24fefcaff2bb0138a290580559e28cd5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__20c86af38cb3fc69e831b243ade98434cba8e3d89f3b77a98a11790a06c62af8(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cee455ec89b5e6285abb2fde675ae7d32a8e94493edb971739f4bdbc5283928c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4b0bb623d5782987e56929ea42b9c23767663b358451601490948041893e6802(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatch],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__776bd701e28f7d03ebfb1c0eca86f55cd33c90728172921ec06f135a2e0d1ecc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f66da0181e674858da1e406eba2b085558f4ecb6fb56aa4976517f8556349d47(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9788093190ce307fb3b84c01a460fb0155411d53bf16452def5d14bf94081c82(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__51a3261f755e0f1089c1a948883793283a642de45ee114181c4e0f4f8aa3a557(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeaderMatchRange],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8da71b7d0f46eb112a284d6b93a650e58d95ee746f2ba8d7c95d98c7a6d30b83(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c12cdd76d0e675fabc6b1c45403ec8de2e8abed6f0d8a7724be9f0cb675fc321(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHeader],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1235f8166c3a5b555a65421d0b866c369d1a56529375d78933c9bc87b927c37e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__09f89bc8e68c7555de5a5f3c79cb4c8e259d73055f5c36cda0f02e5700f963b0(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d94631f013d037d4c745ccfee1ca563358a7091de006d31440fe779a164df38f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e15a8b3aa8480a19319c9ecff650ff6fa49df2203835b8c94016146b7f8c8f62(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchHostname],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c93e83874caaae33c3f5c35031898637e50893f1757c5c74120366d34138a8c5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__487db17024aab6284a1703da63100a950d598e079c740423515ff75d8ac3a081(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f62d4097fc34ecd05db210ba737826a899dfa5370761e221a88434954f405582(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__78021945f197d4df0e3f460539fb06c751907a12a01dfbc14c09aa19f423b058(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteMatch],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9e09de6d88d816b73f4e44d4fb5fd99cbc530257373204f32a1973c4671cfc39(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fafc9ace24db8010ebab2a20ee5d871a30d2817275e81f5979b68f812d784723(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ac47cd6c918291c17bfc025dd01684c23d710cd501c24f18a8fb6c164dbe74d5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e465258daf81b6187b116cfad0fa0adfa4fb20d7b22cc5e6103d392045c71ee9(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchPath],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__95b95fead48c90543370134fba03edc301cd73d23897b56708f0b7641574007b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3e54a0aeb736fded23527183687cfdfe5230883ff330ec7547b8b319d087e1e0(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3d615b4067931863d06faece4cff36c54fdf5db7983133db2e758b2be3c98a47(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__24822392cb65369f4b9d37f5f34d976166f578cdd401a68d6095354761d7ce41(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cbffd972b9c8eb2b667f4cc77b05a8e22e12c7f151483e4c6f7049e9871b3c53(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b27f393a1662861158e5bd22a19493599ab8d0c583e40637f4c7851545fe1b11(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameterMatch],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__10b3b1379f6bc8731ad34261489df6af539194654aacc68c270cdcc695292eb3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__87f4ac85e1459b5e0ff566d4a726ad81570b666b2a03cc7cdd37fa1d35774971(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2RouteMatchQueryParameter],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dc0a78c2448311ceb455b6e06a55f6f0efc356710959785d695f58c8a4e703de(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c732ed5e101fb2047fbfe01721211874a7da418dd1be9c239cded9cee1ba2d5a(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttp2Route],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__d597dc7ae75eaefcbbd74ef042db83bb7340fd3d75f0e5ea70407d21f2f5a0b5(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -5836,64 +3574,6 @@ def _typecheckingstub__1d0db2c9aef99b17f1541a09996406a90ff0d70fcd119ccd365575330
 
 def _typecheckingstub__421f123bf45f0a65d37e9a4fcccac5123f474763a492c698c5123bce6b0d2bf7(
     value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttpRouteActionRewritePrefix],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__171c34f039b3d9e78129e6030abb7362c40bd6d8d944000011c8d6f012ea19f3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__78574b5b06ba85f04af026e22497f2187b1d2bce743a4fb56bc7ce8dd19938dd(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__94be587f9a9c6e7a5326531b8b397aaa7d26e3ba19f72a244762eb1226f827b1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2c3c53656f72282b8c8c1341dd7e9f99225670888a9822e7a316674c2499089c(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttpRouteActionTarget],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6dd9054a87a7e3c3818ce1db4262896ca1a8f217b3aae1e4939e2089115a9f43(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ee6a719fb2a79bcbdb9873a23dca1748f1d64199d03c3c8bd4c6a7e98a716513(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ec18f3090b15ec1399b27c1e727a9eec037570afa879d62f58303e69b061898e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bde1d8f7df573769424c3e455a6222384738390d2ce2feadd1c354d19dd71697(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttpRouteActionTargetVirtualService],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -6096,35 +3776,6 @@ def _typecheckingstub__33ce185bfa774e08b84837188209622fd9e4fb09857c3df2dc57f3083
 
 def _typecheckingstub__6933e462cee277b9001b050bc8755d0022b0fbbedf34eec37ec0f4e6bea9a73a(
     index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a32d9379de3c6e7bb6a42c33b642c8704dc46f6b4e23693dd621d417563960a7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__191cb925a873bebf4112fb2d94c3e16b3174c5acbd4c01a0363ac9bd73f0f70e(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8dfb9440e66481f6df8135da371c47f5d47db43e88e13ed21f4d0095e78954c9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1c450d53e939c52f72d90343a66c82c5c91c2e53e7599435607593a6342ddc31(
-    value: typing.Optional[DataAwsAppmeshGatewayRouteSpecHttpRouteMatchQueryParameterMatch],
 ) -> None:
     """Type checking stubs"""
     pass

@@ -26,7 +26,10 @@
  */
 
 #pragma once
+#define _USE_MATH_DEFINES
+#include <cmath>
 
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -43,7 +46,7 @@
 #endif
 
 // Used to mark unused parameters to indicate intent and suppress warnings.
-#define UNUSED( expr ) (void)( expr )
+#define E57_UNUSED( expr ) (void)( expr )
 
 // For readability of preprocessor using E57_VALIDATION_LEVEL
 #define VALIDATION_OFF 0
@@ -79,4 +82,10 @@ namespace e57
 
    /// generates a new random GUID
    std::string generateRandomGUID();
+
+   inline bool isZero( double d )
+   {
+      return ( std::abs( d ) < std::numeric_limits<double>::epsilon() ) && !std::isnan( d ) &&
+             !std::isinf( d );
+   }
 }

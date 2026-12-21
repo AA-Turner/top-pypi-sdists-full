@@ -11,6 +11,7 @@ The brief is the single source of truth for "what do I work through here?":
 """
 
 from __future__ import annotations
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import json
 import os
@@ -268,7 +269,8 @@ def _extra_root_lines(roots: List[str], seen: set) -> List[str]:
             continue
         try:
             stack = detect_project_stack(path)
-        except Exception:
+        except Exception as _ts_exc:
+            _ts_record_swallowed('session_brief', _ts_exc)
             continue
         for kind, provider, framework, supported, adapter in _stack_labels(stack):
             if supported:
@@ -507,8 +509,8 @@ def _memory_and_handoff_lines(primary: str, roots: Sequence[str]) -> List[str]:
                 if pending_line:
                     lines.append(f"- {prefix}{pending_line}")
                 break
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('session_brief', _ts_exc)
     seen_ho: set = set()
     for root in roots:
         if not root or root in seen_ho:
@@ -521,8 +523,8 @@ def _memory_and_handoff_lines(primary: str, roots: Sequence[str]) -> List[str]:
                 prefix = "" if root == primary else f"[{os.path.basename(root)}] "
                 lines.append(f"- {prefix}{ho_line}")
                 break
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('session_brief', _ts_exc)
     return lines
 
 def _container_brief(
@@ -533,7 +535,20 @@ def _container_brief(
     deadline: float,
 ) -> str:
     """Routing brief for a folder of repos: one verdict line per child root."""
-    shown = children[:MAX_CONTAINER_CHILDREN]
+    if len(children) > MAX_CONTAINER_CHILDREN:
+        def _recent_activity(repo_dir: str) -> float:
+            best = 0.0
+            for rel in (os.path.join(".git", "index"), os.path.join(".git", "HEAD"), "."):
+                try:
+                    best = max(best, os.path.getmtime(os.path.join(repo_dir, rel)))
+                except OSError:
+                    continue
+            return best
+
+        ranked = sorted(children, key=lambda c: (-_recent_activity(c), os.path.basename(c).lower()))
+        shown = sorted(ranked[:MAX_CONTAINER_CHILDREN], key=lambda c: (os.path.basename(c).lower(), c))
+    else:
+        shown = children[:MAX_CONTAINER_CHILDREN]
     base = os.path.abspath(container)
     entries: List[tuple] = [(0, "[TokenSafe OUMV routing brief]")]
     entries.append((
@@ -666,8 +681,8 @@ def build_workspace_brief(
                                 + " — use oumv observe/understand/verify first; smart_read_file delegates on supported files"))
             elif status.get("status") in ("STATIC_READY", "STATIC_ONLY"):
                 entries.append((2, "- runtime: STATIC — run `tokensafe dev --detach` to start the OUMV bridge for live observe/verify"))
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('session_brief', _ts_exc)
 
     hints = _activation(workspace, stack)
     if hints:
@@ -683,7 +698,7 @@ def build_workspace_brief(
                 "- string catalogs: review and patch via `tokensafe dict lint --locale <l>` then "
                 "`dict apply` — never read whole messages/*/*.ts files (smart_read_file returns a digest)",
             ))
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('session_brief', _ts_exc)
 
     return _truncate_by_rank(entries, max_chars)

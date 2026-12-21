@@ -149,6 +149,15 @@ class DeclarativeScenarioConfig:
             parameters drawn for the case, which its gate case does not key
             by).  Empty -- a run that was not expanded -- searches the map the run
             is on and takes the document's ``route.match_index``.
+        route_exclude: The lanelets a run that was not expanded keeps its
+            route off, as ``scenario-expand`` keeps its cases off those
+            ``sweep.exclude`` names (#3835): a match is skipped when the ego's
+            spawn or goal lanelet, or any lanelet of the route, is one of
+            them, and ``route.match_index`` counts the matches left -- the
+            expansion's cases, in its order.  An export writes
+            ``${map.no_3d_model_lanelet_ids}``, the list its ``sweep.exclude``
+            names for those keys; an expanded case, given its match, does not
+            read it.
         params: The document's parameter values, ``{name: value}``
             (``scenario.params.<name>``), each in place of its default;
             ``None`` leaves the default.  A case of the document's sweep
@@ -165,8 +174,14 @@ class DeclarativeScenarioConfig:
     spawn_overrides: dict[str, Any] = field(default_factory=dict)
     param_overrides: dict[str, Any] = field(default_factory=dict)
     route: dict[str, Any] = field(default_factory=dict)
+    route_exclude: list[int] = field(default_factory=list)
     params: dict[str, Any] = field(default_factory=dict)
     case_tags: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        """Refuse a spawn override's field other than ``lanelet_id`` / ``s``
+        (:func:`check_spawn_override_fields`, #3879)."""
+        check_spawn_override_fields(self.spawn_overrides)
 
 
 class DeclarativeScenario(BaseScenario):
@@ -291,7 +306,8 @@ class DeclarativeScenario(BaseScenario):
         Only null leaves a value as the document has it.  ``lanelet_id`` is a
         whole number (``int()`` alone read ``2.7`` as 2 and ``true`` as 1) and
         ``s`` a finite number, not a boolean or a blank (#2143); an override
-        that is not a mapping is refused, naming its key.
+        that is not a mapping is refused, naming its key, as is a field other
+        than those two (:func:`check_spawn_override_fields`).
 
         An unknown entity is logged and skipped, a stale override being the
         run's opinion about a document.  The ego's is refused unless every
@@ -308,6 +324,9 @@ class DeclarativeScenario(BaseScenario):
         overrides = self._config.spawn_overrides or {}
         if not overrides:
             return
+        # Checked again: the config may have been written to since it was
+        # built.
+        check_spawn_override_fields(overrides)
         # odd.sampler pulls openodd in; only a run with overrides needs it.
         from .odd.sampler import whole_number_setting  # noqa: PLC0415
 
@@ -518,17 +537,21 @@ class DeclarativeScenario(BaseScenario):
 
         The match an expansion wrote (``scenario.route``) is taken as it is;
         the ego's spawn and goal came with it.  Without one the route search
-        runs on the loaded map and match ``route.match_index`` is taken, the
-        ego spawning ``ego_spawn_s`` along it and -- unless the run named a
-        goal -- sent to its end.  Either way the route becomes the scenario's
+        runs on the loaded map and match ``route.match_index`` is taken of
+        the matches an expansion would make cases of -- those the ego can be
+        placed on, none through a lanelet of ``scenario.route_exclude``
+        (:func:`~autoware_carla_scenario.sweeper.expand.placed_route_matches`,
+        #3835) -- the ego spawning ``ego_spawn_s`` along it and -- unless the
+        run named a goal -- sent to its end.  Either way the route becomes the scenario's
         (:func:`~autoware_carla_scenario.route.set_scenario_route`), and the ego
         is sent along it: an Autoware ego through the route's lanelets as
         waypoints, an ego the TrafficManager drives by a turn at each of the
         route's junctions as it comes to it.
 
         Raises:
-            ValueError: If the map has no matching route, or fewer matches than
-                ``match_index`` asks for.
+            ValueError: If ``scenario.route_exclude`` is not a list of whole
+                numbers, the map has no matching route, every match is
+                skipped, or fewer are left than ``match_index`` asks for.
         """
         from .coordinate.map_manager import MapManager  # noqa: PLC0415
         from .route import clear_scenario_route, set_scenario_route  # noqa: PLC0415
@@ -538,7 +561,7 @@ class DeclarativeScenario(BaseScenario):
         search = self._document.route
         if search is None:
             return
-        from .route.frame import RouteFrame, ego_placement  # noqa: PLC0415
+        from .route.frame import RouteFrame  # noqa: PLC0415
 
         manager = MapManager.get_instance()
         lanelet_map, routing_graph = manager.lanelet_map, manager.routing_graph
@@ -561,8 +584,11 @@ class DeclarativeScenario(BaseScenario):
         # Route s of the ego's spawn, when the run placed it along the route.
         placed_at: Optional[float] = None
         if match is None:
+            from .authoring.hydra_config import ROUTE_EXCLUDED_KEYS  # noqa: PLC0415
             from .route.search import find_route_matches  # noqa: PLC0415
+            from .sweeper.expand import placed_route_matches  # noqa: PLC0415
 
+            excluded = _route_exclude_setting(self._config.route_exclude)
             matches = find_route_matches(
                 spec,
                 lanelet_map,
@@ -574,27 +600,51 @@ class DeclarativeScenario(BaseScenario):
                     f"DeclarativeScenario '{self._document.id}': no route of "
                     "this map matches the document's route search"
                 )
-            if spec.match_index >= len(matches):
+            # The matches an expansion makes its cases of, in its order: the
+            # ego placed on each, none through an excluded lanelet (#3835).
+            placed = placed_route_matches(
+                spec,
+                matches,
+                lanelet_map,
+                routing_graph,
+                exclude={key: excluded for key in ROUTE_EXCLUDED_KEYS},
+                features=manager.features,
+                exclude_label="scenario.route_exclude",
+                quiet=True,
+            )
+            if len(placed) < len(matches):
+                logger.info(
+                    "DeclarativeScenario '%s': %d of the %d route match(es) "
+                    "skipped, as an expansion skips them: the ego cannot be "
+                    "placed on them, or they hold a lanelet "
+                    "scenario.route_exclude names",
+                    self._document.id,
+                    len(matches) - len(placed),
+                    len(matches),
+                )
+            if not placed:
+                raise ValueError(
+                    f"DeclarativeScenario '{self._document.id}': every one of "
+                    f"the {len(matches)} route(s) of this map matching the "
+                    "document's route search cannot place the ego or goes "
+                    "through a lanelet scenario.route_exclude names "
+                    f"({excluded})"
+                )
+            if spec.match_index >= len(placed):
                 raise ValueError(
                     f"DeclarativeScenario '{self._document.id}': route.match_index "
-                    f"is {spec.match_index}, but this map has {len(matches)} "
-                    "matching route(s)"
+                    f"is {spec.match_index}, but this map has {len(placed)} "
+                    f"matching route(s) the ego can be placed on, none through "
+                    f"a lanelet scenario.route_exclude names (of "
+                    f"{len(matches)} found)"
                 )
-            match = matches[spec.match_index]
-            # Unexpanded, the run counts the matches itself (those the ego
-            # cannot be placed on included, which an expansion skips).
-            self._case_count = len(matches)
-            placed_on = RouteFrame(
-                match, lanelet_map, routing_graph, features=manager.features
-            )
-            (spawn_id, spawn_s), goal = ego_placement(
-                placed_on,
-                spec.ego_spawn_s,
-                spec.ego_goal,
-                spec.ego_goal_margin,
-                d_lane=spec.ego_spawn_d_lane,
-                side=spec.ego_spawn_side,
-            )
+            chosen = placed[spec.match_index]
+            match = chosen.match
+            # Unexpanded, the run counts the matches itself, as the
+            # expansion counts its cases.
+            self._case_count = len(placed)
+            placed_on = chosen.frame
+            (spawn_id, spawn_s), goal = chosen.spawn, chosen.goal
             placed_at = spec.ego_spawn_s
             # The route places the ego along it; across the lane and turned
             # against it is still what the run asked for.
@@ -1363,6 +1413,31 @@ def _tags_setting(value: Any) -> list[str]:
     return [str(tag) for tag in value]
 
 
+def _route_exclude_setting(value: Any) -> list[int]:
+    """``scenario.route_exclude`` as a list of lanelet ids; null is none.
+
+    Raises:
+        ValueError: When it is not a list of whole numbers, naming the key.
+    """
+    if value is None:
+        return []
+    if isinstance(value, (str, bytes, Mapping)) or not hasattr(value, "__iter__"):
+        raise ValueError(
+            "scenario.route_exclude must be a list of lanelet ids, got "
+            f"{shown(value)}"
+        )
+    from .odd.sampler import whole_number_setting  # noqa: PLC0415
+
+    ids: list[int] = []
+    for position, item in enumerate(value):
+        key = f"scenario.route_exclude[{position}]"
+        number = whole_number_setting(key, item)
+        if number is None:
+            raise ValueError(f"{key} must be a lanelet id, got null")
+        ids.append(number)
+    return ids
+
+
 def _params_setting(value: Any) -> dict[str, Any]:
     """``scenario.params`` as a plain mapping.
 
@@ -1376,6 +1451,51 @@ def _params_setting(value: Any) -> dict[str, Any]:
             f"scenario.params must be a mapping of parameter values, got {shown(value)}"
         )
     return {str(name): raw for name, raw in value.items()}
+
+
+#: The fields of a ``scenario.spawn_overrides.<entity>`` override: all that
+#: :meth:`DeclarativeScenario._apply_spawn_overrides` reads.
+SPAWN_OVERRIDE_FIELDS: tuple[str, ...] = ("lanelet_id", "s")
+
+
+def check_spawn_override_fields(overrides: Any) -> None:
+    """Refuse a field of a ``scenario.spawn_overrides.<entity>`` override
+    other than ``lanelet_id`` and ``s`` (:data:`SPAWN_OVERRIDE_FIELDS`).
+
+    Only those two are read, so a misspelled one (``lanelet``, ``S``) or one
+    no spawn override has (``t``) was dropped, and the entity spawned where
+    the document put it (#3879).  Refused whatever entity it names, an
+    unknown one included: the fields are the same for every entity.
+
+    Only the field names are read.  An override that is null, or that is no
+    mapping, and *overrides* when it is no mapping, are left to what reads
+    them (:meth:`DeclarativeScenario._apply_spawn_overrides`, which refuses
+    an entity's override that is no mapping, naming its key).
+
+    Raises:
+        ValueError: naming the first unknown field's key,
+            ``scenario.spawn_overrides.<entity>.<field>``, the closest field
+            where there is one, and the fields.
+    """
+    if not isinstance(overrides, Mapping):
+        return
+    import difflib  # noqa: PLC0415
+
+    for entity_id, override in overrides.items():
+        if not isinstance(override, Mapping):
+            continue
+        for name, value in override.items():
+            if name in SPAWN_OVERRIDE_FIELDS:
+                continue
+            close = difflib.get_close_matches(
+                str(name).lower(), SPAWN_OVERRIDE_FIELDS, n=1, cutoff=0.6
+            )
+            hint = f" (did you mean {close[0]}?)" if close else ""
+            raise ValueError(
+                f"scenario.spawn_overrides.{entity_id}.{name!s} is no spawn "
+                f"override field, got {shown(value)}{hint}: the fields are "
+                f"{', '.join(SPAWN_OVERRIDE_FIELDS)}"
+            )
 
 
 def _check_override_mapping(key: str, override: Any) -> None:

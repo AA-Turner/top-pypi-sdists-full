@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tenki
-Version: 1.12.3
+Version: 1.13.0
 Summary: Luxor AI Python SDK: cloud sandboxes (microVMs) for AI agents and code execution on Luxor Agent Cloud
 Project-URL: Homepage, https://luxor.ai
 Project-URL: Documentation, https://luxor.ai/docs/sandbox/sdk
@@ -823,6 +823,85 @@ Checkout `mode` uses `"contents"` or `"directory"`; runtime `runAt`,
 `"on-failure"`, and `"memory"`. Full protobuf enum names remain accepted;
 unknown fields and enum values are rejected.
 See `examples/template_builder.py` for the full filesystem/memory workflow.
+
+### Local build context
+
+Without `with_git_context`, `copy` sources are read from the current directory.
+`with_local_context(LocalContext(dir=..., paths=..., ignore=...))` picks another
+directory, and only the copied paths are uploaded, minus anything matched by the
+directory's `.dockerignore`, `.luxorignore` or `ignore` rules. A workspace reuses an uploaded archive by its SHA-256 digest. Different SDKs can produce different archives for the same files and upload them separately.
+`client.templates.upload_context(...)` uploads
+ahead of time and `with_uploaded_context(sha256)` reuses the result.
+
+```python
+spec = TemplateSpec().from_container_image("node:22").copy("./app", "/app")
+template = client.templates.create(name="node-app", spec=spec)
+```
+
+### Container images
+
+`from_container_image(ref, platform=None, user=None, env=None, credential=None)` bases a template on a
+public OCI image such as `ubuntu:24.04` or `python:3.12-slim` (`from_image`
+keeps selecting a Luxor image). Only `linux/amd64` is supported. Steps, exec
+and the start command run as the image's `USER` (or `user`) with its `ENV` and
+`WORKDIR`; `env` adds variables to that environment, like a Dockerfile `ENV`
+(`runtime_env` reaches only the start command). `start_from_image()` runs its
+`ENTRYPOINT` and `CMD`. A Git context is optional.
+
+`credential` selects the registry credential for a private image. If you specify one, the build fails when the registry rejects it.
+Without an explicit selection, Luxor tries the workspace's only matching credential when resolving the image. If the registry rejects it, Luxor retries anonymously and records a warning.
+When several credentials match, Luxor tries an anonymous pull. If the registry denies access, Luxor reports `IMAGE_REGISTRY_CREDENTIAL_AMBIGUOUS`. Check the repository name as well as the credential. Some registries also deny access to missing repositories.
+The builder uses the credential selected during resolution. If it is later deleted or rejected, the build fails.
+
+```python
+from luxor_ai import ContainerImageError, TemplateSpec
+
+spec = TemplateSpec().from_container_image("ubuntu:24.04").run(
+    "apt-get update && apt-get install -y curl"
+)
+template = client.templates.create(name="ubuntu-curl", spec=spec)
+
+try:
+    build = client.templates.build(template, wait_for_completion=True)
+except ContainerImageError as err:  # e.g. ContainerImagePullFailedError, err.code == "IMAGE_NOT_FOUND"
+    raise
+print(build.provenance.container_image_digest)  # sha256:... the tag resolved to
+sb = client.create(image=build.image)
+print(sb.exec("cat", "/etc/os-release").stdout)
+```
+
+Container image failures subclass `TemplateBuildFailedError` and carry the
+server's `code`: `ContainerImageUnsupportedError` (no shell, not linux/amd64,
+unsupported manifest or layer), `ContainerImageTooLargeError` (over the image
+size limit or the template disk) and `ContainerImagePullFailedError` (not found,
+unauthorized, blocked registry, digest mismatch). `build` is set when the build
+had started; a registry outage raises the retryable `UnavailableError`.
+
+### Dockerfiles
+
+If the Dockerfile cannot be read, `from_dockerfile` raises `TemplateSpecValidationError` before the spec is submitted.
+
+`from_dockerfile(path_or_content, context=None, build_args=None, credential=None)` builds a
+template from a single-stage Dockerfile, given as a path or as its text. `FROM`
+becomes the container image base; `RUN`, `COPY`, `ADD` and `WORKDIR` run in
+order with the `USER`, `ENV` and `SHELL` in effect at their line; `CMD` or
+`ENTRYPOINT` becomes the start command. When the Dockerfile has `COPY` or `ADD`,
+`context` (default: the Dockerfile's directory) is uploaded honouring
+`.dockerignore`. `build_args` set `ARG` values and are stored with the template,
+so pass secrets as `build_secrets`, which `RUN` sees as environment variables.
+`credential` names the registry credential to pull a private `FROM` image
+with, as for `from_container_image`.
+Instructions that cannot be translated (multi-stage builds, `ADD <url>`,
+`ONBUILD`, `HEALTHCHECK`, `RUN --mount`) are rejected with their line number;
+`EXPOSE`, `LABEL`, `VOLUME` and `STOPSIGNAL` are ignored with a warning.
+
+JSON preserves the Dockerfile text and any uploaded archive digest. Local paths stay on this machine. After importing a spec that uses `COPY` or `ADD`, use `with_local_context` to select a directory or `with_uploaded_context` to attach an archive if the spec has no digest.
+
+```python
+spec = TemplateSpec().from_dockerfile("./Dockerfile", build_args={"NODE_VERSION": "22"})
+template = client.templates.create(name="web", spec=spec)
+client.templates.build(template, build_secrets={"NPM_TOKEN": token}, wait_for_completion=True)
+```
 
 ## Workspace secrets
 

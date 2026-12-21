@@ -7,7 +7,7 @@ import typing_extensions
 
 class TimestampsModelParams(typing_extensions.TypedDict):
     """
-    Segment-level timestamps in the older parallel-list format, returned when `with_timestamps` is `true`. Will be deprecated soon; use `timestamp_granularity` instead.
+    Segment-level timestamps in the older parallel-list format, returned when `with_timestamps` is `true`. Legacy; use `timestamp_granularity` instead.
     """
 
     words: typing.Sequence[str]

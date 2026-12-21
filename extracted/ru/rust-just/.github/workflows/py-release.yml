@@ -92,7 +92,7 @@ jobs:
     strategy:
       matrix:
         runner: [windows-2025-vs2026]
-        target: [x64, x86]
+        target: [x64, x86, aarch64]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -194,7 +194,7 @@ jobs:
       #       echo "is_version=false" >> $GITHUB_ENV
       #     fi
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
       - name: Publish to PyPI

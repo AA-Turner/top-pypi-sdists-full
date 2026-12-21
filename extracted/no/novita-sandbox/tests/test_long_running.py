@@ -44,52 +44,95 @@ async def create_requests(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("domain", ["sandbox.novita.ai", "us-phx-1.sandbox.novita.ai"])
 @pytest.mark.parametrize("asynchronous", [False, True])
-@pytest.mark.parametrize("timeout", [None, 90, 0])
-@pytest.mark.parametrize("idle_timeout", [None, "60", "0", ""])
-async def test_long_running_preserves_explicit_idle_timeout(
-    create_requests, domain, asynchronous, timeout, idle_timeout
-):
-    metadata = {"long_running": "true", "purpose": "worker"}
-    if idle_timeout is not None:
-        metadata["idle_timeout"] = idle_timeout
-    original_metadata = metadata.copy()
-    kwargs = dict(
-        api_key="test-key", debug=False, domain=domain, metadata=metadata, timeout=timeout
-    )
+async def test_create_defaults_to_long_running(create_requests, domain, asynchronous):
+    kwargs = dict(api_key="test-key", debug=False, domain=domain)
     if asynchronous:
         await AsyncSandbox.create("base", **kwargs)
     else:
         Sandbox.create("base", **kwargs)
-
-    assert len(create_requests) == 1
     body = create_requests[0]
     assert "timeout" not in body
-    assert body["metadata"] == original_metadata
-    assert metadata == original_metadata
-    if idle_timeout is None:
-        assert "idle_timeout" not in body["metadata"]
+    if domain == "sandbox.novita.ai":
+        assert body["metadata"]["long_running"] == "true"
     else:
-        assert body["metadata"]["idle_timeout"] == idle_timeout
+        assert body["longRunning"] is True
+        assert body["autoPause"] is False
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("domain", ["sandbox.novita.ai", "us-phx-1.sandbox.novita.ai"])
 @pytest.mark.parametrize("asynchronous", [False, True])
-@pytest.mark.parametrize("long_running", [None, "false", "TRUE", "1", ""])
-async def test_other_metadata_preserves_timeouts(
-    create_requests, domain, asynchronous, long_running
-):
-    metadata = {"idle_timeout": "60"}
-    if long_running is not None:
-        metadata["long_running"] = long_running
+async def test_metadata_marker_maps_to_lifecycle(create_requests, domain, asynchronous):
+    metadata = {"long_running": "true", "idle_timeout": "60", "purpose": "worker"}
+    kwargs = dict(api_key="test-key", debug=False, domain=domain, metadata=metadata, timeout=90)
+    if asynchronous:
+        await AsyncSandbox.create("base", **kwargs)
+    else:
+        Sandbox.create("base", **kwargs)
+    body = create_requests[0]
+    assert "timeout" not in body
+    assert body["autoPause"] is True
+    if domain == "sandbox.novita.ai":
+        assert body["metadata"] == {**metadata, "auto_resume": "true"}
+    else:
+        assert body["metadata"] == {"purpose": "worker"}
+        assert body["longRunning"] is True
+        assert body["idleTimeout"] == 60
+        assert body["autoResume"] == {"enabled": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["sandbox.novita.ai", "us-phx-1.sandbox.novita.ai"])
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_explicit_legacy_timeout_maps_to_backend(create_requests, domain, asynchronous):
+    kwargs = dict(api_key="test-key", debug=False, domain=domain, timeout=90)
+    if asynchronous:
+        await AsyncSandbox.create("base", **kwargs)
+    else:
+        Sandbox.create("base", **kwargs)
+    body = create_requests[0]
+    if domain == "sandbox.novita.ai":
+        assert body["timeout"] == 90
+    else:
+        assert body["timeout"] == 90
+        assert body["longRunning"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["sandbox.novita.ai", "us-phx-1.sandbox.novita.ai"])
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_legacy_auto_pause_preserves_explicit_timeout(create_requests, domain, asynchronous):
+    kwargs = dict(api_key="test-key", debug=False, domain=domain, timeout=90, auto_pause=True)
+    if asynchronous:
+        await AsyncSandbox.create("base", **kwargs)
+    else:
+        Sandbox.create("base", **kwargs)
+    body = create_requests[0]
+    if domain == "sandbox.novita.ai":
+        assert body["timeout"] == 90
+        assert body["autoPause"] is True
+    else:
+        assert body["timeout"] == 90
+        assert body["autoPause"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["sandbox.novita.ai", "us-phx-1.sandbox.novita.ai"])
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_new_idle_and_auto_resume_fields_map_to_compatibility_domain(create_requests, domain, asynchronous):
     kwargs = dict(
-        api_key="test-key", debug=False, domain=domain, metadata=metadata, timeout=90
+        api_key="test-key", debug=False, domain=domain,
+        lifecycle={"long_running": True, "idle_timeout": 60, "on_timeout": "pause", "auto_resume": True},
     )
     if asynchronous:
         await AsyncSandbox.create("base", **kwargs)
     else:
         Sandbox.create("base", **kwargs)
-
-    assert len(create_requests) == 1
-    assert create_requests[0]["timeout"] == 90
-    assert create_requests[0]["metadata"] == metadata
+    body = create_requests[0]
+    if domain == "sandbox.novita.ai":
+        assert body["metadata"]["idle_timeout"] == "60"
+        assert body["metadata"]["auto_resume"] == "true"
+        assert body["autoPause"] is True
+    else:
+        assert body["idleTimeout"] == 60
+        assert body["autoResume"]["enabled"] is True

@@ -33,14 +33,16 @@ namespace e57
    class IntegerNodeImpl : public NodeImpl
    {
    public:
-      explicit IntegerNodeImpl( ImageFileImplWeakPtr destImageFile, int64_t value = 0,
-                                int64_t minimum = 0, int64_t maximum = 0 );
+      IntegerNodeImpl( ImageFileImplWeakPtr destImageFile, int64_t value, int64_t minimum,
+                       int64_t maximum );
       ~IntegerNodeImpl() override = default;
 
       NodeType type() const override
       {
          return TypeInteger;
       }
+
+      void validateValue() const;
 
       bool isTypeEquivalent( NodeImplSharedPtr ni ) override;
       bool isDefined( const ustring &pathName ) override;

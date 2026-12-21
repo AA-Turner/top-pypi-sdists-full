@@ -193,6 +193,9 @@ _SKILL_REVISION_REJECT = "/api/skill-revisions/{skill}/reject"
 def _load_lesson_gap(vault_dir: Path) -> list[dict[str, Any]]:
     """Repeated CI failures no lesson names. Each card carries a drafted
     lesson (the facts filled in), which the preview opens in full."""
+    from urllib.parse import urlencode
+
+    from agntspace.agent_runs.continuous import identity
     from agntspace.vault.paths import VaultPaths
 
     rows = _load_capability_proposals(vault_dir, "lesson-gap")
@@ -209,6 +212,11 @@ def _load_lesson_gap(vault_dir: Path) -> list[dict[str, Any]]:
         except Exception:  # noqa: BLE001 — a card without its excerpt still opens
             row["excerpt"] = ""
         row["preview_url"] = f"/api/proposals/lesson_gap:{proposal_id}/preview"
+        evidence = row["payload"].get("payload") or {}
+        if evidence.get("key") and evidence.get("repo"):
+            row["payload"]["learning_url"] = "/agent-runs?" + urlencode({
+                "view": "learning", "repo": evidence["repo"], "case": identity(evidence["key"]),
+            })
         # The preview route reads the file to open from the row's own payload.
         row["payload"] = {**row["payload"], "preview_path": logical}
         out.append(row)

@@ -37,6 +37,8 @@ from collections.abc import Iterable
 from datetime import date, timedelta
 from typing import Any
 
+from .oak_lessons import sections as oak_sections
+
 # arch:deterministic — days the page looks back for failures that came back (ci_store keeps 30)
 WINDOW_DAYS = 14
 # arch:deterministic — a signature seen in this many different runs is a repeat
@@ -74,7 +76,12 @@ _TEST_ID = re.compile(r"\btest_[A-Za-z0-9_]{4,}\b|[\w./-]+\.(?:test|spec)\.[cm]?
 # Lesson text comes from any repository the user follows, so anyone who can write there controls it.
 # Every line-anchored pattern below stays inside one line: `[ \t]` instead of `\s` (which also
 # matches newlines and made a long run of blank lines cost quadratic time), and bounded repeats.
-_LESSON_SECTION = re.compile(r"^##[ \t]{1,8}(\d{4}-\d{2}-\d{2})\b[ \t]*(?:[—–-][ \t]*)?([^\r\n]*)", re.MULTILINE)
+LESSONS_LEARNED = "docs/LESSONS_LEARNED.md"
+# arch:deterministic — stable numbered headings and date-prefixed session IDs.
+_DOC_HEADING = re.compile(r"^##[ \t]{1,8}([^\r\n]*)", re.MULTILINE)
+_DOC_ID = re.compile(r"L\d{2,6}[ \t]{1,8}[—–-][ \t]{1,8}\S")
+_DOC_SESSION = re.compile(r"(\d{4}-\d\d-\d\d)-[a-z0-9-]+$")
+_LESSON_SECTION = re.compile(r"^##[ \t]{1,8}(?:(?P<number>L\d{3,6})[ \t]{1,8}[—–-][ \t]{1,8})?(\d{4}-\d{2}-\d{2})\b[ \t]*(?:[—–-][ \t]*)?([^\r\n]*)", re.MULTILINE)
 _FILE_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 _DATE_FIELD = re.compile(r"^[ \t]{0,8}(?:[-*][ \t]{1,8})?\*\*Date:\*\*[ \t]*(\d{4}-\d{2}-\d{2})", re.MULTILINE | re.IGNORECASE)
 _TITLE = re.compile(r"^#{1,3}[ \t]{1,8}([^\r\n]+)", re.MULTILINE)
@@ -461,13 +468,48 @@ def parse_lessons(files: list[tuple[str, str, bool]], limit: int = LESSON_ENTRIE
             break
         if len(text) > LESSON_TEXT_MAX:
             continue  # bounded work per file; the caller counts it as skipped
+        if path == LESSONS_LEARNED:
+            start = len(entries)
+            heads = _DOC_HEADING.finditer(text)
+            current = next(heads, None)
+            if current and not (_DOC_ID.match(current[1]) or _DOC_SESSION.fullmatch(current[1].strip())):
+                for day, title, instruction in oak_sections(text, limit - len(entries)):
+                    entry = _entry(path, day, title, title + "\n" + instruction)
+                    entry["rule"] = None  # Guidance has not been approved for execution.
+                    entry["source_note"] = instruction
+                    entries.append(entry)
+                continue
+            while current is not None and len(entries) < limit:
+                following = next(heads, None)
+                end = following.start() if following else len(text)
+                heading = current.group(1).strip()
+                session = _DOC_SESSION.fullmatch(heading)
+                note = text[current.end():end].strip()
+                if (
+                    not note or len(note) > ENTRY_TEXT_MAX or len(heading) > 160
+                    or "\ufffd" in heading or "\ufffd" in note
+                    or not (session or _DOC_ID.match(heading))
+                ):
+                    del entries[start:]  # Never import only part of an unsupported format.
+                    break
+                # Do not infer incident dates from historical references in prose.
+                day = session.group(1) if session else ""
+                entry = _entry(path, day, heading, text[current.start():end])
+                entry["source_note"] = note
+                entries.append(entry)
+                current = following
+            continue
         if many:
             heads = _LESSON_SECTION.finditer(text)
             current = next(heads, None)
             while current is not None and len(entries) < limit:
                 following = next(heads, None)
                 end = following.start() if following is not None else len(text)
-                entries.append(_entry(path, current.group(1), current.group(2), text[current.start():end]))
+                entry = _entry(path, current.group(2), current.group(3), text[current.start():end])
+                if current["number"]:
+                    # Numbered prose has no labeled rule. Preserve case for review only.
+                    entry["source_note"] = text[current.end():end].strip()[:ENTRY_TEXT_MAX]
+                entries.append(entry)
                 current = following
             continue
         name = path.rsplit("/", 1)[-1]
@@ -690,7 +732,7 @@ def match_recorded(items: list[dict], entries: list[dict]) -> None:
         e = entries[top]
         item["recorded"] = {
             "date": e["date"], "title": e["title"], "path": e["path"], "match": best[top],
-            "before_first": e["date"] < (item.get("first") or "")[:10],
+            "before_first": bool(e["date"]) and e["date"] < (item.get("first") or "")[:10],
             "rule": e.get("rule"), "cls": e.get("cls"),
         }
 

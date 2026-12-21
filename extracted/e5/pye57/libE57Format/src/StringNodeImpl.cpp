@@ -41,16 +41,9 @@ namespace e57
    {
       // don't checkImageFileOpen
 
-      // Same node type?
-      if ( ni->type() != TypeString )
-      {
-         return ( false );
-      }
-
       // ignore value_, doesn't have to match
 
-      // Types match
-      return ( true );
+      return ni->type() == TypeString;
    }
 
    bool StringNodeImpl::isDefined( const ustring &pathName )
@@ -64,7 +57,7 @@ namespace e57
    ustring StringNodeImpl::value()
    {
       checkImageFileOpen( __FILE__, __LINE__, static_cast<const char *>( __FUNCTION__ ) );
-      return ( value_ );
+      return value_;
    }
 
    void StringNodeImpl::checkLeavesInSet( const StringSet &pathNames, NodeImplSharedPtr origin )
@@ -137,8 +130,7 @@ namespace e57
 #ifdef E57_ENABLE_DIAGNOSTIC_OUTPUT
    void StringNodeImpl::dump( int indent, std::ostream &os ) const
    {
-      os << space( indent ) << "type:        String"
-         << " (" << type() << ")" << std::endl;
+      os << space( indent ) << "type:        String" << " (" << type() << ")" << std::endl;
       NodeImpl::dump( indent, os );
       os << space( indent ) << "value:       '" << value_ << "'" << std::endl;
    }

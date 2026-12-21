@@ -1,7 +1,9 @@
 """Prepare MCP catalogs and route their tools through a Host port."""
 
 import asyncio
+import hashlib
 import warnings
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Literal, Protocol, runtime_checkable
@@ -93,6 +95,10 @@ class McpOAuthRequiredError(McpCredentialRejectedError):
     """The server answered HTTP 401 with an OAuth challenge to a request that sent no credential."""
 
     reason = "oauth_required"
+
+    def __init__(self, message: str, *, host_managed: bool = False) -> None:
+        super().__init__(message)
+        self.host_managed: bool = host_managed
 
 
 class McpCredentialUnavailableError(McpSourceUnavailableError):
@@ -531,13 +537,20 @@ def known_mcp_listings(
 def unchanged_mcp_listings(
     previous: SessionMaterialization,
     sources: Sequence[McpSourceConfiguration],
+    *,
+    keep_failed: bool = False,
 ) -> dict[str, McpSourceListing]:
-    """Saved listings of healthy `http`/`stdio` `sources` whose listing inputs match `previous`."""
+    """Saved listings of healthy `http`/`stdio` `sources` whose listing inputs match `previous`.
 
+    With `keep_failed`, a failed source whose listing inputs match stays unavailable, with its
+    notice, instead of being listed again.
+    """
+
+    kept = (McpSourceSnapshot, FailedMcpSourceSnapshot) if keep_failed else (McpSourceSnapshot,)
     snapshots_by_id = {
         snapshot.source.id: snapshot
         for snapshot in previous.source_snapshots
-        if isinstance(snapshot, McpSourceSnapshot)
+        if isinstance(snapshot, kept)
     }
     matching: list[McpSourceSnapshotResult] = [
         snapshot
@@ -629,10 +642,14 @@ def _list_failure_notice(
 
 
 def _unavailable_because(source: McpSourceConfiguration, error: McpSourceUnavailableError) -> str:
-    if error.reason == "oauth_required" and not isinstance(source, McpHttpSourceConfiguration):
-        # Only an HTTP source sends nothing but its configured headers. A Host source's credential
-        # comes from its Host, such as a connector's token, so pointing it to a Connector would be
-        # wrong. The reason stays as raised, since a later listing is compared against it.
+    if error.reason == "oauth_required" and (
+        not isinstance(source, McpHttpSourceConfiguration)
+        or (isinstance(error, McpOAuthRequiredError) and error.host_managed)
+    ):
+        # Only a static-header HTTP source sends nothing but its configured headers. A Host source
+        # or a host-managed HTTP source gets its credential from its Host, so pointing it to a
+        # Connector would be wrong. The reason stays as raised, since a later listing is compared
+        # against it.
         return _HOST_SOURCE_OAUTH_REQUIRED_BECAUSE
     return _UNAVAILABLE_BECAUSE[error.reason]
 
@@ -846,17 +863,15 @@ def _build_provided_tools(
     source: McpSourceConfiguration,
     tools: list[McpRemoteToolDefinition],
 ) -> list[ProvidedToolDefinition]:
+    namespace = normalize_core_tool_identifier(source.namespace)
     return [
         ProvidedToolDefinition(
-            key=ProvidedToolKey(
-                namespace=normalize_core_tool_identifier(source.namespace),
-                name=normalize_core_tool_identifier(tool.name),
-            ),
+            key=ProvidedToolKey(namespace=namespace, name=core_name),
             description=tool.description,
             input_schema=tool.input_schema,
             output_schema=tool.output_schema,
             model_access=source.model_access,
-            direct_name=_direct_name(source, tool.name),
+            direct_name=_direct_name(source, tool.name, suffix),
             binding=CapabilityBindingReference(id=mcp_tool_binding_id(source.id, tool.name)),
             running_annotations={
                 **mcp_app_running_annotations(_mcp_app_metadata(source, tool)),
@@ -868,19 +883,47 @@ def _build_provided_tools(
                 key=source.namespace_owner_key,
             ),
         )
-        for tool in tools
+        for tool, (core_name, suffix) in zip(tools, _disambiguate_tool_names(tools), strict=True)
     ]
 
 
-def _direct_name(source: McpSourceConfiguration, remote_tool_name: str) -> str | None:
+def _disambiguate_tool_names(tools: Sequence[McpRemoteToolDefinition]) -> list[tuple[str, str]]:
+    candidates = {tool.name: normalize_core_tool_identifier(tool.name) for tool in tools}
+    counts = Counter(candidates.values())
+    resolved = {
+        raw: (candidate, "")
+        for raw, candidate in candidates.items()
+        if counts[candidate] == 1 or raw == candidate
+    }
+    used = {name for name, _ in resolved.values()}
+    for raw in sorted(candidates.keys() - resolved.keys()):
+        candidate = candidates[raw]
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        for n in range(8, len(digest) + 1):
+            suffix = f"_{digest[:n]}"
+            if f"{candidate}{suffix}" not in used:
+                resolved[raw] = (f"{candidate}{suffix}", suffix)
+                used.add(f"{candidate}{suffix}")
+                break
+        else:
+            raise ValueError("Unable to resolve deterministic MCP name collision")
+    return [resolved[tool.name] for tool in tools]
+
+
+def _direct_name(
+    source: McpSourceConfiguration, remote_tool_name: str, suffix: str = ""
+) -> str | None:
     # The model calls direct tools without their namespace, so the source name keeps
     # same-named tools from different sources distinct. Only the model-visible name
-    # carries it: the stable ID stays `<namespace>.<remote tool name>` in every mode,
+    # carries it: the stable ID stays `<namespace>.<core tool name>` in every mode,
     # so a permission rule or hook keeps matching when the model access changes.
     if source.model_access == "programmatic":
         return None
-    return normalize_core_tool_identifier(
-        f"{normalize_source_identifier(source.name)}_{remote_tool_name}"
+    return (
+        normalize_core_tool_identifier(
+            f"{normalize_source_identifier(source.name)}_{remote_tool_name}"
+        )
+        + suffix
     )
 
 
@@ -933,6 +976,9 @@ def _validate_route_catalog(
     tools: list[ProvidedToolDefinition], origins: dict[str, _ToolOrigin]
 ) -> None:
     owners: dict[str, ProvidedToolDefinition] = {}
+    # Within-server disambiguation suffixes colliding tools per source, so also reject
+    # different sources whose tools normalize to the same qualified name in a shared namespace.
+    normalized_owners: dict[str, tuple[str, ProvidedToolDefinition]] = {}
     binding_ids: set[str] = set()
     for tool in tools:
         qualified_name = tool.key.qualified_name
@@ -948,6 +994,24 @@ def _validate_route_catalog(
                 )
             )
         owners[qualified_name] = tool
+
+        origin = origins[tool.binding.id]
+        normalized_name = f"{tool.key.namespace}.{normalize_core_tool_identifier(origin.tool_name)}"
+        previous_normalized = normalized_owners.get(normalized_name)
+        if previous_normalized is not None:
+            previous_source_id, previous_tool = previous_normalized
+            if previous_source_id != origin.source_id:
+                raise ToolNameCollisionError(
+                    _collision_message(
+                        previous_tool,
+                        tool,
+                        origins,
+                        f"tool {normalized_name!r}",
+                        "give each source its own namespace",
+                    )
+                )
+        else:
+            normalized_owners[normalized_name] = (origin.source_id, tool)
 
         if tool.binding.id in binding_ids:
             raise ValueError(f"duplicate MCP tool binding {tool.binding.id!r}")

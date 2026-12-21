@@ -1,7 +1,7 @@
 r'''
 # `aws_vpc_encryption_control`
 
-Refer to the Terraform Registry for docs: [`aws_vpc_encryption_control`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control).
+Refer to the Terraform Registry for docs: [`aws_vpc_encryption_control`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class VpcEncryptionControl(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControl",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control aws_vpc_encryption_control}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control aws_vpc_encryption_control}.'''
 
     def __init__(
         self,
@@ -76,23 +76,23 @@ class VpcEncryptionControl(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control aws_vpc_encryption_control} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control aws_vpc_encryption_control} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#mode VpcEncryptionControl#mode}.
-        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#vpc_id VpcEncryptionControl#vpc_id}.
-        :param egress_only_internet_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#egress_only_internet_gateway_exclusion VpcEncryptionControl#egress_only_internet_gateway_exclusion}.
-        :param elastic_file_system_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#elastic_file_system_exclusion VpcEncryptionControl#elastic_file_system_exclusion}.
-        :param internet_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#internet_gateway_exclusion VpcEncryptionControl#internet_gateway_exclusion}.
-        :param lambda_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#lambda_exclusion VpcEncryptionControl#lambda_exclusion}.
-        :param nat_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#nat_gateway_exclusion VpcEncryptionControl#nat_gateway_exclusion}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#region VpcEncryptionControl#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#tags VpcEncryptionControl#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#timeouts VpcEncryptionControl#timeouts}
-        :param virtual_private_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#virtual_private_gateway_exclusion VpcEncryptionControl#virtual_private_gateway_exclusion}.
-        :param vpc_lattice_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#vpc_lattice_exclusion VpcEncryptionControl#vpc_lattice_exclusion}.
-        :param vpc_peering_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#vpc_peering_exclusion VpcEncryptionControl#vpc_peering_exclusion}.
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#mode VpcEncryptionControl#mode}.
+        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#vpc_id VpcEncryptionControl#vpc_id}.
+        :param egress_only_internet_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#egress_only_internet_gateway_exclusion VpcEncryptionControl#egress_only_internet_gateway_exclusion}.
+        :param elastic_file_system_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#elastic_file_system_exclusion VpcEncryptionControl#elastic_file_system_exclusion}.
+        :param internet_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#internet_gateway_exclusion VpcEncryptionControl#internet_gateway_exclusion}.
+        :param lambda_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#lambda_exclusion VpcEncryptionControl#lambda_exclusion}.
+        :param nat_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#nat_gateway_exclusion VpcEncryptionControl#nat_gateway_exclusion}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#region VpcEncryptionControl#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#tags VpcEncryptionControl#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#timeouts VpcEncryptionControl#timeouts}
+        :param virtual_private_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#virtual_private_gateway_exclusion VpcEncryptionControl#virtual_private_gateway_exclusion}.
+        :param vpc_lattice_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#vpc_lattice_exclusion VpcEncryptionControl#vpc_lattice_exclusion}.
+        :param vpc_peering_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#vpc_peering_exclusion VpcEncryptionControl#vpc_peering_exclusion}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -143,7 +143,7 @@ class VpcEncryptionControl(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the VpcEncryptionControl to import.
-        :param import_from_id: The id of the existing VpcEncryptionControl that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing VpcEncryptionControl that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the VpcEncryptionControl to import is found.
         '''
         if __debug__:
@@ -163,9 +163,9 @@ class VpcEncryptionControl(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#create VpcEncryptionControl#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#delete VpcEncryptionControl#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#update VpcEncryptionControl#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#create VpcEncryptionControl#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#delete VpcEncryptionControl#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#update VpcEncryptionControl#update}
         '''
         value = VpcEncryptionControlTimeouts(
             create=create, delete=delete, update=update
@@ -536,19 +536,19 @@ class VpcEncryptionControlConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#mode VpcEncryptionControl#mode}.
-        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#vpc_id VpcEncryptionControl#vpc_id}.
-        :param egress_only_internet_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#egress_only_internet_gateway_exclusion VpcEncryptionControl#egress_only_internet_gateway_exclusion}.
-        :param elastic_file_system_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#elastic_file_system_exclusion VpcEncryptionControl#elastic_file_system_exclusion}.
-        :param internet_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#internet_gateway_exclusion VpcEncryptionControl#internet_gateway_exclusion}.
-        :param lambda_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#lambda_exclusion VpcEncryptionControl#lambda_exclusion}.
-        :param nat_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#nat_gateway_exclusion VpcEncryptionControl#nat_gateway_exclusion}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#region VpcEncryptionControl#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#tags VpcEncryptionControl#tags}.
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#timeouts VpcEncryptionControl#timeouts}
-        :param virtual_private_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#virtual_private_gateway_exclusion VpcEncryptionControl#virtual_private_gateway_exclusion}.
-        :param vpc_lattice_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#vpc_lattice_exclusion VpcEncryptionControl#vpc_lattice_exclusion}.
-        :param vpc_peering_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#vpc_peering_exclusion VpcEncryptionControl#vpc_peering_exclusion}.
+        :param mode: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#mode VpcEncryptionControl#mode}.
+        :param vpc_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#vpc_id VpcEncryptionControl#vpc_id}.
+        :param egress_only_internet_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#egress_only_internet_gateway_exclusion VpcEncryptionControl#egress_only_internet_gateway_exclusion}.
+        :param elastic_file_system_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#elastic_file_system_exclusion VpcEncryptionControl#elastic_file_system_exclusion}.
+        :param internet_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#internet_gateway_exclusion VpcEncryptionControl#internet_gateway_exclusion}.
+        :param lambda_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#lambda_exclusion VpcEncryptionControl#lambda_exclusion}.
+        :param nat_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#nat_gateway_exclusion VpcEncryptionControl#nat_gateway_exclusion}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#region VpcEncryptionControl#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#tags VpcEncryptionControl#tags}.
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#timeouts VpcEncryptionControl#timeouts}
+        :param virtual_private_gateway_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#virtual_private_gateway_exclusion VpcEncryptionControl#virtual_private_gateway_exclusion}.
+        :param vpc_lattice_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#vpc_lattice_exclusion VpcEncryptionControl#vpc_lattice_exclusion}.
+        :param vpc_peering_exclusion: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#vpc_peering_exclusion VpcEncryptionControl#vpc_peering_exclusion}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -685,45 +685,45 @@ class VpcEncryptionControlConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def mode(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#mode VpcEncryptionControl#mode}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#mode VpcEncryptionControl#mode}.'''
         result = self._values.get("mode")
         assert result is not None, "Required property 'mode' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def vpc_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#vpc_id VpcEncryptionControl#vpc_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#vpc_id VpcEncryptionControl#vpc_id}.'''
         result = self._values.get("vpc_id")
         assert result is not None, "Required property 'vpc_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def egress_only_internet_gateway_exclusion(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#egress_only_internet_gateway_exclusion VpcEncryptionControl#egress_only_internet_gateway_exclusion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#egress_only_internet_gateway_exclusion VpcEncryptionControl#egress_only_internet_gateway_exclusion}.'''
         result = self._values.get("egress_only_internet_gateway_exclusion")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def elastic_file_system_exclusion(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#elastic_file_system_exclusion VpcEncryptionControl#elastic_file_system_exclusion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#elastic_file_system_exclusion VpcEncryptionControl#elastic_file_system_exclusion}.'''
         result = self._values.get("elastic_file_system_exclusion")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def internet_gateway_exclusion(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#internet_gateway_exclusion VpcEncryptionControl#internet_gateway_exclusion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#internet_gateway_exclusion VpcEncryptionControl#internet_gateway_exclusion}.'''
         result = self._values.get("internet_gateway_exclusion")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def lambda_exclusion(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#lambda_exclusion VpcEncryptionControl#lambda_exclusion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#lambda_exclusion VpcEncryptionControl#lambda_exclusion}.'''
         result = self._values.get("lambda_exclusion")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def nat_gateway_exclusion(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#nat_gateway_exclusion VpcEncryptionControl#nat_gateway_exclusion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#nat_gateway_exclusion VpcEncryptionControl#nat_gateway_exclusion}.'''
         result = self._values.get("nat_gateway_exclusion")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -731,14 +731,14 @@ class VpcEncryptionControlConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#region VpcEncryptionControl#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#region VpcEncryptionControl#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#tags VpcEncryptionControl#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#tags VpcEncryptionControl#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -746,26 +746,26 @@ class VpcEncryptionControlConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["VpcEncryptionControlTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#timeouts VpcEncryptionControl#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#timeouts VpcEncryptionControl#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["VpcEncryptionControlTimeouts"], result)
 
     @builtins.property
     def virtual_private_gateway_exclusion(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#virtual_private_gateway_exclusion VpcEncryptionControl#virtual_private_gateway_exclusion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#virtual_private_gateway_exclusion VpcEncryptionControl#virtual_private_gateway_exclusion}.'''
         result = self._values.get("virtual_private_gateway_exclusion")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def vpc_lattice_exclusion(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#vpc_lattice_exclusion VpcEncryptionControl#vpc_lattice_exclusion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#vpc_lattice_exclusion VpcEncryptionControl#vpc_lattice_exclusion}.'''
         result = self._values.get("vpc_lattice_exclusion")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def vpc_peering_exclusion(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#vpc_peering_exclusion VpcEncryptionControl#vpc_peering_exclusion}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#vpc_peering_exclusion VpcEncryptionControl#vpc_peering_exclusion}.'''
         result = self._values.get("vpc_peering_exclusion")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -823,54 +823,6 @@ class VpcEncryptionControlResourceExclusionsEgressOnlyInternetGateway:
         )
 
 
-class VpcEncryptionControlResourceExclusionsEgressOnlyInternetGatewayOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsEgressOnlyInternetGatewayOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e6252b2a40da3c594ae38c5fe631feebad01d49a24c5fa96e2395df1e5ca6222)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateMessage")
-    def state_message(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stateMessage"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["VpcEncryptionControlResourceExclusionsEgressOnlyInternetGateway"]:
-        return typing.cast(typing.Optional["VpcEncryptionControlResourceExclusionsEgressOnlyInternetGateway"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["VpcEncryptionControlResourceExclusionsEgressOnlyInternetGateway"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5394244cbee4d1463a145d3706358baed486c04d91e30637c3f84b656f33ef24)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsElasticFileSystem",
     jsii_struct_bases=[],
@@ -892,54 +844,6 @@ class VpcEncryptionControlResourceExclusionsElasticFileSystem:
         )
 
 
-class VpcEncryptionControlResourceExclusionsElasticFileSystemOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsElasticFileSystemOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__07176ff5ed08430b1970a818da5902e6d125f02dbdd4512cc949de3b55d950a3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateMessage")
-    def state_message(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stateMessage"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["VpcEncryptionControlResourceExclusionsElasticFileSystem"]:
-        return typing.cast(typing.Optional["VpcEncryptionControlResourceExclusionsElasticFileSystem"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["VpcEncryptionControlResourceExclusionsElasticFileSystem"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a89f19ffe922c0baf7e3511e36cfb61b189546ca0a06fb61a7591b283f9f0de2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsInternetGateway",
     jsii_struct_bases=[],
@@ -959,54 +863,6 @@ class VpcEncryptionControlResourceExclusionsInternetGateway:
         return "VpcEncryptionControlResourceExclusionsInternetGateway(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class VpcEncryptionControlResourceExclusionsInternetGatewayOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsInternetGatewayOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8f685a1f4be154dddd3e1f239ca70ddb68f1d28697b52093da743e3b9fbfef24)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateMessage")
-    def state_message(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stateMessage"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["VpcEncryptionControlResourceExclusionsInternetGateway"]:
-        return typing.cast(typing.Optional["VpcEncryptionControlResourceExclusionsInternetGateway"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["VpcEncryptionControlResourceExclusionsInternetGateway"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1ab623e36adcdcdfc9279e01c7dfe46ceb87878dd9b5aa367d423aa20f158371)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1099,54 +955,6 @@ class VpcEncryptionControlResourceExclusionsNatGateway:
         )
 
 
-class VpcEncryptionControlResourceExclusionsNatGatewayOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsNatGatewayOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cd1dae91856d4dd074b054988160bc02b833775f5a14c2059d7a6a037ba1d5f2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateMessage")
-    def state_message(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stateMessage"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["VpcEncryptionControlResourceExclusionsNatGateway"]:
-        return typing.cast(typing.Optional["VpcEncryptionControlResourceExclusionsNatGateway"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["VpcEncryptionControlResourceExclusionsNatGateway"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__18d5ad0d2a2813e0bf3011a385d4d0c8e14c9c596074465151207e188d8b53f6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 class VpcEncryptionControlResourceExclusionsOutputReference(
     _cdktn_78ede62e.ComplexObject,
     metaclass=jsii.JSIIMeta,
@@ -1171,22 +979,22 @@ class VpcEncryptionControlResourceExclusionsOutputReference(
     @jsii.member(jsii_name="egressOnlyInternetGateway")
     def egress_only_internet_gateway(
         self,
-    ) -> "VpcEncryptionControlResourceExclusionsEgressOnlyInternetGatewayOutputReference":
-        return typing.cast("VpcEncryptionControlResourceExclusionsEgressOnlyInternetGatewayOutputReference", jsii.get(self, "egressOnlyInternetGateway"))
+    ) -> "VpcEncryptionControlResourceExclusionsLambdaOutputReference":
+        return typing.cast("VpcEncryptionControlResourceExclusionsLambdaOutputReference", jsii.get(self, "egressOnlyInternetGateway"))
 
     @builtins.property
     @jsii.member(jsii_name="elasticFileSystem")
     def elastic_file_system(
         self,
-    ) -> "VpcEncryptionControlResourceExclusionsElasticFileSystemOutputReference":
-        return typing.cast("VpcEncryptionControlResourceExclusionsElasticFileSystemOutputReference", jsii.get(self, "elasticFileSystem"))
+    ) -> "VpcEncryptionControlResourceExclusionsLambdaOutputReference":
+        return typing.cast("VpcEncryptionControlResourceExclusionsLambdaOutputReference", jsii.get(self, "elasticFileSystem"))
 
     @builtins.property
     @jsii.member(jsii_name="internetGateway")
     def internet_gateway(
         self,
-    ) -> "VpcEncryptionControlResourceExclusionsInternetGatewayOutputReference":
-        return typing.cast("VpcEncryptionControlResourceExclusionsInternetGatewayOutputReference", jsii.get(self, "internetGateway"))
+    ) -> "VpcEncryptionControlResourceExclusionsLambdaOutputReference":
+        return typing.cast("VpcEncryptionControlResourceExclusionsLambdaOutputReference", jsii.get(self, "internetGateway"))
 
     @builtins.property
     @jsii.member(jsii_name="lambda")
@@ -1197,29 +1005,29 @@ class VpcEncryptionControlResourceExclusionsOutputReference(
     @jsii.member(jsii_name="natGateway")
     def nat_gateway(
         self,
-    ) -> "VpcEncryptionControlResourceExclusionsNatGatewayOutputReference":
-        return typing.cast("VpcEncryptionControlResourceExclusionsNatGatewayOutputReference", jsii.get(self, "natGateway"))
+    ) -> "VpcEncryptionControlResourceExclusionsLambdaOutputReference":
+        return typing.cast("VpcEncryptionControlResourceExclusionsLambdaOutputReference", jsii.get(self, "natGateway"))
 
     @builtins.property
     @jsii.member(jsii_name="virtualPrivateGateway")
     def virtual_private_gateway(
         self,
-    ) -> "VpcEncryptionControlResourceExclusionsVirtualPrivateGatewayOutputReference":
-        return typing.cast("VpcEncryptionControlResourceExclusionsVirtualPrivateGatewayOutputReference", jsii.get(self, "virtualPrivateGateway"))
+    ) -> "VpcEncryptionControlResourceExclusionsLambdaOutputReference":
+        return typing.cast("VpcEncryptionControlResourceExclusionsLambdaOutputReference", jsii.get(self, "virtualPrivateGateway"))
 
     @builtins.property
     @jsii.member(jsii_name="vpcLattice")
     def vpc_lattice(
         self,
-    ) -> "VpcEncryptionControlResourceExclusionsVpcLatticeOutputReference":
-        return typing.cast("VpcEncryptionControlResourceExclusionsVpcLatticeOutputReference", jsii.get(self, "vpcLattice"))
+    ) -> "VpcEncryptionControlResourceExclusionsLambdaOutputReference":
+        return typing.cast("VpcEncryptionControlResourceExclusionsLambdaOutputReference", jsii.get(self, "vpcLattice"))
 
     @builtins.property
     @jsii.member(jsii_name="vpcPeering")
     def vpc_peering(
         self,
-    ) -> "VpcEncryptionControlResourceExclusionsVpcPeeringOutputReference":
-        return typing.cast("VpcEncryptionControlResourceExclusionsVpcPeeringOutputReference", jsii.get(self, "vpcPeering"))
+    ) -> "VpcEncryptionControlResourceExclusionsLambdaOutputReference":
+        return typing.cast("VpcEncryptionControlResourceExclusionsLambdaOutputReference", jsii.get(self, "vpcPeering"))
 
     @builtins.property
     @jsii.member(jsii_name="internalValue")
@@ -1260,54 +1068,6 @@ class VpcEncryptionControlResourceExclusionsVirtualPrivateGateway:
         )
 
 
-class VpcEncryptionControlResourceExclusionsVirtualPrivateGatewayOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsVirtualPrivateGatewayOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0f7a0653c137fbb7a7a85238f38bbe848cf672ada338ddb48b4cc6ce3ec7d107)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateMessage")
-    def state_message(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stateMessage"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["VpcEncryptionControlResourceExclusionsVirtualPrivateGateway"]:
-        return typing.cast(typing.Optional["VpcEncryptionControlResourceExclusionsVirtualPrivateGateway"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["VpcEncryptionControlResourceExclusionsVirtualPrivateGateway"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d670a3ce4a11b56fc3c46bcd2a84e7cf39c7d91e46ac51b3fcba88163d54c641)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsVpcLattice",
     jsii_struct_bases=[],
@@ -1327,54 +1087,6 @@ class VpcEncryptionControlResourceExclusionsVpcLattice:
         return "VpcEncryptionControlResourceExclusionsVpcLattice(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class VpcEncryptionControlResourceExclusionsVpcLatticeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsVpcLatticeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__de0b9b6ff9da9f470171355d73d9ef9c9f206dab8130befb9fa60ad394f75abf)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateMessage")
-    def state_message(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stateMessage"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["VpcEncryptionControlResourceExclusionsVpcLattice"]:
-        return typing.cast(typing.Optional["VpcEncryptionControlResourceExclusionsVpcLattice"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["VpcEncryptionControlResourceExclusionsVpcLattice"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8cdb994ef04cbdf2b3be90e4e79a881e157cdff7f53535f92a26aee5478e4241)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -1398,54 +1110,6 @@ class VpcEncryptionControlResourceExclusionsVpcPeering:
         )
 
 
-class VpcEncryptionControlResourceExclusionsVpcPeeringOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlResourceExclusionsVpcPeeringOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__86ac3782fa0ef8520c33793969e3022405a9b86cd1e0ab3f5130bcf65ce33994)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute])
-
-    @builtins.property
-    @jsii.member(jsii_name="state")
-    def state(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "state"))
-
-    @builtins.property
-    @jsii.member(jsii_name="stateMessage")
-    def state_message(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "stateMessage"))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional["VpcEncryptionControlResourceExclusionsVpcPeering"]:
-        return typing.cast(typing.Optional["VpcEncryptionControlResourceExclusionsVpcPeering"], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional["VpcEncryptionControlResourceExclusionsVpcPeering"],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b70d20cd0264820d4852629011ccce2fc0fbb717cbe508d54825f1b6e61b94ea)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.vpcEncryptionControl.VpcEncryptionControlTimeouts",
     jsii_struct_bases=[],
@@ -1460,9 +1124,9 @@ class VpcEncryptionControlTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#create VpcEncryptionControl#create}
-        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#delete VpcEncryptionControl#delete}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#update VpcEncryptionControl#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#create VpcEncryptionControl#create}
+        :param delete: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#delete VpcEncryptionControl#delete}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#update VpcEncryptionControl#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c332f25ee88799e7b19c46211042c21d5f5c0640e8e30e311747325c1b5d4302)
@@ -1481,7 +1145,7 @@ class VpcEncryptionControlTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#create VpcEncryptionControl#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#create VpcEncryptionControl#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1490,7 +1154,7 @@ class VpcEncryptionControlTimeouts:
     def delete(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#delete VpcEncryptionControl#delete}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#delete VpcEncryptionControl#delete}
         '''
         result = self._values.get("delete")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1499,7 +1163,7 @@ class VpcEncryptionControlTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/vpc_encryption_control#update VpcEncryptionControl#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/vpc_encryption_control#update VpcEncryptionControl#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1622,22 +1286,15 @@ __all__ = [
     "VpcEncryptionControlConfig",
     "VpcEncryptionControlResourceExclusions",
     "VpcEncryptionControlResourceExclusionsEgressOnlyInternetGateway",
-    "VpcEncryptionControlResourceExclusionsEgressOnlyInternetGatewayOutputReference",
     "VpcEncryptionControlResourceExclusionsElasticFileSystem",
-    "VpcEncryptionControlResourceExclusionsElasticFileSystemOutputReference",
     "VpcEncryptionControlResourceExclusionsInternetGateway",
-    "VpcEncryptionControlResourceExclusionsInternetGatewayOutputReference",
     "VpcEncryptionControlResourceExclusionsLambda",
     "VpcEncryptionControlResourceExclusionsLambdaOutputReference",
     "VpcEncryptionControlResourceExclusionsNatGateway",
-    "VpcEncryptionControlResourceExclusionsNatGatewayOutputReference",
     "VpcEncryptionControlResourceExclusionsOutputReference",
     "VpcEncryptionControlResourceExclusionsVirtualPrivateGateway",
-    "VpcEncryptionControlResourceExclusionsVirtualPrivateGatewayOutputReference",
     "VpcEncryptionControlResourceExclusionsVpcLattice",
-    "VpcEncryptionControlResourceExclusionsVpcLatticeOutputReference",
     "VpcEncryptionControlResourceExclusionsVpcPeering",
-    "VpcEncryptionControlResourceExclusionsVpcPeeringOutputReference",
     "VpcEncryptionControlTimeouts",
     "VpcEncryptionControlTimeoutsOutputReference",
 ]
@@ -1779,45 +1436,6 @@ def _typecheckingstub__189f426c7efe15572e76bcca49faf165d1c851f53ae91224cf84d2fe7
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__e6252b2a40da3c594ae38c5fe631feebad01d49a24c5fa96e2395df1e5ca6222(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5394244cbee4d1463a145d3706358baed486c04d91e30637c3f84b656f33ef24(
-    value: typing.Optional[VpcEncryptionControlResourceExclusionsEgressOnlyInternetGateway],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__07176ff5ed08430b1970a818da5902e6d125f02dbdd4512cc949de3b55d950a3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a89f19ffe922c0baf7e3511e36cfb61b189546ca0a06fb61a7591b283f9f0de2(
-    value: typing.Optional[VpcEncryptionControlResourceExclusionsElasticFileSystem],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8f685a1f4be154dddd3e1f239ca70ddb68f1d28697b52093da743e3b9fbfef24(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1ab623e36adcdcdfc9279e01c7dfe46ceb87878dd9b5aa367d423aa20f158371(
-    value: typing.Optional[VpcEncryptionControlResourceExclusionsInternetGateway],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__62b5f003f2f43a06d9b3a26dfcff870750109fc572092c45ef82817263d96508(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -1831,19 +1449,6 @@ def _typecheckingstub__51982b58b320bcb17b26f8487d527a907bc6aaa2e06debd0190361310
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__cd1dae91856d4dd074b054988160bc02b833775f5a14c2059d7a6a037ba1d5f2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__18d5ad0d2a2813e0bf3011a385d4d0c8e14c9c596074465151207e188d8b53f6(
-    value: typing.Optional[VpcEncryptionControlResourceExclusionsNatGateway],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__0f1a4709ee9682b17015b1b76742e90216a2b3acc2cf3b42dadcf56616c201a4(
     terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
     terraform_attribute: builtins.str,
@@ -1853,45 +1458,6 @@ def _typecheckingstub__0f1a4709ee9682b17015b1b76742e90216a2b3acc2cf3b42dadcf5661
 
 def _typecheckingstub__381bc1af965a28bbecd9c9f392791baeb83fa0aef37e99cd615563300ef2348e(
     value: typing.Optional[VpcEncryptionControlResourceExclusions],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0f7a0653c137fbb7a7a85238f38bbe848cf672ada338ddb48b4cc6ce3ec7d107(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d670a3ce4a11b56fc3c46bcd2a84e7cf39c7d91e46ac51b3fcba88163d54c641(
-    value: typing.Optional[VpcEncryptionControlResourceExclusionsVirtualPrivateGateway],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__de0b9b6ff9da9f470171355d73d9ef9c9f206dab8130befb9fa60ad394f75abf(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8cdb994ef04cbdf2b3be90e4e79a881e157cdff7f53535f92a26aee5478e4241(
-    value: typing.Optional[VpcEncryptionControlResourceExclusionsVpcLattice],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__86ac3782fa0ef8520c33793969e3022405a9b86cd1e0ab3f5130bcf65ce33994(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b70d20cd0264820d4852629011ccce2fc0fbb717cbe508d54825f1b6e61b94ea(
-    value: typing.Optional[VpcEncryptionControlResourceExclusionsVpcPeering],
 ) -> None:
     """Type checking stubs"""
     pass

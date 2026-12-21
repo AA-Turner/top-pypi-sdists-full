@@ -4,52 +4,41 @@ ICC profiles.
 
 from __future__ import annotations
 
-import datetime
 import os
-import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import DTypeLike
 
 from . import _lcms2
-from ._builtins import builtin_names, create_builtin, lookup_builtin, resolve_white_point
-from ._channels import default_channel_names
-from ._constants import ColorSpaceSignature, DeviceClass, Intent
-from ._device_range import default_device_domain, unpack_device_domain
+from ._builtins import builtin_names, create_builtin, lookup_builtin
+from ._cube import is_cube_data, open_cube
+from ._deprecation import warn_deprecated
+from ._errors import UnknownProfileError
+from ._names import unknown_name
 from ._profile_builders import ProfileBuilders
 from ._profile_data import ProfileData
+from ._profile_header import ProfileHeader
+from ._profile_source import open_source
+from ._types import ProfileLike, WhitePointLike
 
 if TYPE_CHECKING:
     from .icc import ICCSpace
 
 __all__ = ["Profile"]
 
-_INFO = {"description": 0, "manufacturer": 1, "model": 2, "copyright": 3}
 
-
-def _info_property(name: str, doc: str) -> property:
-    which = _INFO[name]
-
-    def fget(self: Profile) -> str:
-        return _lcms2.profile_get_info(self._handle, which)
-
-    def fset(self: Profile, text: str) -> None:
-        _lcms2.profile_set_info(self._handle, which, str(text))
-        self._source_bytes = None
-
-    return property(fget, fset, doc=doc)
-
-
-class Profile(ProfileBuilders, ProfileData):
+class Profile(ProfileBuilders, ProfileData, ProfileHeader):
     """An ICC profile.
 
     Parameters
     ----------
     source : str, os.PathLike, bytes, Profile, colour space or None
         A built-in name (case-insensitive, lenient: ``"adobe rgb"``, ``"display p3"``, ``"prophoto"``;
-        see :meth:`builtins`), a path to an ``.icc``/``.icm`` file, raw profile bytes, an object with
-        ``to_icc_profile()`` (a ``ColorSpace``) or None for the NULL profile.
+        see :meth:`names`), a path to an ``.icc``/``.icm`` file or a ``.cube`` 3D LUT (see
+        :meth:`from_cube`), raw profile bytes, an object with ``to_icc_profile()`` (a
+        ``ColorSpace``) or None for the NULL profile.
     white_point : str or sequence of float, optional
         For ``"Lab"`` only: illuminant name (``"D65"``) or xyY of the Lab white (D50 by default).
     degrees : {2, 10}, optional
@@ -59,8 +48,9 @@ class Profile(ProfileBuilders, ProfileData):
 
     Raises
     ------
-    FileNotFoundError
-        For a string that is neither a built-in name nor an existing file.
+    UnknownProfileError
+        For a string that is neither a built-in name nor an existing file; a subclass of both
+        :class:`~lcms2.UnknownNameError` and :class:`FileNotFoundError`.
     CMSError
         When the data is not a valid ICC profile.
     ValueError
@@ -70,8 +60,8 @@ class Profile(ProfileBuilders, ProfileData):
 
     See Also
     --------
-    Profile.builtins : Names of the built-in profiles.
-    Profile.open : Read a profile from a file.
+    Profile.names : Names of the built-in profiles.
+    Profile.load : Read a profile from a file.
 
     Examples
     --------
@@ -87,13 +77,13 @@ class Profile(ProfileBuilders, ProfileData):
 
     def __init__(
         self,
-        source: Any = None,
+        source: ProfileLike = None,
         *,
-        white_point: Any = None,
+        white_point: WhitePointLike | None = None,
         degrees: int = 2,
         temperature: float | None = None,
     ) -> None:
-        self._handle, self._source_bytes = _open_source(source, white_point, degrees, temperature)
+        self._handle, self._source_bytes = open_source(Profile, source, white_point, degrees, temperature)
         self._source_space: Any = None
 
     # ---- Construction ----
@@ -110,13 +100,16 @@ class Profile(ProfileBuilders, ProfileData):
         return self
 
     @classmethod
-    def open(cls, path: str | os.PathLike[str]) -> Profile:
+    def load(cls, path: str | os.PathLike[str]) -> Profile:
         """Read a profile file (any path, including non-ASCII ones on Windows).
+
+        A ``.cube`` 3D LUT (recognised by its extension or its content) becomes an RGB device
+        link, as with :meth:`from_cube`. :meth:`open` is the same method under its earlier name.
 
         Parameters
         ----------
         path : str or os.PathLike
-            Path of the ``.icc``/``.icm`` file.
+            Path of the ``.icc``/``.icm`` or ``.cube`` file.
 
         Returns
         -------
@@ -128,22 +121,90 @@ class Profile(ProfileBuilders, ProfileData):
         FileNotFoundError
             If the file does not exist.
         CMSError
-            If the file is not a valid ICC profile.
+            If the file is not a valid ICC profile or ``.cube`` LUT.
 
         See Also
         --------
         Profile.save : Write a profile to a file.
+        Profile.from_cube : Read a ``.cube`` LUT from a path or from memory.
 
         Examples
         --------
         >>> import os, tempfile
         >>> path = os.path.join(tempfile.mkdtemp(), "p.icc")
-        >>> Profile("sRGB").save(path)
-        >>> Profile.open(path).color_space
+        >>> _ = Profile("sRGB").save(path)
+        >>> Profile.load(path).color_space
         <ColorSpaceSignature.RGB: 'RGB'>
         """
         with open(path, "rb") as f:
-            return cls.from_bytes(f.read())
+            data = f.read()
+        if os.fspath(path).lower().endswith(".cube") or is_cube_data(data):
+            return cls._from_handle(open_cube(path))
+        return cls.from_bytes(data)
+
+    @classmethod
+    def from_cube(cls, source: str | os.PathLike[str] | bytes | bytearray | memoryview) -> Profile:
+        """An RGB device link from a ``.cube`` 3D LUT (a colour grading "look").
+
+        The LUT's ``TITLE`` becomes the :attr:`description`. Apply it with
+        ``lcms2.Transform(profile)(image)``, follow it with a conversion as in
+        ``lcms2.Transform([lut, "sRGB", "Display P3"])`` (the look is graded in sRGB, the result
+        shown on a P3 display), or save it as an ICC device link.
+        ``Profile("look.cube")`` and :meth:`load` read ``.cube`` files too.
+
+        Parameters
+        ----------
+        source : str, os.PathLike, bytes, bytearray or memoryview
+            Path of the ``.cube`` file, or its content as bytes. ``LUT_3D_SIZE`` (2 to 65),
+            ``LUT_1D_SIZE`` shapers, ``DOMAIN_MIN``/``DOMAIN_MAX`` and ``TITLE`` are supported.
+
+        Returns
+        -------
+        Profile
+            A version 4.4 RGB to RGB device link. The grid is stored with 16-bit precision, and
+            output values outside 0..1 are clipped.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the path does not exist.
+        CMSError
+            If the content is not a valid ``.cube`` LUT.
+
+        See Also
+        --------
+        Transform.to_cube : Write a transform as a ``.cube`` LUT.
+
+        Examples
+        --------
+        >>> import numpy as np, lcms2
+        >>> rows = [f"{r * 0.5} {g} {b}" for b in (0, 1) for g in (0, 1) for r in (0, 1)]  # halve red
+        >>> text = "\\n".join(["LUT_3D_SIZE 2", *rows]).encode()
+        >>> lut = lcms2.Profile.from_cube(text)
+        >>> lcms2.Transform(lut)(np.array([255, 128, 0], np.uint8))
+        array([128, 128,   0], dtype=uint8)
+        """
+        return cls._from_handle(open_cube(source))
+
+    @classmethod
+    def open(cls, path: str | os.PathLike[str]) -> Profile:
+        """Read a profile file; the same as :meth:`load`.
+
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Path of the ``.icc``/``.icm`` file.
+
+        Returns
+        -------
+        Profile
+            The loaded profile.
+
+        See Also
+        --------
+        Profile.load : The canonical name.
+        """
+        return cls.load(path)
 
     @classmethod
     def from_bytes(cls, data: bytes | bytearray | memoryview) -> Profile:
@@ -226,13 +287,14 @@ class Profile(ProfileBuilders, ProfileData):
         return profile
 
     @classmethod
-    def builtin(cls, name: str) -> Profile:
-        """A built-in profile by (lenient) name; see :meth:`builtins`.
+    def get(cls, name: str) -> Profile:
+        """A built-in profile by name; see :meth:`names`.
 
         Parameters
         ----------
         name : str
-            Built-in profile name, case-insensitive (``"adobe rgb"``, ``"display p3"``).
+            Built-in profile name. Case, spaces, ``-``, ``_`` and punctuation are ignored, and
+            short aliases are accepted (``"adobe rgb"``, ``"display_p3"``, ``"prophoto"``).
 
         Returns
         -------
@@ -241,42 +303,73 @@ class Profile(ProfileBuilders, ProfileData):
 
         Raises
         ------
-        ValueError
-            If the name is unknown, listing the available names.
+        UnknownNameError
+            If the name is unknown; the message suggests close matches.
 
         See Also
         --------
-        Profile.builtins : List the available names.
+        Profile.names : List the available names.
 
         Examples
         --------
-        >>> Profile.builtin("display p3").description
+        >>> Profile.get("display p3").description
         'Display P3'
         """
         canonical = lookup_builtin(name)
         if canonical is None:
-            raise ValueError(f"unknown built-in profile {name!r}; available: {', '.join(builtin_names())}")
+            raise unknown_name(
+                "built-in profile", name, builtin_names(), "Profile.names()", UnknownProfileError
+            )
         return cls._from_handle(*create_builtin(canonical))
 
-    @staticmethod
-    def builtins() -> list[str]:
+    @classmethod
+    def names(cls) -> list[str]:
         """Names of the built-in profiles.
 
         Returns
         -------
         list of str
-            The canonical built-in names.
+            The canonical built-in names, each accepted by :meth:`get` and ``Profile(name)``.
 
         See Also
         --------
-        Profile.builtin : Create one by name.
+        Profile.get : Create one by name.
 
         Examples
         --------
-        >>> "Display P3" in Profile.builtins()
+        >>> "Display P3" in Profile.names()
         True
         """
         return builtin_names()
+
+    @classmethod
+    def builtin(cls, name: str) -> Profile:
+        """Deprecated alias of :meth:`get`; removed in 1.0.
+
+        Parameters
+        ----------
+        name : str
+            Built-in profile name.
+
+        Returns
+        -------
+        Profile
+            The built-in profile.
+        """
+        warn_deprecated("Profile.builtin()", "Profile.get()")
+        return cls.get(name)
+
+    @classmethod
+    def builtins(cls) -> list[str]:
+        """Deprecated alias of :meth:`names`; removed in 1.0.
+
+        Returns
+        -------
+        list of str
+            The canonical built-in names.
+        """
+        warn_deprecated("Profile.builtins()", "Profile.names()")
+        return cls.names()
 
     # ---- Serialisation ----
     @property
@@ -317,7 +410,7 @@ class Profile(ProfileBuilders, ProfileData):
             return self._source_bytes
         return _lcms2.profile_to_bytes(self._handle)
 
-    def save(self, path: str | os.PathLike[str]) -> None:
+    def save(self, path: str | os.PathLike[str]) -> Path:
         """Write the profile to a file.
 
         Parameters
@@ -325,252 +418,32 @@ class Profile(ProfileBuilders, ProfileData):
         path : str or os.PathLike
             Destination file path.
 
+        Returns
+        -------
+        pathlib.Path
+            The path written.
+
         See Also
         --------
-        Profile.open : Read a profile file.
+        Profile.load : Read a profile file.
 
         Examples
         --------
         >>> import os, tempfile
         >>> path = os.path.join(tempfile.mkdtemp(), "srgb.icc")
-        >>> Profile("sRGB").save(path)
-        >>> os.path.getsize(path) > 0
+        >>> Profile("sRGB").save(path).stat().st_size > 0
         True
         """
         data = self.to_bytes()
         with open(path, "wb") as f:
             f.write(data)
+        return Path(path)
 
     def __reduce__(self) -> tuple[Any, ...]:
         return (Profile.from_bytes, (self.to_bytes(),))
 
     def __copy__(self) -> Profile:
         return Profile.from_bytes(self.to_bytes())
-
-    # ---- Text and header ----
-    description = _info_property("description", "Profile description text (settable).")
-    manufacturer = _info_property("manufacturer", "Device manufacturer text (settable).")
-    model = _info_property("model", "Device model text (settable).")
-    copyright = _info_property("copyright", "Copyright text (settable).")
-
-    @property
-    def header(self) -> dict[str, Any]:
-        """Raw header fields (signatures as 4-character strings)."""
-        return _lcms2.profile_get_header(self._handle)
-
-    def set_header(self, **fields: Any) -> None:
-        """Change header fields in place.
-
-        Parameters
-        ----------
-        **fields
-            Any of ``device_class``, ``color_space``, ``pcs``, ``version``, ``rendering_intent``,
-            ``flags``, ``manufacturer``, ``model``, ``attributes`` and ``profile_id``.
-
-        Raises
-        ------
-        CMSError
-            For an unknown field or invalid value.
-
-        See Also
-        --------
-        Profile.header : The current header fields.
-
-        Examples
-        --------
-        >>> p = Profile("sRGB")
-        >>> p.set_header(version=2.1)
-        >>> p.version
-        2.1
-        """
-        _lcms2.profile_set_header(self._handle, **fields)
-        self._source_bytes = None
-
-    @property
-    def color_space(self) -> ColorSpaceSignature | str:
-        """Data colour space (``"RGB"``, ``"CMYK"``, ``"Lab"`` ...)."""
-        return ColorSpaceSignature.from_signature(self.header["color_space"])
-
-    @property
-    def pcs(self) -> ColorSpaceSignature | str:
-        """Profile connection space (``"XYZ"`` or ``"Lab"``)."""
-        return ColorSpaceSignature.from_signature(self.header["pcs"])
-
-    @property
-    def device_class(self) -> DeviceClass | str:
-        """Profile class (``display``, ``output``, ``link`` ...)."""
-        return DeviceClass.from_signature(self.header["device_class"])
-
-    @device_class.setter
-    def device_class(self, value: DeviceClass | str) -> None:
-        sig = value.signature if isinstance(value, DeviceClass) else DeviceClass(value).signature
-        self.set_header(device_class=sig)
-
-    @property
-    def version(self) -> float:
-        """ICC version, e.g. 4.3 or 2.1 (settable)."""
-        return round(self.header["version"], 2)
-
-    @version.setter
-    def version(self, value: float) -> None:
-        self.set_header(version=float(value))
-
-    @property
-    def channels(self) -> int:
-        """Number of channels of the data colour space."""
-        return self.header["channels"]
-
-    @property
-    def channel_names(self) -> tuple[str, ...]:
-        """Names of the data colour space channels, in channel order.
-
-        The names in the ``clrt`` colorant table when it lists one per channel, otherwise the
-        conventional lower-case names of `color_space`: ``r, g, b``, ``c, m, y, k``, ``l, a, b``,
-        ``gray`` and ``ch1`` to ``chN`` for multichannel spaces.
-
-        Returns
-        -------
-        tuple of str
-            One name per channel.
-
-        Raises
-        ------
-        ICCParseError
-            If the ``clrt`` tag is malformed.
-
-        See Also
-        --------
-        Profile.colorant_table : The table with its PCS values, and the ``clro`` table of links.
-        lcms2.spaces.ColorSpace.channel_names : The same for color spaces.
-
-        Examples
-        --------
-        >>> import lcms2
-        >>> lcms2.Profile("sRGB").channel_names
-        ('r', 'g', 'b')
-        """
-        table = self.colorant_table()
-        if table is not None and len(table) == self.channels:
-            return tuple(name for name, _ in table)
-        return default_channel_names(self.header["color_space"], self.channels)
-
-    def colorant_table(self, output: bool = False) -> list[tuple[str, np.ndarray]] | None:
-        """The colorant table of the device side, or of the output side of a device link.
-
-        Parameters
-        ----------
-        output : bool, optional
-            Read the ``clro`` table (the output colorants of a device link) instead of ``clrt``.
-            Defaults to False.
-
-        Returns
-        -------
-        list of tuple of (str, ndarray) or None
-            ``(name, pcs)`` per colorant, `pcs` being the colorant's L*a*b* or XYZ (this profile's
-            `pcs`, shape ``(3,)``), or None when the profile has no such table.
-
-        Raises
-        ------
-        ICCParseError
-            If the tag is malformed.
-
-        See Also
-        --------
-        Profile.channel_names : The names alone.
-
-        Examples
-        --------
-        >>> import lcms2
-        >>> lcms2.Profile("sRGB").colorant_table() is None
-        True
-        """
-        sig = "clro" if output else "clrt"
-        if not self.has_tag(sig):
-            return None
-        from .icc import read_colorant_table
-
-        return read_colorant_table(self.read_tag_raw(sig), str(self.pcs), legacy=self.version < 4)
-
-    @property
-    def device_domain(self) -> list[tuple[float, float]]:
-        """Range of each data colour space channel in the float values `transform` takes.
-
-        The ``crsD`` ranges of a generated profile when it has them. Otherwise 0 to 1, except ink
-        spaces (CMY, CMYK, nCLR) at 0 to 100 percent (0 to 1 with ``normalized=True``), Lab at
-        L* 0 to 100 and a*, b* -128 to 127, and XYZ at 0 to 1.99997.
-
-        Returns
-        -------
-        list of tuple of float
-            One ``(lo, hi)`` pair per channel.
-
-        Raises
-        ------
-        ICCParseError
-            If the ``crsD`` tag is malformed.
-
-        See Also
-        --------
-        lcms2.spaces.ColorSpace.device_domain : The same for color spaces.
-
-        Examples
-        --------
-        >>> import lcms2
-        >>> lcms2.Profile("sRGB").device_domain
-        [(0.0, 1.0), (0.0, 1.0), (0.0, 1.0)]
-        >>> lcms2.Profile("Lab").device_domain[1]
-        (-128.0, 127.0)
-        """
-        if self.has_tag("crsD"):
-            return unpack_device_domain(self.read_tag_raw("crsD"), self.channels)
-        return default_device_domain(self.header["color_space"], self.channels)
-
-    @property
-    def rendering_intent(self) -> Intent | int:
-        """Header rendering intent (settable)."""
-        v = self.header["rendering_intent"]
-        try:
-            return Intent(v)
-        except ValueError:
-            return v
-
-    @rendering_intent.setter
-    def rendering_intent(self, value: Intent | int | str) -> None:
-        self.set_header(rendering_intent=int(Intent.parse(value)))
-
-    @property
-    def creation_date(self) -> datetime.datetime | None:
-        """Creation date from the header."""
-        d = self.header["creation_date"]
-        try:
-            return datetime.datetime(*d) if d else None
-        except ValueError:
-            return None
-
-    @property
-    def profile_id(self) -> bytes:
-        """The 16-byte MD5 profile ID (zeros when unset); see :meth:`compute_id`."""
-        return self.header["profile_id"]
-
-    def compute_id(self) -> bytes:
-        """Compute the MD5 profile ID, store it in the header and return it.
-
-        Returns
-        -------
-        bytes
-            The 16-byte profile ID.
-
-        See Also
-        --------
-        Profile.profile_id : The stored ID.
-
-        Examples
-        --------
-        >>> len(Profile("sRGB").compute_id())
-        16
-        """
-        self._source_bytes = None
-        return _lcms2.profile_compute_id(self._handle)
 
     # ---- Conversion ----
     def transform(
@@ -660,62 +533,4 @@ class Profile(ProfileBuilders, ProfileData):
         )
 
     def __repr__(self) -> str:
-        if self._handle is None:
-            return "<Profile closed>"
         return f"<Profile {self.description!r} {self.color_space} {self.device_class} v{self.version:g}>"
-
-
-_shared: dict[str, Profile] = {}
-_shared_lock = threading.Lock()
-
-
-def shared_builtin(name: str) -> Profile:
-    """One cached Profile per built-in name, shared by conversions that never modify it."""
-    with _shared_lock:
-        profile = _shared.get(name)
-        if profile is None:
-            profile = _shared[name] = Profile.builtin(name)
-        return profile
-
-
-def _open_source(
-    source: Any, white_point: Any, degrees: int, temperature: float | None
-) -> tuple[Any, bytes | None]:
-    if (white_point is not None or temperature is not None) and not (
-        isinstance(source, str) and lookup_builtin(source) in ("Lab", "Lab v2")
-    ):
-        raise ValueError(
-            "white_point/temperature only apply to Profile('Lab'); use Profile.rgb/gray otherwise"
-        )
-    if source is None:
-        return _lcms2.profile_create_null(), None
-    if isinstance(source, Profile):
-        data = source.to_bytes()
-        return _lcms2.profile_open(data), source._source_bytes
-    if isinstance(source, (bytes, bytearray, memoryview)):
-        data = bytes(source)
-        return _lcms2.profile_open(data), data
-    if isinstance(source, str):
-        name = lookup_builtin(source)
-        if name in ("Lab", "Lab v2"):
-            wp = resolve_white_point(white_point, degrees, temperature)
-            return _lcms2.profile_create_lab(4 if name == "Lab" else 2, wp), None
-        if name is not None:
-            source = Profile.builtin(name)
-        elif os.path.isfile(source):
-            source = Profile.open(source)
-        else:
-            raise FileNotFoundError(
-                f"{source!r} is neither a built-in profile name nor an existing file; "
-                f"built-ins: {', '.join(builtin_names())}"
-            )
-        return source._handle, source._source_bytes
-    if isinstance(source, os.PathLike):
-        source = Profile.open(source)
-        return source._handle, source._source_bytes
-    if hasattr(source, "to_icc_profile"):
-        source = Profile.from_space(source)
-        return source._handle, source._source_bytes
-    raise TypeError(
-        f"cannot make a Profile from {type(source).__name__}; pass a built-in name, a path, bytes or a ColorSpace"
-    )

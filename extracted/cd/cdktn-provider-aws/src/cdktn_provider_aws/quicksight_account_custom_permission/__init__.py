@@ -1,7 +1,7 @@
 r'''
 # `aws_quicksight_account_custom_permission`
 
-Refer to the Terraform Registry for docs: [`aws_quicksight_account_custom_permission`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission).
+Refer to the Terraform Registry for docs: [`aws_quicksight_account_custom_permission`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class QuicksightAccountCustomPermission(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.quicksightAccountCustomPermission.QuicksightAccountCustomPermission",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission aws_quicksight_account_custom_permission}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission aws_quicksight_account_custom_permission}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class QuicksightAccountCustomPermission(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission aws_quicksight_account_custom_permission} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission aws_quicksight_account_custom_permission} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param custom_permissions_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#custom_permissions_name QuicksightAccountCustomPermission#custom_permissions_name}.
-        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#aws_account_id QuicksightAccountCustomPermission#aws_account_id}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#region QuicksightAccountCustomPermission#region}
+        :param custom_permissions_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#custom_permissions_name QuicksightAccountCustomPermission#custom_permissions_name}.
+        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#aws_account_id QuicksightAccountCustomPermission#aws_account_id}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#region QuicksightAccountCustomPermission#region}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class QuicksightAccountCustomPermission(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the QuicksightAccountCustomPermission to import.
-        :param import_from_id: The id of the existing QuicksightAccountCustomPermission that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing QuicksightAccountCustomPermission that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the QuicksightAccountCustomPermission to import is found.
         '''
         if __debug__:
@@ -237,9 +237,9 @@ class QuicksightAccountCustomPermissionConfig(_cdktn_78ede62e.TerraformMetaArgum
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param custom_permissions_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#custom_permissions_name QuicksightAccountCustomPermission#custom_permissions_name}.
-        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#aws_account_id QuicksightAccountCustomPermission#aws_account_id}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#region QuicksightAccountCustomPermission#region}
+        :param custom_permissions_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#custom_permissions_name QuicksightAccountCustomPermission#custom_permissions_name}.
+        :param aws_account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#aws_account_id QuicksightAccountCustomPermission#aws_account_id}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#region QuicksightAccountCustomPermission#region}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -345,14 +345,14 @@ class QuicksightAccountCustomPermissionConfig(_cdktn_78ede62e.TerraformMetaArgum
 
     @builtins.property
     def custom_permissions_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#custom_permissions_name QuicksightAccountCustomPermission#custom_permissions_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#custom_permissions_name QuicksightAccountCustomPermission#custom_permissions_name}.'''
         result = self._values.get("custom_permissions_name")
         assert result is not None, "Required property 'custom_permissions_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def aws_account_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#aws_account_id QuicksightAccountCustomPermission#aws_account_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#aws_account_id QuicksightAccountCustomPermission#aws_account_id}.'''
         result = self._values.get("aws_account_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -360,7 +360,7 @@ class QuicksightAccountCustomPermissionConfig(_cdktn_78ede62e.TerraformMetaArgum
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/quicksight_account_custom_permission#region QuicksightAccountCustomPermission#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/quicksight_account_custom_permission#region QuicksightAccountCustomPermission#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)

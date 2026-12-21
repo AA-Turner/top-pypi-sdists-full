@@ -217,9 +217,8 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
                     completion_events=completion_events,
                 )
         history = pending.completion_history
-        # Completion history runs only on pinned workers (vibe.code, vibe.bot; ADR 0017), so
-        # workflow and activity stay on the same build. Strip workflow-only reconciliation fields
-        # from `base` anyway so the activity payload stays small and carries only `base.ref`.
+        # Strip workflow-only reconciliation fields from `base`: the activity payload stays
+        # small and carries only `base.ref`, which an activity on another build still parses.
         activity_history = (
             history.model_copy(
                 update={

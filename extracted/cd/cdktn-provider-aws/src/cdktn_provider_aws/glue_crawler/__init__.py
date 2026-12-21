@@ -1,7 +1,7 @@
 r'''
 # `aws_glue_crawler`
 
-Refer to the Terraform Registry for docs: [`aws_glue_crawler`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler).
+Refer to the Terraform Registry for docs: [`aws_glue_crawler`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class GlueCrawler(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.glueCrawler.GlueCrawler",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler aws_glue_crawler}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler aws_glue_crawler}.'''
 
     def __init__(
         self,
@@ -88,35 +88,35 @@ class GlueCrawler(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler aws_glue_crawler} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler aws_glue_crawler} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id_: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#name GlueCrawler#name}.
-        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#role GlueCrawler#role}.
-        :param catalog_target: catalog_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#catalog_target GlueCrawler#catalog_target}
-        :param classifiers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#classifiers GlueCrawler#classifiers}.
-        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#configuration GlueCrawler#configuration}.
-        :param delta_target: delta_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#delta_target GlueCrawler#delta_target}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#description GlueCrawler#description}.
-        :param dynamodb_target: dynamodb_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#dynamodb_target GlueCrawler#dynamodb_target}
-        :param hudi_target: hudi_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#hudi_target GlueCrawler#hudi_target}
-        :param iceberg_target: iceberg_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#iceberg_target GlueCrawler#iceberg_target}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#id GlueCrawler#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param jdbc_target: jdbc_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#jdbc_target GlueCrawler#jdbc_target}
-        :param lake_formation_configuration: lake_formation_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#lake_formation_configuration GlueCrawler#lake_formation_configuration}
-        :param lineage_configuration: lineage_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#lineage_configuration GlueCrawler#lineage_configuration}
-        :param mongodb_target: mongodb_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#mongodb_target GlueCrawler#mongodb_target}
-        :param recrawl_policy: recrawl_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#recrawl_policy GlueCrawler#recrawl_policy}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#region GlueCrawler#region}
-        :param s3_target: s3_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#s3_target GlueCrawler#s3_target}
-        :param schedule: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#schedule GlueCrawler#schedule}.
-        :param schema_change_policy: schema_change_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#schema_change_policy GlueCrawler#schema_change_policy}
-        :param security_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#security_configuration GlueCrawler#security_configuration}.
-        :param table_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#table_prefix GlueCrawler#table_prefix}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#tags GlueCrawler#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#tags_all GlueCrawler#tags_all}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#name GlueCrawler#name}.
+        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#role GlueCrawler#role}.
+        :param catalog_target: catalog_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#catalog_target GlueCrawler#catalog_target}
+        :param classifiers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#classifiers GlueCrawler#classifiers}.
+        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#configuration GlueCrawler#configuration}.
+        :param delta_target: delta_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#delta_target GlueCrawler#delta_target}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#description GlueCrawler#description}.
+        :param dynamodb_target: dynamodb_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#dynamodb_target GlueCrawler#dynamodb_target}
+        :param hudi_target: hudi_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#hudi_target GlueCrawler#hudi_target}
+        :param iceberg_target: iceberg_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#iceberg_target GlueCrawler#iceberg_target}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#id GlueCrawler#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param jdbc_target: jdbc_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#jdbc_target GlueCrawler#jdbc_target}
+        :param lake_formation_configuration: lake_formation_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#lake_formation_configuration GlueCrawler#lake_formation_configuration}
+        :param lineage_configuration: lineage_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#lineage_configuration GlueCrawler#lineage_configuration}
+        :param mongodb_target: mongodb_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#mongodb_target GlueCrawler#mongodb_target}
+        :param recrawl_policy: recrawl_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#recrawl_policy GlueCrawler#recrawl_policy}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#region GlueCrawler#region}
+        :param s3_target: s3_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#s3_target GlueCrawler#s3_target}
+        :param schedule: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#schedule GlueCrawler#schedule}.
+        :param schema_change_policy: schema_change_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#schema_change_policy GlueCrawler#schema_change_policy}
+        :param security_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#security_configuration GlueCrawler#security_configuration}.
+        :param table_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#table_prefix GlueCrawler#table_prefix}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#tags GlueCrawler#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#tags_all GlueCrawler#tags_all}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -179,7 +179,7 @@ class GlueCrawler(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the GlueCrawler to import.
-        :param import_from_id: The id of the existing GlueCrawler that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing GlueCrawler that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the GlueCrawler to import is found.
         '''
         if __debug__:
@@ -276,8 +276,8 @@ class GlueCrawler(
         use_lake_formation_credentials: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#account_id GlueCrawler#account_id}.
-        :param use_lake_formation_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#use_lake_formation_credentials GlueCrawler#use_lake_formation_credentials}.
+        :param account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#account_id GlueCrawler#account_id}.
+        :param use_lake_formation_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#use_lake_formation_credentials GlueCrawler#use_lake_formation_credentials}.
         '''
         value = GlueCrawlerLakeFormationConfiguration(
             account_id=account_id,
@@ -293,7 +293,7 @@ class GlueCrawler(
         crawler_lineage_settings: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param crawler_lineage_settings: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#crawler_lineage_settings GlueCrawler#crawler_lineage_settings}.
+        :param crawler_lineage_settings: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#crawler_lineage_settings GlueCrawler#crawler_lineage_settings}.
         '''
         value = GlueCrawlerLineageConfiguration(
             crawler_lineage_settings=crawler_lineage_settings
@@ -321,7 +321,7 @@ class GlueCrawler(
         recrawl_behavior: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param recrawl_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#recrawl_behavior GlueCrawler#recrawl_behavior}.
+        :param recrawl_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#recrawl_behavior GlueCrawler#recrawl_behavior}.
         '''
         value = GlueCrawlerRecrawlPolicy(recrawl_behavior=recrawl_behavior)
 
@@ -348,8 +348,8 @@ class GlueCrawler(
         update_behavior: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param delete_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#delete_behavior GlueCrawler#delete_behavior}.
-        :param update_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#update_behavior GlueCrawler#update_behavior}.
+        :param delete_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#delete_behavior GlueCrawler#delete_behavior}.
+        :param update_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#update_behavior GlueCrawler#update_behavior}.
         '''
         value = GlueCrawlerSchemaChangePolicy(
             delete_behavior=delete_behavior, update_behavior=update_behavior
@@ -486,8 +486,8 @@ class GlueCrawler(
 
     @builtins.property
     @jsii.member(jsii_name="icebergTarget")
-    def iceberg_target(self) -> "GlueCrawlerIcebergTargetList":
-        return typing.cast("GlueCrawlerIcebergTargetList", jsii.get(self, "icebergTarget"))
+    def iceberg_target(self) -> "GlueCrawlerHudiTargetList":
+        return typing.cast("GlueCrawlerHudiTargetList", jsii.get(self, "icebergTarget"))
 
     @builtins.property
     @jsii.member(jsii_name="jdbcTarget")
@@ -854,11 +854,11 @@ class GlueCrawlerCatalogTarget:
         event_queue_arn: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.
-        :param tables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#tables GlueCrawler#tables}.
-        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
-        :param dlq_event_queue_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#dlq_event_queue_arn GlueCrawler#dlq_event_queue_arn}.
-        :param event_queue_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#event_queue_arn GlueCrawler#event_queue_arn}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.
+        :param tables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#tables GlueCrawler#tables}.
+        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
+        :param dlq_event_queue_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#dlq_event_queue_arn GlueCrawler#dlq_event_queue_arn}.
+        :param event_queue_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#event_queue_arn GlueCrawler#event_queue_arn}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e18320e195d1e429d110039366eba3068a794d4e05763bc426083767d614e2f4)
@@ -880,33 +880,33 @@ class GlueCrawlerCatalogTarget:
 
     @builtins.property
     def database_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.'''
         result = self._values.get("database_name")
         assert result is not None, "Required property 'database_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def tables(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#tables GlueCrawler#tables}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#tables GlueCrawler#tables}.'''
         result = self._values.get("tables")
         assert result is not None, "Required property 'tables' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def connection_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
         result = self._values.get("connection_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def dlq_event_queue_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#dlq_event_queue_arn GlueCrawler#dlq_event_queue_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#dlq_event_queue_arn GlueCrawler#dlq_event_queue_arn}.'''
         result = self._values.get("dlq_event_queue_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def event_queue_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#event_queue_arn GlueCrawler#event_queue_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#event_queue_arn GlueCrawler#event_queue_arn}.'''
         result = self._values.get("event_queue_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1197,31 +1197,31 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#name GlueCrawler#name}.
-        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#role GlueCrawler#role}.
-        :param catalog_target: catalog_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#catalog_target GlueCrawler#catalog_target}
-        :param classifiers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#classifiers GlueCrawler#classifiers}.
-        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#configuration GlueCrawler#configuration}.
-        :param delta_target: delta_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#delta_target GlueCrawler#delta_target}
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#description GlueCrawler#description}.
-        :param dynamodb_target: dynamodb_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#dynamodb_target GlueCrawler#dynamodb_target}
-        :param hudi_target: hudi_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#hudi_target GlueCrawler#hudi_target}
-        :param iceberg_target: iceberg_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#iceberg_target GlueCrawler#iceberg_target}
-        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#id GlueCrawler#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
-        :param jdbc_target: jdbc_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#jdbc_target GlueCrawler#jdbc_target}
-        :param lake_formation_configuration: lake_formation_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#lake_formation_configuration GlueCrawler#lake_formation_configuration}
-        :param lineage_configuration: lineage_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#lineage_configuration GlueCrawler#lineage_configuration}
-        :param mongodb_target: mongodb_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#mongodb_target GlueCrawler#mongodb_target}
-        :param recrawl_policy: recrawl_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#recrawl_policy GlueCrawler#recrawl_policy}
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#region GlueCrawler#region}
-        :param s3_target: s3_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#s3_target GlueCrawler#s3_target}
-        :param schedule: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#schedule GlueCrawler#schedule}.
-        :param schema_change_policy: schema_change_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#schema_change_policy GlueCrawler#schema_change_policy}
-        :param security_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#security_configuration GlueCrawler#security_configuration}.
-        :param table_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#table_prefix GlueCrawler#table_prefix}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#tags GlueCrawler#tags}.
-        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#tags_all GlueCrawler#tags_all}.
+        :param database_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#name GlueCrawler#name}.
+        :param role: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#role GlueCrawler#role}.
+        :param catalog_target: catalog_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#catalog_target GlueCrawler#catalog_target}
+        :param classifiers: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#classifiers GlueCrawler#classifiers}.
+        :param configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#configuration GlueCrawler#configuration}.
+        :param delta_target: delta_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#delta_target GlueCrawler#delta_target}
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#description GlueCrawler#description}.
+        :param dynamodb_target: dynamodb_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#dynamodb_target GlueCrawler#dynamodb_target}
+        :param hudi_target: hudi_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#hudi_target GlueCrawler#hudi_target}
+        :param iceberg_target: iceberg_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#iceberg_target GlueCrawler#iceberg_target}
+        :param id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#id GlueCrawler#id}. Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2. If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
+        :param jdbc_target: jdbc_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#jdbc_target GlueCrawler#jdbc_target}
+        :param lake_formation_configuration: lake_formation_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#lake_formation_configuration GlueCrawler#lake_formation_configuration}
+        :param lineage_configuration: lineage_configuration block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#lineage_configuration GlueCrawler#lineage_configuration}
+        :param mongodb_target: mongodb_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#mongodb_target GlueCrawler#mongodb_target}
+        :param recrawl_policy: recrawl_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#recrawl_policy GlueCrawler#recrawl_policy}
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#region GlueCrawler#region}
+        :param s3_target: s3_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#s3_target GlueCrawler#s3_target}
+        :param schedule: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#schedule GlueCrawler#schedule}.
+        :param schema_change_policy: schema_change_policy block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#schema_change_policy GlueCrawler#schema_change_policy}
+        :param security_configuration: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#security_configuration GlueCrawler#security_configuration}.
+        :param table_prefix: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#table_prefix GlueCrawler#table_prefix}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#tags GlueCrawler#tags}.
+        :param tags_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#tags_all GlueCrawler#tags_all}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -1399,21 +1399,21 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def database_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#database_name GlueCrawler#database_name}.'''
         result = self._values.get("database_name")
         assert result is not None, "Required property 'database_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#name GlueCrawler#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#name GlueCrawler#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def role(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#role GlueCrawler#role}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#role GlueCrawler#role}.'''
         result = self._values.get("role")
         assert result is not None, "Required property 'role' is missing"
         return typing.cast(builtins.str, result)
@@ -1424,20 +1424,20 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerCatalogTarget"]]]:
         '''catalog_target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#catalog_target GlueCrawler#catalog_target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#catalog_target GlueCrawler#catalog_target}
         '''
         result = self._values.get("catalog_target")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerCatalogTarget"]]], result)
 
     @builtins.property
     def classifiers(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#classifiers GlueCrawler#classifiers}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#classifiers GlueCrawler#classifiers}.'''
         result = self._values.get("classifiers")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def configuration(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#configuration GlueCrawler#configuration}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#configuration GlueCrawler#configuration}.'''
         result = self._values.get("configuration")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1447,14 +1447,14 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerDeltaTarget"]]]:
         '''delta_target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#delta_target GlueCrawler#delta_target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#delta_target GlueCrawler#delta_target}
         '''
         result = self._values.get("delta_target")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerDeltaTarget"]]], result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#description GlueCrawler#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#description GlueCrawler#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1464,7 +1464,7 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerDynamodbTarget"]]]:
         '''dynamodb_target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#dynamodb_target GlueCrawler#dynamodb_target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#dynamodb_target GlueCrawler#dynamodb_target}
         '''
         result = self._values.get("dynamodb_target")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerDynamodbTarget"]]], result)
@@ -1475,7 +1475,7 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerHudiTarget"]]]:
         '''hudi_target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#hudi_target GlueCrawler#hudi_target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#hudi_target GlueCrawler#hudi_target}
         '''
         result = self._values.get("hudi_target")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerHudiTarget"]]], result)
@@ -1486,14 +1486,14 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerIcebergTarget"]]]:
         '''iceberg_target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#iceberg_target GlueCrawler#iceberg_target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#iceberg_target GlueCrawler#iceberg_target}
         '''
         result = self._values.get("iceberg_target")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerIcebergTarget"]]], result)
 
     @builtins.property
     def id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#id GlueCrawler#id}.
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#id GlueCrawler#id}.
 
         Please be aware that the id field is automatically added to all resources in Terraform providers using a Terraform provider SDK version below 2.
         If you experience problems setting this value it might not be settable. Please take a look at the provider documentation to ensure it should be settable.
@@ -1507,7 +1507,7 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerJdbcTarget"]]]:
         '''jdbc_target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#jdbc_target GlueCrawler#jdbc_target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#jdbc_target GlueCrawler#jdbc_target}
         '''
         result = self._values.get("jdbc_target")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerJdbcTarget"]]], result)
@@ -1518,7 +1518,7 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["GlueCrawlerLakeFormationConfiguration"]:
         '''lake_formation_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#lake_formation_configuration GlueCrawler#lake_formation_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#lake_formation_configuration GlueCrawler#lake_formation_configuration}
         '''
         result = self._values.get("lake_formation_configuration")
         return typing.cast(typing.Optional["GlueCrawlerLakeFormationConfiguration"], result)
@@ -1529,7 +1529,7 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional["GlueCrawlerLineageConfiguration"]:
         '''lineage_configuration block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#lineage_configuration GlueCrawler#lineage_configuration}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#lineage_configuration GlueCrawler#lineage_configuration}
         '''
         result = self._values.get("lineage_configuration")
         return typing.cast(typing.Optional["GlueCrawlerLineageConfiguration"], result)
@@ -1540,7 +1540,7 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerMongodbTarget"]]]:
         '''mongodb_target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#mongodb_target GlueCrawler#mongodb_target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#mongodb_target GlueCrawler#mongodb_target}
         '''
         result = self._values.get("mongodb_target")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerMongodbTarget"]]], result)
@@ -1549,7 +1549,7 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def recrawl_policy(self) -> typing.Optional["GlueCrawlerRecrawlPolicy"]:
         '''recrawl_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#recrawl_policy GlueCrawler#recrawl_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#recrawl_policy GlueCrawler#recrawl_policy}
         '''
         result = self._values.get("recrawl_policy")
         return typing.cast(typing.Optional["GlueCrawlerRecrawlPolicy"], result)
@@ -1558,7 +1558,7 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#region GlueCrawler#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#region GlueCrawler#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -1569,14 +1569,14 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerS3Target"]]]:
         '''s3_target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#s3_target GlueCrawler#s3_target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#s3_target GlueCrawler#s3_target}
         '''
         result = self._values.get("s3_target")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerS3Target"]]], result)
 
     @builtins.property
     def schedule(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#schedule GlueCrawler#schedule}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#schedule GlueCrawler#schedule}.'''
         result = self._values.get("schedule")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1584,32 +1584,32 @@ class GlueCrawlerConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def schema_change_policy(self) -> typing.Optional["GlueCrawlerSchemaChangePolicy"]:
         '''schema_change_policy block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#schema_change_policy GlueCrawler#schema_change_policy}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#schema_change_policy GlueCrawler#schema_change_policy}
         '''
         result = self._values.get("schema_change_policy")
         return typing.cast(typing.Optional["GlueCrawlerSchemaChangePolicy"], result)
 
     @builtins.property
     def security_configuration(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#security_configuration GlueCrawler#security_configuration}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#security_configuration GlueCrawler#security_configuration}.'''
         result = self._values.get("security_configuration")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def table_prefix(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#table_prefix GlueCrawler#table_prefix}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#table_prefix GlueCrawler#table_prefix}.'''
         result = self._values.get("table_prefix")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#tags GlueCrawler#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#tags GlueCrawler#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
     @builtins.property
     def tags_all(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#tags_all GlueCrawler#tags_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#tags_all GlueCrawler#tags_all}.'''
         result = self._values.get("tags_all")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -1645,10 +1645,10 @@ class GlueCrawlerDeltaTarget:
         create_native_delta_table: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param delta_tables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#delta_tables GlueCrawler#delta_tables}.
-        :param write_manifest: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#write_manifest GlueCrawler#write_manifest}.
-        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
-        :param create_native_delta_table: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#create_native_delta_table GlueCrawler#create_native_delta_table}.
+        :param delta_tables: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#delta_tables GlueCrawler#delta_tables}.
+        :param write_manifest: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#write_manifest GlueCrawler#write_manifest}.
+        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
+        :param create_native_delta_table: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#create_native_delta_table GlueCrawler#create_native_delta_table}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6abb7e8205f260da59e1fc1658f9ef55dc44e814d7c3962ce661697312bf912d)
@@ -1667,7 +1667,7 @@ class GlueCrawlerDeltaTarget:
 
     @builtins.property
     def delta_tables(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#delta_tables GlueCrawler#delta_tables}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#delta_tables GlueCrawler#delta_tables}.'''
         result = self._values.get("delta_tables")
         assert result is not None, "Required property 'delta_tables' is missing"
         return typing.cast(typing.List[builtins.str], result)
@@ -1676,14 +1676,14 @@ class GlueCrawlerDeltaTarget:
     def write_manifest(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#write_manifest GlueCrawler#write_manifest}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#write_manifest GlueCrawler#write_manifest}.'''
         result = self._values.get("write_manifest")
         assert result is not None, "Required property 'write_manifest' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def connection_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
         result = self._values.get("connection_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1691,7 +1691,7 @@ class GlueCrawlerDeltaTarget:
     def create_native_delta_table(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#create_native_delta_table GlueCrawler#create_native_delta_table}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#create_native_delta_table GlueCrawler#create_native_delta_table}.'''
         result = self._values.get("create_native_delta_table")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -1906,9 +1906,9 @@ class GlueCrawlerDynamodbTarget:
         scan_rate: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#path GlueCrawler#path}.
-        :param scan_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#scan_all GlueCrawler#scan_all}.
-        :param scan_rate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#scan_rate GlueCrawler#scan_rate}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#path GlueCrawler#path}.
+        :param scan_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#scan_all GlueCrawler#scan_all}.
+        :param scan_rate: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#scan_rate GlueCrawler#scan_rate}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f1257288b62d7e36ff488452712ca6f1a192fee17e2c8d654d8560df7e09c860)
@@ -1925,7 +1925,7 @@ class GlueCrawlerDynamodbTarget:
 
     @builtins.property
     def path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#path GlueCrawler#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#path GlueCrawler#path}.'''
         result = self._values.get("path")
         assert result is not None, "Required property 'path' is missing"
         return typing.cast(builtins.str, result)
@@ -1934,13 +1934,13 @@ class GlueCrawlerDynamodbTarget:
     def scan_all(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#scan_all GlueCrawler#scan_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#scan_all GlueCrawler#scan_all}.'''
         result = self._values.get("scan_all")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def scan_rate(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#scan_rate GlueCrawler#scan_rate}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#scan_rate GlueCrawler#scan_rate}.'''
         result = self._values.get("scan_rate")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -2135,10 +2135,10 @@ class GlueCrawlerHudiTarget:
         exclusions: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param maximum_traversal_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#maximum_traversal_depth GlueCrawler#maximum_traversal_depth}.
-        :param paths: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#paths GlueCrawler#paths}.
-        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
-        :param exclusions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.
+        :param maximum_traversal_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#maximum_traversal_depth GlueCrawler#maximum_traversal_depth}.
+        :param paths: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#paths GlueCrawler#paths}.
+        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
+        :param exclusions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e535794f4fe62e14310ac01d601213ef31d8d6f75259ff5a9c90c2a0d02e3873)
@@ -2157,27 +2157,27 @@ class GlueCrawlerHudiTarget:
 
     @builtins.property
     def maximum_traversal_depth(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#maximum_traversal_depth GlueCrawler#maximum_traversal_depth}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#maximum_traversal_depth GlueCrawler#maximum_traversal_depth}.'''
         result = self._values.get("maximum_traversal_depth")
         assert result is not None, "Required property 'maximum_traversal_depth' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def paths(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#paths GlueCrawler#paths}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#paths GlueCrawler#paths}.'''
         result = self._values.get("paths")
         assert result is not None, "Required property 'paths' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def connection_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
         result = self._values.get("connection_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def exclusions(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.'''
         result = self._values.get("exclusions")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2384,10 +2384,10 @@ class GlueCrawlerIcebergTarget:
         exclusions: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param maximum_traversal_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#maximum_traversal_depth GlueCrawler#maximum_traversal_depth}.
-        :param paths: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#paths GlueCrawler#paths}.
-        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
-        :param exclusions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.
+        :param maximum_traversal_depth: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#maximum_traversal_depth GlueCrawler#maximum_traversal_depth}.
+        :param paths: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#paths GlueCrawler#paths}.
+        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
+        :param exclusions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__55a18cf01f5e2978aa667b22c9bc2ed9f136e124db1b5305ef67bf1389d4e325)
@@ -2406,27 +2406,27 @@ class GlueCrawlerIcebergTarget:
 
     @builtins.property
     def maximum_traversal_depth(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#maximum_traversal_depth GlueCrawler#maximum_traversal_depth}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#maximum_traversal_depth GlueCrawler#maximum_traversal_depth}.'''
         result = self._values.get("maximum_traversal_depth")
         assert result is not None, "Required property 'maximum_traversal_depth' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def paths(self) -> typing.List[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#paths GlueCrawler#paths}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#paths GlueCrawler#paths}.'''
         result = self._values.get("paths")
         assert result is not None, "Required property 'paths' is missing"
         return typing.cast(typing.List[builtins.str], result)
 
     @builtins.property
     def connection_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
         result = self._values.get("connection_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def exclusions(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.'''
         result = self._values.get("exclusions")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2440,177 +2440,6 @@ class GlueCrawlerIcebergTarget:
         return "GlueCrawlerIcebergTarget(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class GlueCrawlerIcebergTargetList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.glueCrawler.GlueCrawlerIcebergTargetList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6b295e0ecdeb563346849ef8326e95d7e36b820f622ec0c5436f36b5a12a9884)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(self, index: jsii.Number) -> "GlueCrawlerIcebergTargetOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__34948b364c04aa652db84c595301d6247b4867d9c9c209ad2b502befca8a60f1)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("GlueCrawlerIcebergTargetOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerIcebergTarget"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerIcebergTarget"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["GlueCrawlerIcebergTarget"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8137fad03d8a0cc6c9acf0551442f616e667846f6a548dfcae02abd0e888bad0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class GlueCrawlerIcebergTargetOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.glueCrawler.GlueCrawlerIcebergTargetOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0ef1992c65bde8d1590024221b11ba44a63073c5bfd6a705bd1b5f3956b236c9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetConnectionName")
-    def reset_connection_name(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetConnectionName", []))
-
-    @jsii.member(jsii_name="resetExclusions")
-    def reset_exclusions(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetExclusions", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="connectionNameInput")
-    def connection_name_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "connectionNameInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="exclusionsInput")
-    def exclusions_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "exclusionsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="maximumTraversalDepthInput")
-    def maximum_traversal_depth_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "maximumTraversalDepthInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="pathsInput")
-    def paths_input(self) -> typing.Optional[typing.List[builtins.str]]:
-        return typing.cast(typing.Optional[typing.List[builtins.str]], jsii.get(self, "pathsInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="connectionName")
-    def connection_name(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "connectionName"))
-
-    @connection_name.setter
-    def connection_name(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9e583eb5e30cb6d773d4c9cec9acc798426c704b29441b5cdf3e020cb5aacc90)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "connectionName", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="exclusions")
-    def exclusions(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "exclusions"))
-
-    @exclusions.setter
-    def exclusions(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c88f6afdfc8342e7d7262934a54f531103496eb732e3ec911ab2614621ce32ab)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "exclusions", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="maximumTraversalDepth")
-    def maximum_traversal_depth(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "maximumTraversalDepth"))
-
-    @maximum_traversal_depth.setter
-    def maximum_traversal_depth(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1725ecfd4697ff2b3730572cce87e2b99472ef00754875d16376d35c03bd8049)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "maximumTraversalDepth", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="paths")
-    def paths(self) -> typing.List[builtins.str]:
-        return typing.cast(typing.List[builtins.str], jsii.get(self, "paths"))
-
-    @paths.setter
-    def paths(self, value: typing.List[builtins.str]) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__81ed337e42563e80522e2823e07dafa38140e6fc4ff1d67c7fc6a28841ba36b8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "paths", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "GlueCrawlerIcebergTarget"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "GlueCrawlerIcebergTarget"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "GlueCrawlerIcebergTarget"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f3f69fb5b5cf3e30b0d2626ff7a727c41ad5dbb1d8a2d5398f180b673371c299)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -2633,10 +2462,10 @@ class GlueCrawlerJdbcTarget:
         exclusions: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''
-        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#path GlueCrawler#path}.
-        :param enable_additional_metadata: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#enable_additional_metadata GlueCrawler#enable_additional_metadata}.
-        :param exclusions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.
+        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#path GlueCrawler#path}.
+        :param enable_additional_metadata: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#enable_additional_metadata GlueCrawler#enable_additional_metadata}.
+        :param exclusions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5fc26fa41ea360e5535776041ff2c01f56b1a10c40b3f3ae677b7bd5089cb4f4)
@@ -2655,27 +2484,27 @@ class GlueCrawlerJdbcTarget:
 
     @builtins.property
     def connection_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
         result = self._values.get("connection_name")
         assert result is not None, "Required property 'connection_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#path GlueCrawler#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#path GlueCrawler#path}.'''
         result = self._values.get("path")
         assert result is not None, "Required property 'path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def enable_additional_metadata(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#enable_additional_metadata GlueCrawler#enable_additional_metadata}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#enable_additional_metadata GlueCrawler#enable_additional_metadata}.'''
         result = self._values.get("enable_additional_metadata")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def exclusions(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.'''
         result = self._values.get("exclusions")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
@@ -2880,8 +2709,8 @@ class GlueCrawlerLakeFormationConfiguration:
         use_lake_formation_credentials: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#account_id GlueCrawler#account_id}.
-        :param use_lake_formation_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#use_lake_formation_credentials GlueCrawler#use_lake_formation_credentials}.
+        :param account_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#account_id GlueCrawler#account_id}.
+        :param use_lake_formation_credentials: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#use_lake_formation_credentials GlueCrawler#use_lake_formation_credentials}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__31bc026d64f479762934528b7ff44e4ea410775655abcc0f7a73e1a527d4ac4e)
@@ -2895,7 +2724,7 @@ class GlueCrawlerLakeFormationConfiguration:
 
     @builtins.property
     def account_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#account_id GlueCrawler#account_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#account_id GlueCrawler#account_id}.'''
         result = self._values.get("account_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -2903,7 +2732,7 @@ class GlueCrawlerLakeFormationConfiguration:
     def use_lake_formation_credentials(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#use_lake_formation_credentials GlueCrawler#use_lake_formation_credentials}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#use_lake_formation_credentials GlueCrawler#use_lake_formation_credentials}.'''
         result = self._values.get("use_lake_formation_credentials")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3018,7 +2847,7 @@ class GlueCrawlerLineageConfiguration:
         crawler_lineage_settings: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param crawler_lineage_settings: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#crawler_lineage_settings GlueCrawler#crawler_lineage_settings}.
+        :param crawler_lineage_settings: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#crawler_lineage_settings GlueCrawler#crawler_lineage_settings}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dd751a5a1d877c8030fff4b03ae0f7fda59f8d3e028089a7f40e3deed92a4c32)
@@ -3029,7 +2858,7 @@ class GlueCrawlerLineageConfiguration:
 
     @builtins.property
     def crawler_lineage_settings(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#crawler_lineage_settings GlueCrawler#crawler_lineage_settings}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#crawler_lineage_settings GlueCrawler#crawler_lineage_settings}.'''
         result = self._values.get("crawler_lineage_settings")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3120,9 +2949,9 @@ class GlueCrawlerMongodbTarget:
         scan_all: typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]] = None,
     ) -> None:
         '''
-        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#path GlueCrawler#path}.
-        :param scan_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#scan_all GlueCrawler#scan_all}.
+        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#path GlueCrawler#path}.
+        :param scan_all: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#scan_all GlueCrawler#scan_all}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__185ed401fc9df1025023b569ba2a1c049f99f48d171bd227b4697940b8a85f26)
@@ -3138,14 +2967,14 @@ class GlueCrawlerMongodbTarget:
 
     @builtins.property
     def connection_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
         result = self._values.get("connection_name")
         assert result is not None, "Required property 'connection_name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#path GlueCrawler#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#path GlueCrawler#path}.'''
         result = self._values.get("path")
         assert result is not None, "Required property 'path' is missing"
         return typing.cast(builtins.str, result)
@@ -3154,7 +2983,7 @@ class GlueCrawlerMongodbTarget:
     def scan_all(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#scan_all GlueCrawler#scan_all}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#scan_all GlueCrawler#scan_all}.'''
         result = self._values.get("scan_all")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
@@ -3337,7 +3166,7 @@ class GlueCrawlerRecrawlPolicy:
         recrawl_behavior: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param recrawl_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#recrawl_behavior GlueCrawler#recrawl_behavior}.
+        :param recrawl_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#recrawl_behavior GlueCrawler#recrawl_behavior}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__af7af532d479d23fb1690132481a86a42b4821edc89274a5b8d94b85e469b583)
@@ -3348,7 +3177,7 @@ class GlueCrawlerRecrawlPolicy:
 
     @builtins.property
     def recrawl_behavior(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#recrawl_behavior GlueCrawler#recrawl_behavior}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#recrawl_behavior GlueCrawler#recrawl_behavior}.'''
         result = self._values.get("recrawl_behavior")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3445,12 +3274,12 @@ class GlueCrawlerS3Target:
         sample_size: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#path GlueCrawler#path}.
-        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
-        :param dlq_event_queue_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#dlq_event_queue_arn GlueCrawler#dlq_event_queue_arn}.
-        :param event_queue_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#event_queue_arn GlueCrawler#event_queue_arn}.
-        :param exclusions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.
-        :param sample_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#sample_size GlueCrawler#sample_size}.
+        :param path: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#path GlueCrawler#path}.
+        :param connection_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.
+        :param dlq_event_queue_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#dlq_event_queue_arn GlueCrawler#dlq_event_queue_arn}.
+        :param event_queue_arn: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#event_queue_arn GlueCrawler#event_queue_arn}.
+        :param exclusions: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.
+        :param sample_size: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#sample_size GlueCrawler#sample_size}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__196a191506f20ed408b8180693a74eb5323312a66a9617fd405b3394c4dbe208)
@@ -3476,38 +3305,38 @@ class GlueCrawlerS3Target:
 
     @builtins.property
     def path(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#path GlueCrawler#path}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#path GlueCrawler#path}.'''
         result = self._values.get("path")
         assert result is not None, "Required property 'path' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def connection_name(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#connection_name GlueCrawler#connection_name}.'''
         result = self._values.get("connection_name")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def dlq_event_queue_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#dlq_event_queue_arn GlueCrawler#dlq_event_queue_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#dlq_event_queue_arn GlueCrawler#dlq_event_queue_arn}.'''
         result = self._values.get("dlq_event_queue_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def event_queue_arn(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#event_queue_arn GlueCrawler#event_queue_arn}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#event_queue_arn GlueCrawler#event_queue_arn}.'''
         result = self._values.get("event_queue_arn")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def exclusions(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#exclusions GlueCrawler#exclusions}.'''
         result = self._values.get("exclusions")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def sample_size(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#sample_size GlueCrawler#sample_size}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#sample_size GlueCrawler#sample_size}.'''
         result = self._values.get("sample_size")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -3756,8 +3585,8 @@ class GlueCrawlerSchemaChangePolicy:
         update_behavior: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param delete_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#delete_behavior GlueCrawler#delete_behavior}.
-        :param update_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#update_behavior GlueCrawler#update_behavior}.
+        :param delete_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#delete_behavior GlueCrawler#delete_behavior}.
+        :param update_behavior: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#update_behavior GlueCrawler#update_behavior}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6e85371961a9fc8f1e92c0f4679ff94b6ebf7d3088359ef71572268d6d1abe12)
@@ -3771,13 +3600,13 @@ class GlueCrawlerSchemaChangePolicy:
 
     @builtins.property
     def delete_behavior(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#delete_behavior GlueCrawler#delete_behavior}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#delete_behavior GlueCrawler#delete_behavior}.'''
         result = self._values.get("delete_behavior")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def update_behavior(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/glue_crawler#update_behavior GlueCrawler#update_behavior}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/glue_crawler#update_behavior GlueCrawler#update_behavior}.'''
         result = self._values.get("update_behavior")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3887,8 +3716,6 @@ __all__ = [
     "GlueCrawlerHudiTargetList",
     "GlueCrawlerHudiTargetOutputReference",
     "GlueCrawlerIcebergTarget",
-    "GlueCrawlerIcebergTargetList",
-    "GlueCrawlerIcebergTargetOutputReference",
     "GlueCrawlerJdbcTarget",
     "GlueCrawlerJdbcTargetList",
     "GlueCrawlerJdbcTargetOutputReference",
@@ -4405,65 +4232,6 @@ def _typecheckingstub__55a18cf01f5e2978aa667b22c9bc2ed9f136e124db1b5305ef67bf138
     paths: typing.Sequence[builtins.str],
     connection_name: typing.Optional[builtins.str] = None,
     exclusions: typing.Optional[typing.Sequence[builtins.str]] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6b295e0ecdeb563346849ef8326e95d7e36b820f622ec0c5436f36b5a12a9884(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__34948b364c04aa652db84c595301d6247b4867d9c9c209ad2b502befca8a60f1(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8137fad03d8a0cc6c9acf0551442f616e667846f6a548dfcae02abd0e888bad0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[GlueCrawlerIcebergTarget]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0ef1992c65bde8d1590024221b11ba44a63073c5bfd6a705bd1b5f3956b236c9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9e583eb5e30cb6d773d4c9cec9acc798426c704b29441b5cdf3e020cb5aacc90(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c88f6afdfc8342e7d7262934a54f531103496eb732e3ec911ab2614621ce32ab(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1725ecfd4697ff2b3730572cce87e2b99472ef00754875d16376d35c03bd8049(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__81ed337e42563e80522e2823e07dafa38140e6fc4ff1d67c7fc6a28841ba36b8(
-    value: typing.List[builtins.str],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f3f69fb5b5cf3e30b0d2626ff7a727c41ad5dbb1d8a2d5398f180b673371c299(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, GlueCrawlerIcebergTarget]],
 ) -> None:
     """Type checking stubs"""
     pass

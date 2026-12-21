@@ -14,6 +14,7 @@ from typing import cast
 from ..state_root import (
     STATE_ROOT_NAME,
     open_managed_state_root,
+    open_private_directory,
     open_user_state_root,
     secure_posix_directory,
 )
@@ -633,10 +634,7 @@ def _sync_directory(path: Path) -> None:
 
 def _create_session_directory(path: Path, root_descriptor: int | None) -> None:
     if os.name == "nt":
-        path.mkdir(exist_ok=True, mode=0o700)
-        from .windows import protect_state_directory
-
-        protect_state_directory(path)
+        open_private_directory(path)
         return
 
     if root_descriptor is None:

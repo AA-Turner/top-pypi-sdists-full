@@ -14,6 +14,7 @@ from opentelemetry.trace import get_current_span
 from uncountable.core.environment import (
     get_job_shutdown_drain_secs,
     get_local_admin_server_port,
+    get_queue_runner_startup_timeout_secs,
 )
 from uncountable.integration.db.connect import IntegrationDBService, create_db_engine
 from uncountable.integration.entrypoint import main as cron_target
@@ -45,7 +46,6 @@ PROCESS_SHUTDOWN_POLL_INTERVAL_SECS = 1
 PROCESS_SUPERVISION_INTERVAL_SECS = 1
 MAX_QUEUE_RUNNER_HEALTH_CHECKS = 10
 QUEUE_RUNNER_HEALTH_CHECK_DELAY_SECS = 1
-QUEUE_RUNNER_STARTUP_TIMEOUT_SECS = 60
 QUEUE_RUNNER_LIVENESS_CHECK_INTERVAL_SECS = 60
 MAX_FAILED_QUEUE_RUNNER_LIVENESS_CHECKS = 5
 WEBHOOK_SERVER_GUNICORN_CONFIG = (
@@ -327,8 +327,9 @@ async def _wait_queue_runner_online(
     *, queue_runner: ProcessInfo, is_shutdown_requested: Callable[[], bool]
 ) -> None:
     local_admin_server_port = get_local_admin_server_port()
+    queue_runner_startup_timeout_secs = get_queue_runner_startup_timeout_secs()
     started_at = time.monotonic()
-    while time.monotonic() - started_at < QUEUE_RUNNER_STARTUP_TIMEOUT_SECS:
+    while time.monotonic() - started_at < queue_runner_startup_timeout_secs:
         if is_shutdown_requested():
             return
         if not queue_runner.is_alive:
@@ -343,7 +344,7 @@ async def _wait_queue_runner_online(
         await asyncio.sleep(QUEUE_RUNNER_HEALTH_CHECK_DELAY_SECS)
     raise Exception(
         "queue runner failed to come online after "
-        f"{QUEUE_RUNNER_STARTUP_TIMEOUT_SECS} seconds"
+        f"{queue_runner_startup_timeout_secs} seconds"
     )
 
 
@@ -385,7 +386,7 @@ async def _run() -> None:
         processes[process.key] = process
         logger.log_debug(f"started process {process.key.label}")
 
-    async def _start_queue_runner() -> None:
+    async def _start_queue_runner() -> bool:
         runner_process = multiprocessing.Process(target=start_queue_runner)
         runner_process.start()
         queue_runner = ProcessInfo(
@@ -402,7 +403,8 @@ async def _run() -> None:
         except Exception as e:
             logger.log_exception(e)
             await handle_shutdown(logger, processes=processes)
-            return
+            return False
+        return True
 
     def _start_service(service_to_start: ServiceToStart) -> None:
         service_process = multiprocessing.Process(
@@ -443,7 +445,8 @@ async def _run() -> None:
     async def _run_owned_processes() -> None:
         if _is_shutdown_requested():
             return
-        await _start_queue_runner()
+        if not await _start_queue_runner():
+            sys.exit(1)
         if _is_shutdown_requested():
             return
 
@@ -499,7 +502,8 @@ async def _run() -> None:
                                     case ProcessName.QUEUE_RUNNER:
                                         await _stop_liveness_monitor()
                                         del processes[core_key]
-                                        await _start_queue_runner()
+                                        if not await _start_queue_runner():
+                                            sys.exit(1)
                                         liveness_monitor_task = (
                                             _start_liveness_monitor()
                                         )

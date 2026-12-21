@@ -584,18 +584,24 @@ class HttpClient:
     def wait_for_pending_requests(self, timeout: float = 30.0) -> bool:
         """Wait for requests started by this client within one total deadline."""
         deadline = time.monotonic() + max(timeout, 0)
+        released = self.release_spans_held_for_plan(timeout)
+        flushed = self.flush_transport(max(0.0, deadline - time.monotonic()))
+        return released and flushed
+
+    def release_spans_held_for_plan(self, timeout: float) -> bool:
+        """Send the spans this client held back while the sim plan loaded."""
         release = self.release_held_spans
-        released = (
-            release(plan_wait_slice(timeout)) is not False
-            if release is not None
-            else True
-        )
+        if release is None:
+            return True
+        return release(plan_wait_slice(timeout)) is not False
+
+    def flush_transport(self, timeout: float) -> bool:
+        """Wait for this client's span and trace exports already queued."""
         with self._trace_transport_lock:
             transport = self._trace_transport
         if transport is None:
-            return released
-        flushed = transport.flush(max(0.0, deadline - time.monotonic()))
-        return released and flushed
+            return True
+        return transport.flush(timeout)
 
     def close(self, timeout: float = 30.0) -> bool:
         """Flush and permanently close this client's tracing transports."""

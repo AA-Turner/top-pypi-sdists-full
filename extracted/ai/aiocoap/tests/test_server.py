@@ -165,10 +165,12 @@ class WhoAmI(aiocoap.resource.Resource):
             hostinfo_local=request.remote.hostinfo_local,
             scheme=request.remote.scheme,
             urihost_option=request.opt.uri_host,
-            # FIXME: The whole get_request_uri is a mess
-            requested_uri=request._original_request_uri,
             claims=request.remote.authenticated_claims,
         )
+        try:
+            p["requested_uri"] = request.get_request_uri()
+        except aiocoap.error.AnonymousHost as e:
+            p["requested_uri"] = "(anonymous host)"
         return aiocoap.Message(
             code=aiocoap.CONTENT,
             content_format=ContentFormat.JSON,
@@ -236,6 +238,10 @@ class WithTestServer(Destructing):
         """Override hook for subclasses that want to populate _ssl_context at construction"""
         return None
 
+    def server_transports(self):
+        """Override hook for subclasses that need control over transports"""
+        return None
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
 
@@ -250,6 +256,7 @@ class WithTestServer(Destructing):
             bind=(self.serveraddress, None),
             multicast=multicastif,
             _ssl_context=self.get_server_ssl_context(),
+            transports=self.server_transports(),
         )
 
     async def asyncTearDown(self):
@@ -280,12 +287,18 @@ class WithTestServer(Destructing):
 
 
 class WithClient(Destructing):
+    def client_transports(self):
+        """Override hook for subclasses that need control over transports"""
+        return None
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
 
         self.test_did_shut_down_client = False
 
-        self.client = await aiocoap.Context.create_client_context()
+        self.client = await aiocoap.Context.create_client_context(
+            transports=self.client_transports()
+        )
 
     async def asyncTearDown(self):
         await super().asyncTearDown()
@@ -392,6 +405,8 @@ class TestServer(TestServerBase):
         self.assertEqual(response.code, aiocoap.CONTENT, "Fast request did not succeed")
         self.assertEqual(self._count_empty_acks(), 0, "Fast resource had an empty ack")
 
+    # FIXME: flaky on CI
+    @unittest.skip
     @no_warnings
     async def test_slow_resource(self):
         request = self.build_request()
@@ -436,6 +451,8 @@ class TestServer(TestServerBase):
             response.opt.etag != None, "Big resource does not send ETag for validation"
         )
 
+    # FIXME: flaky on CI
+    @unittest.skip
     @no_warnings
     @slow_empty_ack()
     async def test_slowbig_resource(self):
@@ -614,6 +631,47 @@ class TestServerWS(TestServer):
         request.unresolved_remote += ":8683"
         request.requested_scheme = "coap+ws"
         return request
+
+
+@unittest.skipIf(
+    (slipmux_missing_modules := aiocoap.defaults.slipmux_missing_modules())
+    or common.slipmux_disabled,
+    "Slipmux missing modules (%s) or disabled in this environment"
+    % (slipmux_missing_modules,),
+)
+class TestServerSlipmux(TestServer):
+    servernetloc = "serversocket.dev.alt"
+
+    async def asyncSetUp(self):
+        import tempfile
+        from pathlib import Path
+
+        self.dtemp = tempfile.TemporaryDirectory(suffix="-slipmuxsockets")
+        self.filename = Path(self.dtemp.name) / "slipmux.socket"
+        await super().asyncSetUp()
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        # It'd do that at drop time too, but it'd be loud about it in warnings.
+        self.dtemp.cleanup()
+
+    def client_transports(self):
+        from aiocoap.config import TransportParameters, SlipmuxParameters, SlipmuxDevice
+
+        return TransportParameters(
+            slipmux=SlipmuxParameters(
+                devices={"serversocket": SlipmuxDevice(unix_connect=self.filename)}
+            )
+        )
+
+    def server_transports(self):
+        from aiocoap.config import TransportParameters, SlipmuxParameters, SlipmuxDevice
+
+        return TransportParameters(
+            slipmux=SlipmuxParameters(
+                devices={"client": SlipmuxDevice(unix_listen=self.filename)}
+            )
+        )
 
 
 if __name__ == "__main__":

@@ -5,36 +5,37 @@ use super::*;
 #[strum_discriminants(name(ItemKind))]
 #[strum_discriminants(derive(IntoStaticStr))]
 #[strum_discriminants(strum(serialize_all = "kebab-case"))]
-pub(crate) enum Item<'src> {
-  Alias(Alias<'src, Namepath<'src>>),
-  Assignment(Assignment<'src>),
-  Comment(&'src str),
-  Function(FunctionDefinition<'src>),
+pub(crate) enum Item {
+  Alias(Alias<Namepath>),
+  Assignment(Assignment),
+  Comment(String),
+  Function(FunctionDefinition),
   Import {
-    absolute: Option<Utf8PathBuf>,
-    attributes: AttributeSet<'src>,
+    absolute: Vec<Utf8PathBuf>,
+    attributes: AttributeSet,
+    glob: bool,
     optional: bool,
-    relative: StringLiteral<'src>,
+    relative: StringLiteral,
   },
   Module {
     absolute: Option<Utf8PathBuf>,
-    attributes: AttributeSet<'src>,
+    attributes: AttributeSet,
     doc: Option<String>,
-    name: Name<'src>,
+    name: Name,
     optional: bool,
-    relative: Option<StringLiteral<'src>>,
+    relative: Option<StringLiteral>,
   },
   Newline,
-  Recipe(UnresolvedRecipe<'src>),
-  Setting(Set<'src>),
+  Recipe(UnresolvedRecipe),
+  Setting(Set),
   Unexport {
-    attributes: AttributeSet<'src>,
-    name: Name<'src>,
+    attributes: AttributeSet,
+    name: Name,
   },
 }
 
-impl<'src> Item<'src> {
-  fn attributes(&self) -> Option<&AttributeSet<'src>> {
+impl Item {
+  fn attributes(&self) -> Option<&AttributeSet> {
     match self {
       Self::Alias(alias) => Some(&alias.attributes),
       Self::Assignment(assignment) => Some(&assignment.attributes),
@@ -75,7 +76,7 @@ impl<'src> Item<'src> {
   }
 }
 
-impl ColorDisplay for Item<'_> {
+impl ColorDisplay for Item {
   fn fmt(&self, f: &mut Formatter, color: Color) -> fmt::Result {
     if let Some(doc) = self.doc_comment() {
       if doc.is_empty() {
@@ -86,8 +87,14 @@ impl ColorDisplay for Item<'_> {
     }
 
     if let Some(attributes) = self.attributes() {
-      for attribute in attributes {
-        writeln!(f, "[{attribute}]")?;
+      for (attribute, (_name, trailing_comment)) in attributes.items() {
+        write!(f, "[{attribute}]")?;
+
+        if let Some(trailing_comment) = trailing_comment {
+          write!(f, " {trailing_comment}")?;
+        }
+
+        writeln!(f)?;
       }
     }
 
@@ -106,12 +113,19 @@ impl ColorDisplay for Item<'_> {
         write!(f, ") := {}", function.body)
       }
       Self::Import {
-        relative, optional, ..
+        glob,
+        optional,
+        relative,
+        ..
       } => {
         write!(f, "import")?;
 
         if *optional {
           write!(f, "?")?;
+        }
+
+        if *glob {
+          write!(f, " glob")?;
         }
 
         write!(f, " {relative}")

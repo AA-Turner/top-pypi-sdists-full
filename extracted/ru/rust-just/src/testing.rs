@@ -1,7 +1,7 @@
 use {super::*, pretty_assertions::assert_eq};
 
-pub(crate) fn compile(src: &str) -> Justfile {
-  Compiler::test_compile(src).expect("expected successful compilation")
+pub(crate) fn compile(text: &str) -> Justfile {
+  Compiler::test_compile(text).expect("expected successful compilation")
 }
 
 pub(crate) fn config(args: &[&str]) -> Config {
@@ -18,6 +18,7 @@ pub(crate) fn search(config: &Config) -> Search {
   let justfile = working_directory.join("justfile");
 
   Search {
+    global_fallback_used: false,
     justfile,
     tempdir: None,
     working_directory,
@@ -49,17 +50,17 @@ macro_rules! analysis_error {
 }
 
 pub(crate) fn analysis_error(
-  src: &str,
+  text: &str,
   offset: usize,
   line: usize,
   column: usize,
   length: usize,
   kind: CompileErrorKind,
 ) {
-  let tokens = Lexer::test_lex(src).expect("Lexing failed in parse test...");
+  let lex = Lexer::test_lex(text).expect("Lexing failed in parse test...");
 
-  let ast = Parser::parse_tokens(&mut Numerator::new(), &tokens)
-    .expect("Parsing failed in analysis test...");
+  let ast =
+    Parser::parse_lex(&lex, &mut Numerator::new()).expect("Parsing failed in analysis test...");
 
   let root = Utf8PathBuf::from("justfile");
   let mut asts: HashMap<(Modulepath, Utf8PathBuf), Ast> = HashMap::new();
@@ -86,12 +87,11 @@ pub(crate) fn analysis_error(
       let want = CompileError {
         token: Token {
           kind: compile_error.token.kind,
-          src,
+          source: Source::test(text),
           offset,
           line,
           column,
           length,
-          path: "justfile".as_ref(),
         },
         kind: kind.into(),
       };
@@ -103,7 +103,7 @@ pub(crate) fn analysis_error(
 macro_rules! run_error {
   {
     name: $name:ident,
-    src:  $src:expr,
+    text: $text:expr,
     args: $args:expr,
     error: $error:pat,
     check: $check:block $(,)?
@@ -114,7 +114,7 @@ macro_rules! run_error {
       let search = $crate::testing::search(&config);
 
       if let Subcommand::Run{ arguments } = &config.subcommand {
-        match $crate::testing::compile(&$crate::unindent::unindent($src))
+        match $crate::testing::compile(&$crate::unindent::unindent($text))
           .run(
             &config,
             &search,

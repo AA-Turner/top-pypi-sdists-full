@@ -6,6 +6,7 @@ from datetime import timedelta
 import mistralai.workflows as workflows
 from pydantic import Field
 
+from ...errors import ApplicationFailure
 from ...sandbox import (
     BashkitSandboxDefinition,
     BuiltinSandboxDefinition,
@@ -58,6 +59,7 @@ from ...sandbox.drivers import (
     write_local_docker_files,
     write_local_host_files,
 )
+from .application_errors import activity_failure, uncarried
 from .content_encryption import sealable_activity
 from .heartbeat import ACTIVITY_HEARTBEAT_TIMEOUT, heartbeat_while_running, stop_when_cancelled
 from .sandbox_activities import (
@@ -323,7 +325,7 @@ class BashkitActivities(BashkitCalls):
 
     async def create(self, request: BashkitCreateRequest) -> None:
         async with self._worker.running():
-            await call_activity(_bashkit_create, request)
+            await uncarried(call_activity(_bashkit_create, request))
 
     async def execute(
         self, request: BashkitExecuteRequest, *, at_most_once: bool
@@ -351,7 +353,12 @@ class BashkitActivities(BashkitCalls):
 
 @workflows.activity(name="vibe_harness_bashkit_create", sticky_to_worker=True)
 async def _bashkit_create(request: BashkitCreateRequest) -> None:
-    await create_bashkit_workspace(request)
+    try:
+        await create_bashkit_workspace(request)
+    except ApplicationFailure as failure:
+        if (raised := activity_failure(failure)) is None:
+            raise
+        raise raised  # noqa: B904
 
 
 @sealable_activity(
@@ -390,7 +397,12 @@ async def _bashkit_write_files(request: BashkitWriteFilesRequest) -> BashkitWrit
 
 @workflows.activity(name="vibe_harness_bashkit_delete", sticky_to_worker=True)
 async def _bashkit_delete(request: BashkitDeleteRequest) -> None:
-    await delete_bashkit(request)
+    try:
+        await delete_bashkit(request)
+    except ApplicationFailure as failure:
+        if (raised := activity_failure(failure)) is None:
+            raise
+        raise raised  # noqa: B904
 
 
 __all__ = [

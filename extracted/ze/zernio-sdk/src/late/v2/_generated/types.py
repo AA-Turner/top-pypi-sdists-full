@@ -5644,6 +5644,12 @@ class AdChangeSummaryTargetOption1(TypedDict, total=False):
             "bid_strategy",
             "shared_budget",
             "ad_account",
+            "catalog",
+            "catalog_product",
+            "catalog_feed",
+            "product_set",
+            "rf_prediction",
+            "custom_conversion",
         ]
     ]
     id: Required[str | None]
@@ -5655,11 +5661,27 @@ class AdChangeSummaryErrorOption1(TypedDict, total=False):
     message: Required[str]
 
 
+class AdChangeSummaryApprovalOption1(TypedDict, total=False):
+    requestedAt: Required[str]
+    reviewedBy: Required[str | None]
+    reviewedAt: Required[str | None]
+
+
 class AdChangeSummary(TypedDict, total=False):
     id: Required[str]
     object: Required[Literal["ad_change"]]
     operation: Required[str]
-    status: Required[Literal["staged", "confirming", "confirmed", "failed", "expired"]]
+    status: Required[
+        Literal[
+            "staged",
+            "pending_approval",
+            "confirming",
+            "confirmed",
+            "failed",
+            "rejected",
+            "expired",
+        ]
+    ]
     stale: Required[bool]
     adAccountId: Required[str | None]
     accountId: Required[str | None]
@@ -5667,11 +5689,13 @@ class AdChangeSummary(TypedDict, total=False):
     platform: Required[str]
     target: Required[AdChangeSummaryTargetOption1 | None]
     creates: Required[bool]
+    changedSinceCheck: Required[bool]
     job: Required[PostTrackingCompletedWebhookDataObjectOption1Option2 | None]
     result: Required[JsonValue]
     error: Required[AdChangeSummaryErrorOption1 | None]
     createdBy: Required[str]
     confirmedBy: Required[str | None]
+    approval: Required[AdChangeSummaryApprovalOption1 | None]
     createdAt: Required[str]
     expiresAt: Required[str]
     claimedAt: Required[str | None]
@@ -5691,6 +5715,46 @@ class AdChangeConfirmedWebhook(TypedDict, total=False):
 class AdChangeFailedWebhook(TypedDict, total=False):
     id: Required[str]
     type: Required[Literal["ad_change.failed"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[AdChangeStagedWebhookData]
+    dataTruncated: Literal[True]
+    test: Literal[True]
+
+
+class AdChangeApprovalRequestedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["ad_change.approval_requested"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[AdChangeStagedWebhookData]
+    dataTruncated: Literal[True]
+    test: Literal[True]
+
+
+class AdChangeApprovedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["ad_change.approved"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[AdChangeStagedWebhookData]
+    dataTruncated: Literal[True]
+    test: Literal[True]
+
+
+class AdChangeRejectedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["ad_change.rejected"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[AdChangeStagedWebhookData]
+    dataTruncated: Literal[True]
+    test: Literal[True]
+
+
+class AdChangeExpiredWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["ad_change.expired"]]
     apiVersion: Required[Literal[2]]
     createdAt: Required[str]
     data: Required[AdChangeStagedWebhookData]
@@ -6814,6 +6878,12 @@ class AdChangeTargetOption1(TypedDict, total=False):
             "bid_strategy",
             "shared_budget",
             "ad_account",
+            "catalog",
+            "catalog_product",
+            "catalog_feed",
+            "product_set",
+            "rf_prediction",
+            "custom_conversion",
         ]
     ]
     id: Required[str | None]
@@ -6822,6 +6892,12 @@ class AdChangeTargetOption1(TypedDict, total=False):
 
 class AdChangeJobOption1(TypedDict, total=False):
     id: Required[str]
+
+
+class AdChangeApprovalOption1(TypedDict, total=False):
+    requestedAt: Required[str]
+    reviewedBy: Required[str | None]
+    reviewedAt: Required[str | None]
 
 
 class AdChangeInput(TypedDict, total=False):
@@ -6848,7 +6924,17 @@ class AdChange(TypedDict, total=False):
     id: Required[str]
     object: Required[Literal["ad_change"]]
     operation: Required[str]
-    status: Required[Literal["staged", "confirming", "confirmed", "failed", "expired"]]
+    status: Required[
+        Literal[
+            "staged",
+            "pending_approval",
+            "confirming",
+            "confirmed",
+            "failed",
+            "rejected",
+            "expired",
+        ]
+    ]
     stale: Required[bool]
     adAccountId: Required[str | None]
     accountId: Required[str | None]
@@ -6856,11 +6942,13 @@ class AdChange(TypedDict, total=False):
     platform: Required[str]
     target: Required[AdChangeTargetOption1 | None]
     creates: Required[bool]
+    changedSinceCheck: Required[bool]
     job: Required[AdChangeJobOption1 | None]
     result: Required[JsonValue]
     error: Required[ConnectionWarning | None]
     createdBy: Required[str]
     confirmedBy: Required[str | None]
+    approval: Required[AdChangeApprovalOption1 | None]
     createdAt: Required[str]
     expiresAt: Required[str]
     claimedAt: Required[str | None]
@@ -7150,6 +7238,7 @@ class AdVideo(TypedDict, total=False):
     processingProgress: Required[float | None]
     error: Required[str | None]
     thumbnailUrl: Required[str | None]
+    source: Required[str | None]
 
 
 class ManagedAdReviewPendingChangeOption1(TypedDict, total=False):
@@ -9158,7 +9247,17 @@ class AdChangeSummaryOutput(TypedDict, total=False):
     id: Required[str]
     object: Required[Literal["ad_change"]]
     operation: Required[str]
-    status: Required[Literal["staged", "confirming", "confirmed", "failed", "expired"]]
+    status: Required[
+        Literal[
+            "staged",
+            "pending_approval",
+            "confirming",
+            "confirmed",
+            "failed",
+            "rejected",
+            "expired",
+        ]
+    ]
     stale: Required[bool]
     adAccountId: Required[str | None]
     accountId: Required[str | None]
@@ -9166,11 +9265,13 @@ class AdChangeSummaryOutput(TypedDict, total=False):
     platform: Required[str]
     target: Required[AdChangeTargetOption1 | None]
     creates: Required[bool]
+    changedSinceCheck: Required[bool]
     job: Required[AdChangeJobOption1 | None]
     result: Required[JsonValue]
     error: Required[ConnectionWarning | None]
     createdBy: Required[str]
     confirmedBy: Required[str | None]
+    approval: Required[AdChangeApprovalOption1 | None]
     createdAt: Required[str]
     expiresAt: Required[str]
     claimedAt: Required[str | None]
@@ -17680,6 +17781,11 @@ class ApiKey(TypedDict, total=False):
     expiresAt: Required[str | None]
     createdAt: Required[str | None]
     createdBy: Required[ApiKeyCreatedByOption1 | None]
+    revokedReason: Required[
+        Literal["user", "left", "removed", "admin", "security"] | None
+    ]
+    revokedAt: Required[str | None]
+    revokedBy: Required[DefaultDestination | None]
 
 
 class CreatedApiKey(TypedDict, total=False):
@@ -17698,6 +17804,11 @@ class CreatedApiKey(TypedDict, total=False):
     expiresAt: Required[str | None]
     createdAt: Required[str | None]
     createdBy: Required[ApiKeyCreatedByOption1 | None]
+    revokedReason: Required[
+        Literal["user", "left", "removed", "admin", "security"] | None
+    ]
+    revokedAt: Required[str | None]
+    revokedBy: Required[DefaultDestination | None]
     key: Required[str]
 
 
@@ -18414,6 +18525,12 @@ class Workspace(TypedDict, total=False):
 class WorkspaceInboxSync(TypedDict, total=False):
     workspaceId: Required[str]
     enabled: Required[bool]
+
+
+class WorkspaceAdChangeApprovalUpdate(TypedDict, total=False):
+    workspaceId: Required[str]
+    enabled: Required[bool]
+    heldChanges: Required[float]
 
 
 class PostMediaItemInput(TypedDict, total=False):
@@ -19393,6 +19510,7 @@ class PostDeleteJobRequest(TypedDict, total=False):
     type: Required[Literal["delete"]]
     postIds: list[str]
     filters: PostDeleteFilters
+    limit: int
 
 
 class PostDeleteFilters(TypedDict, total=False):
@@ -20849,6 +20967,9 @@ class TiktokPostLegErrorOption1(TypedDict, total=False):
 class TiktokPostLegPlatformErrorOption1(TypedDict, total=False):
     code: Required[float | None]
     subcode: Required[float | None]
+    reason: str | None
+    publishId: str | None
+    requestId: str | None
     message: Required[str | None]
 
 
@@ -22477,6 +22598,7 @@ class TrackingAdAccount(TypedDict, total=False):
     error: str
     deliveryProblem: str
     rules: Required[list[TrackingAdAccountRulesItem]]
+    profileId: str
 
 
 class TrackingAdAccountLink(TypedDict, total=False):
@@ -25788,7 +25910,7 @@ class CreateAdAccountBodyOption2(TypedDict, total=False):
     timeZone: Required[str]
 
 
-class CreateAdAccountResponse(TypedDict, total=False):
+class CreateAdAccountResponseOption1(TypedDict, total=False):
     platform: Literal["google"]
     adAccountId: str
     businessId: str
@@ -26692,6 +26814,7 @@ class ListAccountCatalogsResponse(TypedDict, total=False):
 
 class CreateCatalogQuery(TypedDict, total=False):
     catalogAccountId: str
+    stage: Literal["true", "false"]
 
 
 class CreateCatalogBody(TypedDict, total=False):
@@ -26722,6 +26845,12 @@ class CreateCatalogBody(TypedDict, total=False):
 class GetCatalogQuery(TypedDict, total=False):
     accountId: Required[str]
     catalogAccountId: str
+
+
+class DeleteCatalogQuery(TypedDict, total=False):
+    accountId: Required[str]
+    catalogAccountId: str
+    stage: Literal["true", "false"]
 
 
 class ListCatalogProductsQuery(TypedDict, total=False):
@@ -26827,7 +26956,7 @@ class CreateCatalogProductSetBody(TypedDict, total=False):
     filter: Required[dict[str, JsonValue]]
 
 
-class CreateCatalogProductSetResponse(TypedDict, total=False):
+class CreateCatalogProductSetResponseOption1(TypedDict, total=False):
     id: Required[str]
     name: Required[str]
     productCount: Required[float]
@@ -28740,7 +28869,15 @@ class ListAdChangesQuery(TypedDict, total=False):
     accountId: str
     platform: str
     operation: str
-    status: Literal["staged", "confirming", "confirmed", "failed", "expired"]
+    status: Literal[
+        "staged",
+        "pending_approval",
+        "confirming",
+        "confirmed",
+        "failed",
+        "rejected",
+        "expired",
+    ]
     createdBy: str
 
 
@@ -28753,12 +28890,29 @@ class CreateAdChangeConfirmationsBody(TypedDict, total=False):
     ids: Required[list[str]]
 
 
+class CreateAdChangeDiscardsResponseDataItem(TypedDict, total=False):
+    id: Required[str]
+    outcome: Required[Literal["discarded", "not_staged", "not_found"]]
+
+
+class CreateAdChangeDiscardsResponse(TypedDict, total=False):
+    data: Required[list[CreateAdChangeDiscardsResponseDataItem]]
+
+
 class UpdateAdChangeBody(TypedDict, total=False):
     body: Required[dict[str, JsonValue]]
 
 
 class RestageAdChangeBody(TypedDict, total=False):
     acknowledge: bool
+
+
+class ApproveAdChangeBody(TypedDict, total=False):
+    requestedAt: Required[str]
+
+
+class ResolveAdChangeBody(TypedDict, total=False):
+    resolution: Required[Literal["applied", "not_applied"]]
 
 
 class GetCampaignQuery(TypedDict, total=False):
@@ -30876,6 +31030,10 @@ class GetWhatsAppBlockedUserResponse(TypedDict, total=False):
     waId: Required[str]
     blocked: Required[bool]
     syncedAt: Required[str | None]
+
+
+class GetWhatsAppCommerceSettingsQuery(TypedDict, total=False):
+    catalogAccountId: str
 
 
 class GetWhatsAppCommerceSettingsResponse(TypedDict, total=False):
@@ -35182,6 +35340,10 @@ class CreateWebhookBody(TypedDict, total=False):
                 "ad_change.staged",
                 "ad_change.confirmed",
                 "ad_change.failed",
+                "ad_change.approval_requested",
+                "ad_change.approved",
+                "ad_change.rejected",
+                "ad_change.expired",
                 "conversation.referred",
                 "conversion.delivery_failed",
                 "conversion.delivered",
@@ -35412,6 +35574,10 @@ class UpdateWebhookBody(TypedDict, total=False):
             "ad_change.staged",
             "ad_change.confirmed",
             "ad_change.failed",
+            "ad_change.approval_requested",
+            "ad_change.approved",
+            "ad_change.rejected",
+            "ad_change.expired",
             "conversation.referred",
             "conversion.delivery_failed",
             "conversion.delivered",
@@ -35637,6 +35803,10 @@ class CreateWebhookTestBody(TypedDict, total=False):
         "ad_change.staged",
         "ad_change.confirmed",
         "ad_change.failed",
+        "ad_change.approval_requested",
+        "ad_change.approved",
+        "ad_change.rejected",
+        "ad_change.expired",
         "conversation.referred",
         "conversion.delivery_failed",
         "conversion.delivered",
@@ -36015,6 +36185,7 @@ class ListApiKeysQuery(TypedDict, total=False):
     cursor: str
     workspaceId: str
     userId: str
+    status: Literal["active", "revoked", "all"]
 
 
 class ListApiKeysResponse(TypedDict, total=False):
@@ -36049,6 +36220,10 @@ class CreateApiKeyBody(TypedDict, total=False):
         ]
     ]
     workspaceId: str
+
+
+class DeleteApiKeyQuery(TypedDict, total=False):
+    revokeOnly: bool
 
 
 class GetUsageQuery(TypedDict, total=False):
@@ -37162,6 +37337,11 @@ class ListTrackingSiteAdClicksResponse(TypedDict, total=False):
     data: Required[list[TrackingSiteAdClicks]]
 
 
+class ListTrackingAdAccountsQuery(TypedDict, total=False):
+    profileId: Required[str]
+    scope: Literal["profile", "otherProfiles"]
+
+
 class ListTrackingAdAccountsResponse(TypedDict, total=False):
     data: Required[list[TrackingAdAccount]]
 
@@ -37954,7 +38134,7 @@ class CreateTrackingCustomConversionBody(TypedDict, total=False):
     defaultConversionValue: float
 
 
-class CreateTrackingCustomConversionResponse(TypedDict, total=False):
+class CreateTrackingCustomConversionResponseOption1(TypedDict, total=False):
     id: Required[str]
     adAccountId: Required[str]
     name: Required[str | None]
@@ -38875,6 +39055,7 @@ RcsSuggestion: TypeAlias = (
 ConversationReference: TypeAlias = AdChangeJobOption1
 ConversationLabel: TypeAlias = ErrorErrorDetailsOption11BusinessesItem
 LogExportLink: TypeAlias = SmsRegistrationLink
+WorkspaceAdChangeApproval: TypeAlias = WorkspaceInboxSync
 DestinationScheduledFor: TypeAlias = str
 WhatsAppPlatformOptions: TypeAlias = dict[str, JsonValue]
 FinishedJob: TypeAlias = (
@@ -39356,7 +39537,9 @@ GetManagedAdBudgetResponse: TypeAlias = ManagedAdBudget
 GetManagedAdSpendStatementResponse: TypeAlias = ManagedAdSpendStatement
 UpdateAdUrlTagsResponse: TypeAlias = GetAdUrlTagsResponse | AdChange
 ListAdAccountsItem: TypeAlias = ListAdAccountsResponseDataItem
+CreateAdAccountQuery: TypeAlias = UpdateAdUrlTagsQuery
 CreateAdAccountBody: TypeAlias = CreateAdAccountBodyOption1 | CreateAdAccountBodyOption2
+CreateAdAccountResponse: TypeAlias = CreateAdAccountResponseOption1 | AdChange
 ListAdAccountAdsItem: TypeAlias = ListAdAccountAdsResponseDataItem
 CreateAdAccountAdBody: TypeAlias = AdAccountAdRequest
 CreateAdAccountAdResponse: TypeAlias = AdCreateJob | AdChange
@@ -39404,13 +39587,14 @@ CreateAdAccountSupplyForecastResponse: TypeAlias = (
     CreateAdAccountReachEstimateResponseOption1
     | CreateAdAccountSupplyForecastResponseOption2
 )
-CreateAdAccountRfPredictionQuery: TypeAlias = ValidateAdAccountCreativeQuery
-CreateAdAccountRfPredictionResponse: TypeAlias = AdAccountRfPrediction
+CreateAdAccountRfPredictionQuery: TypeAlias = CreateAdAccountAdQuery
+CreateAdAccountRfPredictionResponse: TypeAlias = AdAccountRfPrediction | AdChange
 GetAdAccountRfPredictionQuery: TypeAlias = ValidateAdAccountCreativeQuery
 GetAdAccountRfPredictionResponse: TypeAlias = AdAccountRfPrediction
-DeleteAdAccountRfPredictionQuery: TypeAlias = ValidateAdAccountCreativeQuery
-CreateAdAccountRfReservationQuery: TypeAlias = ValidateAdAccountCreativeQuery
-CreateAdAccountRfReservationResponse: TypeAlias = AdAccountRfReservation
+DeleteAdAccountRfPredictionQuery: TypeAlias = CreateAdAccountAdQuery
+DeleteAdAccountRfPredictionResponse: TypeAlias = AdChange
+CreateAdAccountRfReservationQuery: TypeAlias = CreateAdAccountAdQuery
+CreateAdAccountRfReservationResponse: TypeAlias = AdAccountRfReservation | AdChange
 CreateAdAccountPreviewQuery: TypeAlias = ValidateAdAccountCreativeQuery
 ListAccountInstagramPostsItem: TypeAlias = ListAccountInstagramPostsResponseDataItem
 AllowPostBoostResponse: TypeAlias = ListPostBoostAccessResponseDataItem
@@ -39421,22 +39605,26 @@ CreatePartnershipPermissionResponse: TypeAlias = (
     ListPartnershipPermissionsResponseDataItem | AdChange
 )
 ListAdAccountInstagramIdentitiesQuery: TypeAlias = ValidateAdAccountCreativeQuery
-CreateCatalogResponse: TypeAlias = MetaCatalog
+CreateCatalogResponse: TypeAlias = MetaCatalog | AdChange
 GetCatalogResponse: TypeAlias = MetaCatalog
-DeleteCatalogQuery: TypeAlias = GetCatalogQuery
+DeleteCatalogResponse: TypeAlias = AdChange
 ListCatalogProductsItem: TypeAlias = MetaCatalogProduct
-CreateCatalogProductQuery: TypeAlias = GetCatalogQuery
-CreateCatalogProductResponse: TypeAlias = MetaCatalogProduct
+CreateCatalogProductQuery: TypeAlias = DeleteCatalogQuery
+CreateCatalogProductResponse: TypeAlias = MetaCatalogProduct | AdChange
 GetCatalogProductQuery: TypeAlias = GetCatalogQuery
 GetCatalogProductResponse: TypeAlias = MetaCatalogProduct
-UpdateCatalogProductQuery: TypeAlias = GetCatalogQuery
-UpdateCatalogProductResponse: TypeAlias = MetaCatalogProduct
-DeleteCatalogProductQuery: TypeAlias = GetCatalogQuery
+UpdateCatalogProductQuery: TypeAlias = DeleteCatalogQuery
+UpdateCatalogProductResponse: TypeAlias = MetaCatalogProduct | AdChange
+DeleteCatalogProductQuery: TypeAlias = DeleteCatalogQuery
+DeleteCatalogProductResponse: TypeAlias = AdChange
 ListCatalogProductSetsQuery: TypeAlias = GetCatalogQuery
-CreateCatalogProductSetQuery: TypeAlias = GetCatalogQuery
+CreateCatalogProductSetQuery: TypeAlias = DeleteCatalogQuery
+CreateCatalogProductSetResponse: TypeAlias = (
+    CreateCatalogProductSetResponseOption1 | AdChange
+)
 ListCatalogFeedsQuery: TypeAlias = GetCatalogQuery
-CreateCatalogFeedQuery: TypeAlias = GetCatalogQuery
-CreateCatalogFeedResponse: TypeAlias = MetaProductFeed
+CreateCatalogFeedQuery: TypeAlias = DeleteCatalogQuery
+CreateCatalogFeedResponse: TypeAlias = MetaProductFeed | AdChange
 GetCatalogBatchQuery: TypeAlias = GetCatalogQuery
 GetCatalogBatchResponse: TypeAlias = MetaCatalogBatch
 CreateCatalogProductOperationsQuery: TypeAlias = GetCatalogQuery
@@ -39444,9 +39632,12 @@ ListCatalogFeedUploadsQuery: TypeAlias = GetCatalogQuery
 CreateCatalogFeedUploadQuery: TypeAlias = GetCatalogQuery
 CreateCatalogFeedUploadBody: TypeAlias = AdAccountAdRequestCreativesItemAudioOption1
 CreateCatalogFeedUploadResponse: TypeAlias = AdChangeJobOption1
-UpdateCatalogProductSetQuery: TypeAlias = GetCatalogQuery
-UpdateCatalogProductSetResponse: TypeAlias = CreateCatalogProductSetResponse
-DeleteCatalogProductSetQuery: TypeAlias = GetCatalogQuery
+UpdateCatalogProductSetQuery: TypeAlias = DeleteCatalogQuery
+UpdateCatalogProductSetResponse: TypeAlias = (
+    CreateCatalogProductSetResponseOption1 | AdChange
+)
+DeleteCatalogProductSetQuery: TypeAlias = DeleteCatalogQuery
+DeleteCatalogProductSetResponse: TypeAlias = AdChange
 ListAdAccountImagesResponse: TypeAlias = ListAdAccountCreativesResponse
 ListAdAccountImagesItem: TypeAlias = JsonValue
 CreateAdAccountImageQuery: TypeAlias = ValidateAdAccountCreativeQuery
@@ -39667,7 +39858,7 @@ GetConnectionMetaCampaignResponse: TypeAlias = ConnectionMetaCampaign
 GetConnectionMetaAdSetQuery: TypeAlias = GetConnectionMetaCampaignQuery
 GetConnectionMetaAdSetResponse: TypeAlias = ConnectionMetaAdSet
 ValidateAdAccountBody: TypeAlias = CreateAdAccountBodyOption2
-ValidateAdAccountResponse: TypeAlias = CreateAdAccountResponse
+ValidateAdAccountResponse: TypeAlias = CreateAdAccountResponseOption1
 ListBusinessesQuery: TypeAlias = ListOAuthAppsQuery
 ListBusinessesItem: TypeAlias = ListBusinessesResponseDataItem
 AssignPageUserQuery: TypeAlias = UpdateAdUrlTagsQuery
@@ -39737,6 +39928,7 @@ UpdateTargetingPresetResponse: TypeAlias = TargetingPreset
 RemoveAudienceUsersBody: TypeAlias = AddAudienceUsersBody
 ListAdChangesItem: TypeAlias = AdChangeSummaryOutput
 CreateAdChangeConfirmationsResponse: TypeAlias = AdChangeConfirmationsJob
+CreateAdChangeDiscardsBody: TypeAlias = CreateAdChangeConfirmationsBody
 GetAdChangeResponse: TypeAlias = AdChange
 UpdateAdChangeResponse: TypeAlias = AdChange
 ConfirmAdChangeResponse: TypeAlias = (
@@ -39751,6 +39943,11 @@ ConfirmAdChangeResponse: TypeAlias = (
     | CampaignStatusChangeJob
 )
 RestageAdChangeResponse: TypeAlias = AdChange
+RequestAdChangeApprovalResponse: TypeAlias = AdChange
+ApproveAdChangeResponse: TypeAlias = AdChange
+RejectAdChangeBody: TypeAlias = ApproveAdChangeBody
+RejectAdChangeResponse: TypeAlias = AdChange
+ResolveAdChangeResponse: TypeAlias = AdChange
 GetCampaignResponse: TypeAlias = Campaign
 UpdateCampaignQuery: TypeAlias = UpdateAdUrlTagsQuery
 UpdateCampaignResponse: TypeAlias = Campaign | AdChange
@@ -40003,11 +40200,10 @@ ListWhatsAppFlowResponsesItem: TypeAlias = WhatsAppFlowResponse
 ListWhatsAppBlockedUsersQuery: TypeAlias = ListOAuthAppsQuery
 ListWhatsAppBlockedUsersItem: TypeAlias = ListWhatsAppBlockedUsersResponseDataItem
 UnblockWhatsAppUsersBody: TypeAlias = BlockWhatsAppUsersBody
-GetWhatsAppCommerceSettingsQuery: TypeAlias = CreateCatalogQuery
 UpdateWhatsAppCommerceSettingsResponse: TypeAlias = GetWhatsAppCommerceSettingsResponse
-ListWhatsAppCatalogsQuery: TypeAlias = CreateCatalogQuery
+ListWhatsAppCatalogsQuery: TypeAlias = GetWhatsAppCommerceSettingsQuery
 LinkWhatsAppCatalogResponse: TypeAlias = ListWhatsAppCatalogsResponse
-UnlinkWhatsAppCatalogQuery: TypeAlias = CreateCatalogQuery
+UnlinkWhatsAppCatalogQuery: TypeAlias = GetWhatsAppCommerceSettingsQuery
 UnlinkWhatsAppCatalogResponse: TypeAlias = DeletedResource
 ListWhatsAppAccountEventsQuery: TypeAlias = ListOAuthAppsQuery
 ListWhatsAppAccountEventsItem: TypeAlias = ListWhatsAppAccountEventsResponseDataItem
@@ -40458,6 +40654,9 @@ DeleteWorkspaceResponse: TypeAlias = Workspace
 GetWorkspaceInboxSyncResponse: TypeAlias = WorkspaceInboxSync
 UpdateWorkspaceInboxSyncBody: TypeAlias = UpdateBusinessAgentSettingsBodyRollout
 UpdateWorkspaceInboxSyncResponse: TypeAlias = WorkspaceInboxSync
+GetWorkspaceAdChangeApprovalResponse: TypeAlias = WorkspaceAdChangeApproval
+UpdateWorkspaceAdChangeApprovalBody: TypeAlias = UpdateBusinessAgentSettingsBodyRollout
+UpdateWorkspaceAdChangeApprovalResponse: TypeAlias = WorkspaceAdChangeApprovalUpdate
 ListPostsItem: TypeAlias = Post
 CreatePostResponse: TypeAlias = Post
 ValidatePostResponse: TypeAlias = PostValidation
@@ -40549,7 +40748,6 @@ CreateTrackingSiteInstallRetryResponse: TypeAlias = TrackingSite
 CreateTrackingSiteInstallEmailResponse: TypeAlias = (
     SendBrandedCallingEmailVerificationResponse
 )
-ListTrackingAdAccountsQuery: TypeAlias = GetTrackingEventQuery
 CreateTrackingAdAccountLinkResponse: TypeAlias = TrackingAdAccountLink
 ListTrackingLinksItem: TypeAlias = TrackingLink
 CreateTrackingLinkResponse: TypeAlias = TrackingLink
@@ -40624,15 +40822,20 @@ ListTrackingCustomConversionsQuery: TypeAlias = ListTrackingGoalsQuery
 ListTrackingCustomConversionsItem: TypeAlias = (
     ListTrackingCustomConversionsResponseDataItem
 )
+CreateTrackingCustomConversionQuery: TypeAlias = UpdateAdUrlTagsQuery
+CreateTrackingCustomConversionResponse: TypeAlias = (
+    CreateTrackingCustomConversionResponseOption1 | AdChange
+)
 GetTrackingCustomConversionQuery: TypeAlias = GetTrackingDestinationQuery
 GetTrackingCustomConversionResponse: TypeAlias = (
     ListTrackingCustomConversionsResponseDataItem
 )
-UpdateTrackingCustomConversionQuery: TypeAlias = GetTrackingDestinationQuery
+UpdateTrackingCustomConversionQuery: TypeAlias = UpdateTrackingDestinationQuery
 UpdateTrackingCustomConversionResponse: TypeAlias = (
-    ListTrackingCustomConversionsResponseDataItem
+    ListTrackingCustomConversionsResponseDataItem | AdChange
 )
-DeleteTrackingCustomConversionQuery: TypeAlias = GetTrackingDestinationQuery
+DeleteTrackingCustomConversionQuery: TypeAlias = UpdateTrackingDestinationQuery
+DeleteTrackingCustomConversionResponse: TypeAlias = AdChange
 ListTrackingTagsItem: TypeAlias = ListTrackingTagsResponseDataItem
 CreateTrackingTagResponse: TypeAlias = ListTrackingTagsResponseDataItem
 GetTrackingTagQuery: TypeAlias = GetTrackingDestinationQuery
@@ -40892,6 +41095,9 @@ __all__ = [
     "AdAudienceRequestOption9",
     "AdBoostJob",
     "AdChange",
+    "AdChangeApprovalOption1",
+    "AdChangeApprovalRequestedWebhook",
+    "AdChangeApprovedWebhook",
     "AdChangeConfirmationsJob",
     "AdChangeConfirmationsJobErrorsItem",
     "AdChangeConfirmationsJobErrorsItemDetails",
@@ -40899,14 +41105,17 @@ __all__ = [
     "AdChangeConfirmationsJobResultOption1DataItem",
     "AdChangeConfirmedWebhook",
     "AdChangeDiffOption1Item",
+    "AdChangeExpiredWebhook",
     "AdChangeFailedWebhook",
     "AdChangeInput",
     "AdChangeJobOption1",
     "AdChangePreviewOption1",
+    "AdChangeRejectedWebhook",
     "AdChangeStagedWebhook",
     "AdChangeStagedWebhookData",
     "AdChangeStagedWebhookDataObjectOption2",
     "AdChangeSummary",
+    "AdChangeSummaryApprovalOption1",
     "AdChangeSummaryErrorOption1",
     "AdChangeSummaryOutput",
     "AdChangeSummaryTargetOption1",
@@ -41064,6 +41273,8 @@ __all__ = [
     "ApplyAdAccountRecommendationsQuery",
     "ApplyAdAccountRecommendationsResponse",
     "ApplyAdAccountRecommendationsResponseOption1",
+    "ApproveAdChangeBody",
+    "ApproveAdChangeResponse",
     "ApproveAutomationApprovalBody",
     "ApproveAutomationApprovalResponse",
     "ApproveCreatorCampaignDraftResponse",
@@ -41842,12 +42053,14 @@ __all__ = [
     "CreateAdAccountPreviewQuery",
     "CreateAdAccountPreviewResponse",
     "CreateAdAccountPreviewResponsePreviewsItem",
+    "CreateAdAccountQuery",
     "CreateAdAccountReachEstimateBody",
     "CreateAdAccountReachEstimateQuery",
     "CreateAdAccountReachEstimateResponse",
     "CreateAdAccountReachEstimateResponseOption1",
     "CreateAdAccountReachEstimateResponseOption2",
     "CreateAdAccountResponse",
+    "CreateAdAccountResponseOption1",
     "CreateAdAccountRfPredictionBody",
     "CreateAdAccountRfPredictionQuery",
     "CreateAdAccountRfPredictionResponse",
@@ -41878,6 +42091,9 @@ __all__ = [
     "CreateAdAccountVideoResponse",
     "CreateAdChangeConfirmationsBody",
     "CreateAdChangeConfirmationsResponse",
+    "CreateAdChangeDiscardsBody",
+    "CreateAdChangeDiscardsResponse",
+    "CreateAdChangeDiscardsResponseDataItem",
     "CreateAdCopyBody",
     "CreateAdCopyQuery",
     "CreateAdCopyResponse",
@@ -42042,6 +42258,7 @@ __all__ = [
     "CreateCatalogProductSetBody",
     "CreateCatalogProductSetQuery",
     "CreateCatalogProductSetResponse",
+    "CreateCatalogProductSetResponseOption1",
     "CreateCatalogQuery",
     "CreateCatalogResponse",
     "CreateCollaborationInviteResponseBody",
@@ -42386,7 +42603,9 @@ __all__ = [
     "CreateTrackingConversionActionQuery",
     "CreateTrackingConversionActionResponse",
     "CreateTrackingCustomConversionBody",
+    "CreateTrackingCustomConversionQuery",
     "CreateTrackingCustomConversionResponse",
+    "CreateTrackingCustomConversionResponseOption1",
     "CreateTrackingCustomGoalBody",
     "CreateTrackingCustomGoalQuery",
     "CreateTrackingCustomGoalResponse",
@@ -42604,6 +42823,7 @@ __all__ = [
     "DeleteAdAccountNegativeKeywordListQuery",
     "DeleteAdAccountNegativeKeywordListResponse",
     "DeleteAdAccountRfPredictionQuery",
+    "DeleteAdAccountRfPredictionResponse",
     "DeleteAdAccountUserInvitationApprovalQuery",
     "DeleteAdAccountUserInvitationApprovalResponse",
     "DeleteAdAccountUserInvitationQuery",
@@ -42620,6 +42840,7 @@ __all__ = [
     "DeleteAdSetQuery",
     "DeleteAdSetResponse",
     "DeleteAiProviderResponse",
+    "DeleteApiKeyQuery",
     "DeleteApiKeyResponse",
     "DeleteAssetGroupQuery",
     "DeleteAssetGroupResponse",
@@ -42650,8 +42871,11 @@ __all__ = [
     "DeleteCampaignQuery",
     "DeleteCampaignResponse",
     "DeleteCatalogProductQuery",
+    "DeleteCatalogProductResponse",
     "DeleteCatalogProductSetQuery",
+    "DeleteCatalogProductSetResponse",
     "DeleteCatalogQuery",
+    "DeleteCatalogResponse",
     "DeleteCollectionMetafieldsBody",
     "DeleteCollectionMetafieldsResponse",
     "DeleteCollectionResponse",
@@ -42729,6 +42953,7 @@ __all__ = [
     "DeleteTrackingConversionActionQuery",
     "DeleteTrackingConversionActionResponse",
     "DeleteTrackingCustomConversionQuery",
+    "DeleteTrackingCustomConversionResponse",
     "DeleteTrackingCustomGoalQuery",
     "DeleteTrackingCustomGoalResponse",
     "DeleteTrackingDestinationQuery",
@@ -43607,6 +43832,7 @@ __all__ = [
     "GetWhatsAppPricingAnalyticsResponse",
     "GetWhatsAppSdkConfigResponse",
     "GetWhatsAppTemplateResponse",
+    "GetWorkspaceAdChangeApprovalResponse",
     "GetWorkspaceInboxSyncResponse",
     "GetWorkspaceResponse",
     "GetXPricingResponse",
@@ -45026,6 +45252,8 @@ __all__ = [
     "RegisterWhatsAppNumberBody",
     "RegisterWhatsAppNumberResponse",
     "ReinstateCreatorCampaignParticipantResponse",
+    "RejectAdChangeBody",
+    "RejectAdChangeResponse",
     "RejectAutomationApprovalBody",
     "RejectAutomationApprovalResponse",
     "RejectCreatorCampaignDraftBody",
@@ -45078,6 +45306,7 @@ __all__ = [
     "ReplaceStoreMenuResponse",
     "ReplyToEmailMessageBody",
     "ReplyToEmailMessageResponse",
+    "RequestAdChangeApprovalResponse",
     "RequestCreatorCampaignDraftRevisionBody",
     "RequestCreatorCampaignDraftRevisionBodyCommentsItem",
     "RequestCreatorCampaignDraftRevisionResponse",
@@ -45098,6 +45327,8 @@ __all__ = [
     "ResendTeamInvitationResponse",
     "ResentInvitation",
     "ReserveImessageAvailableNumberResponse",
+    "ResolveAdChangeBody",
+    "ResolveAdChangeResponse",
     "RespondToPhoneNumberRemediationBody",
     "RespondToPhoneNumberRemediationBodyAddress",
     "RespondToPhoneNumberRemediationBodyDocumentsItem",
@@ -45907,6 +46138,8 @@ __all__ = [
     "UpdateWhatsAppGroupResponse",
     "UpdateWhatsAppTemplateBody",
     "UpdateWhatsAppTemplateResponse",
+    "UpdateWorkspaceAdChangeApprovalBody",
+    "UpdateWorkspaceAdChangeApprovalResponse",
     "UpdateWorkspaceBody",
     "UpdateWorkspaceInboxSyncBody",
     "UpdateWorkspaceInboxSyncResponse",
@@ -46102,6 +46335,8 @@ __all__ = [
     "WorkflowRunStartedWebhook",
     "WorkflowRunStartedWebhookData",
     "Workspace",
+    "WorkspaceAdChangeApproval",
+    "WorkspaceAdChangeApprovalUpdate",
     "WorkspaceBilling",
     "WorkspaceInboxSync",
     "XBookmark",

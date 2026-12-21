@@ -18,6 +18,7 @@ Specialized compactor for:
 5. Generic build:
    - Bounded head + tail folding with reversible stash anchors.
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import os
 import re
@@ -55,6 +56,14 @@ _FAILURE_SIGNALS_RE = re.compile(
 )
 
 
+_CMD_SEP = r"(?:^|[;&|]\s*)"
+_CMD_VITE_RE = re.compile(_CMD_SEP + r"(?:npx\s+|pnpm\s+(?:exec\s+|run\s+)?|yarn\s+|bunx?\s+|npm\s+(?:--prefix\s+\S+\s+)?run\s+)?vite(?:\s+build)?(?:\s|$)")
+_CMD_NEXT_RE = re.compile(_CMD_SEP + r"(?:npx\s+|pnpm\s+(?:exec\s+|run\s+)?|yarn\s+|bunx?\s+)?next\s+build(?:\s|$)")
+_CMD_CARGO_RE = re.compile(_CMD_SEP + r"cargo\s+build(?:\s|$)")
+_CMD_INLINE_SCRIPT_RE = re.compile(r"^\s*(?:python3?|node|ruby|perl|bash|sh|zsh)\s+-(?:c|e)\b|^\s*(?:grep|rg|ag|echo|printf|cat|ls|git\s+log)\b")
+_CMD_GENERIC_BUILD_RE = re.compile(_CMD_SEP + r"(?:npm|yarn|pnpm|bun)\s+(?:--prefix\s+\S+\s+)?(?:run\s+)?build(?:\s|$)")
+
+
 class BuildOutputParser:
     """Universal Build Output Compactor for Vite, Rollup, Next.js, Webpack, CRA, and Cargo."""
 
@@ -89,17 +98,19 @@ class BuildOutputParser:
     @classmethod
     def detect_runner(cls, raw: str, cmd: Optional[str] = None) -> Optional[str]:
         """Classifies the build tool from command string or terminal output signatures."""
-        cmd_lower = (cmd or "").lower()
-        if "vite" in cmd_lower:
-            return "vite"
-        if "next" in cmd_lower and "build" in cmd_lower:
-            return "next"
-        if "cargo" in cmd_lower and "build" in cmd_lower:
-            return "cargo"
-        if re.search(r"(?:^|[;&|]\s*)go\s+(?:build|vet)\b", cmd_lower):
-            return "go"
+        cmd_lower = (cmd or "").lower().strip()
+        is_inline = bool(cmd_lower and _CMD_INLINE_SCRIPT_RE.search(cmd_lower))
+        if cmd_lower and not is_inline:
+            if _CMD_VITE_RE.search(cmd_lower):
+                return "vite"
+            if _CMD_NEXT_RE.search(cmd_lower):
+                return "next"
+            if _CMD_CARGO_RE.search(cmd_lower):
+                return "cargo"
+            if re.search(r"(?:^|[;&|]\s*)go\s+(?:build|vet)\b", cmd_lower):
+                return "go"
 
-        # Check content signatures
+        # Check content signatures (safe even for wrapped inline scripts)
         if _VITE_START_RE.search(raw) or _VITE_BUILT_RE.search(raw) or ("modules transformed" in raw and "dist/" in raw):
             return "vite"
         if _NEXT_START_RE.search(raw) or "Route (app)" in raw or "Route (pages)" in raw:
@@ -113,11 +124,10 @@ class BuildOutputParser:
         if "[bun] Built in" in raw:
             return "bun"
 
-        if cmd_lower and any(b in cmd_lower for b in ("run build", "npm build", "yarn build", "pnpm build", "bun build")):
+        if cmd_lower and not is_inline and _CMD_GENERIC_BUILD_RE.search(cmd_lower):
             return "generic_build"
 
         return None
-
     @classmethod
     def compact(cls, raw: str, exit_code: int = 0, cmd: Optional[str] = None) -> Tuple[str, bool]:
         """
@@ -173,8 +183,8 @@ class BuildOutputParser:
                 compacted_tsc, was_tsc = CompilerErrorCompactor.compact_tsc(result or cleaned)
                 if was_tsc:
                     return compacted_tsc, True
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('build_parsers', _ts_exc)
         return result or cleaned.strip(), True
 
     @classmethod
@@ -197,6 +207,10 @@ class BuildOutputParser:
             elif "Prerendered" in s or "sitemap.xml" in s:
                 if s not in milestones:
                     milestones.append(s)
+
+        if not dur and not modules and not assets and not milestones:
+            if not _VITE_START_RE.search(cleaned):
+                return raw_original, False
 
         out_lines: List[str] = []
         summary_parts = []
@@ -252,14 +266,18 @@ class BuildOutputParser:
         if shared_match:
             shared_js = shared_match.group(1)
 
+        if not routes and not static_pages and not shared_js and not _NEXT_START_RE.search(cleaned) and not _NEXT_COMPILED_RE.search(cleaned):
+            return raw_original, False
+
         out_lines: List[str] = []
-        route_desc = f" ({len(routes)} routes" if routes else " ("
+        meta_bits: List[str] = []
+        if routes:
+            meta_bits.append(f"{len(routes)} routes")
         if static_pages:
-            route_desc += f", {static_pages} static pages" if routes else f"{static_pages} static pages"
-        route_desc += ")" if "(" in route_desc and route_desc != " (" else ""
+            meta_bits.append(f"{static_pages} static pages")
+        route_desc = f" ({', '.join(meta_bits)})" if meta_bits else ""
 
         out_lines.append(f"✓ Next.js build succeeded{route_desc}")
-
         if routes:
             for path, size, first_load in routes[:3]:
                 out_lines.append(f"  • {path} ({size} | load: {first_load})")

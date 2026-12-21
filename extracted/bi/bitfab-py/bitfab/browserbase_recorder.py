@@ -19,9 +19,9 @@ from bitfab.browserbase_web_data import (
     MAX_LISTED_REQUESTS,
     RECORDED_TYPES,
     Exchange,
+    KeepsBody,
     PageState,
     Redact,
-    body_hash,
     build_web_data,
     is_web_address,
     kept_headers,
@@ -88,6 +88,7 @@ class StepStart:
     document_url: str
     untouched: bool
     navigations: int
+    redact: Redact | None = None
 
 
 @dataclass
@@ -99,9 +100,17 @@ class StepRecord:
 
 
 class BrowserRecorder:
-    def __init__(self, session_id: str | None, redact: Redact | None) -> None:
+    def __init__(
+        self,
+        session_id: str | None,
+        redact: Redact | None,
+        keeps_body: KeepsBody | None = None,
+        body_key: bytes | None = None,
+    ) -> None:
         self._session_id = session_id
         self._redact = redact
+        self._body_key = body_key
+        self._keeps_body = keeps_body
         self._connection: CdpConnection | None = None
         self._targets = BrowserTargets(self._commands)
         self._order = itertools.count(1)
@@ -178,8 +187,10 @@ class BrowserRecorder:
             )
             frame = tree["frameTree"]["frame"]
             for resource in tree["frameTree"].get("resources", []):
-                if resource["type"] != "Stylesheet" or not is_web_address(
-                    resource["url"]
+                if (
+                    resource["type"] != "Stylesheet"
+                    or not is_web_address(resource["url"])
+                    or not self._keeps(resource["url"])
                 ):
                     continue
                 with contextlib.suppress(CdpError):
@@ -200,6 +211,9 @@ class BrowserRecorder:
                             finished=True,
                         )
                     )
+
+    def _keeps(self, url: str) -> bool:
+        return self._keeps_body is None or self._keeps_body(url)
 
     def _next_order(self) -> int:
         self._last_order = next(self._order)
@@ -248,7 +262,11 @@ class BrowserRecorder:
         elif method == "Network.loadingFinished":
             del self._open[key]
             size = params.get("encodedDataLength") or 0
-            if exchange.type in RECORDED_TYPES and size <= MAX_BODY_BYTES:
+            if exchange.type in RECORDED_TYPES and not self._keeps(exchange.url):
+                exchange.body = b""
+                exchange.body_skipped = True
+                exchange.finished = True
+            elif exchange.type in RECORDED_TYPES and size <= MAX_BODY_BYTES:
                 assert self._connection is not None
                 self._connection.spawn(self._read_body(exchange, key))
             else:
@@ -271,7 +289,7 @@ class BrowserRecorder:
             method=request["method"],
             url=request["url"],
             type=params.get("type", "Other"),
-            request_hash=body_hash(request.get("postData"), self._redact),
+            request_body=request.get("postData"),
         )
         self._open[key] = exchange
         self._exchanges.append(exchange)
@@ -330,10 +348,14 @@ class BrowserRecorder:
             pages = named or pages
         return pages[-1] if pages else None
 
-    async def begin_step(self, page_url: str | None) -> StepStart:
+    async def begin_step(
+        self, page_url: str | None, redact: Redact | None = None
+    ) -> StepStart:
         self._steps_running += 1
         try:
-            return await self._step_start(page_url)
+            start = await self._step_start(page_url)
+            start.redact = redact if redact is not None else self._redact
+            return start
         except BaseException:
             self._step_over()
             raise
@@ -378,6 +400,9 @@ class BrowserRecorder:
             return self._record(start, after, result_bytes)
         finally:
             self._finish_step(start, changes_page)
+
+    async def abandon_step(self, start: StepStart) -> None:
+        self._finish_step(start, False)
 
     def _finish_step(self, start: StepStart, changes_page: bool) -> None:
         page = self._pages.get(start.target.session) if start.target else None
@@ -426,7 +451,8 @@ class BrowserRecorder:
                 during=during,
                 page_untouched=start.untouched,
                 session_id=self._session_id,
-                redact=self._redact,
+                redact=start.redact if start.redact is not None else self._redact,
+                key=self._body_key,
                 budget=web_data_budget(result_bytes),
             ),
             before=start.page,

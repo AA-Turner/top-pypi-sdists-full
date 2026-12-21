@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: django-unfold
-Version: 0.112.0
+Version: 0.113.0
 Summary: Modern Django Admin
 Project-URL: Changelog, https://github.com/unfoldadmin/django-unfold/blob/main/CHANGELOG.md
 Project-URL: Documentation, https://unfoldadmin.com/docs/

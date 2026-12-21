@@ -42,10 +42,14 @@ class RGBSpace(ColorSpace):
         device_domain
             Device value range written to ICC profiles: one ``(lo, hi)`` pair
             shared by every channel, or one pair per channel. Defaults to the
-            class attribute, ``(0.0, 1.0)``.
+            class attribute, ``(0.0, 1.0)``. Profile tables cover exactly this
+            range and clamp values outside it, so a space that needs negative or
+            above-1 device values must declare a wider range, for example
+            ``(-0.5, 1.5)``. Each end must be finite and ``lo < hi``.
         channel_names
             One name per channel, unique ignoring case. Defaults to the class attribute, and to the
-            conventional names of the ICC data colour space.
+            conventional names of the ICC data colour space (``"r"``, ``"g"``, ``"b"`` for RGB;
+            ``"ch1"`` to ``"chN"`` when there is none).
         **kwargs
             Passed to `ColorSpace`.
 

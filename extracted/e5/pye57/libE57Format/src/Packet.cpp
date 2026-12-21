@@ -33,37 +33,6 @@
 
 using namespace e57;
 
-struct IndexPacketHeader
-{
-   const uint8_t packetType = INDEX_PACKET;
-
-   uint8_t packetFlags = 0; // flag bitfields
-   uint16_t packetLogicalLengthMinus1 = 0;
-   uint16_t entryCount = 0;
-   uint8_t indexLevel = 0;
-   uint8_t reserved1[9] = {}; // must be zero
-};
-
-struct IndexPacket
-{
-   IndexPacketHeader header;
-
-   static constexpr unsigned MAX_ENTRIES = 2048;
-
-   struct IndexPacketEntry
-   {
-      uint64_t chunkRecordNumber = 0;
-      uint64_t chunkPhysicalOffset = 0;
-   } entries[MAX_ENTRIES];
-
-   void verify( unsigned bufferLength = 0, uint64_t totalRecordCount = 0,
-                uint64_t fileSize = 0 ) const;
-
-#ifdef E57_ENABLE_DIAGNOSTIC_OUTPUT
-   void dump( int indent = 0, std::ostream &os = std::cout ) const;
-#endif
-};
-
 struct EmptyPacketHeader
 {
    const uint8_t packetType = EMPTY_PACKET;
@@ -176,7 +145,7 @@ void PacketReadCache::unlock( unsigned cacheIndex )
 #ifdef E57_VERBOSE
    std::cout << "PacketReadCache::unlock() called, cacheIndex=" << cacheIndex << std::endl;
 #else
-   UNUSED( cacheIndex );
+   E57_UNUSED( cacheIndex );
 #endif
 
    if ( lockCount_ != 1 )
@@ -456,6 +425,7 @@ void DataPacket::verify( unsigned bufferLength ) const
                                                  " packetLength=" + toString( packetLength ) );
    }
 
+#if VALIDATE_DEEP
    // Verify that padding at end of packet is zero
    for ( unsigned i = needed; i < packetLength; i++ )
    {
@@ -464,6 +434,7 @@ void DataPacket::verify( unsigned bufferLength ) const
          throw E57_EXCEPTION2( ErrorBadCVPacket, "DATA; i=" + toString( i ) );
       }
    }
+#endif
 }
 
 char *DataPacket::getBytestream( unsigned bytestreamNumber, unsigned &byteCount )
@@ -519,7 +490,7 @@ unsigned DataPacket::getBytestreamBufferLength( unsigned bytestreamNumber )
    //??? for now:
    unsigned byteCount;
    getBytestream( bytestreamNumber, byteCount );
-   return ( byteCount );
+   return byteCount;
 }
 
 #ifdef E57_ENABLE_DIAGNOSTIC_OUTPUT
@@ -558,13 +529,20 @@ void DataPacket::dump( int indent, std::ostream &os ) const
 
 //=============================================================================
 // IndexPacket
+IndexPacket::IndexPacket()
+{
+   // Double check that packet struct is correct length.  Watch out for RTTI increasing the size.
+   //    sizeof( IndexPacketHeader ) + ( MAX_ENTRIES * sizeof( IndexPacket::Entry ) )
+   static_assert( sizeof( IndexPacket ) == ( 16 + ( 2048 * 16 ) ),
+                  "Unexpected size of IndexPacket" );
+}
 
 void IndexPacket::verify( unsigned bufferLength, uint64_t totalRecordCount,
                           uint64_t fileSize ) const
 {
 #if ( E57_VALIDATION_LEVEL < VALIDATION_DEEP )
-   UNUSED( totalRecordCount );
-   UNUSED( fileSize );
+   E57_UNUSED( totalRecordCount );
+   E57_UNUSED( fileSize );
 #endif
 
    //??? do all packets need versions?  how extend without breaking older
@@ -643,8 +621,7 @@ void IndexPacket::verify( unsigned bufferLength, uint64_t totalRecordCount,
    }
 
    // Check if entries will fit in space provided
-   const unsigned cNeededLength =
-      sizeof( IndexPacketHeader ) + sizeof( IndexPacketEntry ) * header.entryCount;
+   const unsigned cNeededLength = sizeof( IndexPacketHeader ) + sizeof( Entry ) * header.entryCount;
    if ( packetLength < cNeededLength )
    {
       throw E57_EXCEPTION2( ErrorBadCVPacket, "INDEX; packetLength=" + toString( packetLength ) +

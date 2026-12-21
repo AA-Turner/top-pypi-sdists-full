@@ -1,13 +1,21 @@
 import asyncio
 import fractions
 import itertools
+import time
 from struct import pack
 from unittest.mock import MagicMock, patch
 
 from aiortc import MediaStreamTrack
-from aiortc.codecs import PCMA_CODEC, PCMU_CODEC
+from aiortc.codecs import HEADER_EXTENSIONS, PCMA_CODEC, PCMU_CODEC
+from aiortc.codecs.base import EncoderConfig
+from aiortc.codecs.h264 import FU_A_HEADER_SIZE
 from aiortc.exceptions import InvalidStateError
-from aiortc.mediastreams import AudioStreamTrack, VideoStreamTrack
+from aiortc.mediastreams import VIDEO_TIME_BASE, AudioStreamTrack, VideoStreamTrack
+from aiortc.rtcdtlstransport import (
+    MAX_DATAGRAM_LENGTH,
+    SRTP_PROFILES,
+    RTCDtlsTransport,
+)
 from aiortc.rtcrtpparameters import (
     RTCRtcpParameters,
     RTCRtpCapabilities,
@@ -32,6 +40,7 @@ from aiortc.rtp import (
     RtcpSdesPacket,
     RtcpSenderInfo,
     RtcpSrPacket,
+    RtcpXrPacket,
     RtpPacket,
     is_rtcp,
     pack_remb_fci,
@@ -43,6 +52,7 @@ from aiortc.stats import (
 )
 from aiortc.utils import uint16_add, uint32_add
 from av import AudioFrame
+from av.packet import Packet
 
 from tests.test_mediastreams import VideoPacketStreamTrack
 
@@ -66,6 +76,10 @@ H264_CODEC = RTCRtpCodecParameters(
     mimeType="video/H264", clockRate=90000, payloadType=98
 )
 
+H264_RTX_CODEC = RTCRtpCodecParameters(
+    mimeType="video/rtx", clockRate=90000, payloadType=99, parameters={"apt": 98}
+)
+
 OPUS_CODEC = RTCRtpCodecParameters(
     mimeType="audio/opus", clockRate=48000, channels=2, payloadType=96
 )
@@ -76,6 +90,38 @@ class BuggyStreamTrack(MediaStreamTrack):
 
     async def recv(self) -> None:
         raise Exception("I'm a buggy track!")
+
+
+class QueuedPacketStreamTrack(MediaStreamTrack):
+    """
+    A dummy video track which reads the packets it is asked to.
+    """
+
+    kind = "video"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._packets: asyncio.Queue[Packet] = asyncio.Queue()
+        self._timestamp = 0
+
+    def queue_packet(self, max_payload_size: int) -> None:
+        """
+        Queue a packet holding a NAL unit which fills two H.264 FU-A payloads.
+
+        With VP8, it fills two payloads and leaves some data for a third one.
+        """
+        data = b"\x00\x00\x00\x01\x65" + bytes(
+            2 * (max_payload_size - FU_A_HEADER_SIZE)
+        )
+        packet = Packet(len(data))
+        packet.update(data)
+        packet.pts = self._timestamp
+        packet.time_base = VIDEO_TIME_BASE
+        self._packets.put_nowait(packet)
+        self._timestamp += 3000
+
+    async def recv(self) -> Packet:
+        return await self._packets.get()
 
 
 class StereoAudioStreamTrack(MediaStreamTrack):
@@ -99,6 +145,36 @@ class StereoAudioStreamTrack(MediaStreamTrack):
         frame.time_base = fractions.Fraction(1, 44100)
         self._timestamp += 882
         return frame
+
+
+def capture_rtp_datagrams(transport: RTCDtlsTransport) -> asyncio.Queue[bytes]:
+    """
+    Return a queue of the encrypted RTP packets sent by the transport.
+    """
+    datagrams: asyncio.Queue[bytes] = asyncio.Queue()
+    ice_transport = transport.transport
+    send = ice_transport._send
+
+    async def capture_send(data: bytes) -> None:
+        if not is_rtcp(data):
+            datagrams.put_nowait(data)
+        await send(data)
+
+    ice_transport._send = capture_send
+    return datagrams
+
+
+async def receive_frame(datagrams: asyncio.Queue[bytes]) -> list[bytes]:
+    """
+    Return the datagrams of the next video frame, whose last packet is marked.
+    """
+    frame = []
+    marker = 0
+    while not marker:
+        datagram = await asyncio.wait_for(datagrams.get(), timeout=2)
+        frame.append(datagram)
+        marker = RtpPacket.parse(datagram).marker
+    return frame
 
 
 def timestamp_steps(timestamps: list[int]) -> list[int]:
@@ -212,6 +288,32 @@ class RTCRtpSenderTest(TestCase):
             await local_transport.stop()
 
     @asynctest
+    async def test_content_hint(self) -> None:
+        """
+        The track's content hint is passed to the encoder, as soon as it changes.
+        """
+        async with dummy_dtls_transport_pair() as (local_transport, _):
+            with patch(
+                "aiortc.rtcrtpsender.EncoderConfig", wraps=EncoderConfig
+            ) as mock_config:
+
+                async def wait_for_content_hint(content_hint: str) -> None:
+                    while not mock_config.call_args or (
+                        mock_config.call_args.kwargs["content_hint"] != content_hint
+                    ):
+                        await asyncio.sleep(0.01)
+
+                track = AudioStreamTrack()
+                sender = RTCRtpSender(track, local_transport)
+                await sender.send(RTCRtpSendParameters(codecs=[OPUS_CODEC]))
+                await asyncio.wait_for(wait_for_content_hint(""), 1)
+
+                track.contentHint = "music"
+                await asyncio.wait_for(wait_for_content_hint("music"), 1)
+
+                await sender.stop()
+
+    @asynctest
     async def test_handle_rtcp_nack(self) -> None:
         async with dummy_dtls_transport_pair() as (local_transport, _):
             sender = RTCRtpSender(VideoStreamTrack(), local_transport)
@@ -285,8 +387,8 @@ class RTCRtpSenderTest(TestCase):
             self.assertEqual(await nack(sent * 100), 3)
             self.assertEqual(await nack(sent), 0)
 
-            # Send 200 packets, then check the budget is capped to the history.
-            sent = await send_frame(200)
+            # Send 600 packets, then check the budget is capped to the history.
+            sent = await send_frame(600)
             self.assertEqual(await nack(sent * 2), RTP_HISTORY_SIZE)
             self.assertEqual(await nack(sent), 0)
 
@@ -334,29 +436,52 @@ class RTCRtpSenderTest(TestCase):
 
     @asynctest
     async def test_handle_rtcp_remb(self) -> None:
-        async with dummy_dtls_transport_pair() as (local_transport, _):
-            sender = RTCRtpSender(VideoStreamTrack(), local_transport)
-            self.assertEqual(sender.kind, "video")
+        """
+        The bitrate estimated by the receiver is passed to the encoder, even one
+        created after the estimate arrived.
+        """
 
-            await sender.send(RTCRtpSendParameters(codecs=[VP8_CODEC]))
-
-            # receive RTCP feedback REMB
-            packet = RtcpPsfbPacket(
+        def remb(bitrate: int, ssrcs: list[int]) -> RtcpPsfbPacket:
+            return RtcpPsfbPacket(
                 fmt=RTCP_PSFB_APP,
                 ssrc=1234,
                 media_ssrc=0,
-                fci=pack_remb_fci(4160000, [sender._ssrc]),
+                fci=pack_remb_fci(bitrate, ssrcs),
             )
-            await sender._handle_rtcp_packet(packet)
 
-            # receive RTCP feedback REMB (malformed)
-            packet = RtcpPsfbPacket(
-                fmt=RTCP_PSFB_APP, ssrc=1234, media_ssrc=0, fci=b"JUNK"
-            )
-            await sender._handle_rtcp_packet(packet)
+        async with dummy_dtls_transport_pair() as (local_transport, _):
+            with patch(
+                "aiortc.rtcrtpsender.EncoderConfig", wraps=EncoderConfig
+            ) as mock_config:
 
-            # clean shutdown
-            await sender.stop()
+                async def wait_for_target_bitrate(bitrate: int) -> None:
+                    while not mock_config.call_args or (
+                        mock_config.call_args.kwargs["target_bitrate"] != bitrate
+                    ):
+                        await asyncio.sleep(0.01)
+
+                sender = RTCRtpSender(VideoStreamTrack(), local_transport)
+
+                # Estimates for other streams and malformed ones are ignored.
+                await sender._handle_rtcp_packet(remb(600000, [sender._ssrc]))
+                await sender._handle_rtcp_packet(remb(900000, [5678]))
+                await sender._handle_rtcp_packet(
+                    RtcpPsfbPacket(
+                        fmt=RTCP_PSFB_APP, ssrc=1234, media_ssrc=0, fci=b"JUNK"
+                    )
+                )
+
+                await sender.send(RTCRtpSendParameters(codecs=[VP8_CODEC]))
+                await asyncio.wait_for(wait_for_target_bitrate(600000), 1)
+                self.assertEqual(
+                    mock_config.call_args_list[0].kwargs["target_bitrate"], 600000
+                )
+
+                # A new estimate applies to the next frames.
+                await sender._handle_rtcp_packet(remb(1200000, [sender._ssrc]))
+                await asyncio.wait_for(wait_for_target_bitrate(1200000), 1)
+
+                await sender.stop()
 
     @asynctest
     async def test_handle_rtcp_rr(self) -> None:
@@ -677,6 +802,79 @@ class RTCRtpSenderTest(TestCase):
                 outbound_rtp.bytesSent,
                 sum(len(p.payload) - (2 if p.ssrc == 2345 else 0) for p in sent),
             )
+
+    @patch("aiortc.rtcrtpsender.random")
+    @asynctest
+    async def test_rtcp_round_trip_time(self, mock_random: MagicMock) -> None:
+        # Send RTCP every 0.5 seconds.
+        mock_random.random.return_value = 0
+        reports: asyncio.Queue[list[AnyRtcpPacket]] = asyncio.Queue()
+
+        async def mock_send_rtcp(packets: list[AnyRtcpPacket]) -> None:
+            if isinstance(packets[0], RtcpSrPacket):
+                await reports.put(packets)
+
+        async def next_report() -> list[AnyRtcpPacket]:
+            return await asyncio.wait_for(reports.get(), timeout=2)
+
+        async def request(ssrc: int, lrr: int) -> None:
+            # The middle 32 bits of the NTP timestamp identify the request.
+            await sender._handle_rtcp_packet(
+                RtcpXrPacket(ssrc=ssrc, ntp_timestamp=0xAAAA << 48 | lrr << 16 | 0xBBBB)
+            )
+
+        async with dummy_dtls_transport_pair() as (local_transport, _):
+            sender = RTCRtpSender(VideoStreamTrack(), local_transport)
+            sender._rcvr_rtt = True
+            sender._send_rtcp = mock_send_rtcp  # type: ignore
+            await sender.send(RTCRtpSendParameters(codecs=[VP8_CODEC]))
+
+            # SSRC 1234 reports on our stream.
+            await sender._handle_rtcp_packet(
+                RtcpRrPacket(
+                    ssrc=1234,
+                    reports=[
+                        RtcpReceiverInfo(
+                            ssrc=sender._ssrc,
+                            fraction_lost=0,
+                            packets_lost=0,
+                            highest_sequence=0,
+                            jitter=0,
+                            lsr=0,
+                            dlsr=0,
+                        )
+                    ],
+                )
+            )
+            [report] = await next_report()
+            self.assertIsInstance(report, RtcpSrPacket)
+
+            # Check its last request is answered, but not one for another stream.
+            await request(1234, lrr=1)
+            await request(1234, lrr=0x11223344)
+            await request(2345, lrr=3)
+            _, packet = await next_report()
+            xr = self.ensureIsInstance(packet, RtcpXrPacket)
+            self.assertEqual(xr.ssrc, sender._ssrc)
+            [info] = xr.dlrr
+            self.assertEqual((info.ssrc, info.lrr), (1234, 0x11223344))
+            self.assertTrue(0 < info.dlrr < 2 * 65536)
+
+            # Check a request is only answered once.
+            self.assertEqual(len(await next_report()), 1)
+
+            # Check a delay which does not fit in 32 bits is not reported.
+            with patch("time.monotonic", return_value=time.monotonic() - 65536):
+                await request(1234, lrr=4)
+            self.assertEqual(len(await next_report()), 1)
+
+            # Check requests are ignored unless we signalled that we answer them.
+            sender._rcvr_rtt = False
+            await request(1234, lrr=5)
+            self.assertEqual(len(await next_report()), 1)
+
+            # clean shutdown
+            await sender.stop()
 
     @patch("aiortc.rtcrtpsender.clock.current_ntp_time")
     @patch("aiortc.rtcrtpsender.random")
@@ -1138,6 +1336,85 @@ class RTCRtpSenderTest(TestCase):
             sender.replaceTrack(AudioStreamTrack())
             packet = await asyncio.wait_for(queue.get(), 1)
             self.assertEqual(packet.marker, 1)
+
+            await sender.stop()
+
+    @asynctest
+    async def test_video_datagram_size(self) -> None:
+        """
+        Full-size video packets fill a datagram once they are retransmitted
+        using RTX, whatever the SRTP profile and the length of the mid.
+        """
+        for (codec, rtx_codec), profile, (mid, rtp_overhead) in itertools.product(
+            [(VP8_CODEC, VP8_RTX_CODEC), (H264_CODEC, H264_RTX_CODEC)],
+            SRTP_PROFILES,
+            # The RTP header, header extensions and original sequence number.
+            [("0", 12 + 12 + 2), ("sdparta_0", 12 + 20 + 2)],
+        ):
+            with (
+                self.subTest(codec=codec.name, profile=profile, mid=mid),
+                patch("aiortc.rtcdtlstransport.SRTP_PROFILES", [profile]),
+            ):
+                async with dummy_dtls_transport_pair() as (local_transport, _):
+                    datagrams = capture_rtp_datagrams(local_transport)
+                    track = QueuedPacketStreamTrack()
+                    sender = RTCRtpSender(track, local_transport)
+                    await sender.send(
+                        RTCRtpSendParameters(
+                            codecs=[codec, rtx_codec],
+                            headerExtensions=HEADER_EXTENSIONS["video"],
+                            muxId=mid,
+                        )
+                    )
+
+                    track.queue_packet(
+                        MAX_DATAGRAM_LENGTH - profile.tag_length - rtp_overhead
+                    )
+                    frame = await receive_frame(datagrams)
+                    self.assertEqual(len(frame[0]), MAX_DATAGRAM_LENGTH - 2)
+                    self.assertEqual(len(frame[1]), MAX_DATAGRAM_LENGTH - 2)
+
+                    await sender._retransmit(RtpPacket.parse(frame[0]).sequence_number)
+                    datagram = await asyncio.wait_for(datagrams.get(), timeout=2)
+                    self.assertEqual(len(datagram), MAX_DATAGRAM_LENGTH)
+
+                    await sender.stop()
+
+    @asynctest
+    async def test_video_datagram_size_renegotiated(self) -> None:
+        """
+        The size of packets follows the latest negotiated parameters.
+        """
+        async with dummy_dtls_transport_pair() as (local_transport, _):
+            datagrams = capture_rtp_datagrams(local_transport)
+            track = QueuedPacketStreamTrack()
+            sender = RTCRtpSender(track, local_transport)
+
+            # Without RTX, packets are retransmitted as they are.
+            await sender.send(RTCRtpSendParameters(codecs=[VP8_CODEC], muxId="0"))
+            track.queue_packet(MAX_DATAGRAM_LENGTH)
+            frame = await receive_frame(datagrams)
+            self.assertEqual(len(frame[0]), MAX_DATAGRAM_LENGTH)
+
+            # With RTX, there is room for the original sequence number.
+            await sender.send(
+                RTCRtpSendParameters(codecs=[VP8_CODEC, VP8_RTX_CODEC], muxId="0")
+            )
+            track.queue_packet(MAX_DATAGRAM_LENGTH)
+            frame = await receive_frame(datagrams)
+            self.assertEqual(len(frame[0]), MAX_DATAGRAM_LENGTH - 2)
+
+            # Header extensions leave less room for the payload.
+            await sender.send(
+                RTCRtpSendParameters(
+                    codecs=[VP8_CODEC, VP8_RTX_CODEC],
+                    headerExtensions=HEADER_EXTENSIONS["video"],
+                    muxId="0",
+                )
+            )
+            track.queue_packet(MAX_DATAGRAM_LENGTH)
+            frame = await receive_frame(datagrams)
+            self.assertEqual(len(frame[0]), MAX_DATAGRAM_LENGTH - 2)
 
             await sender.stop()
 

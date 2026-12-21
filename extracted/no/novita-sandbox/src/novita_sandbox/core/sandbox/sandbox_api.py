@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional, TypedDict, Union, cast
 
+from dateutil.parser import isoparse
 from typing_extensions import NotRequired, Unpack
 
 from novita_sandbox.core import ConnectionConfig
@@ -215,21 +216,111 @@ def network_config_to_api(network: SandboxNetworkOpts) -> ClientSandboxNetworkCo
     return ClientSandboxNetworkConfig(**{"allow_public_traffic": UNSET, **network})
 
 
+def normalize_lifecycle(lifecycle, timeout, metadata, auto_pause):
+    """Resolve the public lifecycle API and supported legacy create options."""
+    values = lifecycle or {}
+    metadata = metadata or {}
+    old_long_running = metadata.get("long_running")
+    for key in ("long_running", "auto_resume"):
+        if key in values and type(values[key]) is not bool:
+            raise ValueError(f"lifecycle.{key} must be a boolean")
+    if "auto_resume" in values and "auto_resume" in metadata:
+        raise ValueError("lifecycle.auto_resume conflicts with metadata.auto_resume")
+
+    long_running = values.get(
+        "long_running",
+        False
+        if values.get("timeout") is not None
+        else old_long_running == "true"
+        if old_long_running is not None
+        else timeout is None,
+    )
+    legacy_timeout = None if long_running else timeout
+    duration = values.get("timeout", legacy_timeout)
+    if long_running and duration is not None:
+        raise ValueError("timeout and long_running are mutually exclusive")
+    if not long_running and duration is None:
+        raise ValueError("timeout is required when long_running is false")
+    if duration is not None and (type(duration) is not int or duration <= 0):
+        raise ValueError("timeout must be positive integer seconds")
+    if legacy_timeout is not None:
+        if type(legacy_timeout) is not int or legacy_timeout <= 0:
+            raise ValueError("timeout must be positive integer seconds")
+        if "timeout" in values and duration != legacy_timeout:
+            raise ValueError("lifecycle.timeout conflicts with timeout")
+
+    idle = values.get("idle_timeout", metadata.get("idle_timeout"))
+    if idle is not None:
+        if isinstance(idle, str):
+            if not idle.isascii() or not idle.isdecimal():
+                raise ValueError("idle_timeout must be non-negative int32 seconds")
+            idle = int(idle)
+        if type(idle) is not int or idle < 0 or idle > 2_147_483_647:
+            raise ValueError("idle_timeout must be non-negative int32 seconds")
+        if "idle_timeout" in values and "idle_timeout" in metadata:
+            old_idle = metadata["idle_timeout"]
+            if (
+                isinstance(old_idle, str)
+                and old_idle.isascii()
+                and old_idle.isdecimal()
+            ):
+                old_idle = int(old_idle)
+            if type(old_idle) is not int or old_idle < 0 or old_idle > 2_147_483_647:
+                raise ValueError("idle_timeout must be non-negative int32 seconds")
+            if old_idle != idle:
+                raise ValueError(
+                    "lifecycle.idle_timeout conflicts with metadata.idle_timeout"
+                )
+
+    idle_configured = idle is not None and idle > 0
+    if "on_timeout" in values:
+        action = values["on_timeout"]
+    elif auto_pause is not None:
+        action = "pause" if auto_pause else "kill"
+    elif idle_configured:
+        action = "pause"
+    else:
+        action = "kill"
+    if action not in ("pause", "kill"):
+        raise ValueError("on_timeout must be pause or kill")
+    if "auto_resume" in values:
+        auto_resume = values["auto_resume"]
+    elif "auto_resume" in metadata:
+        auto_resume = metadata["auto_resume"] == "true"
+    else:
+        auto_resume = idle_configured and action == "pause"
+    if auto_resume and action != "pause":
+        raise ValueError("auto_resume requires on_timeout: pause")
+    return {
+        **({"timeout": duration} if duration is not None else {}),
+        "longRunning": long_running,
+        "onTimeout": action,
+        "autoResume": auto_resume,
+        **({"idleTimeout": idle} if idle is not None else {}),
+    }
+
+
 class SandboxLifecycle(TypedDict):
     """
     Sandbox lifecycle configuration; defines post-timeout behavior and auto-resume settings.
-    Defaults to `on_timeout="kill"` and `auto_resume=False`.
+    Without a positive ``idle_timeout`` this defaults to ``on_timeout="kill"`` and
+    ``auto_resume=False``. When a positive ``idle_timeout`` is set and ``on_timeout`` is
+    omitted, it defaults to ``"pause"`` and ``auto_resume=True``; set
+    ``on_timeout="kill"`` explicitly to destroy the sandbox instead.
     """
 
-    on_timeout: Literal["pause", "kill"]
+    timeout: NotRequired[int]
+    long_running: NotRequired[bool]
+    idle_timeout: NotRequired[int]
+    """Idle seconds before the idle action runs. Zero is allowed."""
+    on_timeout: NotRequired[Literal["pause", "kill"]]
     """
-    What should happen to the sandbox when timeout is reached. `"kill"` means the sandbox will be terminated, while `"pause"` means the sandbox will be paused and can be resumed later. Defaults to `"kill"`.
+    What should happen to the sandbox when the timeout or idle period is reached. `"kill"` means the sandbox will be terminated, while `"pause"` means the sandbox will be paused and can be resumed later. Defaults to `"kill"`, or to `"pause"` when a positive `idle_timeout` is set.
     """
 
     auto_resume: NotRequired[bool]
     """
-    Whether activity should cause the sandbox to resume when paused. Defaults to `False`.
-    Can be `True` only when `on_timeout` is `pause`.
+    Whether activity should cause the sandbox to resume when paused. Defaults to `False`, or to `True` when a positive `idle_timeout` is set and the resolved action is `"pause"`. Set `False` explicitly to require a manual resume. Can be `True` only when `on_timeout` is `"pause"`.
     """
 
 
@@ -257,22 +348,18 @@ class SandboxInfoLifecycle(TypedDict):
     Sandbox lifecycle configuration returned by sandbox info.
     """
 
-    on_timeout: Literal["pause", "kill"]
+    on_timeout: NotRequired[Literal["pause", "kill"]]
     """
     What should happen to the sandbox when timeout is reached.
     """
 
-    auto_resume: bool
+    auto_resume: NotRequired[bool]
+    timeout: NotRequired[int]
+    long_running: NotRequired[bool]
+    idle_timeout: NotRequired[int]
     """
     Whether activity should cause the sandbox to resume when paused.
     """
-
-
-def get_auto_resume_enabled(lifecycle: Optional[SandboxLifecycle]) -> Optional[bool]:
-    if lifecycle is None or lifecycle.get("on_timeout") != "pause":
-        return None
-
-    return lifecycle.get("auto_resume", False)
 
 
 def from_client_network_config(
@@ -296,17 +383,37 @@ def from_client_network_config(
 
 
 def from_client_lifecycle(
-    lifecycle: Union[Unset, ClientSandboxLifecycle],
+    lifecycle: Union[Unset, ClientSandboxLifecycle, Dict[str, Any], None],
+    metadata: Any = None,
 ) -> Optional[SandboxInfoLifecycle]:
-    if isinstance(lifecycle, Unset):
-        return None
-
-    result: SandboxInfoLifecycle = {
-        "on_timeout": cast(Literal["pause", "kill"], lifecycle.on_timeout),
-        "auto_resume": lifecycle.auto_resume,
-    }
-
-    return result
+    """Combine reported lifecycle settings with the backend metadata fields."""
+    if isinstance(lifecycle, ClientSandboxLifecycle):
+        values = lifecycle.to_dict()
+    else:
+        values = lifecycle if isinstance(lifecycle, dict) else {}
+    metadata = metadata if isinstance(metadata, dict) else {}
+    result: SandboxInfoLifecycle = {}
+    if "onTimeout" in values:
+        result["on_timeout"] = values["onTimeout"]
+    if "autoResume" in values:
+        result["auto_resume"] = values["autoResume"]
+    elif metadata.get("auto_resume") in ("true", "false"):
+        result["auto_resume"] = metadata["auto_resume"] == "true"
+    if "timeout" in values:
+        result["timeout"] = values["timeout"]
+    if "longRunning" in values:
+        result["long_running"] = values["longRunning"]
+    elif metadata.get("long_running") in ("true", "false"):
+        result["long_running"] = metadata["long_running"] == "true"
+    if "idleTimeout" in values:
+        result["idle_timeout"] = values["idleTimeout"]
+    else:
+        idle = metadata.get("idle_timeout")
+        if isinstance(idle, str) and idle.isascii() and idle.isdecimal():
+            seconds = int(idle)
+            if seconds <= 2_147_483_647:
+                result["idle_timeout"] = seconds
+    return result or None
 
 
 @dataclass
@@ -323,9 +430,9 @@ class SandboxInfo:
     """Template name."""
     metadata: Dict[str, str]
     """Saved sandbox metadata."""
-    started_at: datetime
+    started_at: Optional[datetime]
     """Sandbox start time."""
-    end_at: datetime
+    end_at: Optional[datetime]
     """Sandbox expiration date."""
     state: SandboxState
     """Sandbox state."""
@@ -339,6 +446,8 @@ class SandboxInfo:
     """Envd access token."""
     disk_size_mb: Optional[int] = None
     """Sandbox disk size in MiB, when the server returns it."""
+    last_active_at: Optional[datetime] = None
+    """Most recent activity reported by the platform, if available."""
     allow_internet_access: Optional[bool] = None
     """Whether internet access was explicitly enabled or disabled for the sandbox."""
     network: Optional[SandboxNetworkOpts] = None
@@ -358,6 +467,11 @@ class SandboxInfo:
         network: Optional[SandboxNetworkOpts] = None,
         lifecycle: Optional[SandboxInfoLifecycle] = None,
     ):
+        last_active_at = getattr(
+            sandbox, "last_active_at", sandbox.additional_properties.get("lastActiveAt")
+        )
+        if isinstance(last_active_at, str):
+            last_active_at = isoparse(last_active_at)
         return cls(
             sandbox_domain=sandbox_domain,
             sandbox_id=sandbox.sandbox_id,
@@ -367,8 +481,13 @@ class SandboxInfo:
                 Dict[str, str],
                 sandbox.metadata if isinstance(sandbox.metadata, dict) else {},
             ),
-            started_at=sandbox.started_at,
-            end_at=sandbox.end_at,
+            started_at=sandbox.started_at
+            if isinstance(sandbox.started_at, datetime)
+            else None,
+            end_at=sandbox.end_at if isinstance(sandbox.end_at, datetime) else None,
+            last_active_at=(
+                last_active_at if isinstance(last_active_at, datetime) else None
+            ),
             state=sandbox.state,
             cpu_count=sandbox.cpu_count,
             memory_mb=sandbox.memory_mb,
@@ -389,7 +508,11 @@ class SandboxInfo:
 
     @classmethod
     def _from_listed_sandbox(cls, listed_sandbox: ListedSandbox):
-        return cls._from_sandbox_data(listed_sandbox)
+        lifecycle = from_client_lifecycle(
+            listed_sandbox.lifecycle,
+            listed_sandbox.metadata,
+        )
+        return cls._from_sandbox_data(listed_sandbox, lifecycle=lifecycle)
 
     @classmethod
     def _from_sandbox_detail(cls, sandbox_detail: SandboxDetail):
@@ -411,7 +534,9 @@ class SandboxInfo:
                 else None
             ),
             network=from_client_network_config(sandbox_detail.network),
-            lifecycle=from_client_lifecycle(sandbox_detail.lifecycle),
+            lifecycle=from_client_lifecycle(
+                sandbox_detail.lifecycle, sandbox_detail.metadata
+            ),
         )
 
 

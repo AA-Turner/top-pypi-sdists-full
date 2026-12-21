@@ -3,6 +3,7 @@ TokenSafe Scoped Search Engine.
 High-efficiency, token-bounded symbol and text search across codebases.
 Replaces uncontrolled grep/find commands with bounded, clean, token-efficient results.
 """
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 import os
 import re
 import stat
@@ -164,8 +165,11 @@ class ScopedSearch:
             return True
         if re.search(r"\\[dwsbDWSB]", query):
             return True
+        if query.startswith("^") and len(query) > 1 and not query.startswith("^ "):
+            return True
+        if re.search(r"[^\s\\]\$$", query) and not query.startswith("$"):
+            return True
         return False
-
     @classmethod
     def _looks_like_path_query(cls, query: str) -> bool:
         """True when the query names a file path rather than file content.
@@ -984,8 +988,8 @@ class ScopedSearch:
                             coverage_source="fts_trigram",
                         ),
                     }
-            except Exception:
-                pass  # Seamless fallback to disk scan
+            except Exception as _ts_exc:
+                _ts_record_swallowed('scoped_search', _ts_exc)  # Seamless fallback to disk scan
 
         # Identifiers were answered from the AST symbol index before the text
         # corpus; prose that found no declaration continues to the disk walk.
@@ -1020,9 +1024,12 @@ class ScopedSearch:
                 break
 
             # Prune ignored directories in-place (allow safe dot-config dirs like .github/.claude)
+            _in_claude = os.path.basename(dirpath) == ".claude"
             dirnames[:] = [
                 d for d in sorted(dirnames)
-                if d not in IGNORED_DIRS and (not d.startswith(".") or d in ALLOWED_DOT_DIRS)
+                if d not in IGNORED_DIRS
+                and (not d.startswith(".") or d in ALLOWED_DOT_DIRS)
+                and not (_in_claude and d == "worktrees")
             ]
 
             manifest_priority = {"package.json", "pyproject.toml", "cargo.toml", "go.mod"}
@@ -1098,7 +1105,8 @@ class ScopedSearch:
                                 if len(matches) >= max_results:
                                     stopped_reason = "max_results"
                                     break
-                except Exception:
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('scoped_search', _ts_exc)
                     continue
 
                 if stopped_reason == "time_budget" or len(matches) >= max_results:
@@ -1445,9 +1453,12 @@ class ScopedSearch:
         for dirpath, dirnames, filenames in os.walk(root_dir):
             if time.monotonic() - start > budget_s:
                 return None, False
+            _in_claude = os.path.basename(dirpath) == ".claude"
             dirnames[:] = [
                 d for d in sorted(dirnames)
-                if d not in IGNORED_DIRS and (not d.startswith(".") or d in allowed_dot)
+                if d not in IGNORED_DIRS
+                and (not d.startswith(".") or d in allowed_dot)
+                and not (_in_claude and d == "worktrees")
             ]
             for fname in filenames:
                 if time.monotonic() - start > budget_s:

@@ -48,22 +48,21 @@ user has write access to the aiocoap source code.
 """
 
 import asyncio
-import weakref
+import logging
 import time
-from typing import Optional, List
+import warnings
+import weakref
 
-from . import defaults
+from . import error, interfaces
+from .config import TransportParameters
 from .credentials import CredentialsMap
 from .message import Message
 from .messagemanager import MessageManager
+from .numbers import CONTINUE, INTERNAL_SERVER_ERROR, NOT_FOUND, SHUTDOWN_TIMEOUT
+from .optiontypes import NonwrappingPseudoObserve
+from .pipe import Pipe, error_to_message, run_driving_pipe
 from .tokenmanager import TokenManager
-from .pipe import Pipe, run_driving_pipe, error_to_message
-from . import interfaces
-from . import error
-from .numbers import INTERNAL_SERVER_ERROR, NOT_FOUND, CONTINUE, SHUTDOWN_TIMEOUT
-
-import warnings
-import logging
+from .util import DeprecationWarning
 
 
 class Context(interfaces.RequestProvider):
@@ -127,11 +126,11 @@ class Context(interfaces.RequestProvider):
     ):
         self.log = logging.getLogger(loggername)
 
-        self.loop = loop or asyncio.get_event_loop()
+        self.loop = loop or asyncio.get_running_loop()
 
         self.serversite = serversite
 
-        self.request_interfaces = []
+        self.request_interfaces: list[interfaces.RequestInterface] = []
 
         self.client_credentials = client_credentials or CredentialsMap()
         self.server_credentials = server_credentials or CredentialsMap()
@@ -162,12 +161,26 @@ class Context(interfaces.RequestProvider):
 
     @classmethod
     async def create_client_context(
-        cls, *, loggername="coap", loop=None, transports: Optional[List[str]] = None
+        cls,
+        *,
+        loggername="coap",
+        loop=None,
+        transports: TransportParameters | None | dict | list[str] = None,
     ):
         """Create a context bound to all addresses on a random listening port.
 
         This is the easiest way to get a context suitable for sending client
         requests.
+
+        :param TransportParameters|dict|list|None transports: A Configuration
+          item that lists which transports are to be configured, and how they are
+          to be bound. If left unset, a default choice of transports is
+          initialized.
+
+          For ease of use, a `dict` can be passed in, which gets :meth:`.load()
+          <aiocoap.util.dataclass_data.LoadStoreClass.load>`ed, or a list can
+          be passed in that merely lists the transports (equivalent to ``{k: {}
+          for k in transports}``).
 
         :meta private:
             (not actually private, just hiding from automodule due to being
@@ -175,71 +188,94 @@ class Context(interfaces.RequestProvider):
         """
 
         if loop is None:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
 
         self = cls(loop=loop, serversite=None, loggername=loggername)
 
-        selected_transports = transports or defaults.get_default_clienttransports(
-            loop=loop
+        selected_transports = TransportParameters._compat_create(transports)
+        if selected_transports.is_server is None:
+            selected_transports.is_server = False
+        selected_transports._apply_defaults()
+
+        self.log.debug(
+            "Creating client context from transport configuration %r",
+            selected_transports,
         )
 
         # FIXME make defaults overridable (postponed until they become configurable too)
-        for transportname in selected_transports:
-            if transportname == "udp6":
-                from .transports.udp6 import MessageInterfaceUDP6
+        if selected_transports.oscore:
+            from .transports.oscore import TransportOSCORE
 
-                await self._append_tokenmanaged_messagemanaged_transport(
-                    lambda mman: MessageInterfaceUDP6.create_client_transport_endpoint(
-                        mman, log=self.log, loop=loop
-                    )
-                )
-            elif transportname == "simple6":
-                from .transports.simple6 import MessageInterfaceSimple6
+            oscoretransport = TransportOSCORE(self, self)
+            self.request_interfaces.append(oscoretransport)
+        if selected_transports.slipmux:
+            from .transports.slipmux import MessageInterfaceSlipmux
 
-                await self._append_tokenmanaged_messagemanaged_transport(
-                    lambda mman: MessageInterfaceSimple6.create_client_transport_endpoint(
-                        mman, log=self.log, loop=loop
-                    )
+            await self._append_tokenmanaged_messagemanaged_transport(
+                lambda mman: MessageInterfaceSlipmux.create_transport_endpoint(
+                    selected_transports,
+                    mman,
+                    log=self.log,
+                    loop=self.loop,
                 )
-            elif transportname == "tinydtls":
-                from .transports.tinydtls import MessageInterfaceTinyDTLS
+            )
+        if selected_transports.udp6:
+            from .transports.udp6 import MessageInterfaceUDP6
 
-                await self._append_tokenmanaged_messagemanaged_transport(
-                    lambda mman: MessageInterfaceTinyDTLS.create_client_transport_endpoint(
-                        mman, log=self.log, loop=loop
-                    )
-                )
-            elif transportname == "tcpclient":
-                from .transports.tcp import TCPClient
+            # This can probably be generalized into something like
+            # _append_tokenmanaged_messagemanaged_transport, maybe already with
+            # using an interface rather than a lambda (now that we
+            # comprehensively pass in all relevant options through the transport parameters).
+            async for mint in MessageInterfaceUDP6.prepare_transport_endpoints(
+                params=selected_transports,
+                log=self.log,
+                loop=loop,
+            ):
+                tman = TokenManager(self)
+                mman = MessageManager(tman)
+                mint._ctx = mman
+                mman.message_interface = mint
+                tman.token_interface = mman
+                self.request_interfaces.append(tman)
+                await mint.start_transport_endpoint()
+        if selected_transports.simple6:
+            from .transports.simple6 import MessageInterfaceSimple6
 
-                await self._append_tokenmanaged_transport(
-                    lambda tman: TCPClient.create_client_transport(tman, self.log, loop)
+            await self._append_tokenmanaged_messagemanaged_transport(
+                lambda mman: MessageInterfaceSimple6.create_client_transport_endpoint(
+                    mman, log=self.log, loop=loop
                 )
-            elif transportname == "tlsclient":
-                from .transports.tls import TLSClient
+            )
+        if selected_transports.tinydtls:
+            from .transports.tinydtls import MessageInterfaceTinyDTLS
 
-                await self._append_tokenmanaged_transport(
-                    lambda tman: TLSClient.create_client_transport(
-                        tman, self.log, loop, self.client_credentials
-                    )
+            await self._append_tokenmanaged_messagemanaged_transport(
+                lambda mman: MessageInterfaceTinyDTLS.create_client_transport_endpoint(
+                    mman, log=self.log, loop=loop
                 )
-            elif transportname == "ws":
-                from .transports.ws import WSPool
+            )
+        if selected_transports.tcpclient:
+            from .transports.tcp import TCPClient
 
-                await self._append_tokenmanaged_transport(
-                    lambda tman: WSPool.create_transport(
-                        tman, self.log, loop, client_credentials=self.client_credentials
-                    )
-                )
-            elif transportname == "oscore":
-                from .transports.oscore import TransportOSCORE
+            await self._append_tokenmanaged_transport(
+                lambda tman: TCPClient.create_client_transport(tman, self.log, loop)
+            )
+        if selected_transports.tlsclient:
+            from .transports.tls import TLSClient
 
-                oscoretransport = TransportOSCORE(self, self)
-                self.request_interfaces.append(oscoretransport)
-            else:
-                raise RuntimeError(
-                    "Transport %r not know for client context creation" % transportname
+            await self._append_tokenmanaged_transport(
+                lambda tman: TLSClient.create_client_transport(
+                    tman, self.log, loop, self.client_credentials
                 )
+            )
+        if selected_transports.ws:
+            from .transports.ws import WSPool
+
+            await self._append_tokenmanaged_transport(
+                lambda tman: WSPool.create_transport(
+                    tman, self.log, loop, client_credentials=self.client_credentials
+                )
+            )
 
         return self
 
@@ -254,7 +290,7 @@ class Context(interfaces.RequestProvider):
         _ssl_context=None,
         multicast=[],
         server_credentials=None,
-        transports: Optional[List[str]] = None,
+        transports: TransportParameters | None | dict | list[str] = None,
     ):
         """Create a context, bound to all addresses on the CoAP port (unless
         otherwise specified in the ``bind`` argument).
@@ -281,13 +317,23 @@ class Context(interfaces.RequestProvider):
         to pass None in as a site, and set the fully constructed site later by
         assigning to the ``serversite`` attribute.
 
+        :param TransportParameters|dict|list|None transports: A Configuration
+          item that lists which transports are to be configured, and how they are
+          to be bound. If left unset, a default choice of transports is
+          initialized.
+
+          For ease of use, a `dict` can be passed in, which gets :meth:`.load()
+          <aiocoap.util.dataclass_data.LoadStoreClass.load>`ed, or a list can
+          be passed in that merely lists the transports (equivalent to ``{k: {}
+          for k in transports}``).
+
         :meta private:
             (not actually private, just hiding from automodule due to being
             grouped with the important functions)
         """
 
         if loop is None:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
 
         self = cls(
             loop=loop,
@@ -298,110 +344,143 @@ class Context(interfaces.RequestProvider):
 
         multicast_done = not multicast
 
-        selected_transports = transports or defaults.get_default_servertransports(
-            loop=loop
+        selected_transports = TransportParameters._compat_create(transports)
+        if selected_transports.is_server is None:
+            selected_transports.is_server = True
+        selected_transports._legacy_bind = bind
+        selected_transports._legacy_multicast = multicast
+        selected_transports._apply_defaults()
+
+        self.log.debug(
+            "Creating server context from transport configuration %r",
+            selected_transports,
         )
 
-        for transportname in selected_transports:
-            if transportname == "udp6":
-                from .transports.udp6 import MessageInterfaceUDP6
+        if selected_transports.oscore:
+            from .transports.oscore import TransportOSCORE
 
-                await self._append_tokenmanaged_messagemanaged_transport(
-                    lambda mman: MessageInterfaceUDP6.create_server_transport_endpoint(
-                        mman, log=self.log, loop=loop, bind=bind, multicast=multicast
-                    )
-                )
-                multicast_done = True
-            # FIXME this is duplicated from the client version, as those are client-only anyway
-            elif transportname == "simple6":
-                from .transports.simple6 import MessageInterfaceSimple6
+            oscoretransport = TransportOSCORE(self, self)
+            self.request_interfaces.append(oscoretransport)
+        if selected_transports.slipmux:
+            from .transports.slipmux import MessageInterfaceSlipmux
 
-                await self._append_tokenmanaged_messagemanaged_transport(
-                    lambda mman: MessageInterfaceSimple6.create_client_transport_endpoint(
-                        mman, log=self.log, loop=loop
-                    )
+            await self._append_tokenmanaged_messagemanaged_transport(
+                lambda mman: MessageInterfaceSlipmux.create_transport_endpoint(
+                    selected_transports,
+                    mman,
+                    log=self.log,
+                    loop=self.loop,
                 )
-            elif transportname == "tinydtls":
-                from .transports.tinydtls import MessageInterfaceTinyDTLS
+            )
+        # FIXME this is duplicated from the client version, as it uses the transport parameters
+        if selected_transports.udp6:
+            from .transports.udp6 import MessageInterfaceUDP6
 
-                await self._append_tokenmanaged_messagemanaged_transport(
-                    lambda mman: MessageInterfaceTinyDTLS.create_client_transport_endpoint(
-                        mman, log=self.log, loop=loop
-                    )
-                )
-            # FIXME end duplication
-            elif transportname == "tinydtls_server":
-                from .transports.tinydtls_server import MessageInterfaceTinyDTLSServer
+            # This can probably be generalized into something like
+            # _append_tokenmanaged_messagemanaged_transport, maybe already with
+            # using an interface rather than a lambda (now that we
+            # comprehensively pass in all relevant options through the
+            # transport parameters).
+            async for mint in MessageInterfaceUDP6.prepare_transport_endpoints(
+                params=selected_transports,
+                log=self.log,
+                loop=loop,
+            ):
+                tman = TokenManager(self)
+                mman = MessageManager(tman)
+                mint._ctx = mman
+                mman.message_interface = mint
+                tman.token_interface = mman
+                self.request_interfaces.append(tman)
+                await mint.start_transport_endpoint()
+            multicast_done = True
+        # FIXME this is duplicated from the client version, as those are client-only anyway
+        if selected_transports.simple6:
+            from .transports.simple6 import MessageInterfaceSimple6
 
-                await self._append_tokenmanaged_messagemanaged_transport(
-                    lambda mman: MessageInterfaceTinyDTLSServer.create_server(
-                        bind,
-                        mman,
-                        log=self.log,
-                        loop=loop,
-                        server_credentials=self.server_credentials,
-                    )
+            await self._append_tokenmanaged_messagemanaged_transport(
+                lambda mman: MessageInterfaceSimple6.create_client_transport_endpoint(
+                    mman, log=self.log, loop=loop
                 )
-            elif transportname == "simplesocketserver":
-                from .transports.simplesocketserver import MessageInterfaceSimpleServer
+            )
+        elif selected_transports.tinydtls:
+            from .transports.tinydtls import MessageInterfaceTinyDTLS
 
-                await self._append_tokenmanaged_messagemanaged_transport(
-                    lambda mman: MessageInterfaceSimpleServer.create_server(
-                        bind, mman, log=self.log, loop=loop
-                    )
+            await self._append_tokenmanaged_messagemanaged_transport(
+                lambda mman: MessageInterfaceTinyDTLS.create_client_transport_endpoint(
+                    mman, log=self.log, loop=loop
                 )
-            elif transportname == "tcpserver":
-                from .transports.tcp import TCPServer
+            )
+        # FIXME end duplication
+        if selected_transports.tinydtls_server:
+            from .transports.tinydtls_server import MessageInterfaceTinyDTLSServer
+
+            await self._append_tokenmanaged_messagemanaged_transport(
+                lambda mman: MessageInterfaceTinyDTLSServer.create_server(
+                    bind,
+                    mman,
+                    log=self.log,
+                    loop=loop,
+                    server_credentials=self.server_credentials,
+                )
+            )
+        if selected_transports.simplesocketserver:
+            from .transports.simplesocketserver import MessageInterfaceSimpleServer
+
+            await self._append_tokenmanaged_messagemanaged_transport(
+                lambda mman: MessageInterfaceSimpleServer.create_server(
+                    bind, mman, log=self.log, loop=loop
+                )
+            )
+        if selected_transports.tcpserver:
+            from .transports.tcp import TCPServer
+
+            await self._append_tokenmanaged_transport(
+                lambda tman: TCPServer.create_server(bind, tman, self.log, loop)
+            )
+        if selected_transports.tcpclient:
+            from .transports.tcp import TCPClient
+
+            await self._append_tokenmanaged_transport(
+                lambda tman: TCPClient.create_client_transport(tman, self.log, loop)
+            )
+        if selected_transports.tlsserver:
+            if _ssl_context is not None:
+                from .transports.tls import TLSServer
 
                 await self._append_tokenmanaged_transport(
-                    lambda tman: TCPServer.create_server(bind, tman, self.log, loop)
-                )
-            elif transportname == "tcpclient":
-                from .transports.tcp import TCPClient
-
-                await self._append_tokenmanaged_transport(
-                    lambda tman: TCPClient.create_client_transport(tman, self.log, loop)
-                )
-            elif transportname == "tlsserver":
-                if _ssl_context is not None:
-                    from .transports.tls import TLSServer
-
-                    await self._append_tokenmanaged_transport(
-                        lambda tman: TLSServer.create_server(
-                            bind, tman, self.log, loop, _ssl_context
-                        )
-                    )
-            elif transportname == "tlsclient":
-                from .transports.tls import TLSClient
-
-                await self._append_tokenmanaged_transport(
-                    lambda tman: TLSClient.create_client_transport(
-                        tman, self.log, loop, self.client_credentials
+                    lambda tman: TLSServer.create_server(
+                        bind, tman, self.log, loop, _ssl_context
                     )
                 )
-            elif transportname == "ws":
-                from .transports.ws import WSPool
-
-                await self._append_tokenmanaged_transport(
-                    # None, None: Unlike the other transports this has a server/client generic creator, and only binds if there is some bind
-                    lambda tman: WSPool.create_transport(
-                        tman,
-                        self.log,
-                        loop,
-                        client_credentials=self.client_credentials,
-                        server_bind=bind or (None, None),
-                        server_context=_ssl_context,
-                    )
-                )
-            elif transportname == "oscore":
-                from .transports.oscore import TransportOSCORE
-
-                oscoretransport = TransportOSCORE(self, self)
-                self.request_interfaces.append(oscoretransport)
             else:
-                raise RuntimeError(
-                    "Transport %r not know for server context creation" % transportname
+                # Could also be a warning, but at least as of now, TLS often
+                # enabled implicitly, and turning this into a warning is
+                # excessive as long as we don't have a recommendation about how
+                # users should acknowledge that they don't need TLS anyway.
+                self.log.info("Not opening TLS server: No server certificates present")
+        if selected_transports.tlsclient:
+            from .transports.tls import TLSClient
+
+            await self._append_tokenmanaged_transport(
+                lambda tman: TLSClient.create_client_transport(
+                    tman, self.log, loop, self.client_credentials
                 )
+            )
+        if selected_transports.ws:
+            from .transports.ws import WSPool
+
+            await self._append_tokenmanaged_transport(
+                # None, None: Unlike the other transports this has a server/client generic creator, and only binds if there is some bind
+                lambda tman: WSPool.create_transport(
+                    tman,
+                    self.log,
+                    loop,
+                    client_credentials=self.client_credentials,
+                    server_bind=bind or (None, None),
+                    server_context=_ssl_context,
+                )
+            )
 
         if not multicast_done:
             self.log.warning(
@@ -463,7 +542,11 @@ class Context(interfaces.RequestProvider):
         if message.remote is None:
             raise error.MissingRemoteError()
         for ri in self.request_interfaces:
-            if await ri.fill_or_recognize_remote(message):
+            if await ri.recognize_remote(message):
+                return ri
+        for ri in self.request_interfaces:
+            if remote := await ri.determine_remote(message):
+                message.remote = remote
                 return ri
         raise error.NoRequestInterface()
 
@@ -481,7 +564,7 @@ class Context(interfaces.RequestProvider):
                     request_message
                 )
                 request_interface.request(pipe)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 pipe.add_exception(e)
                 return
 
@@ -559,13 +642,11 @@ class BaseUnicastRequest(BaseRequest):
             return await self.response
         except error.RenderableError as e:
             return e.to_message()
-        except Exception:
+        except Exception:  # noqa: BLE001
             return Message(code=INTERNAL_SERVER_ERROR)
 
 
 class Request(interfaces.Request, BaseUnicastRequest):
-    # FIXME: Implement timing out with REQUEST_TIMEOUT here
-
     def __init__(self, pipe, loop, log):
         self._pipe = pipe
 
@@ -697,15 +778,24 @@ class Request(interfaces.Request, BaseUnicastRequest):
                 v2 = next_event.message.opt.observe
                 t2 = time.time()
 
-                is_recent = (
-                    (v1 < v2 and v2 - v1 < 2**23)
-                    or (v1 > v2 and v1 - v2 > 2**23)
-                    or (
-                        t2
-                        > t1
-                        + self._pipe.request.transport_tuning.OBSERVATION_RESET_TIME
+                if isinstance(v1, NonwrappingPseudoObserve):
+                    # Those just don't wrap -- they have a domain large enough
+                    # to just have monotonous values. (Might need revisiting
+                    # with KUDOS, but that might just encode more complex
+                    # NonwrappingPseudoObserve values).
+
+                    v2 = next_event.message.opt.observe
+                    is_recent = v1 < v2
+                else:
+                    is_recent = (
+                        (v1 < v2 and v2 - v1 < 2**23)
+                        or (v1 > v2 and v1 - v2 > 2**23)
+                        or (
+                            t2
+                            > t1
+                            + self._pipe.request.transport_tuning.OBSERVATION_RESET_TIME
+                        )
                     )
-                )
                 if is_recent:
                     t1 = t2
                     v1 = v2
@@ -845,10 +935,13 @@ class BlockwiseRequest(BaseUnicastRequest, interfaces.Request):
             # store for future blocks to ensure that the next blocks will be
             # sent from the same source address (in the UDP case; for many
             # other transports it won't matter). carrying along locally set block size limitation
-            if (
-                app_request.remote.maximum_block_size_exp
-                < blockresponse.remote.maximum_block_size_exp
+            if (  # noqa: PLR1730
+                blockresponse.remote.maximum_block_size_exp
+                < app_request.remote.maximum_block_size_exp
             ):
+                # The request's value has been set to deviate from the default,
+                # so we can do that to the follow-up remote as well. (Not all
+                # remotes allow customizing this).
                 blockresponse.remote.maximum_block_size_exp = (
                     app_request.remote.maximum_block_size_exp
                 )
@@ -987,7 +1080,7 @@ class BlockwiseRequest(BaseUnicastRequest, interfaces.Request):
             weak_observation().error(error.ObservationCancelled())
         except asyncio.CancelledError:
             return
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             weak_observation().error(e)
         finally:
             # We generally avoid idempotent cancellation, but we may have
@@ -1078,17 +1171,17 @@ class ClientObservation:
 
     class _Iterator:
         def __init__(self):
-            self._future = asyncio.get_event_loop().create_future()
+            self._future = asyncio.get_running_loop().create_future()
 
         def push(self, item):
             if self._future.done():
                 # we don't care whether we overwrite anything, this is a lossy queue as observe is lossy
-                self._future = asyncio.get_event_loop().create_future()
+                self._future = asyncio.get_running_loop().create_future()
             self._future.set_result(item)
 
         def push_err(self, e):
             if self._future.done():
-                self._future = asyncio.get_event_loop().create_future()
+                self._future = asyncio.get_running_loop().create_future()
             self._future.set_exception(e)
 
         async def __anext__(self):
@@ -1099,7 +1192,7 @@ class ClientObservation:
                 # the original future not yield the first future's result when
                 # a quick second future comes in in a push?
                 if f is self._future:
-                    self._future = asyncio.get_event_loop().create_future()
+                    self._future = asyncio.get_running_loop().create_future()
                 return result
             except (error.NotObservable, error.ObservationCancelled):
                 # only exit cleanly when the server -- right away or later --
@@ -1235,7 +1328,7 @@ class ClientObservation:
 class ServerObservation:
     def __init__(self):
         self._accepted = False
-        self._trigger = asyncio.get_event_loop().create_future()
+        self._trigger = asyncio.get_running_loop().create_future()
         # A deregistration is "early" if it happens before the response message
         # is actually sent; calling deregister() in that time (typically during
         # `render()`) will not send an unsuccessful response message but just
@@ -1277,5 +1370,5 @@ class ServerObservation:
             self._late_deregister = True
         if self._trigger.done():
             # we don't care whether we overwrite anything, this is a lossy queue as observe is lossy
-            self._trigger = asyncio.get_event_loop().create_future()
+            self._trigger = asyncio.get_running_loop().create_future()
         self._trigger.set_result(response)

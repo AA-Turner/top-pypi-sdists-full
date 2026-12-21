@@ -1,6 +1,7 @@
 """Auto-modularized CLI command handlers for ``tokensafe.cli``."""
 
 from __future__ import annotations
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 from typing import Any, List
 
@@ -151,6 +152,24 @@ def handle_oumv(command: str, args: List[str], cli: Any) -> None:
             f"  backed edits:  {adoption['oumv_backed_edits']} / {adoption['supported_edits']} "
             f"({_pct(adoption.get('oumv_backed_share'))})"
         )
+        if adoption.get("oumv_delegated"):
+            print(
+                f"  delegated:     {adoption['oumv_delegated']:,} "
+                f"(live={adoption.get('oumv_delegated_live', 0):,}, "
+                f"static={adoption.get('oumv_delegated_static', 0):,}, "
+                f"saved={adoption.get('oumv_delegated_saved_tokens', 0):,} tok)"
+            )
+        if adoption.get("oumv_verified_live"):
+            print(
+                f"  live verify:   {adoption.get('oumv_verified_live_passed', 0):,} / "
+                f"{adoption['oumv_verified_live']:,} passed "
+                f"({adoption.get('oumv_verified_live_sessions', 0):,} sessions)"
+            )
+        if adoption.get("oumv_skipped_non_code_edits"):
+            print(
+                f"  non-code skip: {adoption['oumv_skipped_non_code_edits']:,} edits "
+                f"(CSS/docs/config/i18n excluded from OUMV)"
+            )
         print(f"  basis:         {adoption['basis']} · details kept {adoption['window_days']}d\n")
         return
 
@@ -229,6 +248,14 @@ def handle_oumv(command: str, args: List[str], cli: Any) -> None:
             print(f"  Deep Checks Passed:               {'✔ yes' if doc.get('checks_passed') else '✗ no'}")
             for iss in doc.get("issues") or []:
                 print(f"    ! {iss}")
+        try:
+            from tokensafe.error_telemetry import get_summary
+            err_sum = get_summary(include_disk=True, limit=5)
+            if err_sum.get("total"):
+                top_err = ", ".join(f"{k}={v}" for k, v in list(err_sum["counts"].items())[:4])
+                print(f"  Swallowed Errors:                  ⚠ {err_sum['total']} ({top_err})")
+        except Exception as _ts_exc:
+            _ts_record_swallowed('commands.oumv', _ts_exc)
         print()
         if deep and not doc.get("checks_passed", True):
             sys.exit(1)
@@ -411,8 +438,8 @@ def handle_dev(command: str, args: List[str], cli: Any) -> None:
                 details={"workspace": dev_root_arg, "live": bool(result.get("live")),
                          "frontend": result.get("url") or "", "pid": result.get("pid")},
             )
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('commands.oumv', _ts_exc)
         return
     cmd, source = resolve_zero_footprint_vite_command(
         target_dir, port=port_val, host=host_val, open_browser=open_browser

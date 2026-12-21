@@ -1,4 +1,5 @@
 """Smart file reading, bundle slicing, endpoint resolution, and image peek handlers."""
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import atexit
 from collections import OrderedDict
@@ -14,138 +15,87 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from tokensafe import call_context as _call_context
-from tokensafe import oumv_policy
+_FILE_MEASURED_CREDITED: Dict[Tuple[str, str], int] = {}
+_FILE_MEASURED_LOCK = threading.Lock()
+_FILE_MEASURED_MAX = 1024
+
+
+def _cap_file_measured_orig(session_id: str, path: str, orig_t: int, opt_t: int) -> int:
+    """Cap per-(session, file) measured skeleton savings to the file's own size.
+
+    Repeated `symbol=` reads or skeleton refreshes of the same file used to
+    credit the full file size on every call (2-3x over-counting in long audits).
+    Returns an adjusted `original_tokens` so `orig - opt_t` only counts the
+    incremental saving beyond the highest saving already credited this session.
+    """
+    proposed = max(0, int(orig_t or 0) - int(opt_t or 0))
+    if proposed <= 0 or not path:
+        return int(opt_t or 0)
+    sid = str(session_id or "")
+    try:
+        key = (sid, os.path.realpath(path))
+    except OSError:
+        key = (sid, os.path.abspath(path))
+    with _FILE_MEASURED_LOCK:
+        already = _FILE_MEASURED_CREDITED.get(key, 0)
+        credit = max(0, proposed - already)
+        if proposed > already:
+            if len(_FILE_MEASURED_CREDITED) >= _FILE_MEASURED_MAX:
+                _FILE_MEASURED_CREDITED.clear()
+            _FILE_MEASURED_CREDITED[key] = proposed
+    return int(opt_t or 0) + credit
 from tokensafe import route_index
 from tokensafe import ssl_context as _ssl_context  # noqa: F401
 from tokensafe.agent_firewall import AgentFirewall
-from tokensafe.binary_files import IMAGE_MIME, describe_binary, is_binary_file
-from tokensafe.command_sanitizer import CommandSanitizer
-from tokensafe.compactor import PromptCompactor
-from tokensafe.dashboard import Dashboard
+from tokensafe.binary_files import (
+    IMAGE_MIME,
+    describe_binary,
+    is_binary_file,
+)
 from tokensafe.dependency_prefetcher import DependencyPrefetcher
-from tokensafe.diff_slicer import DiffSlicer
-from tokensafe.governor import ContextBudget
 from tokensafe.graph_engine import GraphEngine
-from tokensafe.guard import TokenSafeGuard
-from tokensafe.history_compactor import HistoryCompactor
 from tokensafe.license_manager import LicenseManager
 from tokensafe.loop_detector import LoopDetector
-from tokensafe.metrics import MetricsTracker
 from tokensafe.paths import (
-    get_active_workspace,
-    is_installed_package_dir,
     is_plugin_or_system_dir,
     safe_getcwd,
 )
 from tokensafe.schema_slicer import SchemaSlicer
-from tokensafe.scoped_search import ScopedSearch
-from tokensafe.session_context import current_root, current_session_id
 from tokensafe.skeletonizer import Skeletonizer
 from tokensafe.slicer import ToolSlicer
 from tokensafe.team_cache import TeamCache
 from tokensafe.tokenizer import count_tokens
 from tokensafe.win_paths import is_within
 from tokensafe.workspace_roots import (
-    client_roots,
     known_roots,
-    primary_client_root,
-    rebase_edits,
-    register_roots,
     resolve_input_path,
-    roots_from_list_result,
-    set_client_roots,
 )
-
 from tokensafe.mcp import _shared
 from tokensafe.mcp._shared import (
-    _observe_seed_read_cache,
-    SERVER_INFO,
-    _MCP_CLIENT_NAME,
-    _HOST_CONVERSATION,
-    _HOST_BINDING_REASON,
-    _TOOLS_LISTED,
     _EPOCH_GEN,
     _IN_PROCESS_DELIVERED,
-    _KNOWN_POINTER_CLIENTS,
-    _DELIVERED_SESSION,
-    _DELIVERED_MAX_ENTRIES,
-    _DELIVERED_SESSION_CACHE,
-    _DELIVERED_SESSION_CACHE_MAX,
-    _DELIVERED_FLUSH_DELAY,
     _DELIVERED_LOCK,
-    _delivered_dirty,
-    _delivered_last_write,
-    _delivered_timer,
-    _delivered_snapshot_path,
-    _delivered_key,
     _ensure_delivered_loaded,
-    _ensure_delivered_loaded_locked,
-    _save_delivered_snapshot,
-    _flush_delivered_snapshot,
-    _schedule_delivered_save,
     _read_cache_key,
-    _resolve_read_cache_path,
     _remember_delivered,
-    _forget_delivered_for_read,
-    _bump_delivered_epoch,
-    _set_mcp_client,
-    _host_agent_hint,
     _mcp_session_id,
-    _delivered_session_id,
-    _LAST_GOOD_WORKSPACE,
-    _remember_workspace_root,
-    _cwd_is_workspace,
     _workspace_root,
-    _recent_hook_workspace,
-    _FOREIGN_ROOT_NOTIFIED,
-    _OUMV_USED_SESSIONS,
-    _oumv_session_key,
-    _note_oumv_used,
     _oumv_used_in_session,
-    _foreign_root_note,
-    _plausible_project_root,
-    _oumv_default_workspace,
     _client_supports_pointers,
-    _REPO_MARKER_NAMES,
-    _multi_repo_children,
     _multi_repo_child_hint,
-    _resolve_project_root,
-    _shared_batch_root,
-    _oumv_request_id,
-    _oumv_workspace_arg,
-    MCP_TOOL_TIMEOUT,
-    MCP_GRAPH_TIMEOUT,
-    _GRAPH_TOOLS,
     _input_error,
-    _apply_edit_miss_kind,
-    _dict_error,
     _fallback_error,
-    _NoOpTracker,
-    _SafeTrackerProxy,
-    _get_safe_tracker,
     _safe_int,
-    _LAST_READ_WINDOWS,
-    _LAST_READ_WINDOWS_LOCK,
-    _MAX_READ_WINDOWS,
     _IMAGE_DELIVERED,
     _MAX_IMAGE_DELIVERED,
-    _READ_SNAPSHOTS,
-    _MAX_READ_SNAPSHOTS,
-    _file_signature,
-    _remap_windows,
-    _sync_read_windows,
     _remember_symbol_window,
     _remember_read_window,
     _remember_rendered_windows,
-    _invalidate_read_windows,
-    _slice_coverage,
     _slice_dedup_response,
     _read_line_slice,
     _resolve_dep_mode,
     _graph_for_read,
     _default_read_text,
-    _runtime_identity,
     _quota_banner_if_due,
     _tier_quota_limit_msg,
     _oumv_primary_mode,
@@ -154,7 +104,6 @@ from tokensafe.mcp._shared import (
     _oumv_live,
     _oumv_supported_path,
     _quota_paused_result,
-    _oumv_cold_graph_response,
     _oumv_await_warm,
     _oumv_graph_warm,
     _oumv_warm_async,
@@ -166,50 +115,13 @@ from tokensafe.mcp._shared import (
     _version_token,
     _parse_diff_since,
     _render_diff_read,
-    _redact_result_secrets,
-    _ENVELOPE_HEADROOM_BYTES,
     _wire_bytes,
-    _fit_prefix,
-    _fit_suffix,
-    _is_expand_call,
-    _SLICE_TOOLS,
-    _drop_slice_prelude,
     _symbol_norm,
-    _symbol_declaration,
-    _DECL_LINE_RE,
-    _declaration_matchers,
-    _enclosed_by_owner,
-    _rendered_block_end,
-    _TOP_LEVEL_RE,
-    _find_rendered_declaration,
-    _verbatim_symbol_block,
     _declaration_missing_note,
-    _focus_source_block,
-    _JSON_TOP_KEYS,
-    _json_clip,
-    _json_compact,
-    _fold_json_preview,
-    _fold_text_for_guard,
-    _cap_mcp_output_size,
     _RESPONSE_BUDGET_BYTES,
     _slice_continuation,
     _page_range_slice,
-    _expand_page_bytes,
-    _expand_page_lines,
-    _verify_default_enabled,
-    _default_verify_timeout,
-    _tool_timeout,
-    _LAST_ACTIVITY,
-    _RELOAD_PENDING,
-    _SERVER_ACTIVE,
-    _CLIENT_HAS_ROOTS,
-    _env_float,
-    _WORKER_SLOTS,
-    _SERVER_CLOSED,
-    BASE_DIR,
     fget,
-    fset,
-    gset,
 )
 
 
@@ -340,7 +252,8 @@ def _dependency_fingerprint(abs_path: str, repo_root: str) -> str:
                 parts.append(
                     f"{fget('os', os).path.basename(resolved)}:{fget('AgentFirewall', AgentFirewall)._file_content_hash(resolved)[:8]}"
                 )
-            except Exception:
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mcp.read_tools', _ts_exc)
                 continue
     if not parts:
         return ""
@@ -386,8 +299,8 @@ def _team_skeleton_lookup(path: str, symbol: str, dep_mode: str = "signature") -
         def _fetch():
             try:
                 box["value"] = fget("TeamCache", TeamCache).get("SKELETON", cache_key, timeout=0.45, lic_key=lic_key)
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mcp.read_tools', _ts_exc)
 
         t = fget("threading", threading).Thread(target=_fetch, daemon=True)
         t.start()
@@ -433,8 +346,8 @@ def _team_skeleton_prewarm(
             return
         cache_key = fget("_team_cache_key", _team_cache_key)(path, symbol, dep_mode=dep_mode)
         fget("TeamCache", TeamCache).put("SKELETON", cache_key, signature_only, tokens_saved=tokens_saved)
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.read_tools', _ts_exc)
 
 
 _SYMBOL_MISS_MAX_LINES = 200
@@ -725,8 +638,8 @@ def _render_endpoint_slice(
         # even when the MCP workspace points somewhere else.
         try:
             root = fget("GraphEngine", GraphEngine).find_project_root(prefer_path)
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
     graph = None
     files: Optional[List[str]] = None
     try:
@@ -838,8 +751,8 @@ def _render_endpoint_slice(
                 optimized_tokens=fget("count_tokens", count_tokens)(delivered),
                 details={"endpoint": label, "hits": len(hits), "scanned": scanned},
             )
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
     return delivered
 
 
@@ -896,8 +809,8 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
                             optimized_tokens=0,
                             details={"file": base, "sha256": digest[:16]},
                         )
-                except Exception:
-                    pass
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('mcp.read_tools', _ts_exc)
                 return {"content": [{"type": "text", "text": f"// [TokenSafe: image {base} already delivered this session — pass force_full=true to re-read.]"}]}
 
     from tokensafe.image_downscale import ImageDownscaler
@@ -985,8 +898,8 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
                                     optimized_tokens=0,
                                     details={"file": base, "changed_tiles": 0, "unchanged_pct": 100.0},
                                 )
-                        except Exception:
-                            pass
+                        except Exception as _ts_exc:
+                            _ts_record_swallowed('mcp.read_tools', _ts_exc)
                     elif verdict.get("usable") and verdict.get("bbox"):
                         box = verdict["bbox"]
                         cropped = optimize_bytes(blob, max_edge=max(width, height), mime=mime, region=box)
@@ -1077,8 +990,8 @@ def _image_payload(
                 optimized_tokens=optimized_tokens,
                 details=details or {},
             )
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.read_tools', _ts_exc)
     return payload
 
 
@@ -1136,8 +1049,8 @@ def _render_pdf_page_peek(path: str, args: dict, tracker=None) -> dict:
                             optimized_tokens=0,
                             details={"file": base, "page": page, "sha256": digest[:16]},
                         )
-                except Exception:
-                    pass
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('mcp.read_tools', _ts_exc)
                 return {"content": [{"type": "text", "text": (
                     f"// [TokenSafe: PDF page {page} of {base} already delivered this session — "
                     "pass force_full=true to re-read.]")}]}
@@ -1235,8 +1148,8 @@ def _read_pdf_text(path: str, args: dict, tracker=None) -> dict:
                 details={"file": base, "pages": page_range, "backend": result.get("backend"),
                          "truncated": bool(result.get("truncated"))},
             )
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('mcp.read_tools', _ts_exc)
     return {"content": [{"type": "text", "text": delivered}]}
 
 
@@ -1384,12 +1297,21 @@ def handle_smart_read_file(name: str, args: dict, tracker: Any, quota: dict, is_
     if hint:
         try:
             result["content"][0]["text"] = str(result["content"][0].get("text") or "") + hint
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
     return result
 
 
 def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
+    _bad_edit_keys = [k for k in ("hunks", "edits") if k in args]
+    if _bad_edit_keys:
+        _target_tool = "apply_edits" if "edits" in _bad_edit_keys else "edit_file"
+        return fget("_input_error", _input_error)(
+            "smart_read_file",
+            f"unexpected edit parameter(s) {', '.join(repr(k) for k in _bad_edit_keys)} passed to smart_read_file",
+            fix=f"use tokensafe:{_target_tool} for edits, or omit {', '.join(_bad_edit_keys)} to read the file",
+            example={"path": str(args.get("path") or "src/app.py")},
+        )
     path = args.get("path") or args.get("file_path") or args.get("file") or ""
     symbol = args.get("symbol") or args.get("sym") or args.get("target") or ""
     inc_deps, eff_dep_mode = fget("_resolve_dep_mode", _resolve_dep_mode)(args)
@@ -1693,8 +1615,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     details={"file": fget("os", os).path.basename(path), "saved": orig_t - opt_t}
                 )
                 return {"content": [{"type": "text", "text": reduced_lock}]}
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
 
     # Tabular and database dump files (CSV, TSV, SQL, HAR):
     # Extract schema, data types, and sample rows instead of dumping 10k rows into context.
@@ -1724,8 +1646,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     details={"file": fget("os", os).path.basename(path), "saved": orig_t - opt_t}
                 )
                 return {"content": [{"type": "text", "text": reduced_tab}]}
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
 
     # String catalogs (i18n messages): 100% payload, AST folding cannot help.
     # A digest + reversible anchor replaces the whole file — unless the caller
@@ -1763,8 +1685,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     details={"file": fget("os", os).path.basename(path), "saved": orig_t - opt_t}
                 )
                 return {"content": [{"type": "text", "text": reduced_cat}]}
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
 
     # Kubernetes manifests (.yaml / .yml with multiple resources):
     if path.lower().endswith((".yaml", ".yml")) and start_line is None and end_line is None and not force_full:
@@ -1784,8 +1706,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     details={"file": fget("os", os).path.basename(path), "saved": orig_t - opt_t}
                 )
                 return {"content": [{"type": "text", "text": reduced_k8s}]}
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
 
     # Structured NDJSON / JSON log files (.ndjson, .log, .jsonl):
     if path.lower().endswith((".ndjson", ".log", ".jsonl")) and start_line is None and end_line is None and not force_full:
@@ -1806,8 +1728,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                         details={"file": fget("os", os).path.basename(path), "saved": orig_t - opt_t}
                     )
                     return {"content": [{"type": "text", "text": reduced_log}]}
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
 
     # Game-engine assets (.tscn/.tres/.unity/.prefab/.meta): declarative trees
     # with no AST to fold — a structural digest beats a full 4k-line dump, and a
@@ -1899,23 +1821,43 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
         if is_loop:
             return {"isError": True, "content": [{"type": "text", "text": f"⚠️ {msg}"}]}
 
-    # OUMV-first on a supported stack with a live bridge: a compact brief
-    # replaces a whole-file/symbol read. Ranged, delta, quota and special
-    # reducers returned above; a cold graph is left to TokenSafe.
+    # Deterministic OUMV-first routing on supported code files (skips CSS/docs/config/i18n).
+    # Resolves the enclosing repo root so containers of multiple repos delegate cleanly.
     if (fget("_oumv_primary_mode", _oumv_primary_mode)() != "off" and not force_full
             and start_line is None and end_line is None
             and inc_deps and eff_dep_mode == "signature"
             and abs_path and fget("os", os).path.isfile(abs_path)
             and fget("os", os).path.getsize(abs_path) <= 512 * 1024):
-        oumv_ws = fget("_oumv_workspace_from_args", _oumv_workspace_from_args)(args)
+        fallback_ws = fget("_oumv_workspace_from_args", _oumv_workspace_from_args)(args)
         read_mode = fget("_oumv_read_mode", _oumv_read_mode)()
-        supported = fget("_oumv_supported_path", _oumv_supported_path)(oumv_ws, abs_path)
+        try:
+            from tokensafe.oumv_router import classify_file
+            verdict = classify_file(fallback_ws, abs_path, use_cache=True)
+        except Exception:
+            verdict = {"route": "skip", "repo_root": fallback_ws, "pkg": None, "rel_path": ""}
+        oumv_ws = verdict.get("repo_root") or fallback_ws
+        supported = verdict.get("route") in ("static", "live_eligible") and bool(verdict.get("pkg"))
+        if not supported and not verdict.get("pkg"):
+            # Back-compat fallback for tests patching `_oumv_supported_path` directly.
+            if verdict.get("route") != "skip" or verdict.get("reason") == "unsupported-stack":
+                supported = fget("_oumv_supported_path", _oumv_supported_path)(oumv_ws, abs_path)
         live_bridge = fget("_oumv_live", _oumv_live)(oumv_ws) if supported else False
+        if supported and not live_bridge and verdict.get("route") == "live_eligible":
+            try:
+                from tokensafe import dev_supervisor
+                dev_supervisor.ensure_live_runtime(oumv_ws, wait_sec=0.0, pkg=verdict.get("pkg"))
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mcp.read_tools', _ts_exc)
         warm = fget("_oumv_graph_warm", _oumv_graph_warm)(oumv_ws) if supported else False
+        if supported and read_mode == "static" and not warm:
+            try:
+                warm = bool(fget("_oumv_await_warm", _oumv_await_warm)(oumv_ws, 1.5))
+            except Exception:
+                warm = False
         may_delegate = supported and read_mode != "off" and (
             (read_mode == "live" and live_bridge) or (read_mode == "static" and warm))
         if may_delegate:
-            if not fget("_oumv_graph_warm", _oumv_graph_warm)(oumv_ws):
+            if not warm:
                 fget("_oumv_warm_async", _oumv_warm_async)(oumv_ws)
             else:
                 try:
@@ -1930,11 +1872,12 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     except Exception:
                         raw_tokens = max(1, fget("os", os).path.getsize(abs_path) // 4)
                     brief_tokens = fget("count_tokens", count_tokens)(brief_text)
+                    prov = "live" if live_bridge else "static"
                     fget("_oumv_record_delegated", _oumv_record_delegated)(
                         tracker, "brief", rel_path, raw_tokens, brief_tokens,
-                        provenance="live" if live_bridge else "static")
+                        provenance=prov)
                     return {"content": [{"type": "text", "text":
-                        f"// [TS: oumv brief {rel_path}]\n{brief_text}"}], "_oumv_delegated": True}
+                        f"// [OUMV {prov} · brief {rel_path}]\n{brief_text}"}], "_oumv_delegated": True}
 
     # Explicit line range (handles single-bound start_line or end_line as well as both)
     if start_line is not None or end_line is not None:
@@ -2075,10 +2018,12 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     raw_code = f.read()
             orig_t = fget("count_tokens", count_tokens)(raw_code)
             skel_t = fget("count_tokens", count_tokens)(team_skel)
+            _sid = fget("_mcp_session_id", _mcp_session_id)()
+            _capped_orig = _cap_file_measured_orig(_sid, path, orig_t, skel_t)
             tracker.record_event(
-                session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                session_id=_sid,
                 event_type="TEAM_CACHE_HIT",
-                original_tokens=orig_t,
+                original_tokens=_capped_orig,
                 optimized_tokens=skel_t,
                 details={"file": fget("os", os).path.basename(path), "symbol": symbol, "dep_mode": eff_dep_mode, "source": "team_cache"}
             )
@@ -2111,15 +2056,18 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                 orig_t = fget("count_tokens", count_tokens)(raw_code)
                 skel_t = fget("count_tokens", count_tokens)(graph_skel)
                 saved = max(0, orig_t - skel_t)
+                _sid = fget("_mcp_session_id", _mcp_session_id)()
+                _capped_orig = _cap_file_measured_orig(_sid, path, orig_t, skel_t)
+                _credited = max(0, _capped_orig - skel_t)
                 tracker.record_event(
-                    session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                    session_id=_sid,
                     event_type="GRAPH_SKELETON",
-                    original_tokens=orig_t,
+                    original_tokens=_capped_orig,
                     optimized_tokens=skel_t,
                     details={
                         "file": fget("os", os).path.basename(path),
                         "symbol": symbol,
-                        "saved_tokens": saved,
+                        "saved_tokens": _credited,
                         "include_deps": inc_deps,
                         "dep_mode": eff_dep_mode,
                     }
@@ -2142,8 +2090,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     prefetch_block, _ = fget("DependencyPrefetcher", DependencyPrefetcher).prefetch_for_session(path, session_id=fget("_mcp_session_id", _mcp_session_id)())
                 fget("_remember_symbol_window", _remember_symbol_window)(path, symbol)
                 return {"content": [{"type": "text", "text": (prefetch_block or "") + header + graph_skel}]}
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
 
         overwrite, metrics = fget("ToolSlicer", ToolSlicer).optimize_read_file({"Path": path}, context_hint=symbol)
         if overwrite:
@@ -2160,14 +2108,28 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
     # AST skeleton or bounded raw, rendered by the same helper `oumv observe`
     # uses to seed the read cache — one renderer means a pointer always refers
     # to text the model actually received.
-    content, orig_t, skel_t, source = fget("_default_read_text", _default_read_text)(path)
+    # Explicit force_full=true without symbol/range must deliver raw content (paged if over budget),
+    # never silently fold back into an AST skeleton and credit skeleton savings.
+    if force_full and not symbol:
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as _ff_fh:
+                content = _ff_fh.read()
+            orig_t = fget("count_tokens", count_tokens)(content)
+            skel_t = orig_t
+            source = "raw"
+        except OSError:
+            content, orig_t, skel_t, source = fget("_default_read_text", _default_read_text)(path)
+    else:
+        content, orig_t, skel_t, source = fget("_default_read_text", _default_read_text)(path)
     if source == "skeleton" and orig_t > skel_t:
+        _sid = fget("_mcp_session_id", _mcp_session_id)()
+        _capped_orig = _cap_file_measured_orig(_sid, path, orig_t, skel_t)
         tracker.record_event(
-            session_id=fget("_mcp_session_id", _mcp_session_id)(),
+            session_id=_sid,
             event_type="AST_SKELETON",
-            original_tokens=orig_t,
+            original_tokens=_capped_orig,
             optimized_tokens=skel_t,
-            details={"target_file": fget("os", os).path.basename(path), "saved_tokens": orig_t - skel_t}
+            details={"target_file": fget("os", os).path.basename(path), "saved_tokens": max(0, _capped_orig - skel_t)}
         )
     if source == "raw" and fget("_wire_bytes", _wire_bytes)(content or "") > fget("_RESPONSE_BUDGET_BYTES", _RESPONSE_BUDGET_BYTES):
         # A whole-file raw read must not fall through to the hard fold: the
@@ -2205,8 +2167,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     try:
                         range_hash = _stash_continuation_tail(
                             _rlines, 1, cut, "read_continuation")
-                    except Exception:
-                        pass
+                    except Exception as _ts_exc:
+                        _ts_record_swallowed('mcp.read_tools', _ts_exc)
                     _pf, page_text, cut = fget("_page_range_slice", _page_range_slice)(
                         "", fget("os", os).path.basename(path), 1, raw_content, range_hash
                     )
@@ -2231,8 +2193,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                              "counterfactual": "same_range", "paged": bool(cut)}
                 )
                 return {"content": [{"type": "text", "text": delivered}]}
-        except Exception:
-            pass
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
     return {"content": [{"type": "text", "text": content}]}
 
 
@@ -2413,8 +2375,8 @@ def handle_smart_bundle(name: str, args: dict, tracker: Any, quota: dict, is_quo
                                     if line not in seen_dep_lines:
                                         seen_dep_lines.add(line)
                                         dep_lines.append(line)
-            except Exception:
-                pass
+            except Exception as _ts_exc:
+                _ts_record_swallowed('mcp.read_tools', _ts_exc)
 
     # Shared imports: lines present in 2+ files are emitted once
     from collections import Counter

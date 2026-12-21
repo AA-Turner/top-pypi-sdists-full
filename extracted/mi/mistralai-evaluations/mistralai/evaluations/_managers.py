@@ -6,6 +6,7 @@ import contextlib
 import functools
 import json
 import os
+import time
 import urllib.parse
 import uuid
 import warnings
@@ -23,6 +24,7 @@ from mistralai.evaluations._api import ObservabilityAPIError, _ObservabilityAPI
 from mistralai.evaluations._code_context import CodeContext, GitCapture, capture_code_context, resolve_git_capture
 from mistralai.evaluations._datasets import ResolvedDataset, add_dataset_records, resolve_dataset
 from mistralai.evaluations._endpoints import _ObservabilityEndpoints
+from mistralai.evaluations._progress import RunProgressTracker
 from mistralai.evaluations._run_info import build_run_info
 from mistralai.evaluations._run_url import build_run_url, build_run_url_from_refs
 from mistralai.evaluations._upload import (
@@ -64,6 +66,7 @@ from mistralai.evaluations.api_models import (
     ReplaceGenerationScoresResponse,
     RetryableEvaluationRunRecordRequest,
     RunEvaluatorRequest,
+    RunProgressSnapshot,
     RunScoreRequest,
     RunStatusUpdate,
     ScoreMetric,
@@ -138,9 +141,47 @@ logger = structlog.get_logger(__name__)
 # silent past its threshold (default 5 min), so this must stay comfortably under it. Override with
 # MISTRAL_EVAL_RUN_HEARTBEAT_SECONDS. Mirrors the optimization heartbeat.
 _DEFAULT_RUN_HEARTBEAT_SECONDS = 30.0
+# Minimum gap between progress-driven heartbeats when active_records changes, matching Studio's 5s poll.
+_PROGRESS_HEARTBEAT_MIN_INTERVAL_SECONDS = 5.0
+# Short debounce after the initial empty beat so the first wave of active records reaches Studio quickly.
+_PROGRESS_HEARTBEAT_FIRST_DEBOUNCE_SECONDS = 0.5
 # Retries for the terminal status PATCH (idempotent), before the reaper becomes the last resort.
 _RUN_FINALIZE_MAX_ATTEMPTS = 3
 _RUN_FINALIZE_RETRY_BACKOFF_SECONDS = 1.0
+
+
+async def _wait_for_heartbeat_trigger(
+    stop: asyncio.Event,
+    changed: asyncio.Event,
+    timeout: float,
+) -> bool:
+    """Wait until ``stop`` fires, ``changed`` fires, or ``timeout`` elapses; return True when stopped."""
+    stop_wait = asyncio.create_task(stop.wait())
+    change_wait = asyncio.create_task(changed.wait())
+    try:
+        _done, pending = await asyncio.wait(
+            {stop_wait, change_wait},
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        with contextlib.suppress(BaseException):
+            await asyncio.gather(*pending, return_exceptions=True)
+    except BaseException:
+        stop_wait.cancel()
+        change_wait.cancel()
+        raise
+    return stop.is_set()
+
+
+async def _wait_until_stopped(stop: asyncio.Event, delay: float) -> bool:
+    """Sleep up to ``delay`` seconds unless ``stop`` is set; return True when stopped."""
+    if delay <= 0:
+        return stop.is_set()
+    with contextlib.suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(stop.wait(), timeout=delay)
+    return stop.is_set()
 
 
 def _run_heartbeat_interval_seconds() -> float:
@@ -577,6 +618,7 @@ class _EvaluationBeta:
         optimization_observation_type: str | None = None,
         optimization_metadata: dict[str, JsonValue] | None = None,
         status: InitialRunStatus | None = None,
+        input_record_count: int | None = None,
         dataset_id: str | None = None,
     ) -> EvaluationRunCreationResponse:
         return await self._create_run_with_info(
@@ -595,6 +637,7 @@ class _EvaluationBeta:
             run_evaluators=run_evaluators,
             system=system,
             status=status,
+            input_record_count=input_record_count,
             optimization_trial_id=optimization_trial_id,
             optimization_observation_type=optimization_observation_type,
             optimization_metadata=optimization_metadata,
@@ -618,6 +661,7 @@ class _EvaluationBeta:
         optimization_observation_type: str | None = None,
         optimization_metadata: dict[str, JsonValue] | None = None,
         status: InitialRunStatus | None = None,
+        input_record_count: int | None = None,
         dataset_id: str | None = None,
         dataset_query: DatasetQuery | None = None,
     ) -> EvaluationRunCreationResponse:
@@ -638,6 +682,7 @@ class _EvaluationBeta:
             dataset_query=dataset_query,
             num_generations=num_generations,
             status=status,
+            input_record_count=input_record_count,
             evaluators=request_evaluators,
             run_evaluators=[
                 RunEvaluatorRequest.model_validate(_dump_model(evaluator, RunEvaluatorRequest))
@@ -674,6 +719,8 @@ class _EvaluationBeta:
         tags: builtins.list[str] | _OmittedValue = _OMITTED,
         metadata: dict[str, JsonValue] | None = None,
         status: RunStatusUpdate | None = None,
+        status_reason: str | None = None,
+        progress: RunProgressSnapshot | None = None,
     ) -> EvaluationRunResponse:
         """Patch a run after creation: its name, description or tags (e.g. put the verdict in the name),
         its metadata (e.g. results computed at end of run) and/or its lifecycle status (e.g. running ->
@@ -696,6 +743,10 @@ class _EvaluationBeta:
             fields["metadata"] = metadata
         if status is not None:
             fields["status"] = status
+        if status_reason is not None:
+            fields["status_reason"] = status_reason
+        if progress is not None:
+            fields["progress"] = progress
         request = UpdateEvaluationRunRequest(**fields)
         return await self._endpoints.update_run(run_id, request)
 
@@ -846,6 +897,7 @@ class _EvaluationManager:
         optimization_observation_type: str | None = None,
         optimization_metadata: dict[str, JsonValue] | None = None,
         status: InitialRunStatus | None = None,
+        input_record_count: int | None = None,
         dataset_id: str | None = None,
         dataset_query: DatasetQuery | None = None,
     ) -> EvaluationRunCreationResponse:
@@ -858,6 +910,7 @@ class _EvaluationManager:
             metadata=metadata,
             run_info=run_info,
             status=status,
+            input_record_count=input_record_count,
             optimization_trial_id=optimization_trial_id,
             optimization_observation_type=optimization_observation_type,
             optimization_metadata=optimization_metadata,
@@ -1761,41 +1814,80 @@ class _EvaluationManager:
             potentially_stale_run_evaluators=potentially_stale_run_evaluators,
         )
 
+    async def _send_run_heartbeat(
+        self,
+        run_id: str,
+        progress: RunProgressSnapshot | None,
+    ) -> bool:
+        """Send one best-effort running heartbeat; return True if the run went terminal server-side."""
+        try:
+            ack = await self.beta.update_run(run_id, status="running", progress=progress)
+            return ack.status is not None and ack.status != "running"
+        except Exception as e:  # noqa: BLE001 - best-effort liveness, never fail the run
+            logger.debug("Run heartbeat failed", run_id=run_id, error=str(e))
+            return False
+
     @contextlib.asynccontextmanager
-    async def _heartbeat_pulse(self, run_id: str) -> AsyncIterator[None]:
+    async def _heartbeat_pulse(
+        self,
+        run_id: str,
+        *,
+        progress_tracker: RunProgressTracker | None = None,
+    ) -> AsyncIterator[None]:
         """Beat the run's liveness while the wrapped execution runs.
 
         Re-sends status="running" every interval (the PATCH refreshes last_heartbeat_at server-side, no
-        dedicated endpoint); the first beat fires immediately so a run that dies seconds in is still
-        reaped on the short heartbeat window. Best-effort throughout, and stops itself if the run went
-        terminal server-side (e.g. reaped). Mirrors the optimization heartbeat.
+        dedicated endpoint) and coalesces extra progress snapshots when active_records changes (at most
+        every 5s, with a short initial debounce so the first in-flight wave shows up promptly in Studio).
+        Best-effort throughout, and stops itself if the run went terminal server-side (e.g. reaped).
         """
         stop = asyncio.Event()
+        changed = asyncio.Event()
         interval = _run_heartbeat_interval_seconds()
+        min_progress_gap = min(_PROGRESS_HEARTBEAT_MIN_INTERVAL_SECONDS, interval)
+        first_debounce = min(_PROGRESS_HEARTBEAT_FIRST_DEBOUNCE_SECONDS, interval)
+
+        if progress_tracker is not None:
+            progress_tracker.set_on_active_change(changed.set)
 
         async def _beat() -> None:
+            sent_active = False
             while True:
-                try:
-                    ack = await self.beta.update_run(run_id, status="running")
-                    if ack.status is not None and ack.status != "running":
-                        return  # already terminal server-side — nothing left to keep alive
-                except Exception as e:  # noqa: BLE001 - best-effort liveness, never fail the run
-                    logger.debug("Run heartbeat failed", run_id=run_id, error=str(e))
-                with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(stop.wait(), timeout=interval)
-                if stop.is_set():
+                changed.clear()
+                progress = progress_tracker.snapshot() if progress_tracker is not None else None
+                if progress is not None and progress.active_records:
+                    sent_active = True
+                if await self._send_run_heartbeat(run_id, progress):
+                    return
+                last_beat_at = time.monotonic()
+
+                if await _wait_for_heartbeat_trigger(stop, changed, interval):
+                    return
+                if not changed.is_set():
+                    continue
+                gap = first_debounce if not sent_active else min_progress_gap
+                if await _wait_until_stopped(stop, gap - (time.monotonic() - last_beat_at)):
                     return
 
         task = asyncio.create_task(_beat())
         try:
             yield
         finally:
+            if progress_tracker is not None:
+                progress_tracker.set_on_active_change(None)
             stop.set()
             task.cancel()
             with contextlib.suppress(BaseException):
                 await task
 
-    async def _mark_run_status(self, run_id: str, status: RunStatusUpdate, evaluation_run: EvaluationRun) -> None:
+    async def _mark_run_status(
+        self,
+        run_id: str,
+        status: RunStatusUpdate,
+        evaluation_run: EvaluationRun,
+        *,
+        status_reason: str | None = None,
+    ) -> None:
         """Best-effort terminal run transition, with retries (mirrors the optimization finalize).
 
         A lost finalize is what strands a run as `running` until the reaper cancels it, so the idempotent
@@ -1805,7 +1897,7 @@ class _EvaluationManager:
         """
         for attempt in range(1, _RUN_FINALIZE_MAX_ATTEMPTS + 1):
             try:
-                response = await self.beta.update_run(run_id, status=status)
+                response = await self.beta.update_run(run_id, status=status, status_reason=status_reason)
                 evaluation_run.status = status
                 # The PATCH returns the finalized run: keep its verdict so callers need no get_run().
                 evaluation_run.passed = response.passed
@@ -1832,6 +1924,7 @@ class _EvaluationManager:
         record_metadata: RecordMetadataFunction | None,
         metadata_callback: RunMetadataFunction | None,
         on_record: OnRecordComplete | None = None,
+        progress_tracker: RunProgressTracker | None = None,
     ) -> None:
         """Upload the dataset, execute the task + scorers (streaming results), finalize backend
         statistics, and upload run-level scores. Raises on any fatal failure so the caller can mark
@@ -1853,6 +1946,7 @@ class _EvaluationManager:
                 on_record_complete=_then(uploader.callback(), on_record),
                 max_concurrency=max_concurrency,
                 record_metadata=record_metadata,
+                progress_tracker=progress_tracker,
             ),
             uploader,
         )
@@ -1901,8 +1995,7 @@ class _EvaluationManager:
         (``pass``, ``fail``, ``inconclusive``): read it with ``to_markdown()``, check it with ``raise_for_gate()``, or
         read the record pairs behind a candidate with ``await report.records(candidate)``.
 
-        Raises ``EvaluationRunNotInEvaluationError`` when a candidate is in another evaluation (or not visible), and
-        ``ComparisonWorkLimitExceededError`` when the runs hold too many scores for one comparison.
+        Raises ``EvaluationRunNotInEvaluationError`` when a candidate is in another evaluation (or not visible).
         """
         if isinstance(candidates, str):
             msg = "compare() candidates must be a list of runs, not a single run id: use candidates=[...]"
@@ -2139,6 +2232,7 @@ class _EvaluationManager:
             # Create-first `running` shell, finalized to completed/failed once the task settles below
             # (mirrors the optimization lifecycle).
             status="running",
+            input_record_count=len(resolved_dataset.records),
             optimization_trial_id=optimization_trial_id,
             optimization_observation_type=optimization_observation_type,
             optimization_metadata=optimization_metadata,
@@ -2153,6 +2247,7 @@ class _EvaluationManager:
         run_evaluator_name_to_id = {evaluator.name: evaluator.id for evaluator in run_response.run_evaluators}
         record_ids = [str(uuid.uuid4()) for _ in resolved_dataset.records]
         evaluation_run._record_ids = record_ids
+        progress_tracker = RunProgressTracker(record_ids=record_ids, num_generations=num_generations)
 
         run_url = self._build_run_url(
             project_slug,
@@ -2168,7 +2263,7 @@ class _EvaluationManager:
 
         # Beat the run's liveness while it executes so the server-side reaper can tell a live run from
         # one whose process died (beats stop → reaped after the stale window).
-        async with self._heartbeat_pulse(run_id):
+        async with self._heartbeat_pulse(run_id, progress_tracker=progress_tracker):
             try:
                 await self._execute_and_upload(
                     evaluation_run,
@@ -2181,6 +2276,7 @@ class _EvaluationManager:
                     record_metadata=record_metadata,
                     metadata_callback=metadata_callback,
                     on_record=run_callbacks.on_record(evaluation_run),
+                    progress_tracker=progress_tracker,
                 )
             except Exception as error:
                 # Fatal orchestration failure: persist `failed` so consumers don't see a run stuck
@@ -2191,7 +2287,7 @@ class _EvaluationManager:
             except BaseException as error:
                 # Interrupted (Ctrl-C / kill / cancellation): mark `cancelled`, then propagate. The
                 # reaper is the backstop when the process dies before this best-effort patch lands.
-                await self._mark_run_status(run_id, "cancelled", evaluation_run)
+                await self._mark_run_status(run_id, "cancelled", evaluation_run, status_reason="user_cancelled")
                 await run_callbacks.run_failed(error)
                 raise
             else:
@@ -2422,7 +2518,7 @@ def _typed_comparison_error(error: ObservabilityAPIError, evaluation_slug: str) 
             message, status_code=error.status_code, error_code=error.error_code, details=error.details
         )
     if error.error_code == "COMPARISON_WORK_LIMIT_EXCEEDED":
-        message = f"{error} Compare fewer candidates at once."
+        message = f"{error} Run the evaluation again to compare these runs in full."
         return ComparisonWorkLimitExceededError(
             message, status_code=error.status_code, error_code=error.error_code, details=error.details
         )

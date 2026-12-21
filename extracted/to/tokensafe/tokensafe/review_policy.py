@@ -10,6 +10,7 @@ observe Tier 0/1/2 classifications and time saved before turning on ``enforce``.
 """
 
 from __future__ import annotations
+from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import copy
 import ipaddress
@@ -483,7 +484,11 @@ def _normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     cfg["check_ci"] = bool(cfg.get("check_ci", True))
     # Opt-in key, absent from DEFAULT_CONFIG so existing policy hashes do not move.
     if "oumv_verify" in cfg:
-        cfg["oumv_verify"] = bool(cfg["oumv_verify"])
+        raw_ov = cfg["oumv_verify"]
+        if isinstance(raw_ov, str) and raw_ov.strip().lower() == "auto":
+            cfg["oumv_verify"] = "auto"
+        else:
+            cfg["oumv_verify"] = bool(raw_ov)
 
     rollout = cfg.get("rollout") if isinstance(cfg.get("rollout"), dict) else {}
     stage = str(rollout.get("stage") or "report").strip().lower()
@@ -862,8 +867,8 @@ def record_review_run(
             )
         if str(source).startswith("hook_"):
             _emit("REVIEW_AGENT_LOOPBACK", {**entry, "agent": str(source)[5:]})
-    except Exception:
-        pass
+    except Exception as _ts_exc:
+        _ts_record_swallowed('review_policy', _ts_exc)
 
     return entry
 
@@ -939,8 +944,8 @@ def validate_policy_config(raw: Any, workspace: str = ".") -> Dict[str, Any]:
             warnings.append(f"unknown top-level key '{key}' will be ignored or normalized")
 
     oumv_verify = raw.get("oumv_verify")
-    if oumv_verify is not None and not isinstance(oumv_verify, bool):
-        errors.append("oumv_verify must be a boolean")
+    if oumv_verify is not None and not isinstance(oumv_verify, bool) and oumv_verify != "auto":
+        errors.append("oumv_verify must be a boolean or 'auto'")
 
     mode_val = raw.get("mode")
     if mode_val is not None and _normalize_mode(mode_val, "") not in VALID_MODES:

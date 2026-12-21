@@ -47,10 +47,10 @@ UNAVAILABLE_STATES = {
     "capacity_unavailable",
 }
 PROVIDER_NAMES = {"ec2": "aws"}
-# The words of a target's variant that name the hardware it runs on (modal-h100, aws-l4,
-# modal-b200x2, g7e): a row shows what serves the model, never its GPU.
+# The words of a target's variant that name the hardware it runs on: a row shows what serves
+# the model, never its hardware.
 _HARDWARE = re.compile(r"(?:gb|[abhlt])\d{1,3}[gs]?(?:x\d+)?|[gp]\d+[a-z]{0,2}|rtx\w*", re.I)
-# The word a public route id puts in place of those (modal-h100-rtc reads modal-rtc-601948).
+# The hex digest a public route id puts in place of hardware tokens.
 _ROUTE_DIGEST = re.compile(r"[0-9a-f]{6}")
 
 
@@ -92,8 +92,8 @@ def _int_value(info: dict[str, Any], key: str, default: int = 0) -> int:
 
 def _route(variant: str) -> str:
     """A target's variant without its hardware or its provider (which its row names):
-    ``modal-h100-rtc`` and its public route id ``modal-rtc-601948`` read ``rtc``,
-    ``modal-h100`` and ``aws-l4`` read ``default``."""
+    a variant with a mode suffix reads that mode (e.g. ``rtc``), and a bare variant reads
+    ``default``."""
     words = [word for word in variant.split("-")
              if not (_HARDWARE.fullmatch(word) or _ROUTE_DIGEST.fullmatch(word))]
     if words and words[0] in {"modal", "aws", "ec2"}:

@@ -1,7 +1,7 @@
 r'''
 # `aws_route53_records_exclusive`
 
-Refer to the Terraform Registry for docs: [`aws_route53_records_exclusive`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive).
+Refer to the Terraform Registry for docs: [`aws_route53_records_exclusive`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class Route53RecordsExclusive(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.route53RecordsExclusive.Route53RecordsExclusive",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive aws_route53_records_exclusive}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive aws_route53_records_exclusive}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class Route53RecordsExclusive(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive aws_route53_records_exclusive} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive aws_route53_records_exclusive} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#zone_id Route53RecordsExclusive#zone_id}.
-        :param resource_record_set: resource_record_set block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#resource_record_set Route53RecordsExclusive#resource_record_set}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#timeouts Route53RecordsExclusive#timeouts}
+        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#zone_id Route53RecordsExclusive#zone_id}.
+        :param resource_record_set: resource_record_set block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#resource_record_set Route53RecordsExclusive#resource_record_set}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#timeouts Route53RecordsExclusive#timeouts}
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class Route53RecordsExclusive(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the Route53RecordsExclusive to import.
-        :param import_from_id: The id of the existing Route53RecordsExclusive that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing Route53RecordsExclusive that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the Route53RecordsExclusive to import is found.
         '''
         if __debug__:
@@ -145,8 +145,8 @@ class Route53RecordsExclusive(
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#create Route53RecordsExclusive#create}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#update Route53RecordsExclusive#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#create Route53RecordsExclusive#create}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#update Route53RecordsExclusive#update}
         '''
         value = Route53RecordsExclusiveTimeouts(create=create, update=update)
 
@@ -255,9 +255,9 @@ class Route53RecordsExclusiveConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#zone_id Route53RecordsExclusive#zone_id}.
-        :param resource_record_set: resource_record_set block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#resource_record_set Route53RecordsExclusive#resource_record_set}
-        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#timeouts Route53RecordsExclusive#timeouts}
+        :param zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#zone_id Route53RecordsExclusive#zone_id}.
+        :param resource_record_set: resource_record_set block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#resource_record_set Route53RecordsExclusive#resource_record_set}
+        :param timeouts: timeouts block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#timeouts Route53RecordsExclusive#timeouts}
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -365,7 +365,7 @@ class Route53RecordsExclusiveConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def zone_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#zone_id Route53RecordsExclusive#zone_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#zone_id Route53RecordsExclusive#zone_id}.'''
         result = self._values.get("zone_id")
         assert result is not None, "Required property 'zone_id' is missing"
         return typing.cast(builtins.str, result)
@@ -376,7 +376,7 @@ class Route53RecordsExclusiveConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSet"]]]:
         '''resource_record_set block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#resource_record_set Route53RecordsExclusive#resource_record_set}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#resource_record_set Route53RecordsExclusive#resource_record_set}
         '''
         result = self._values.get("resource_record_set")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSet"]]], result)
@@ -385,7 +385,7 @@ class Route53RecordsExclusiveConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def timeouts(self) -> typing.Optional["Route53RecordsExclusiveTimeouts"]:
         '''timeouts block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#timeouts Route53RecordsExclusive#timeouts}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#timeouts Route53RecordsExclusive#timeouts}
         '''
         result = self._values.get("timeouts")
         return typing.cast(typing.Optional["Route53RecordsExclusiveTimeouts"], result)
@@ -444,21 +444,21 @@ class Route53RecordsExclusiveResourceRecordSet:
         weight: typing.Optional[jsii.Number] = None,
     ) -> None:
         '''
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#name Route53RecordsExclusive#name}.
-        :param alias_target: alias_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#alias_target Route53RecordsExclusive#alias_target}
-        :param cidr_routing_config: cidr_routing_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#cidr_routing_config Route53RecordsExclusive#cidr_routing_config}
-        :param failover: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#failover Route53RecordsExclusive#failover}.
-        :param geolocation: geolocation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#geolocation Route53RecordsExclusive#geolocation}
-        :param geoproximity_location: geoproximity_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#geoproximity_location Route53RecordsExclusive#geoproximity_location}
-        :param health_check_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#health_check_id Route53RecordsExclusive#health_check_id}.
-        :param multi_value_answer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#multi_value_answer Route53RecordsExclusive#multi_value_answer}.
-        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#region Route53RecordsExclusive#region}.
-        :param resource_records: resource_records block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#resource_records Route53RecordsExclusive#resource_records}
-        :param set_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#set_identifier Route53RecordsExclusive#set_identifier}.
-        :param traffic_policy_instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#traffic_policy_instance_id Route53RecordsExclusive#traffic_policy_instance_id}.
-        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#ttl Route53RecordsExclusive#ttl}.
-        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#type Route53RecordsExclusive#type}.
-        :param weight: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#weight Route53RecordsExclusive#weight}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#name Route53RecordsExclusive#name}.
+        :param alias_target: alias_target block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#alias_target Route53RecordsExclusive#alias_target}
+        :param cidr_routing_config: cidr_routing_config block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#cidr_routing_config Route53RecordsExclusive#cidr_routing_config}
+        :param failover: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#failover Route53RecordsExclusive#failover}.
+        :param geolocation: geolocation block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#geolocation Route53RecordsExclusive#geolocation}
+        :param geoproximity_location: geoproximity_location block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#geoproximity_location Route53RecordsExclusive#geoproximity_location}
+        :param health_check_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#health_check_id Route53RecordsExclusive#health_check_id}.
+        :param multi_value_answer: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#multi_value_answer Route53RecordsExclusive#multi_value_answer}.
+        :param region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#region Route53RecordsExclusive#region}.
+        :param resource_records: resource_records block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#resource_records Route53RecordsExclusive#resource_records}
+        :param set_identifier: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#set_identifier Route53RecordsExclusive#set_identifier}.
+        :param traffic_policy_instance_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#traffic_policy_instance_id Route53RecordsExclusive#traffic_policy_instance_id}.
+        :param ttl: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#ttl Route53RecordsExclusive#ttl}.
+        :param type: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#type Route53RecordsExclusive#type}.
+        :param weight: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#weight Route53RecordsExclusive#weight}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ad3670d866113ebed3bed26a4973c85dfe26df630681e5ba11199db3945fed04)
@@ -511,7 +511,7 @@ class Route53RecordsExclusiveResourceRecordSet:
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#name Route53RecordsExclusive#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#name Route53RecordsExclusive#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
@@ -522,7 +522,7 @@ class Route53RecordsExclusiveResourceRecordSet:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetAliasTarget"]]]:
         '''alias_target block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#alias_target Route53RecordsExclusive#alias_target}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#alias_target Route53RecordsExclusive#alias_target}
         '''
         result = self._values.get("alias_target")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetAliasTarget"]]], result)
@@ -533,14 +533,14 @@ class Route53RecordsExclusiveResourceRecordSet:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetCidrRoutingConfig"]]]:
         '''cidr_routing_config block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#cidr_routing_config Route53RecordsExclusive#cidr_routing_config}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#cidr_routing_config Route53RecordsExclusive#cidr_routing_config}
         '''
         result = self._values.get("cidr_routing_config")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetCidrRoutingConfig"]]], result)
 
     @builtins.property
     def failover(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#failover Route53RecordsExclusive#failover}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#failover Route53RecordsExclusive#failover}.'''
         result = self._values.get("failover")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -550,7 +550,7 @@ class Route53RecordsExclusiveResourceRecordSet:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetGeolocation"]]]:
         '''geolocation block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#geolocation Route53RecordsExclusive#geolocation}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#geolocation Route53RecordsExclusive#geolocation}
         '''
         result = self._values.get("geolocation")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetGeolocation"]]], result)
@@ -561,14 +561,14 @@ class Route53RecordsExclusiveResourceRecordSet:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetGeoproximityLocation"]]]:
         '''geoproximity_location block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#geoproximity_location Route53RecordsExclusive#geoproximity_location}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#geoproximity_location Route53RecordsExclusive#geoproximity_location}
         '''
         result = self._values.get("geoproximity_location")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetGeoproximityLocation"]]], result)
 
     @builtins.property
     def health_check_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#health_check_id Route53RecordsExclusive#health_check_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#health_check_id Route53RecordsExclusive#health_check_id}.'''
         result = self._values.get("health_check_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -576,13 +576,13 @@ class Route53RecordsExclusiveResourceRecordSet:
     def multi_value_answer(
         self,
     ) -> typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#multi_value_answer Route53RecordsExclusive#multi_value_answer}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#multi_value_answer Route53RecordsExclusive#multi_value_answer}.'''
         result = self._values.get("multi_value_answer")
         return typing.cast(typing.Optional[typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]], result)
 
     @builtins.property
     def region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#region Route53RecordsExclusive#region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#region Route53RecordsExclusive#region}.'''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -592,38 +592,38 @@ class Route53RecordsExclusiveResourceRecordSet:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetResourceRecords"]]]:
         '''resource_records block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#resource_records Route53RecordsExclusive#resource_records}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#resource_records Route53RecordsExclusive#resource_records}
         '''
         result = self._values.get("resource_records")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetResourceRecords"]]], result)
 
     @builtins.property
     def set_identifier(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#set_identifier Route53RecordsExclusive#set_identifier}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#set_identifier Route53RecordsExclusive#set_identifier}.'''
         result = self._values.get("set_identifier")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def traffic_policy_instance_id(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#traffic_policy_instance_id Route53RecordsExclusive#traffic_policy_instance_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#traffic_policy_instance_id Route53RecordsExclusive#traffic_policy_instance_id}.'''
         result = self._values.get("traffic_policy_instance_id")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def ttl(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#ttl Route53RecordsExclusive#ttl}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#ttl Route53RecordsExclusive#ttl}.'''
         result = self._values.get("ttl")
         return typing.cast(typing.Optional[jsii.Number], result)
 
     @builtins.property
     def type(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#type Route53RecordsExclusive#type}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#type Route53RecordsExclusive#type}.'''
         result = self._values.get("type")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def weight(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#weight Route53RecordsExclusive#weight}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#weight Route53RecordsExclusive#weight}.'''
         result = self._values.get("weight")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -657,9 +657,9 @@ class Route53RecordsExclusiveResourceRecordSetAliasTarget:
         hosted_zone_id: builtins.str,
     ) -> None:
         '''
-        :param dns_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#dns_name Route53RecordsExclusive#dns_name}.
-        :param evaluate_target_health: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#evaluate_target_health Route53RecordsExclusive#evaluate_target_health}.
-        :param hosted_zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#hosted_zone_id Route53RecordsExclusive#hosted_zone_id}.
+        :param dns_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#dns_name Route53RecordsExclusive#dns_name}.
+        :param evaluate_target_health: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#evaluate_target_health Route53RecordsExclusive#evaluate_target_health}.
+        :param hosted_zone_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#hosted_zone_id Route53RecordsExclusive#hosted_zone_id}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8637c0ca6eb1125a50fafb9c4c4376121d2a388e5e7a8c046983fa99ee3dc7a4)
@@ -674,7 +674,7 @@ class Route53RecordsExclusiveResourceRecordSetAliasTarget:
 
     @builtins.property
     def dns_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#dns_name Route53RecordsExclusive#dns_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#dns_name Route53RecordsExclusive#dns_name}.'''
         result = self._values.get("dns_name")
         assert result is not None, "Required property 'dns_name' is missing"
         return typing.cast(builtins.str, result)
@@ -683,14 +683,14 @@ class Route53RecordsExclusiveResourceRecordSetAliasTarget:
     def evaluate_target_health(
         self,
     ) -> typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#evaluate_target_health Route53RecordsExclusive#evaluate_target_health}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#evaluate_target_health Route53RecordsExclusive#evaluate_target_health}.'''
         result = self._values.get("evaluate_target_health")
         assert result is not None, "Required property 'evaluate_target_health' is missing"
         return typing.cast(typing.Union[builtins.bool, "_cdktn_78ede62e.IResolvable"], result)
 
     @builtins.property
     def hosted_zone_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#hosted_zone_id Route53RecordsExclusive#hosted_zone_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#hosted_zone_id Route53RecordsExclusive#hosted_zone_id}.'''
         result = self._values.get("hosted_zone_id")
         assert result is not None, "Required property 'hosted_zone_id' is missing"
         return typing.cast(builtins.str, result)
@@ -876,8 +876,8 @@ class Route53RecordsExclusiveResourceRecordSetCidrRoutingConfig:
         location_name: builtins.str,
     ) -> None:
         '''
-        :param collection_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#collection_id Route53RecordsExclusive#collection_id}.
-        :param location_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#location_name Route53RecordsExclusive#location_name}.
+        :param collection_id: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#collection_id Route53RecordsExclusive#collection_id}.
+        :param location_name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#location_name Route53RecordsExclusive#location_name}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b41b89133053f4901e098974fcbcc26ae8ecdee04adec25c86ad16707aa136d9)
@@ -890,14 +890,14 @@ class Route53RecordsExclusiveResourceRecordSetCidrRoutingConfig:
 
     @builtins.property
     def collection_id(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#collection_id Route53RecordsExclusive#collection_id}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#collection_id Route53RecordsExclusive#collection_id}.'''
         result = self._values.get("collection_id")
         assert result is not None, "Required property 'collection_id' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def location_name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#location_name Route53RecordsExclusive#location_name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#location_name Route53RecordsExclusive#location_name}.'''
         result = self._values.get("location_name")
         assert result is not None, "Required property 'location_name' is missing"
         return typing.cast(builtins.str, result)
@@ -1064,9 +1064,9 @@ class Route53RecordsExclusiveResourceRecordSetGeolocation:
         subdivision_code: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param continent_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#continent_code Route53RecordsExclusive#continent_code}.
-        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#country_code Route53RecordsExclusive#country_code}.
-        :param subdivision_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#subdivision_code Route53RecordsExclusive#subdivision_code}.
+        :param continent_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#continent_code Route53RecordsExclusive#continent_code}.
+        :param country_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#country_code Route53RecordsExclusive#country_code}.
+        :param subdivision_code: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#subdivision_code Route53RecordsExclusive#subdivision_code}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__97873136d04c2fea35abe014d0933a5cd922f98c5a2cf550486ed1292ccce968)
@@ -1083,19 +1083,19 @@ class Route53RecordsExclusiveResourceRecordSetGeolocation:
 
     @builtins.property
     def continent_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#continent_code Route53RecordsExclusive#continent_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#continent_code Route53RecordsExclusive#continent_code}.'''
         result = self._values.get("continent_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def country_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#country_code Route53RecordsExclusive#country_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#country_code Route53RecordsExclusive#country_code}.'''
         result = self._values.get("country_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def subdivision_code(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#subdivision_code Route53RecordsExclusive#subdivision_code}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#subdivision_code Route53RecordsExclusive#subdivision_code}.'''
         result = self._values.get("subdivision_code")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1292,10 +1292,10 @@ class Route53RecordsExclusiveResourceRecordSetGeoproximityLocation:
         local_zone_group: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param aws_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#aws_region Route53RecordsExclusive#aws_region}.
-        :param bias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#bias Route53RecordsExclusive#bias}.
-        :param coordinates: coordinates block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#coordinates Route53RecordsExclusive#coordinates}
-        :param local_zone_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#local_zone_group Route53RecordsExclusive#local_zone_group}.
+        :param aws_region: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#aws_region Route53RecordsExclusive#aws_region}.
+        :param bias: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#bias Route53RecordsExclusive#bias}.
+        :param coordinates: coordinates block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#coordinates Route53RecordsExclusive#coordinates}
+        :param local_zone_group: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#local_zone_group Route53RecordsExclusive#local_zone_group}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7f80081b75a935747bbcf1087165170590fdd989d784f2a83a756eedbdb32519)
@@ -1315,13 +1315,13 @@ class Route53RecordsExclusiveResourceRecordSetGeoproximityLocation:
 
     @builtins.property
     def aws_region(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#aws_region Route53RecordsExclusive#aws_region}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#aws_region Route53RecordsExclusive#aws_region}.'''
         result = self._values.get("aws_region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def bias(self) -> typing.Optional[jsii.Number]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#bias Route53RecordsExclusive#bias}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#bias Route53RecordsExclusive#bias}.'''
         result = self._values.get("bias")
         return typing.cast(typing.Optional[jsii.Number], result)
 
@@ -1331,14 +1331,14 @@ class Route53RecordsExclusiveResourceRecordSetGeoproximityLocation:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetGeoproximityLocationCoordinates"]]]:
         '''coordinates block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#coordinates Route53RecordsExclusive#coordinates}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#coordinates Route53RecordsExclusive#coordinates}
         '''
         result = self._values.get("coordinates")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Route53RecordsExclusiveResourceRecordSetGeoproximityLocationCoordinates"]]], result)
 
     @builtins.property
     def local_zone_group(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#local_zone_group Route53RecordsExclusive#local_zone_group}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#local_zone_group Route53RecordsExclusive#local_zone_group}.'''
         result = self._values.get("local_zone_group")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -1362,8 +1362,8 @@ class Route53RecordsExclusiveResourceRecordSetGeoproximityLocation:
 class Route53RecordsExclusiveResourceRecordSetGeoproximityLocationCoordinates:
     def __init__(self, *, latitude: builtins.str, longitude: builtins.str) -> None:
         '''
-        :param latitude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#latitude Route53RecordsExclusive#latitude}.
-        :param longitude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#longitude Route53RecordsExclusive#longitude}.
+        :param latitude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#latitude Route53RecordsExclusive#latitude}.
+        :param longitude: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#longitude Route53RecordsExclusive#longitude}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__c97627fc9cbeb7bd0d8dae67a4e48e88dbf0a494ac7fb2e4e8add3927b398fc6)
@@ -1376,14 +1376,14 @@ class Route53RecordsExclusiveResourceRecordSetGeoproximityLocationCoordinates:
 
     @builtins.property
     def latitude(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#latitude Route53RecordsExclusive#latitude}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#latitude Route53RecordsExclusive#latitude}.'''
         result = self._values.get("latitude")
         assert result is not None, "Required property 'latitude' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def longitude(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#longitude Route53RecordsExclusive#longitude}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#longitude Route53RecordsExclusive#longitude}.'''
         result = self._values.get("longitude")
         assert result is not None, "Required property 'longitude' is missing"
         return typing.cast(builtins.str, result)
@@ -2194,7 +2194,7 @@ class Route53RecordsExclusiveResourceRecordSetOutputReference(
 class Route53RecordsExclusiveResourceRecordSetResourceRecords:
     def __init__(self, *, value: builtins.str) -> None:
         '''
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#value Route53RecordsExclusive#value}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#value Route53RecordsExclusive#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6133ccd803c85670b526c59c28e2fb41f7c370500efc2e6a2e3fab89377ad09a)
@@ -2205,7 +2205,7 @@ class Route53RecordsExclusiveResourceRecordSetResourceRecords:
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#value Route53RecordsExclusive#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#value Route53RecordsExclusive#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2350,8 +2350,8 @@ class Route53RecordsExclusiveTimeouts:
         update: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#create Route53RecordsExclusive#create}
-        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#update Route53RecordsExclusive#update}
+        :param create: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#create Route53RecordsExclusive#create}
+        :param update: A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#update Route53RecordsExclusive#update}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__96ba75268313128a5af54c8d5c45708495f15e58ebd4862507bf98c071fbf0b0)
@@ -2367,7 +2367,7 @@ class Route53RecordsExclusiveTimeouts:
     def create(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#create Route53RecordsExclusive#create}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#create Route53RecordsExclusive#create}
         '''
         result = self._values.get("create")
         return typing.cast(typing.Optional[builtins.str], result)
@@ -2376,7 +2376,7 @@ class Route53RecordsExclusiveTimeouts:
     def update(self) -> typing.Optional[builtins.str]:
         '''A string that can be `parsed as a duration <https://pkg.go.dev/time#ParseDuration>`_ consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/route53_records_exclusive#update Route53RecordsExclusive#update}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/route53_records_exclusive#update Route53RecordsExclusive#update}
         '''
         result = self._values.get("update")
         return typing.cast(typing.Optional[builtins.str], result)

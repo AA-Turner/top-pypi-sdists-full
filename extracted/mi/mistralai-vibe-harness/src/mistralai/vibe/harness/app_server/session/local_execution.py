@@ -27,7 +27,9 @@ from ...runtime.capabilities import (
     SkillHost,
 )
 from ...runtime.capabilities.app_tool_calls import (
+    DEFAULT_APP_TOOL_CALL_POLICY,
     AppToolCallNotRecordedError,
+    AppToolCallPolicy,
     AppToolCallRefusedError,
     tool_call_response,
 )
@@ -40,7 +42,12 @@ from ...runtime.completion.metadata import CompletionMetadata
 from ...runtime.completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
 from ...runtime.completion.provider import CompletionProvider
 from ...runtime.completion.route_catalogue import CatalogueFetcherFactory
-from ...runtime.content import content_refusal_text, to_core_content, to_model_json_text
+from ...runtime.content import (
+    content_refusal_text,
+    to_core_content,
+    to_model_json_text,
+    web_images_as_links,
+)
 from ...runtime.genai import GenAIRootTraceParent
 from ...runtime.hosts.local.callbacks import InMemoryCapabilityCallbackPort
 from ...runtime.hosts.local.determinism import LocalDeterminismSource
@@ -148,6 +155,7 @@ from .local_record import (
     LocalSessionRewindRejectedError,
     LocalSessionTurnConflictError,
     build_callbacks_tree,
+    check_page_request,
 )
 from .local_store import LocalMessageReceipt
 from .models.base import SessionModel
@@ -383,6 +391,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
         process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
+        app_tool_call_policy: AppToolCallPolicy = DEFAULT_APP_TOOL_CALL_POLICY,
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         completion_metadata: CompletionMetadata | None = None,
         conversation: core_protocol.ConversationSeed | None = None,
@@ -477,6 +486,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             turn_policy=turn_policy,
             notification_policy=notification_policy,
             process_watcher_policy=process_watcher_policy,
+            app_tool_call_policy=app_tool_call_policy,
             completion_policy=completion_policy,
             catalogue_fetcher_factory=catalogue_fetcher_factory,
             completion_metadata=completion_metadata,
@@ -1292,6 +1302,8 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         is sent, also on failure.
         """
         runtime = self._require_runtime(params.session_id)
+        check_page_request(params.history)
+        check_page_request(params.turns)
         try:
             result = await runtime.compact_context(params.instructions or "")
         except RuntimeError:
@@ -1313,7 +1325,11 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                     details=result.error.details,
                 )
             )
-        read = await self._whole_read()
+        read = await self.record.read_session(
+            SessionReadParams(
+                session_id=self.record.session_id, history=params.history, turns=params.turns
+            )
+        )
         return SessionCompactResponse(
             state=read.state, last_event_id=read.last_event_id, summary=result.summary
         )
@@ -1339,11 +1355,15 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         # model input waiting for the next Turn, a running background process and a working
         # sub-agent never settle in it, so the wait would only delay busy. A sub-agent's result
         # would reach a conversation that no longer holds its spawn.
+        stop_processes = params.running_processes == "stop"
         state = self.record._require_state()
         if (
             state.active_turn_id is not None
             or state.active_callbacks
-            or any(process.status == "running" for process in state.background_processes)
+            or (
+                not stop_processes
+                and any(process.status == "running" for process in state.background_processes)
+            )
             or runtime.has_queued_commands
             or runtime.has_pending_model_input
             or runtime.children_working
@@ -1355,7 +1375,12 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         await runtime.retry_publications()
         # A Turn that just ended is still settled for a moment after its last event.
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(runtime.wait_until_rewindable(), timeout=_REWIND_SETTLE_SECONDS)
+            wait_rewindable = (
+                runtime.wait_until_rewindable(ignore_running_processes=True)
+                if stop_processes
+                else runtime.wait_until_rewindable()
+            )
+            await asyncio.wait_for(wait_rewindable, timeout=_REWIND_SETTLE_SECONDS)
         if runtime.has_queued_commands:
             raise busy
         # A kept receipt first: once a rewind committed, a call with its key is answered or
@@ -1405,9 +1430,15 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                     receipts.rewinds, receipts.committed_rewinds = kept
                     raise
             try:
-                committed = await runtime.rewind(plan)
+                committed = await runtime.rewind(
+                    plan,
+                    running_processes=params.running_processes,
+                    stop_request_key=key,
+                )
             except RewindRefusedError as error:
                 raise self._rewind_rejected(error, params) from error
+            except ProcessControlError as error:
+                raise _background_process_error(error) from error
             except BaseException:
                 forget = False
                 raise
@@ -2335,7 +2366,7 @@ def _build_imported_history(
                 core_messages.append(core_protocol.UserMessage(content=core_content))
             else:
                 assistant_content = TypeAdapter(list[core_protocol.AssistantPart]).validate_python(
-                    core_content
+                    web_images_as_links(core_content)
                 )
                 core_messages.append(core_protocol.AssistantMessage(content=assistant_content))
             public_entries.append(

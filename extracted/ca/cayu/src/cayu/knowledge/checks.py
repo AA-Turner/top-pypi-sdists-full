@@ -4263,6 +4263,9 @@ def knowledge_check_producer(
     run on a revision finds it still correct, and finds each wrong verdict as a
     ``contradiction`` with its evidence. A check that can't tell, or wasn't due, keeps the
     flags it raised on that revision; the pass resolves the others it no longer finds.
+    ``max_entries`` is any positive number the application derives, such as what is left of
+    a budget divided by one check's cost: nothing Cayu or a store imposes bounds it, the
+    pass holds that many entries in memory, and ``pass_deadline_seconds`` bounds its time.
     Past ``max_entries`` the scan is incomplete and resolves no flag on a current, active
     revision; flags on entries that are gone or on revisions no longer current or active
     still settle. Register the checks
@@ -4285,8 +4288,8 @@ def knowledge_check_producer(
         raise TypeError("checks must be KnowledgeChecks.")
     if not isinstance(notices, NoticeStore):
         raise TypeError("notices must be a NoticeStore.")
-    if type(max_entries) is not int or not 1 <= max_entries <= 100_000:
-        raise ValueError("max_entries must be an int between 1 and 100000.")
+    if type(max_entries) is not int or max_entries < 1:
+        raise ValueError("max_entries must be a positive int.")
     reasons = checks.reasons
     if not reasons:
         raise ValueError("Register at least one check before building its producer.")
@@ -4325,6 +4328,7 @@ def knowledge_check_producer(
         # As many entries at once as the scheduled share of the slots runs checks for.
         limit = asyncio.Semaphore(checks._scheduled_slots.limit)
         turns = asyncio.Semaphore(checks.max_concurrency)
+        undecided: set[tuple[KnowledgeRevisionRef, str]] = set()
         # No state is kept between passes, so each starts at a random point: entries a
         # pass ran out of time for come early in a later one.
         if entries:
@@ -4336,7 +4340,15 @@ def knowledge_check_producer(
                 if loop.time() >= ends:
                     return None
                 return await _scan_entry(
-                    checks, entry, reader, existing, now, ends, turns, notices=notices
+                    checks,
+                    entry,
+                    reader,
+                    existing,
+                    now,
+                    ends,
+                    turns,
+                    notices=notices,
+                    undecided=undecided,
                 )
 
         found = await asyncio.gather(*(one(entry) for entry in entries))
@@ -4353,6 +4365,7 @@ def knowledge_check_producer(
             findings=tuple(finding for listed in found if listed for finding in listed),
             complete=complete and len(scanned) == len(entries),
             covered=frozenset(entry.id for entry in scanned),
+            undecided=frozenset(undecided),
         )
 
     return KnowledgeFlagProducer(
@@ -4394,6 +4407,7 @@ async def _scan_entry(
     turns: asyncio.Semaphore | None = None,
     *,
     notices: NoticeStore | None = None,
+    undecided: set[tuple[KnowledgeRevisionRef, str]],
 ) -> list[KnowledgeFlagFinding]:
     """The findings for one current revision, by the same decision as at use, except that a
     check with a flag of its own on the revision always reruns to see if the cause is gone,
@@ -4401,7 +4415,9 @@ async def _scan_entry(
     and an ``UNTIL_CHANGED`` check on a revision whose change nothing shows reruns once
     its confirmation is a day old. A correction published now raises its flag in
     ``notices`` first: the pass raises flags only on current revisions, and the flag is
-    the record of what the check found."""
+    the record of what the check found. ``undecided`` takes the revision with each reason
+    of an applicable check that gave no verdict on it: whoever flags it for one meanwhile
+    knows more than this scan."""
 
     ref = KnowledgeRevisionRef(entry_id=entry.id, revision=entry.revision)
     flagged = existing.get(ref, {})
@@ -4414,6 +4430,7 @@ async def _scan_entry(
     applicable, failed = _partition(checks, subject)
     # A check that couldn't say whether it applies keeps its flags, as if it couldn't tell.
     findings = [finding for check in failed for finding in _kept(_own_flags(check, flagged))]
+    undecided.update((ref, reason) for check in [*applicable, *failed] for reason in check.reasons)
     if not applicable:
         return findings
     windowed = checks._windowed(applicable)
@@ -4459,6 +4476,8 @@ async def _scan_entry(
         )
         for check, verdict in zip(to_run, verdicts, strict=True):
             ran.append((check, verdict))
+            if verdict.outcome != "cannot_tell":
+                undecided.difference_update((ref, reason) for reason in check.reasons)
             if verdict.outcome == "wrong":
                 findings.append(_finding(check, ref, verdict))
                 accepted = flagged.get(verdict.reason or "")

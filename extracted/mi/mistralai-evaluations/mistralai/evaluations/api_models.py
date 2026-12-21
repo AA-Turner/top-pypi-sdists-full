@@ -9,6 +9,9 @@ from mistralai.evaluations.run_metrics import DirectionName
 from mistralai.evaluations.statistic import StatisticSpec
 from mistralai.evaluations.statistics import EvaluatorStatistics
 
+# Longest project and run name the API accepts. Evaluations and evaluators stay at 100 characters.
+MAX_LONG_NAME_LENGTH = 256
+
 # Run lifecycle status, mirroring the backend `RunStatus`. Optional on responses so a newer SDK stays
 # compatible with a backend that predates the field (it simply reads as None). `cancelled` is stamped
 # by the server-side reaper (or an interrupted client) when a run stopped without finalizing.
@@ -67,7 +70,7 @@ class GoalResult(BaseModel):
 
 
 class GetOrCreateProjectRequest(BaseModel):
-    name: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    name: Annotated[str, StringConstraints(min_length=1, max_length=MAX_LONG_NAME_LENGTH)]
 
 
 class ProjectEvaluationSummary(BaseModel):
@@ -111,7 +114,7 @@ class CreateEvaluationRequest(BaseModel):
 
 
 class UpdateProjectRequest(BaseModel):
-    name: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    name: Annotated[str, StringConstraints(min_length=1, max_length=MAX_LONG_NAME_LENGTH)] | None = None
     description: str | None = None
 
 
@@ -122,13 +125,41 @@ class UpdateEvaluationRequest(BaseModel):
     metadata: dict[str, JsonValue] | None = None
 
 
+MAX_ACTIVE_RECORD_PROGRESS = 50
+
+
+class ActiveRecordProgress(BaseModel):
+    """Per-record live generation counters carried inside a heartbeat snapshot."""
+
+    input_record_id: str
+    completed_generations: Annotated[int, Field(ge=0)] = 0
+    failed_generations: Annotated[int, Field(ge=0)] = 0
+    running_generations: Annotated[int, Field(ge=0)] = 0
+    total_generations: Annotated[int, Field(ge=1)] = 1
+
+
+class RunProgressSnapshot(BaseModel):
+    """Ephemeral live progress snapshot reported by a running client on heartbeats."""
+
+    completed_generations: Annotated[int, Field(ge=0)] = 0
+    failed_generations: Annotated[int, Field(ge=0)] = 0
+    running_generations: Annotated[int, Field(ge=0)] = 0
+    total_generations: Annotated[int, Field(ge=0)] | None = None
+    active_records: Annotated[list[ActiveRecordProgress], Field(max_length=MAX_ACTIVE_RECORD_PROGRESS)] = Field(
+        default_factory=list
+    )
+    active_records_total: Annotated[int, Field(ge=0)] | None = None
+
+
 class UpdateEvaluationRunRequest(BaseModel):
-    name: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    name: Annotated[str, StringConstraints(min_length=1, max_length=MAX_LONG_NAME_LENGTH)] | None = None
     description: str | None = None
     tags: list[str] | None = None
     metadata: dict[str, JsonValue] | None = None
     # Lifecycle transition (e.g. running -> completed / failed). Only sent when set (exclude_unset).
     status: RunStatusUpdate | None = None
+    status_reason: str | None = None
+    progress: RunProgressSnapshot | None = None
 
 
 class EvaluationResponse(BaseModel):
@@ -322,6 +353,10 @@ class EvaluationRunResponse(BaseModel):
     dataset_query: DatasetQuery | None = None
     # None when the backend predates the run lifecycle status.
     status: RunStatus | None = None
+    last_heartbeat_at: str | None = None
+    input_record_count: int | None = None
+    status_reason: str | None = None
+    progress_snapshot: RunProgressSnapshot | None = None
     evaluators: list[EvaluatorResponse]
     run_evaluators: list[EvaluatorResponse] = Field(default_factory=list)
     system: SystemResponse | None = None
@@ -465,7 +500,7 @@ class RunEvaluatorRequest(BaseModel):
 
 
 class CreateEvaluationRunRequest(BaseModel):
-    name: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    name: Annotated[str, StringConstraints(min_length=1, max_length=MAX_LONG_NAME_LENGTH)] | None = None
     description: str | None = None
     tags: list[str] = Field(default_factory=list)
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
@@ -485,6 +520,8 @@ class CreateEvaluationRunRequest(BaseModel):
     # Initial lifecycle status. None lets the backend default apply (`completed`); a lifecycle-aware
     # caller sends `running` (executed synchronously) or `pending` (a shell executed later).
     status: InitialRunStatus | None = None
+    # Expected total number of input records in this run. Optional for backward compatibility.
+    input_record_count: Annotated[int, Field(ge=0)] | None = None
 
     @model_validator(mode="after")
     def check_unique_evaluator_names(self) -> "CreateEvaluationRunRequest":

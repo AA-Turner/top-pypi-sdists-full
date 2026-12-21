@@ -89,7 +89,12 @@ class EventRouteTokenManager:
                 raise
 
         refreshed_token = await self.get_token(workflow_exec_id, workflow_run_id, execution_token)
-        return await operation(refreshed_token)
+        try:
+            return await operation(refreshed_token)
+        except Exception as exc:
+            if _is_unauthorized(exc):
+                self.invalidate(workflow_exec_id, workflow_run_id)
+            raise
 
     async def get_token(
         self,

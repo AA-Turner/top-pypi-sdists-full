@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import inspect
 import json
 import logging
 import shlex
@@ -18,6 +19,7 @@ from bitfab.function_signature import (
     describe_registered_function,
     register_functions,
 )
+from bitfab.livekit_scenarios_file import is_yaml_path, read_livekit_scenarios
 from bitfab.replay import (
     _REPLAY_PERSISTENCE_TIMEOUT_SECONDS,
     CODE_CHANGE_CHOICES,
@@ -765,6 +767,13 @@ def _seed_scenario_entry(where: str, value: Any, path: str) -> dict[str, Any]:
         )
     if "kwargs" in value and not isinstance(value["kwargs"], dict):
         raise ValueError(f'{where} of {path!r} has "kwargs" that is not an object.')
+    external_id = value.get("externalId")
+    if external_id is not None and (
+        not isinstance(external_id, str) or not external_id.strip()
+    ):
+        raise ValueError(
+            f'{where} of {path!r} has an "externalId" that is not a non-empty string.'
+        )
     if "expected" in value:
         raise ValueError(
             f'{where} of {path!r} carries "expected", which a scenario does '
@@ -833,14 +842,16 @@ def seed_scenarios_from_registry(
     Each case's ``input`` and ``kwargs`` are recorded as a call to the
     registered function would record them, under the trace function key
     replay selects by, with the case's ``description`` and optional
-    ``name``, ``sandboxes``, ``trigger``, ``data``, and ``categoryIds``. A
-    case with neither ``input`` nor ``kwargs`` is saved with no input yet.
-    Earlier versions of the SDK read that as a call with no arguments,
-    which is now written ``"input": []``.
+    ``name``, ``sandboxes``, ``trigger``, ``data``, ``categoryIds``, and
+    ``externalId``. A case with an ``externalId`` already seeded for the
+    function updates that scenario instead of adding one. A case with
+    neither ``input`` nor ``kwargs`` is saved with no input yet. Earlier
+    versions of the SDK read that as a call with no arguments, which is now
+    written ``"input": []``.
     """
     registration = registry.get(pipeline)
-    scenario_ids = [
-        registration.client.seed_scenario(
+    seeded = [
+        registration.client._seed_scenario(
             registration.trace_function_key,
             **_seed_scenario_call(scenario),
             name=scenario.get("name"),
@@ -849,13 +860,15 @@ def seed_scenarios_from_registry(
             trigger=scenario.get("trigger"),
             data=scenario.get("data"),
             category_ids=scenario.get("categoryIds"),
+            external_id=scenario.get("externalId"),
         )
         for scenario in scenarios
     ]
     return {
         "pipeline": pipeline,
         "traceFunctionKey": registration.trace_function_key,
-        "scenarioIds": scenario_ids,
+        "scenarioIds": [entry["id"] for entry in seeded],
+        "outcomes": [entry["outcome"] for entry in seeded],
     }
 
 
@@ -924,7 +937,7 @@ def _seed_parser(registry: ReplayRegistry) -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("pipeline", help=_pipeline_help(registry))
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group()
     source.add_argument(
         "--from-trace",
         dest="from_trace",
@@ -948,13 +961,24 @@ def _seed_parser(registry: ReplayRegistry) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--scenarios",
-        action="store_true",
+        nargs="?",
+        const=True,
+        default=False,
+        metavar="PATH",
         help=(
+            "Save scenarios instead of running cases. Given a path, read the "
+            "scenarios from it: a LiveKit scenarios file (.yaml or .yml, as lk "
+            "agent simulate reads) seeds each of its scenarios as the call's "
+            "input, named by its label and described by its agent_expectations, "
+            "and seeding the file again updates the same scenarios by their id "
+            "instead of adding more. "
             "With --cases, save each case as a scenario instead of running it. "
             'Each case is an object with a "description", plus optional '
             '"name", "input" array, "kwargs", "sandboxes" (each sandbox\'s '
             'starting state, by sandbox name), "trigger", "data", and '
-            '"categoryIds". A case can also be a plain string, which is its '
+            '"categoryIds", and "externalId" (your own stable name for the '
+            "scenario: seeding the same one again updates it instead of adding "
+            "another). A case can also be a plain string, which is its "
             'description. A case with no "input" and no "kwargs" is saved '
             "with no input yet, and replay leaves it out until one is "
             "written. The function's parameters are sent to Bitfab first, so "
@@ -976,8 +1000,17 @@ def run_seed_cli(
     parser = _seed_parser(registry)
     args = parser.parse_args(argv)
     _require_registry_entry(registry, args.pipeline, stderr)
+    if isinstance(args.scenarios, str):
+        if args.cases or args.from_trace:
+            parser.error(
+                "--scenarios PATH reads the scenarios from PATH, so leave out "
+                "--cases and --from-trace."
+            )
+        args.cases = args.scenarios
     if args.scenarios and not args.cases:
-        parser.error("--scenarios goes with --cases.")
+        parser.error("--scenarios goes with --cases, or takes a path.")
+    if not args.cases and not args.from_trace:
+        parser.error("pass --from-trace, --cases, or --scenarios PATH.")
     if args.from_trace:
         return _seed_scenarios_from_traces_cli(
             registry, args.pipeline, args.from_trace, stdout=stdout, stderr=stderr
@@ -1041,8 +1074,11 @@ def _seed_scenarios_cli(
     stdout: TextIO,
     stderr: TextIO,
 ) -> dict[str, Any]:
-    scenarios = _parse_seed_scenarios(
-        Path(args.cases).read_text(encoding="utf-8"), args.cases
+    raw = Path(args.cases).read_text(encoding="utf-8")
+    scenarios = (
+        read_livekit_scenarios(raw, args.cases)
+        if is_yaml_path(args.cases)
+        else _parse_seed_scenarios(raw, args.cases)
     )
     _send_seeded_signature(args.pipeline, registry.get(args.pipeline), stderr)
     print(
@@ -1051,14 +1087,26 @@ def _seed_scenarios_cli(
     )
     result = seed_scenarios_from_registry(registry, args.pipeline, scenarios)
     scenario_ids = result["scenarioIds"]
-    for scenario, scenario_id in zip(scenarios, scenario_ids, strict=True):
+    for scenario, scenario_id, outcome in zip(
+        scenarios, scenario_ids, result["outcomes"], strict=True
+    ):
         label = scenario.get("name") or scenario["description"]
         no_inputs = "" if _has_inputs(scenario) else " (no inputs yet)"
-        print(f"[seed] Created scenario {scenario_id}: {label}{no_inputs}", file=stderr)
+        print(
+            f"[seed] {SEED_OUTCOME_VERBS.get(outcome, 'Saved')} scenario "
+            f"{scenario_id}: {label}{no_inputs}",
+            file=stderr,
+        )
     print(_seed_scenarios_next_step(scenarios, scenario_ids), file=stderr)
     print(json.dumps(result, indent=2), file=stdout)
     return result
 
+
+SEED_OUTCOME_VERBS = {
+    "created": "Created",
+    "updated": "Updated",
+    "unchanged": "Kept unchanged",
+}
 
 GIVE_SCENARIO_INPUTS = (
     "To give a scenario its inputs, open it in Bitfab and press Generate inputs, or "
@@ -1784,7 +1832,18 @@ def run_replay_cli(
         report_replay_progress, registry_on_item_finish, stderr
     )
 
-    if concurrency is not None and concurrency.primitive == "process":
+    own_replay_options = inspect.getattr_static(
+        registration.fn, "_bitfab_replay_options", None
+    )
+    if own_replay_options is not None:
+        options = own_replay_options(options)
+        concurrency = options.get("concurrency")
+
+    if (
+        concurrency is not None
+        and concurrency.primitive == "process"
+        and "process_launcher" not in options
+    ):
         context = child_command_context()
         if context is None:
             raise ValueError(

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: execnb
-Version: 0.4.3
+Version: 0.4.4
 Summary: Execute notebook cells and capture their outputs without a Jupyter server
 Author-email: Jeremy Howard <j@fast.ai>
 License-Expression: Apache-2.0

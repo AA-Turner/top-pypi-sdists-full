@@ -105,6 +105,7 @@ _HOMES = {
     "OUTAGE_MIN_WINDOW": "probe.sdk.run.files.code_files",
     "CAPTURE_WINDOW": "probe.sdk.run.files.code_files",
     "CAPTURE_PUT_WORKERS": "probe.sdk.run.files.code_files",
+    "upload_capture_file": "probe.sdk.run.files.code_files",
     # probe.sdk.run.closing.heartbeat
     "math": "probe.sdk.run.closing.heartbeat",
     "random": "probe.sdk.run.closing.heartbeat",

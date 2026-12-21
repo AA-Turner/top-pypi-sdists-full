@@ -1,15 +1,18 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: aiocoap
-Version: 0.4.17
+Version: 0.4.18
 Summary: Python CoAP library
+Project-URL: Homepage, https://christian.amsuess.com/tools/aiocoap/
+Project-URL: Repository, https://codeberg.org/aiocoap/aiocoap
+Project-URL: Documentation, https://aiocoap.readthedocs.org/
+Project-URL: Changelog, https://codeberg.org/aiocoap/aiocoap/src/branch/main/NEWS.rst
+Project-URL: Issues, https://github.com/chrysn/aiocoap/issues/
 Author: the aiocoap contributors
 Author-email: Christian Amsüss <chrysn@fsfe.org>
 License-Expression: MIT AND BSD-3-Clause
-Project-URL: homepage, https://christian.amsuess.com/tools/aiocoap/
-Project-URL: repository, https://codeberg.org/aiocoap/aiocoap
-Project-URL: documentation, https://aiocoap.readthedocs.org/
-Project-URL: changelog, https://codeberg.org/aiocoap/aiocoap/src/branch/main/NEWS.rst
-Keywords: coap,asyncio,iot
+License-File: LICENSES/BSD-3-Clause.txt
+License-File: LICENSES/MIT.txt
+Keywords: asyncio,coap,iot
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Framework :: AsyncIO
 Classifier: Intended Audience :: Developers
@@ -20,46 +23,45 @@ Classifier: Topic :: Internet
 Classifier: Topic :: Security
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: System :: Networking
-Requires-Python: >=3.10
-Description-Content-Type: text/x-rst
-License-File: LICENSES/BSD-3-Clause.txt
-License-File: LICENSES/MIT.txt
+Requires-Python: >=3.11
+Provides-Extra: all
+Requires-Dist: cbor-diag; extra == 'all'
+Requires-Dist: cbor2<5.8; extra == 'all'
+Requires-Dist: colorlog; extra == 'all'
+Requires-Dist: cryptography>=2.5; extra == 'all'
+Requires-Dist: dtlssocket>=0.1.18; (platform_system != 'Emscripten') and extra == 'all'
+Requires-Dist: filelock; extra == 'all'
+Requires-Dist: ge25519; extra == 'all'
+Requires-Dist: lakers-python<0.7,>=0.6.2; extra == 'all'
+Requires-Dist: pygments; extra == 'all'
+Requires-Dist: pyserial-asyncio<0.7,>=0.6; (platform_system != 'Emscripten') and extra == 'all'
+Requires-Dist: websockets<16,>=13; (platform_system != 'Emscripten') and extra == 'all'
+Provides-Extra: docs
+Requires-Dist: jupyterlab-widgets; extra == 'docs'
+Requires-Dist: jupyterlite-pyodide-kernel>=0.7.0a2; extra == 'docs'
+Requires-Dist: jupyterlite-sphinx>=0.22; extra == 'docs'
+Requires-Dist: sphinx-argparse; extra == 'docs'
+Requires-Dist: sphinx>=5; extra == 'docs'
 Provides-Extra: linkheader
 Provides-Extra: oscore
-Requires-Dist: cbor2; extra == "oscore"
-Requires-Dist: cryptography>=2.5; extra == "oscore"
-Requires-Dist: filelock; extra == "oscore"
-Requires-Dist: ge25519; extra == "oscore"
-Requires-Dist: lakers-python<0.7,>=0.6; extra == "oscore"
-Requires-Dist: cbor-diag; extra == "oscore"
-Provides-Extra: tinydtls
-Requires-Dist: DTLSSocket>=0.1.18; extra == "tinydtls"
-Provides-Extra: ws
-Requires-Dist: websockets<16,>=13; platform_system != "Emscripten" and extra == "ws"
+Requires-Dist: cbor-diag; extra == 'oscore'
+Requires-Dist: cbor2<5.8; extra == 'oscore'
+Requires-Dist: cryptography>=2.5; extra == 'oscore'
+Requires-Dist: filelock; extra == 'oscore'
+Requires-Dist: ge25519; extra == 'oscore'
+Requires-Dist: lakers-python<0.7,>=0.6.2; extra == 'oscore'
 Provides-Extra: prettyprint
-Requires-Dist: cbor2; extra == "prettyprint"
-Requires-Dist: pygments>=2.1; extra == "prettyprint"
-Requires-Dist: cbor-diag; extra == "prettyprint"
-Requires-Dist: colorlog; extra == "prettyprint"
-Provides-Extra: docs
-Requires-Dist: sphinx>=5; extra == "docs"
-Requires-Dist: sphinx-argparse; extra == "docs"
-Requires-Dist: jupyterlite-sphinx>=0.22; extra == "docs"
-Requires-Dist: jupyterlite-pyodide-kernel>=0.7.0a2; extra == "docs"
-Requires-Dist: jupyterlab_widgets; extra == "docs"
-Provides-Extra: all
-Requires-Dist: cbor2; extra == "all"
-Requires-Dist: cryptography>=2.5; extra == "all"
-Requires-Dist: filelock; extra == "all"
-Requires-Dist: ge25519; extra == "all"
-Requires-Dist: lakers-python<0.7,>=0.6; extra == "all"
-Requires-Dist: DTLSSocket>=0.1.18; platform_system != "Emscripten" and extra == "all"
-Requires-Dist: websockets<16,>=13; platform_system != "Emscripten" and extra == "all"
-Requires-Dist: cbor2; extra == "all"
-Requires-Dist: pygments; extra == "all"
-Requires-Dist: cbor-diag; extra == "all"
-Requires-Dist: colorlog; extra == "all"
-Dynamic: license-file
+Requires-Dist: cbor-diag; extra == 'prettyprint'
+Requires-Dist: cbor2<5.8; extra == 'prettyprint'
+Requires-Dist: colorlog; extra == 'prettyprint'
+Requires-Dist: pygments>=2.1; extra == 'prettyprint'
+Provides-Extra: slipmux
+Requires-Dist: pyserial-asyncio<0.7,>=0.6; extra == 'slipmux'
+Provides-Extra: tinydtls
+Requires-Dist: dtlssocket>=0.1.18; extra == 'tinydtls'
+Provides-Extra: ws
+Requires-Dist: websockets<16,>=13; (platform_system != 'Emscripten') and extra == 'ws'
+Description-Content-Type: text/x-rst
 
 .. meta::
   :copyright: SPDX-FileCopyrightText: Christian Amsüss and the aiocoap contributors
@@ -122,6 +124,7 @@ This library supports the following standards in full or partially:
   experimentation.)
 * RFC9528_ (EDHOC): Experimental and rudimentary support for configured peers
   using the lakers_ implementation.
+* slipmux-03_: Transporting CoAP over Serial (client-side only).
 
 If something described by one of the standards but not implemented, it is
 considered a bug; please file at the `github issue tracker`_. (If it's not on
@@ -138,12 +141,13 @@ the list or in the excluded items, file a wishlist item at the same location).
 .. _RFC9528: https://tools.ietf.org/html/rfc9528
 .. _draft-ietf-core-oscore-groupcomm-23: https://tools.ietf.org/html/draft-ietf-core-oscore-groupcomm-23
 .. _lakers: https://pypi.org/project/lakers-python/
+.. _slipmux-03: https://datatracker.ietf.org/doc/html/draft-bormann-t2trg-slipmux-03
 
 Dependencies
 ------------
 
-Basic aiocoap works out of the box on Python_ 3.10 or newer (also works on
-PyPy3_). For full support (DTLS, OSCORE and link-format handling) follow the
+Basic aiocoap works out of the box on Python_ 3.11 or newer (also works on
+PyPy3_). For full support (eg. DTLS, OSCORE and pretty-printing) follow the
 installation_ instructions as these require additional libraries.
 
 aiocoap provides different network backends for different platforms. The most
@@ -169,7 +173,7 @@ working on larger changes, please coordinate on the issue tracker.
 
 Security critical bugs may instead be reported in private to <chrysn@fsfe.org>
 (`PGP key`_) for coordinated disclosure; the maintainer reserves the right to
-publish fixes ahead of a planned embargo time at he deems suitable.
+publish fixes ahead of a planned embargo time as he deems suitable.
 
 Documentation is built using sphinx_ with ``python3 -m sphinx doc/ ${TARGET}``;
 hacks used there are described in ``./doc/README.doc``.

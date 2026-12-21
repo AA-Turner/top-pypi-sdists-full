@@ -7,6 +7,10 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .doc_ai_classify_category import DocAiClassifyCategory
 from .doc_ai_page_ranges import DocAiPageRanges
 from .doc_ai_review_policy import DocAiReviewPolicy
+from .doc_ai_split_config_attachment_policy import DocAiSplitConfigAttachmentPolicy
+from .doc_ai_split_config_blank_policy import DocAiSplitConfigBlankPolicy
+from .doc_ai_split_config_cover_policy import DocAiSplitConfigCoverPolicy
+from .doc_ai_split_config_special_pages import DocAiSplitConfigSpecialPages
 from .doc_ai_split_constraints import DocAiSplitConstraints
 
 
@@ -29,6 +33,25 @@ class DocAiSplitConfig(UniversalBaseModel):
     page_ranges: typing.Optional[DocAiPageRanges] = None
     constraints: typing.Optional[DocAiSplitConstraints] = None
     review_policy: typing.Optional[DocAiReviewPolicy] = None
+    special_pages: typing.Optional[DocAiSplitConfigSpecialPages] = pydantic.Field(default=None)
+    """
+    How cover, blank and attachment pages are handled. `attach` joins a cover to the next document and a blank or attachment page to the previous one. `separate` gives covers and blank pages their own segments and keeps attachments as their own segments. The per-role policies below override this.
+    """
+
+    cover_policy: typing.Optional[DocAiSplitConfigCoverPolicy] = pydantic.Field(default=None)
+    """
+    `attach_next` joins a cover page to the next document; `separate` keeps it as its own segment.
+    """
+
+    blank_policy: typing.Optional[DocAiSplitConfigBlankPolicy] = pydantic.Field(default=None)
+    """
+    `attach_previous` joins a blank page to the previous document; `separate` keeps it as its own segment; `exclude` leaves it out and lists it in `coverage.excluded_pages`. `exclude` is not available on every deployment and otherwise returns `422 UNSUPPORTED_CAPABILITY`.
+    """
+
+    attachment_policy: typing.Optional[DocAiSplitConfigAttachmentPolicy] = pydantic.Field(default=None)
+    """
+    `attach_previous` joins an attachment page to the previous document; `separate` keeps it as its own segment.
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

@@ -19,9 +19,11 @@ from bitfab.browserbase_web_data import (
     RecordedResponses,
     Redact,
     body_hash,
+    hashed_without_key,
     is_web_address,
     restore_fields_script,
     same_page,
+    unkeyed_body_hash,
     unpack,
     without_fragment,
 )
@@ -41,17 +43,30 @@ _NO_SOCKETS_SCRIPT = """(() => {
 
 
 class ReplayBrowser:
-    def __init__(self, web_data: dict[str, Any], redact: Redact | None = None) -> None:
+    def __init__(
+        self,
+        web_data: dict[str, Any],
+        redact: Redact | None = None,
+        body_key: bytes | None = None,
+        unkeyed_hash_redact: Redact | None = None,
+        ignores_hashes: bool = False,
+    ) -> None:
         self._redact = redact
+        self._body_key = body_key
+        self._unkeyed = hashed_without_key(web_data)
+        self._unkeyed_hash_redact = unkeyed_hash_redact or redact
         self._web_data = web_data
         self._page: dict[str, Any] = web_data.get("page") or {}
-        self._responses = RecordedResponses(web_data.get("responses") or [])
+        self._responses = RecordedResponses(
+            web_data.get("responses") or [], ignores_hashes
+        )
+        self.ignores_hashes = ignores_hashes
         self._connection: CdpConnection | None = None
         self._targets = BrowserTargets(self._commands)
         self._loaded = asyncio.Event()
         self._last_request = 0.0
         self._serves_snapshot = False
-        self.unrecorded: list[dict[str, str]] = []
+        self.unrecorded: list[dict[str, Any]] = []
         self.unrecorded_count = 0
         self.started_from = "blank"
 
@@ -177,6 +192,11 @@ class ReplayBrowser:
             unpack(html).decode("utf-8"), self._redacted(state.html)
         )
 
+    def _request_hash(self, body: str | None) -> str | None:
+        if self._unkeyed:
+            return unkeyed_body_hash(body, self._unkeyed_hash_redact)
+        return body_hash(body, self._redact, self._body_key)
+
     def _redacted(self, text: str) -> str:
         return self._redact(text) if self._redact else text
 
@@ -229,16 +249,17 @@ class ReplayBrowser:
         found = self._responses.find(
             request["method"],
             self._redacted(url),
-            body_hash(request.get("postData"), self._redact),
+            self._request_hash(request.get("postData")),
         )
-        if found is not None:
+        if found is not None and not found.get("bodySkipped"):
             return _fulfilled(found["status"], found["headers"], unpack(found["body"]))
-        if kind in RECORDED_TYPES:
+        if kind in RECORDED_TYPES or found is not None:
             self.unrecorded_count += 1
             if len(self.unrecorded) < MAX_LISTED_REQUESTS:
-                self.unrecorded.append(
-                    {"method": request["method"], "url": self._redacted(url)}
-                )
+                listed = {"method": request["method"], "url": self._redacted(url)}
+                if found is not None:
+                    listed["bodySkipped"] = True
+                self.unrecorded.append(listed)
         return "Fetch.failRequest", {"errorReason": "BlockedByClient"}
 
 

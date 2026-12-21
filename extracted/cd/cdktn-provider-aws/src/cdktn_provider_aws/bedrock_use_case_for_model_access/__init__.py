@@ -1,7 +1,7 @@
 r'''
 # `aws_bedrock_use_case_for_model_access`
 
-Refer to the Terraform Registry for docs: [`aws_bedrock_use_case_for_model_access`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_use_case_for_model_access).
+Refer to the Terraform Registry for docs: [`aws_bedrock_use_case_for_model_access`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_use_case_for_model_access).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class BedrockUseCaseForModelAccess(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.bedrockUseCaseForModelAccess.BedrockUseCaseForModelAccess",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_use_case_for_model_access aws_bedrock_use_case_for_model_access}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_use_case_for_model_access aws_bedrock_use_case_for_model_access}.'''
 
     def __init__(
         self,
@@ -64,11 +64,11 @@ class BedrockUseCaseForModelAccess(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_use_case_for_model_access aws_bedrock_use_case_for_model_access} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_use_case_for_model_access aws_bedrock_use_case_for_model_access} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param form_data: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_use_case_for_model_access#form_data BedrockUseCaseForModelAccess#form_data}.
+        :param form_data: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_use_case_for_model_access#form_data BedrockUseCaseForModelAccess#form_data}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -107,7 +107,7 @@ class BedrockUseCaseForModelAccess(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the BedrockUseCaseForModelAccess to import.
-        :param import_from_id: The id of the existing BedrockUseCaseForModelAccess that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_use_case_for_model_access#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing BedrockUseCaseForModelAccess that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_use_case_for_model_access#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the BedrockUseCaseForModelAccess to import is found.
         '''
         if __debug__:
@@ -185,7 +185,7 @@ class BedrockUseCaseForModelAccessConfig(_cdktn_78ede62e.TerraformMetaArguments)
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param form_data: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_use_case_for_model_access#form_data BedrockUseCaseForModelAccess#form_data}.
+        :param form_data: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_use_case_for_model_access#form_data BedrockUseCaseForModelAccess#form_data}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -285,7 +285,7 @@ class BedrockUseCaseForModelAccessConfig(_cdktn_78ede62e.TerraformMetaArguments)
 
     @builtins.property
     def form_data(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/bedrock_use_case_for_model_access#form_data BedrockUseCaseForModelAccess#form_data}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/bedrock_use_case_for_model_access#form_data BedrockUseCaseForModelAccess#form_data}.'''
         result = self._values.get("form_data")
         assert result is not None, "Required property 'form_data' is missing"
         return typing.cast(builtins.str, result)

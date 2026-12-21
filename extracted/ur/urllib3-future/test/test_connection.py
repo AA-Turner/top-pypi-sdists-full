@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 
+from urllib3._collections import HTTPHeaderDict
 from urllib3.backend import HttpVersion
 from urllib3.backend.hface import HfaceBackend
 from urllib3.connection import (  # type: ignore[attr-defined]
@@ -46,6 +47,25 @@ def test_protocol_factory_missing_implementation() -> None:
     with pytest.raises(NotImplementedError, match="cannot be loaded") as exc:
         HTTPProtocolFactory.new(HTTP1Protocol, implementation="not_installed")  # type: ignore[type-abstract]
     assert isinstance(exc.value.__cause__, ImportError)
+
+
+def test_http2_flow_control_after_peer_reset() -> None:
+    protocol = HTTP2ProtocolHyperImpl()
+    protocol.submit_headers(
+        1,
+        [
+            (b":method", b"GET"),
+            (b":scheme", b"https"),
+            (b":authority", b"localhost"),
+            (b":path", b"/"),
+        ],
+    )
+    # RST_STREAM(CANCEL) on stream 1.
+    protocol.bytes_received(bytes.fromhex("000004 03 00 00000001 00000008"))
+    assert protocol.has_pending_event(stream_id=1)
+    with pytest.raises(protocol.exceptions()):
+        protocol.should_wait_remote_flow_control(1, 1)
+    assert not protocol.has_pending_event(stream_id=1)
 
 
 @pytest.mark.skipif(
@@ -125,6 +145,15 @@ class TestConnection:
     """
     Tests in this suite should not make any network requests or connections.
     """
+
+    def test_unix_peer_is_not_an_ip_destination(self) -> None:
+        conn = HTTPConnection("localhost")
+        sock = mock.Mock(spec=socket.socket, type=socket.SOCK_STREAM)
+        sock.getpeername.return_value = "/tmp/app.sock"
+        conn.sock = sock
+        conn._post_conn()
+        assert conn.conn_info is not None
+        assert conn.conn_info.destination_address is None
 
     def test_idle_quic_connection_drains_read_ahead_before_polling(self) -> None:
         conn = HfaceBackend("localhost")
@@ -236,6 +265,27 @@ class TestConnection:
             conn._upgrade()
 
         probe.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "alt_svc, expected",
+        (
+            ('h3="foo"', None),
+            ('h3="443"', None),
+            ('h3="example.com:1:443"', None),
+            ('h3="foo", h3=":443"', ("", 443)),
+            ('h3="example.com:1:443", h3="example.com:8443"', ("example.com", 8443)),
+            ('h3=":443"', ("", 443)),
+        ),
+    )
+    def test_alt_svc_probe_skips_malformed_authority(
+        self, alt_svc: str, expected: tuple[str, int] | None
+    ) -> None:
+        conn = HfaceBackend("example.com")
+        conn._response = SimpleNamespace(  # type: ignore[assignment]
+            msg=HTTPHeaderDict({"alt-svc": alt_svc})
+        )
+
+        assert conn._HfaceBackend__altsvc_probe(svc="h3") == expected  # type: ignore[attr-defined]
 
     def test_match_hostname_no_cert(self) -> None:
         cert = None

@@ -10,14 +10,18 @@ normalization and the authoritative ``spec_hash`` remain server-owned.
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, Callable
 
 from google.protobuf import json_format
 
 from ._pb import template_pb
 from .secret_files import RuntimeSecretFile, valid_secret_files
+from .template_context import LocalContext
 from .errors import TemplateSpecValidationError
 
 SPEC_VERSION = "tenki.template.v1"
@@ -101,6 +105,7 @@ def _valid_user(user: str) -> bool:
     if len(user) > 32 or not _USER_RE.fullmatch(user):
         return False
     return not user[0].isdigit() or int(user) <= 2147483647
+_CONTEXT_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def _enum(value: str, table: Mapping[str, int], field: str) -> int:
@@ -258,35 +263,121 @@ class TemplateSpec:
     and owns canonical hashing (no local ``hash()``).
     """
 
-    __slots__ = ("_proto",)
+    __slots__ = ("_proto", "_local")
 
     def __init__(self) -> None:
         proto = template_pb.TemplateBuildSpec(spec_version=SPEC_VERSION)
         proto.base.image = _DEFAULT_BASE_IMAGE
         self._proto = proto
+        self._local: LocalContext | None = None
 
     @classmethod
-    def _wrap(cls, proto) -> "TemplateSpec":
+    def _wrap(cls, proto, local: LocalContext | None = None) -> "TemplateSpec":
         spec = cls.__new__(cls)
         spec._proto = proto
+        spec._local = local
         return spec
 
     def _evolve(self, mutate: Callable) -> "TemplateSpec":
         proto = template_pb.TemplateBuildSpec()
         proto.CopyFrom(self._proto)
         mutate(proto)
-        return TemplateSpec._wrap(proto)
+        return TemplateSpec._wrap(proto, self._local)
+
+    def _with_local(self, mutate: Callable, local: LocalContext | None) -> "TemplateSpec":
+        spec = self._evolve(mutate)
+        spec._local = local
+        return spec
 
     # Base selection (exactly one of image / template / snapshot)
 
     def from_image(self, image: Any) -> "TemplateSpec":
-        """Base on a Luxor-managed image ID or registry ref (or an Image)."""
+        """Base on a Luxor-managed image ID or registry ref (or an Image).
+
+        See ``from_container_image`` for OCI images.
+        """
         ref = _image_ref(image)
 
         def mutate(p):
             p.base.image = ref
 
         return self._evolve(mutate)
+
+    def from_container_image(
+        self,
+        ref: str,
+        *,
+        platform: str | None = None,
+        user: str | None = None,
+        env: Mapping[str, str] | None = None,
+        credential: Any = None,
+    ) -> "TemplateSpec":
+        """Base on an OCI image such as ``ubuntu:24.04``; the build pins tags to a digest.
+
+        Steps, exec and the start command run as the image's USER (or ``user``:
+        a name, uid, name:group or uid:gid) with its ENV and WORKDIR. ``env`` adds
+        to the image's ENV, replacing variables of the same name, for build steps,
+        the start command and every command run in the sandbox.
+        ``platform`` must be ``linux/amd64``, the only supported platform.
+        ``credential`` is the registry credential (or its ID) to pull a private
+        image with; omitted uses the workspace's credential for the image's
+        registry, if any.
+        """
+        credential_id = _resource_id(credential, "credential") if credential else ""
+
+        def mutate(p):
+            p.base.container_image.CopyFrom(
+                template_pb.TemplateContainerImage(
+                    ref=ref.strip(),
+                    platform=(platform or "").strip(),
+                    user=(user or "").strip(),
+                    env=dict(env or {}),
+                    credential_id=credential_id,
+                )
+            )
+
+        return self._evolve(mutate)
+
+    def from_dockerfile(
+        self,
+        path_or_content: str,
+        *,
+        context: str | os.PathLike[str] | None = None,
+        build_args: Mapping[str, str] | None = None,
+        credential: Any = None,
+    ) -> "TemplateSpec":
+        """Build from a single-stage Dockerfile, given as a path or as its text.
+
+        FROM becomes the container image base, RUN, COPY, ADD and WORKDIR run in
+        order with the USER and ENV in effect, and CMD or ENTRYPOINT becomes the
+        start command. ``context`` is the directory COPY and ADD read, uploaded
+        when the template is created or updated; omitted, it is the Dockerfile's
+        directory, or the current directory for Dockerfile text, when the
+        Dockerfile has COPY or ADD. ``build_args`` set ARG values and are stored
+        with the template: pass secrets as build secrets instead. ``credential``
+        is the registry credential (or its ID) to pull a private FROM image
+        with; omitted uses the workspace's credential for the image's registry,
+        if any. The server rejects instructions it cannot translate, naming
+        their line.
+        """
+        content, directory = _read_dockerfile(path_or_content)
+        credential_id = _resource_id(credential, "credential") if credential else ""
+
+        def mutate(p):
+            p.ClearField("base")
+            p.ClearField("context")
+            p.dockerfile.CopyFrom(
+                template_pb.TemplateDockerfile(
+                    content=content, build_args=dict(build_args or {}), credential_id=credential_id
+                )
+            )
+
+        local = None
+        if context is not None:
+            local = LocalContext(dir=os.fspath(context))
+        elif _dockerfile_reads_context(content):
+            local = LocalContext(dir=directory)
+        return self._with_local(mutate, local)
 
     def from_template(self, template: Any) -> "TemplateSpec":
         """Base on a parent template (resource object or ID)."""
@@ -345,7 +436,53 @@ class TemplateSpec:
             if ignore:
                 p.context.ignore.extend(ignore)
 
-        return self._evolve(mutate)
+        return self._with_local(mutate, None)
+
+    def with_local_context(self, local: LocalContext) -> "TemplateSpec":
+        """Set the directory for copy steps.
+
+        Create and update skip the upload when there are no explicit paths, copy sources or Dockerfile context.
+        """
+        if not isinstance(local, LocalContext):
+            raise TypeError("with_local_context expects a LocalContext")
+
+        def mutate(p):
+            if not p.context.source.HasField("upload"):
+                p.ClearField("context")
+
+        return self._with_local(mutate, local)
+
+    def with_uploaded_context(self, sha256: str) -> "TemplateSpec":
+        """Use an archive already uploaded with ``templates.upload_context`` as the build context."""
+        digest = sha256.strip()
+
+        def mutate(p):
+            if not p.context.source.HasField("upload"):
+                p.ClearField("context")
+            p.context.source.upload.sha256 = digest
+
+        return self._with_local(mutate, None)
+
+    def local_context_to_upload(self) -> LocalContext | None:
+        """The local directory ``templates.create`` and ``templates.update`` upload for this spec.
+
+        That is the one set with ``with_local_context``, or the current directory
+        when copy steps have no other context; ``None`` when nothing is uploaded.
+        """
+        sources = tuple(
+            step.copy.src for step in self._proto.steps if step.WhichOneof("operation") == "copy"
+        )
+        if self._local is not None:
+            local = self._local
+        elif not self._proto.HasField("context") and sources:
+            local = LocalContext()
+        else:
+            return None
+        if local.paths:
+            return local
+        if not sources and _dockerfile_reads_context(self._proto.dockerfile.content):
+            sources = (".",)
+        return replace(local, paths=sources) if sources else None
 
     def user(self, user: str) -> "TemplateSpec":
         """Set the default user of sessions from this template.
@@ -409,7 +546,12 @@ class TemplateSpec:
         return self._evolve(mutate)
 
     def copy(self, src: str, dest: str, *, name: str | None = None) -> "TemplateSpec":
-        """Copy from the Git context (relative ``src``) to absolute ``dest``."""
+        """Copy from the build context (relative ``src``) to absolute ``dest``.
+
+        Without ``with_git_context`` or ``with_uploaded_context``, ``src`` is read
+        from the local directory (see ``with_local_context``), which is uploaded
+        when the template is created or updated.
+        """
 
         def mutate(p):
             step = p.steps.add()
@@ -543,13 +685,78 @@ class TemplateSpec:
         ``checks``. ``snapshot_mode`` (``"filesystem"``/``"memory"``) is only
         valid with ``run_at="build"``.
         """
+        return self._set_start(
+            lambda start: _set_command(start, command, "start"),
+            run_at=run_at,
+            workdir=workdir,
+            restart_policy=restart_policy,
+            ready_when=ready_when,
+            snapshot_mode=snapshot_mode,
+            stop_grace_seconds=stop_grace_seconds,
+            secret_policies=secret_policies,
+            secret_env=secret_env,
+            secret_files=secret_files,
+            variable_env=variable_env,
+        )
+
+    def start_from_image(
+        self,
+        *,
+        run_at: str | None = None,
+        workdir: str | None = None,
+        restart_policy: str | None = None,
+        ready_when: Any | None = None,
+        snapshot_mode: str | None = None,
+        stop_grace_seconds: int | None = None,
+        secret_policies: Sequence[str] | None = None,
+        secret_env: Mapping[str, str] | None = None,
+        secret_files: Sequence[RuntimeSecretFile] | None = None,
+        variable_env: Mapping[str, str] | None = None,
+    ) -> "TemplateSpec":
+        """Run the container image's ENTRYPOINT and CMD as the start command.
+
+        The base must be a container image. Options are those of :meth:`start`.
+        """
+
+        def from_image(start) -> None:
+            start.from_image = True
+
+        return self._set_start(
+            from_image,
+            run_at=run_at,
+            workdir=workdir,
+            restart_policy=restart_policy,
+            ready_when=ready_when,
+            snapshot_mode=snapshot_mode,
+            stop_grace_seconds=stop_grace_seconds,
+            secret_policies=secret_policies,
+            secret_env=secret_env,
+            secret_files=secret_files,
+            variable_env=variable_env,
+        )
+
+    def _set_start(
+        self,
+        set_entrypoint,
+        *,
+        run_at: str | None,
+        workdir: str | None,
+        restart_policy: str | None,
+        ready_when: Any | None,
+        snapshot_mode: str | None,
+        stop_grace_seconds: int | None,
+        secret_policies: Sequence[str] | None,
+        secret_env: Mapping[str, str] | None,
+        secret_files: Sequence[RuntimeSecretFile] | None,
+        variable_env: Mapping[str, str] | None,
+    ) -> "TemplateSpec":
         options = self._runtime_options(
             run_at, restart_policy, ready_when, snapshot_mode, stop_grace_seconds
         )
 
         def mutate(p):
             p.runtime.ClearField("entrypoint")
-            _set_command(p.runtime.start, command, "start")
+            set_entrypoint(p.runtime.start)
             if workdir is not None:
                 p.runtime.start.workdir = workdir
             options(p.runtime)
@@ -773,6 +980,20 @@ class TemplateSpec:
             raise TemplateSpecValidationError([_SPEC_VERSION_MESSAGE])
         return cls._wrap(proto)
 
+    def _validate_for_submission(self) -> None:
+        self.validate()
+        if (
+            self._local is None
+            and not self._proto.HasField("context")
+            and _dockerfile_reads_context(self._proto.dockerfile.content)
+        ):
+            raise TemplateSpecValidationError(
+                [
+                    "context: Dockerfile COPY and ADD require a build context. "
+                    "Use with_local_context or with_uploaded_context after importing the spec."
+                ]
+            )
+
     def validate(self) -> None:
         """Aggregate local validation; raises TemplateSpecValidationError.
 
@@ -785,10 +1006,14 @@ class TemplateSpec:
             raise TemplateSpecValidationError(violations)
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, TemplateSpec) and self._proto == other._proto
+        return (
+            isinstance(other, TemplateSpec)
+            and self._proto == other._proto
+            and self._local == other._local
+        )
 
     def __hash__(self) -> int:  # frozen-value semantics for use in sets/dicts
-        return hash(self._proto.SerializeToString(deterministic=True))
+        return hash((self._proto.SerializeToString(deterministic=True), self._local))
 
     def __repr__(self) -> str:
         return f"TemplateSpec({json.dumps(self.to_dict(), sort_keys=True)})"
@@ -876,10 +1101,23 @@ def _validate_spec(p) -> list[str]:
         out.append(_SPEC_VERSION_MESSAGE)
 
     base = p.base.WhichOneof("source")
+    if p.HasField("dockerfile"):
+        if p.steps:
+            out.append("steps: steps cannot be combined with a Dockerfile: its RUN, COPY and ADD instructions are the steps")
+        if p.workdir:
+            out.append("workdir: workdir cannot be combined with a Dockerfile: use WORKDIR")
+        if p.context.source.HasField("git"):
+            out.append("context.source.git: a Dockerfile reads an uploaded build context, not a Git context")
+        _validate_dockerfile(out, p.dockerfile)
     if base is None:
-        out.append("base: exactly one base source is required")
+        if not p.HasField("dockerfile"):
+            out.append("base: exactly one base source is required")
     elif base == "image" and not p.base.image:
         out.append("base.image: is required")
+    elif base == "container_image":
+        if not p.base.container_image.ref.strip():
+            out.append("base.container_image.ref: container image reference cannot be empty")
+        _validate_container_image_env(out, p.base.container_image.env)
     elif base == "template_id" and not _UUID_RE.match(p.base.template_id):
         out.append("base.template_id: must be a UUID")
     elif base == "snapshot_id" and not _UUID_RE.match(p.base.snapshot_id):
@@ -891,14 +1129,21 @@ def _validate_spec(p) -> list[str]:
 
     if p.HasField("context"):
         ctx = p.context
-        if not ctx.HasField("source") or ctx.source.WhichOneof("source") is None:
-            out.append("context.source: a Git context source is required")
-        else:
+        source = ctx.source.WhichOneof("source") if ctx.HasField("source") else None
+        if source == "git":
             git = ctx.source.git
             if not git.repo or len(git.repo) > 4096:
                 out.append("context.source.git.repo: must be 1-4096 characters")
             if not git.ref or len(git.ref) > 1024:
                 out.append("context.source.git.ref: must be 1-1024 characters")
+        elif source == "upload":
+            if not _CONTEXT_SHA256_RE.fullmatch(ctx.source.upload.sha256):
+                out.append(
+                    "context.source.upload.sha256: uploaded context SHA-256 must be"
+                    " 64 lowercase hex characters"
+                )
+        else:
+            out.append("context.source: a Git or uploaded context source is required")
         checkout = ctx.checkout
         _check_path(out, checkout.dest, "context.checkout.dest", required=False)
         if checkout.HasField("name"):
@@ -917,10 +1162,6 @@ def _validate_spec(p) -> list[str]:
 
     if len(p.steps) > 256:
         out.append("steps: at most 256 steps")
-    if any(step.WhichOneof("operation") == "copy" for step in p.steps) and not p.HasField(
-        "context"
-    ):
-        out.append("steps: copy steps require a Git context")
     for i, step in enumerate(p.steps):
         field = f"steps[{i}]"
         if step.HasField("name") and not 1 <= len(step.name) <= 128:
@@ -976,7 +1217,7 @@ def _validate_spec(p) -> list[str]:
                     )
 
     if p.HasField("runtime"):
-        _validate_runtime(out, p.runtime)
+        _validate_runtime(out, p.runtime, p.base)
 
     if p.HasField("resources"):
         res = p.resources
@@ -994,7 +1235,130 @@ def _validate_spec(p) -> list[str]:
     return out
 
 
-def _validate_runtime(out: list[str], runtime) -> None:
+_MAX_DOCKERFILE_BYTES = 262144
+_DOCKERFILE_DIRECTIVE = re.compile(r"^#\s*(syntax|check|escape)\s*=\s*(.+)$", re.IGNORECASE | re.ASCII)
+_CONTEXT_INSTRUCTION = re.compile(r"^(COPY|ADD)[ \t\v\f\r]", re.IGNORECASE)
+_RUN_HEREDOC = re.compile(
+    r"""^RUN\s+(?:--(?:''|"")*\s+)?<<(-?)["']?([^<"' \t\f\r]+)["']?$""", re.IGNORECASE
+)
+
+_SHELL_LITERAL = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''')
+_HEREDOC_WORD = re.compile(r"\s[0-9]*<<[^<\s]")
+
+
+def _dockerfile_reads_context(content: str) -> bool:
+    """Match logical instructions and the single whole-command RUN heredoc supported by the server."""
+    escape = "\\"
+    directives = True
+    parts: list[str] = []
+    terminator = ""
+    chomp = False
+    for raw in content.removeprefix("\ufeff").split("\n"):
+        line = raw.rstrip("\r")
+        if terminator:
+            if (line.lstrip("\t") if chomp else line) == terminator:
+                terminator = ""
+            continue
+
+        trimmed = line.strip()
+        if directives:
+            directive = _DOCKERFILE_DIRECTIVE.match(trimmed)
+            directives = directive is not None
+            if directive and directive[1].lower() == "escape" and directive[2] == "`":
+                escape = "`"
+        if not trimmed or trimmed.startswith("#"):
+            continue
+        line = line.rstrip(" \t")
+        if line.endswith(escape) and not line.endswith(escape * 2):
+            parts.append(line[:-1])
+            continue
+        parts.append(line)
+        command = "".join(parts).strip()
+        parts.clear()
+        if _CONTEXT_INSTRUCTION.match(command):
+            return True
+        if marker := _RUN_HEREDOC.match(command):
+            chomp, terminator = marker[1] == "-", marker[2]
+        elif command[:3].upper() == "RUN" and "<<" in command:
+            # The server rejects embedded heredocs. Never infer an upload from their bodies.
+            if _HEREDOC_WORD.search(_SHELL_LITERAL.sub("_", command)):
+                return False
+    return _CONTEXT_INSTRUCTION.match("".join(parts).strip()) is not None
+
+
+def _read_dockerfile(path_or_content: str) -> tuple[str, str | None]:
+    """Read regular files and treat missing paths and directories as inline text."""
+    if "\n" in path_or_content or "\r" in path_or_content:
+        return path_or_content, None
+    try:
+        info = os.stat(path_or_content)
+    except FileNotFoundError:
+        return path_or_content, None
+    except (OSError, ValueError) as exc:
+        raise TemplateSpecValidationError([f"dockerfile: cannot read {path_or_content}: {exc}"]) from exc
+    if stat.S_ISDIR(info.st_mode):
+        return path_or_content, None
+
+    too_large = f"dockerfile: {path_or_content} is larger than {_MAX_DOCKERFILE_BYTES} bytes"
+
+    def check_file(info: os.stat_result) -> None:
+        if not stat.S_ISREG(info.st_mode):
+            raise TemplateSpecValidationError([f"dockerfile: {path_or_content} is not a regular file"])
+        if info.st_size > _MAX_DOCKERFILE_BYTES:
+            raise TemplateSpecValidationError([too_large])
+
+    def open_nonblocking(path: str, flags: int) -> int:
+        return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+    check_file(info)
+    try:
+        with open(path_or_content, "rb", buffering=0, opener=open_nonblocking) as handle:
+            check_file(os.fstat(handle.fileno()))
+            data = bytearray()
+            while chunk := handle.read(_MAX_DOCKERFILE_BYTES + 1 - len(data)):
+                data.extend(chunk)
+                if len(data) > _MAX_DOCKERFILE_BYTES:
+                    raise TemplateSpecValidationError([too_large])
+    except OSError as exc:
+        raise TemplateSpecValidationError([f"dockerfile: cannot read {path_or_content}: {exc}"]) from exc
+    content = data.decode("utf-8")
+    return content, os.path.dirname(path_or_content) or "."
+
+
+def _validate_dockerfile(out: list[str], dockerfile) -> None:
+    if not dockerfile.content.strip():
+        out.append("dockerfile.content: Dockerfile content cannot be empty")
+    if len(dockerfile.content.encode()) > _MAX_DOCKERFILE_BYTES:
+        out.append(f"dockerfile.content: Dockerfile content supports at most {_MAX_DOCKERFILE_BYTES} bytes")
+    if len(dockerfile.build_args) > 64:
+        out.append("dockerfile.build_args: Dockerfile build args support at most 64 entries")
+    for key, value in dockerfile.build_args.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", key):
+            out.append(
+                f"dockerfile.build_args: build arg {json.dumps(key, ensure_ascii=False)} must match"
+                " [A-Za-z_][A-Za-z0-9_]* and be at most 128 characters"
+            )
+        if len(value.encode()) > 8192:
+            out.append(f"dockerfile.build_args: build arg {json.dumps(key, ensure_ascii=False)} supports at most 8192 bytes")
+
+
+def _validate_container_image_env(out: list[str], env: Mapping[str, str]) -> None:
+    if len(env) > 64:
+        out.append("base.container_image.env: at most 64 entries")
+    for key, value in env.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", key):
+            out.append(
+                f"base.container_image.env: name {key!r} must match"
+                " [A-Za-z_][A-Za-z0-9_]* and be at most 128 characters"
+            )
+        if len(value.encode()) > 8192 or "\0" in value:
+            out.append(
+                f"base.container_image.env: value for {key!r} must be at most"
+                " 8192 bytes without NUL"
+            )
+
+
+def _validate_runtime(out: list[str], runtime, base) -> None:
     if not valid_secret_files(runtime.secret_files, len(runtime.secret_env) + len(runtime.variable_env)):
         out.append("runtime.secret_files: invalid secret file declaration")
     if len(runtime.secret_env) > 64:
@@ -1021,7 +1385,12 @@ def _validate_runtime(out: list[str], runtime) -> None:
     if entrypoint is None:
         out.append("runtime: exactly one runtime entrypoint is required")
     elif entrypoint == "start":
-        _check_command_or_argv(out, runtime.start, "runtime.start")
+        if not runtime.start.from_image:
+            _check_command_or_argv(out, runtime.start, "runtime.start")
+        elif runtime.start.command or runtime.start.argv:
+            out.append("runtime.start: from_image cannot be combined with command or argv")
+        if runtime.start.from_image and base.WhichOneof("source") != "container_image":
+            out.append("runtime.start.from_image: requires a container image base")
         _check_path(out, runtime.start.workdir, "runtime.start.workdir", required=False)
     else:
         pc = runtime.process_compose

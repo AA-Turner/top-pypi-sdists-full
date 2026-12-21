@@ -3,6 +3,12 @@ from typing import Any, Callable, Optional, cast
 
 from ..akquant import OrderStatus, check_strategy_limits
 from ..log import build_log_extra, get_logger
+from ..order_rules import (
+    InstrumentRule,
+    quantity_rule_violation,
+    resolve_trade_state,
+    trade_state_reject_reason,
+)
 from ..pre_trade import evaluate_pre_trade_checks, take_pre_trade_exemption
 from ..utils.price import round_to_tick
 from .broker_event_adapter import StrategyOrder
@@ -614,6 +620,43 @@ class BrokerOrderSubmitter:
             )
             return None
 
+    def _trade_state_reject_reason(self, symbol: str) -> str | None:
+        """按当日交易状态(停牌等)预检, 可交易或无规则时返回 None."""
+        resolver = getattr(self._strategy, "_board_rules_resolver", None)
+        if resolver is None:
+            return None
+        try:
+            now = self._strategy.now
+        except Exception:
+            now = None
+        try:
+            state = resolve_trade_state(resolver, symbol, now)
+        except Exception:
+            return "Order rejected by trade state: state resolution failed"
+        return trade_state_reject_reason(state)
+
+    def _quantity_rule_reject_reason(
+        self, side: str, symbol: str, quantity: float
+    ) -> str | None:
+        """按标的的申报数量规则(min_quantity / quantity_step)预检, 合法返回 None."""
+        snapshots = getattr(self._strategy, "_instrument_snapshots", None) or {}
+        snapshot = snapshots.get(symbol)
+        if snapshot is None:
+            return None
+        min_raw = getattr(snapshot, "min_quantity", None)
+        step_raw = getattr(snapshot, "quantity_step", None)
+        if min_raw is None and step_raw is None:
+            return None
+        lot = float(getattr(snapshot, "lot_size", 1.0) or 1.0)
+        min_q = float(min_raw) if min_raw is not None else lot
+        step = float(step_raw) if step_raw is not None else lot
+        return quantity_rule_violation(
+            InstrumentRule(min_quantity=min_q, quantity_step=step),
+            side,
+            quantity,
+            lot_size=lot,
+        )
+
     def _run_pre_trade_checks(
         self,
         *,
@@ -636,6 +679,12 @@ class BrokerOrderSubmitter:
         ``order_type`` 是策略下单时写的委托类型(没写为 ``None``): 与回测同口径,
         没写时按是否给了 ``price`` / ``trigger_price`` 推断, 写了就照写的报给检查。
         """
+        state_reason = self._trade_state_reject_reason(symbol)
+        if state_reason is not None:
+            return state_reason
+        rule_reason = self._quantity_rule_reject_reason(side, symbol, quantity)
+        if rule_reason is not None:
+            return rule_reason
         checks = getattr(self._strategy, "_framework_pre_trade_checks", None)
         if not checks:
             return None

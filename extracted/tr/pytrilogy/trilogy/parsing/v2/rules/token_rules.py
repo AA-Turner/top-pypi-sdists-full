@@ -128,12 +128,11 @@ def PARSE_HASH_TYPE(token: SyntaxToken, context: RuleContext) -> str:
 
 
 def PARSE_WINDOW_TYPE_LEGACY(token: SyntaxToken, context: RuleContext) -> WindowType:
-    return WindowType(token.value.strip())
+    return WindowType(token.value.strip().lower())
 
 
 def PARSE_WINDOW_TYPE_SQL(token: SyntaxToken, context: RuleContext) -> WindowType:
-    name = token.value.strip().rstrip("(").strip()
-    return WindowType(name)
+    return WindowType(token.value.strip().rstrip("(").strip().lower())
 
 
 def PARSE_ORDER_IDENTIFIER(token: SyntaxToken, context: RuleContext) -> str:

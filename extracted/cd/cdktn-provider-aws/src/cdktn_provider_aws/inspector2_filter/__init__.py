@@ -1,7 +1,7 @@
 r'''
 # `aws_inspector2_filter`
 
-Refer to the Terraform Registry for docs: [`aws_inspector2_filter`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter).
+Refer to the Terraform Registry for docs: [`aws_inspector2_filter`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class Inspector2Filter(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2Filter",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter aws_inspector2_filter}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter aws_inspector2_filter}.'''
 
     def __init__(
         self,
@@ -70,17 +70,17 @@ class Inspector2Filter(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter aws_inspector2_filter} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter aws_inspector2_filter} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#action Inspector2Filter#action}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#name Inspector2Filter#name}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#description Inspector2Filter#description}.
-        :param filter_criteria: filter_criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#filter_criteria Inspector2Filter#filter_criteria}
-        :param reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#reason Inspector2Filter#reason}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#region Inspector2Filter#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#tags Inspector2Filter#tags}.
+        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#action Inspector2Filter#action}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#name Inspector2Filter#name}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#description Inspector2Filter#description}.
+        :param filter_criteria: filter_criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#filter_criteria Inspector2Filter#filter_criteria}
+        :param reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#reason Inspector2Filter#reason}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#region Inspector2Filter#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#tags Inspector2Filter#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -125,7 +125,7 @@ class Inspector2Filter(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the Inspector2Filter to import.
-        :param import_from_id: The id of the existing Inspector2Filter that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing Inspector2Filter that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the Inspector2Filter to import is found.
         '''
         if __debug__:
@@ -355,13 +355,13 @@ class Inspector2FilterConfig(_cdktn_78ede62e.TerraformMetaArguments):
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#action Inspector2Filter#action}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#name Inspector2Filter#name}.
-        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#description Inspector2Filter#description}.
-        :param filter_criteria: filter_criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#filter_criteria Inspector2Filter#filter_criteria}
-        :param reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#reason Inspector2Filter#reason}.
-        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#region Inspector2Filter#region}
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#tags Inspector2Filter#tags}.
+        :param action: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#action Inspector2Filter#action}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#name Inspector2Filter#name}.
+        :param description: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#description Inspector2Filter#description}.
+        :param filter_criteria: filter_criteria block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#filter_criteria Inspector2Filter#filter_criteria}
+        :param reason: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#reason Inspector2Filter#reason}.
+        :param region: Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#region Inspector2Filter#region}
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#tags Inspector2Filter#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -478,21 +478,21 @@ class Inspector2FilterConfig(_cdktn_78ede62e.TerraformMetaArguments):
 
     @builtins.property
     def action(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#action Inspector2Filter#action}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#action Inspector2Filter#action}.'''
         result = self._values.get("action")
         assert result is not None, "Required property 'action' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#name Inspector2Filter#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#name Inspector2Filter#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def description(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#description Inspector2Filter#description}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#description Inspector2Filter#description}.'''
         result = self._values.get("description")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -502,14 +502,14 @@ class Inspector2FilterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteria"]]]:
         '''filter_criteria block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#filter_criteria Inspector2Filter#filter_criteria}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#filter_criteria Inspector2Filter#filter_criteria}
         '''
         result = self._values.get("filter_criteria")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteria"]]], result)
 
     @builtins.property
     def reason(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#reason Inspector2Filter#reason}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#reason Inspector2Filter#reason}.'''
         result = self._values.get("reason")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -517,14 +517,14 @@ class Inspector2FilterConfig(_cdktn_78ede62e.TerraformMetaArguments):
     def region(self) -> typing.Optional[builtins.str]:
         '''Region where this resource will be `managed <https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints>`_. Defaults to the Region set in the `provider configuration <https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference>`_.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#region Inspector2Filter#region}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#region Inspector2Filter#region}
         '''
         result = self._values.get("region")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#tags Inspector2Filter#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#tags Inspector2Filter#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 
@@ -644,52 +644,52 @@ class Inspector2FilterFilterCriteria:
         vulnerable_packages: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Inspector2FilterFilterCriteriaVulnerablePackages", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param aws_account_id: aws_account_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#aws_account_id Inspector2Filter#aws_account_id}
-        :param code_repository_project_name: code_repository_project_name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_repository_project_name Inspector2Filter#code_repository_project_name}
-        :param code_repository_provider_type: code_repository_provider_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_repository_provider_type Inspector2Filter#code_repository_provider_type}
-        :param code_vulnerability_detector_name: code_vulnerability_detector_name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_vulnerability_detector_name Inspector2Filter#code_vulnerability_detector_name}
-        :param code_vulnerability_detector_tags: code_vulnerability_detector_tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_vulnerability_detector_tags Inspector2Filter#code_vulnerability_detector_tags}
-        :param code_vulnerability_file_path: code_vulnerability_file_path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_vulnerability_file_path Inspector2Filter#code_vulnerability_file_path}
-        :param component_id: component_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#component_id Inspector2Filter#component_id}
-        :param component_type: component_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#component_type Inspector2Filter#component_type}
-        :param ec2_instance_image_id: ec2_instance_image_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ec2_instance_image_id Inspector2Filter#ec2_instance_image_id}
-        :param ec2_instance_subnet_id: ec2_instance_subnet_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ec2_instance_subnet_id Inspector2Filter#ec2_instance_subnet_id}
-        :param ec2_instance_vpc_id: ec2_instance_vpc_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ec2_instance_vpc_id Inspector2Filter#ec2_instance_vpc_id}
-        :param ecr_image_architecture: ecr_image_architecture block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_architecture Inspector2Filter#ecr_image_architecture}
-        :param ecr_image_hash: ecr_image_hash block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_hash Inspector2Filter#ecr_image_hash}
-        :param ecr_image_in_use_count: ecr_image_in_use_count block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_in_use_count Inspector2Filter#ecr_image_in_use_count}
-        :param ecr_image_last_in_use_at: ecr_image_last_in_use_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_last_in_use_at Inspector2Filter#ecr_image_last_in_use_at}
-        :param ecr_image_pushed_at: ecr_image_pushed_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_pushed_at Inspector2Filter#ecr_image_pushed_at}
-        :param ecr_image_registry: ecr_image_registry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_registry Inspector2Filter#ecr_image_registry}
-        :param ecr_image_repository_name: ecr_image_repository_name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_repository_name Inspector2Filter#ecr_image_repository_name}
-        :param ecr_image_tags: ecr_image_tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_tags Inspector2Filter#ecr_image_tags}
-        :param epss_score: epss_score block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#epss_score Inspector2Filter#epss_score}
-        :param exploit_available: exploit_available block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#exploit_available Inspector2Filter#exploit_available}
-        :param finding_arn: finding_arn block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#finding_arn Inspector2Filter#finding_arn}
-        :param finding_status: finding_status block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#finding_status Inspector2Filter#finding_status}
-        :param finding_type: finding_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#finding_type Inspector2Filter#finding_type}
-        :param first_observed_at: first_observed_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#first_observed_at Inspector2Filter#first_observed_at}
-        :param fix_available: fix_available block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#fix_available Inspector2Filter#fix_available}
-        :param inspector_score: inspector_score block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#inspector_score Inspector2Filter#inspector_score}
-        :param lambda_function_execution_role_arn: lambda_function_execution_role_arn block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_execution_role_arn Inspector2Filter#lambda_function_execution_role_arn}
-        :param lambda_function_last_modified_at: lambda_function_last_modified_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_last_modified_at Inspector2Filter#lambda_function_last_modified_at}
-        :param lambda_function_layers: lambda_function_layers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_layers Inspector2Filter#lambda_function_layers}
-        :param lambda_function_name: lambda_function_name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_name Inspector2Filter#lambda_function_name}
-        :param lambda_function_runtime: lambda_function_runtime block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_runtime Inspector2Filter#lambda_function_runtime}
-        :param last_observed_at: last_observed_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#last_observed_at Inspector2Filter#last_observed_at}
-        :param network_protocol: network_protocol block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#network_protocol Inspector2Filter#network_protocol}
-        :param port_range: port_range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#port_range Inspector2Filter#port_range}
-        :param related_vulnerabilities: related_vulnerabilities block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#related_vulnerabilities Inspector2Filter#related_vulnerabilities}
-        :param resource_id: resource_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#resource_id Inspector2Filter#resource_id}
-        :param resource_tags: resource_tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#resource_tags Inspector2Filter#resource_tags}
-        :param resource_type: resource_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#resource_type Inspector2Filter#resource_type}
-        :param severity: severity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#severity Inspector2Filter#severity}
-        :param title: title block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#title Inspector2Filter#title}
-        :param updated_at: updated_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#updated_at Inspector2Filter#updated_at}
-        :param vendor_severity: vendor_severity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#vendor_severity Inspector2Filter#vendor_severity}
-        :param vulnerability_id: vulnerability_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#vulnerability_id Inspector2Filter#vulnerability_id}
-        :param vulnerability_source: vulnerability_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#vulnerability_source Inspector2Filter#vulnerability_source}
-        :param vulnerable_packages: vulnerable_packages block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#vulnerable_packages Inspector2Filter#vulnerable_packages}
+        :param aws_account_id: aws_account_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#aws_account_id Inspector2Filter#aws_account_id}
+        :param code_repository_project_name: code_repository_project_name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_repository_project_name Inspector2Filter#code_repository_project_name}
+        :param code_repository_provider_type: code_repository_provider_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_repository_provider_type Inspector2Filter#code_repository_provider_type}
+        :param code_vulnerability_detector_name: code_vulnerability_detector_name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_vulnerability_detector_name Inspector2Filter#code_vulnerability_detector_name}
+        :param code_vulnerability_detector_tags: code_vulnerability_detector_tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_vulnerability_detector_tags Inspector2Filter#code_vulnerability_detector_tags}
+        :param code_vulnerability_file_path: code_vulnerability_file_path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_vulnerability_file_path Inspector2Filter#code_vulnerability_file_path}
+        :param component_id: component_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#component_id Inspector2Filter#component_id}
+        :param component_type: component_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#component_type Inspector2Filter#component_type}
+        :param ec2_instance_image_id: ec2_instance_image_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ec2_instance_image_id Inspector2Filter#ec2_instance_image_id}
+        :param ec2_instance_subnet_id: ec2_instance_subnet_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ec2_instance_subnet_id Inspector2Filter#ec2_instance_subnet_id}
+        :param ec2_instance_vpc_id: ec2_instance_vpc_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ec2_instance_vpc_id Inspector2Filter#ec2_instance_vpc_id}
+        :param ecr_image_architecture: ecr_image_architecture block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_architecture Inspector2Filter#ecr_image_architecture}
+        :param ecr_image_hash: ecr_image_hash block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_hash Inspector2Filter#ecr_image_hash}
+        :param ecr_image_in_use_count: ecr_image_in_use_count block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_in_use_count Inspector2Filter#ecr_image_in_use_count}
+        :param ecr_image_last_in_use_at: ecr_image_last_in_use_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_last_in_use_at Inspector2Filter#ecr_image_last_in_use_at}
+        :param ecr_image_pushed_at: ecr_image_pushed_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_pushed_at Inspector2Filter#ecr_image_pushed_at}
+        :param ecr_image_registry: ecr_image_registry block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_registry Inspector2Filter#ecr_image_registry}
+        :param ecr_image_repository_name: ecr_image_repository_name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_repository_name Inspector2Filter#ecr_image_repository_name}
+        :param ecr_image_tags: ecr_image_tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_tags Inspector2Filter#ecr_image_tags}
+        :param epss_score: epss_score block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#epss_score Inspector2Filter#epss_score}
+        :param exploit_available: exploit_available block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#exploit_available Inspector2Filter#exploit_available}
+        :param finding_arn: finding_arn block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#finding_arn Inspector2Filter#finding_arn}
+        :param finding_status: finding_status block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#finding_status Inspector2Filter#finding_status}
+        :param finding_type: finding_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#finding_type Inspector2Filter#finding_type}
+        :param first_observed_at: first_observed_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#first_observed_at Inspector2Filter#first_observed_at}
+        :param fix_available: fix_available block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#fix_available Inspector2Filter#fix_available}
+        :param inspector_score: inspector_score block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#inspector_score Inspector2Filter#inspector_score}
+        :param lambda_function_execution_role_arn: lambda_function_execution_role_arn block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_execution_role_arn Inspector2Filter#lambda_function_execution_role_arn}
+        :param lambda_function_last_modified_at: lambda_function_last_modified_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_last_modified_at Inspector2Filter#lambda_function_last_modified_at}
+        :param lambda_function_layers: lambda_function_layers block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_layers Inspector2Filter#lambda_function_layers}
+        :param lambda_function_name: lambda_function_name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_name Inspector2Filter#lambda_function_name}
+        :param lambda_function_runtime: lambda_function_runtime block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_runtime Inspector2Filter#lambda_function_runtime}
+        :param last_observed_at: last_observed_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#last_observed_at Inspector2Filter#last_observed_at}
+        :param network_protocol: network_protocol block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#network_protocol Inspector2Filter#network_protocol}
+        :param port_range: port_range block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#port_range Inspector2Filter#port_range}
+        :param related_vulnerabilities: related_vulnerabilities block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#related_vulnerabilities Inspector2Filter#related_vulnerabilities}
+        :param resource_id: resource_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#resource_id Inspector2Filter#resource_id}
+        :param resource_tags: resource_tags block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#resource_tags Inspector2Filter#resource_tags}
+        :param resource_type: resource_type block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#resource_type Inspector2Filter#resource_type}
+        :param severity: severity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#severity Inspector2Filter#severity}
+        :param title: title block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#title Inspector2Filter#title}
+        :param updated_at: updated_at block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#updated_at Inspector2Filter#updated_at}
+        :param vendor_severity: vendor_severity block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#vendor_severity Inspector2Filter#vendor_severity}
+        :param vulnerability_id: vulnerability_id block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#vulnerability_id Inspector2Filter#vulnerability_id}
+        :param vulnerability_source: vulnerability_source block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#vulnerability_source Inspector2Filter#vulnerability_source}
+        :param vulnerable_packages: vulnerable_packages block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#vulnerable_packages Inspector2Filter#vulnerable_packages}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2bfa673d45ae198ec3a2144ca11c33cb158af7239d7322ca26678223d041c7f3)
@@ -839,7 +839,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaAwsAccountId"]]]:
         '''aws_account_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#aws_account_id Inspector2Filter#aws_account_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#aws_account_id Inspector2Filter#aws_account_id}
         '''
         result = self._values.get("aws_account_id")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaAwsAccountId"]]], result)
@@ -850,7 +850,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProjectName"]]]:
         '''code_repository_project_name block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_repository_project_name Inspector2Filter#code_repository_project_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_repository_project_name Inspector2Filter#code_repository_project_name}
         '''
         result = self._values.get("code_repository_project_name")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProjectName"]]], result)
@@ -861,7 +861,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProviderType"]]]:
         '''code_repository_provider_type block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_repository_provider_type Inspector2Filter#code_repository_provider_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_repository_provider_type Inspector2Filter#code_repository_provider_type}
         '''
         result = self._values.get("code_repository_provider_type")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProviderType"]]], result)
@@ -872,7 +872,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName"]]]:
         '''code_vulnerability_detector_name block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_vulnerability_detector_name Inspector2Filter#code_vulnerability_detector_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_vulnerability_detector_name Inspector2Filter#code_vulnerability_detector_name}
         '''
         result = self._values.get("code_vulnerability_detector_name")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName"]]], result)
@@ -883,7 +883,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags"]]]:
         '''code_vulnerability_detector_tags block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_vulnerability_detector_tags Inspector2Filter#code_vulnerability_detector_tags}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_vulnerability_detector_tags Inspector2Filter#code_vulnerability_detector_tags}
         '''
         result = self._values.get("code_vulnerability_detector_tags")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags"]]], result)
@@ -894,7 +894,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath"]]]:
         '''code_vulnerability_file_path block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#code_vulnerability_file_path Inspector2Filter#code_vulnerability_file_path}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#code_vulnerability_file_path Inspector2Filter#code_vulnerability_file_path}
         '''
         result = self._values.get("code_vulnerability_file_path")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath"]]], result)
@@ -905,7 +905,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentId"]]]:
         '''component_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#component_id Inspector2Filter#component_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#component_id Inspector2Filter#component_id}
         '''
         result = self._values.get("component_id")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentId"]]], result)
@@ -916,7 +916,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentType"]]]:
         '''component_type block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#component_type Inspector2Filter#component_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#component_type Inspector2Filter#component_type}
         '''
         result = self._values.get("component_type")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentType"]]], result)
@@ -927,7 +927,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceImageId"]]]:
         '''ec2_instance_image_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ec2_instance_image_id Inspector2Filter#ec2_instance_image_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ec2_instance_image_id Inspector2Filter#ec2_instance_image_id}
         '''
         result = self._values.get("ec2_instance_image_id")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceImageId"]]], result)
@@ -938,7 +938,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceSubnetId"]]]:
         '''ec2_instance_subnet_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ec2_instance_subnet_id Inspector2Filter#ec2_instance_subnet_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ec2_instance_subnet_id Inspector2Filter#ec2_instance_subnet_id}
         '''
         result = self._values.get("ec2_instance_subnet_id")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceSubnetId"]]], result)
@@ -949,7 +949,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceVpcId"]]]:
         '''ec2_instance_vpc_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ec2_instance_vpc_id Inspector2Filter#ec2_instance_vpc_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ec2_instance_vpc_id Inspector2Filter#ec2_instance_vpc_id}
         '''
         result = self._values.get("ec2_instance_vpc_id")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceVpcId"]]], result)
@@ -960,7 +960,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageArchitecture"]]]:
         '''ecr_image_architecture block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_architecture Inspector2Filter#ecr_image_architecture}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_architecture Inspector2Filter#ecr_image_architecture}
         '''
         result = self._values.get("ecr_image_architecture")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageArchitecture"]]], result)
@@ -971,7 +971,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageHash"]]]:
         '''ecr_image_hash block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_hash Inspector2Filter#ecr_image_hash}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_hash Inspector2Filter#ecr_image_hash}
         '''
         result = self._values.get("ecr_image_hash")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageHash"]]], result)
@@ -982,7 +982,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageInUseCount"]]]:
         '''ecr_image_in_use_count block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_in_use_count Inspector2Filter#ecr_image_in_use_count}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_in_use_count Inspector2Filter#ecr_image_in_use_count}
         '''
         result = self._values.get("ecr_image_in_use_count")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageInUseCount"]]], result)
@@ -993,7 +993,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageLastInUseAt"]]]:
         '''ecr_image_last_in_use_at block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_last_in_use_at Inspector2Filter#ecr_image_last_in_use_at}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_last_in_use_at Inspector2Filter#ecr_image_last_in_use_at}
         '''
         result = self._values.get("ecr_image_last_in_use_at")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageLastInUseAt"]]], result)
@@ -1004,7 +1004,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImagePushedAt"]]]:
         '''ecr_image_pushed_at block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_pushed_at Inspector2Filter#ecr_image_pushed_at}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_pushed_at Inspector2Filter#ecr_image_pushed_at}
         '''
         result = self._values.get("ecr_image_pushed_at")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImagePushedAt"]]], result)
@@ -1015,7 +1015,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRegistry"]]]:
         '''ecr_image_registry block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_registry Inspector2Filter#ecr_image_registry}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_registry Inspector2Filter#ecr_image_registry}
         '''
         result = self._values.get("ecr_image_registry")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRegistry"]]], result)
@@ -1026,7 +1026,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRepositoryName"]]]:
         '''ecr_image_repository_name block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_repository_name Inspector2Filter#ecr_image_repository_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_repository_name Inspector2Filter#ecr_image_repository_name}
         '''
         result = self._values.get("ecr_image_repository_name")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRepositoryName"]]], result)
@@ -1037,7 +1037,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageTags"]]]:
         '''ecr_image_tags block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#ecr_image_tags Inspector2Filter#ecr_image_tags}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#ecr_image_tags Inspector2Filter#ecr_image_tags}
         '''
         result = self._values.get("ecr_image_tags")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageTags"]]], result)
@@ -1048,7 +1048,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEpssScore"]]]:
         '''epss_score block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#epss_score Inspector2Filter#epss_score}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#epss_score Inspector2Filter#epss_score}
         '''
         result = self._values.get("epss_score")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEpssScore"]]], result)
@@ -1059,7 +1059,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaExploitAvailable"]]]:
         '''exploit_available block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#exploit_available Inspector2Filter#exploit_available}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#exploit_available Inspector2Filter#exploit_available}
         '''
         result = self._values.get("exploit_available")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaExploitAvailable"]]], result)
@@ -1070,7 +1070,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingArn"]]]:
         '''finding_arn block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#finding_arn Inspector2Filter#finding_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#finding_arn Inspector2Filter#finding_arn}
         '''
         result = self._values.get("finding_arn")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingArn"]]], result)
@@ -1081,7 +1081,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingStatus"]]]:
         '''finding_status block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#finding_status Inspector2Filter#finding_status}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#finding_status Inspector2Filter#finding_status}
         '''
         result = self._values.get("finding_status")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingStatus"]]], result)
@@ -1092,7 +1092,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingType"]]]:
         '''finding_type block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#finding_type Inspector2Filter#finding_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#finding_type Inspector2Filter#finding_type}
         '''
         result = self._values.get("finding_type")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingType"]]], result)
@@ -1103,7 +1103,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFirstObservedAt"]]]:
         '''first_observed_at block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#first_observed_at Inspector2Filter#first_observed_at}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#first_observed_at Inspector2Filter#first_observed_at}
         '''
         result = self._values.get("first_observed_at")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFirstObservedAt"]]], result)
@@ -1114,7 +1114,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFixAvailable"]]]:
         '''fix_available block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#fix_available Inspector2Filter#fix_available}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#fix_available Inspector2Filter#fix_available}
         '''
         result = self._values.get("fix_available")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFixAvailable"]]], result)
@@ -1125,7 +1125,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaInspectorScore"]]]:
         '''inspector_score block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#inspector_score Inspector2Filter#inspector_score}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#inspector_score Inspector2Filter#inspector_score}
         '''
         result = self._values.get("inspector_score")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaInspectorScore"]]], result)
@@ -1136,7 +1136,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn"]]]:
         '''lambda_function_execution_role_arn block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_execution_role_arn Inspector2Filter#lambda_function_execution_role_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_execution_role_arn Inspector2Filter#lambda_function_execution_role_arn}
         '''
         result = self._values.get("lambda_function_execution_role_arn")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn"]]], result)
@@ -1147,7 +1147,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt"]]]:
         '''lambda_function_last_modified_at block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_last_modified_at Inspector2Filter#lambda_function_last_modified_at}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_last_modified_at Inspector2Filter#lambda_function_last_modified_at}
         '''
         result = self._values.get("lambda_function_last_modified_at")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt"]]], result)
@@ -1158,7 +1158,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLayers"]]]:
         '''lambda_function_layers block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_layers Inspector2Filter#lambda_function_layers}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_layers Inspector2Filter#lambda_function_layers}
         '''
         result = self._values.get("lambda_function_layers")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLayers"]]], result)
@@ -1169,7 +1169,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionName"]]]:
         '''lambda_function_name block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_name Inspector2Filter#lambda_function_name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_name Inspector2Filter#lambda_function_name}
         '''
         result = self._values.get("lambda_function_name")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionName"]]], result)
@@ -1180,7 +1180,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionRuntime"]]]:
         '''lambda_function_runtime block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lambda_function_runtime Inspector2Filter#lambda_function_runtime}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lambda_function_runtime Inspector2Filter#lambda_function_runtime}
         '''
         result = self._values.get("lambda_function_runtime")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionRuntime"]]], result)
@@ -1191,7 +1191,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLastObservedAt"]]]:
         '''last_observed_at block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#last_observed_at Inspector2Filter#last_observed_at}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#last_observed_at Inspector2Filter#last_observed_at}
         '''
         result = self._values.get("last_observed_at")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLastObservedAt"]]], result)
@@ -1202,7 +1202,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaNetworkProtocol"]]]:
         '''network_protocol block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#network_protocol Inspector2Filter#network_protocol}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#network_protocol Inspector2Filter#network_protocol}
         '''
         result = self._values.get("network_protocol")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaNetworkProtocol"]]], result)
@@ -1213,7 +1213,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaPortRange"]]]:
         '''port_range block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#port_range Inspector2Filter#port_range}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#port_range Inspector2Filter#port_range}
         '''
         result = self._values.get("port_range")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaPortRange"]]], result)
@@ -1224,7 +1224,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaRelatedVulnerabilities"]]]:
         '''related_vulnerabilities block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#related_vulnerabilities Inspector2Filter#related_vulnerabilities}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#related_vulnerabilities Inspector2Filter#related_vulnerabilities}
         '''
         result = self._values.get("related_vulnerabilities")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaRelatedVulnerabilities"]]], result)
@@ -1235,7 +1235,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceId"]]]:
         '''resource_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#resource_id Inspector2Filter#resource_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#resource_id Inspector2Filter#resource_id}
         '''
         result = self._values.get("resource_id")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceId"]]], result)
@@ -1246,7 +1246,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceTags"]]]:
         '''resource_tags block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#resource_tags Inspector2Filter#resource_tags}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#resource_tags Inspector2Filter#resource_tags}
         '''
         result = self._values.get("resource_tags")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceTags"]]], result)
@@ -1257,7 +1257,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceType"]]]:
         '''resource_type block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#resource_type Inspector2Filter#resource_type}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#resource_type Inspector2Filter#resource_type}
         '''
         result = self._values.get("resource_type")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceType"]]], result)
@@ -1268,7 +1268,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaSeverity"]]]:
         '''severity block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#severity Inspector2Filter#severity}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#severity Inspector2Filter#severity}
         '''
         result = self._values.get("severity")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaSeverity"]]], result)
@@ -1279,7 +1279,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaTitle"]]]:
         '''title block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#title Inspector2Filter#title}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#title Inspector2Filter#title}
         '''
         result = self._values.get("title")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaTitle"]]], result)
@@ -1290,7 +1290,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaUpdatedAt"]]]:
         '''updated_at block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#updated_at Inspector2Filter#updated_at}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#updated_at Inspector2Filter#updated_at}
         '''
         result = self._values.get("updated_at")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaUpdatedAt"]]], result)
@@ -1301,7 +1301,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVendorSeverity"]]]:
         '''vendor_severity block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#vendor_severity Inspector2Filter#vendor_severity}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#vendor_severity Inspector2Filter#vendor_severity}
         '''
         result = self._values.get("vendor_severity")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVendorSeverity"]]], result)
@@ -1312,7 +1312,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilityId"]]]:
         '''vulnerability_id block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#vulnerability_id Inspector2Filter#vulnerability_id}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#vulnerability_id Inspector2Filter#vulnerability_id}
         '''
         result = self._values.get("vulnerability_id")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilityId"]]], result)
@@ -1323,7 +1323,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilitySource"]]]:
         '''vulnerability_source block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#vulnerability_source Inspector2Filter#vulnerability_source}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#vulnerability_source Inspector2Filter#vulnerability_source}
         '''
         result = self._values.get("vulnerability_source")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilitySource"]]], result)
@@ -1334,7 +1334,7 @@ class Inspector2FilterFilterCriteria:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackages"]]]:
         '''vulnerable_packages block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#vulnerable_packages Inspector2Filter#vulnerable_packages}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#vulnerable_packages Inspector2Filter#vulnerable_packages}
         '''
         result = self._values.get("vulnerable_packages")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackages"]]], result)
@@ -1359,8 +1359,8 @@ class Inspector2FilterFilterCriteria:
 class Inspector2FilterFilterCriteriaAwsAccountId:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f1a58d0f11cba7788dd4b70bb3cf1920ae33ab36c2d4235a05939b288e2410e7)
@@ -1373,14 +1373,14 @@ class Inspector2FilterFilterCriteriaAwsAccountId:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -1397,138 +1397,6 @@ class Inspector2FilterFilterCriteriaAwsAccountId:
         )
 
 
-class Inspector2FilterFilterCriteriaAwsAccountIdList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaAwsAccountIdList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2236044aa4cd186895f2c4f200efbd5746ce851685923cc880548e6e66392842)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaAwsAccountIdOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c9894b753a672bd784f1526e5c46c281b2be6c9ef08534cb8d8ff8741ee69c50)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaAwsAccountIdOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaAwsAccountId"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaAwsAccountId"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaAwsAccountId"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7b394a22cb1aefff4b0b273016deec5beca069d49e2bdb3c15a7a8a5dd0b6fbd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaAwsAccountIdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaAwsAccountIdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2a45a2afff9391cb523e33ff5afdeeb659114681c58990e4fc3a56e02715c1ef)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__774b5430c069e30ee9ad3884cd430ec6e3bf6e4685364efd72e31b5596ffa412)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cb565655abb737c78d5b8bca17c66a88ef201f194b618aca728c66bff918fd95)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaAwsAccountId"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaAwsAccountId"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaAwsAccountId"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6d4d9de1e31a2033301ef2d0c2454db75fcde883fa1e73c4021e41cfd636734e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeRepositoryProjectName",
     jsii_struct_bases=[],
@@ -1537,8 +1405,8 @@ class Inspector2FilterFilterCriteriaAwsAccountIdOutputReference(
 class Inspector2FilterFilterCriteriaCodeRepositoryProjectName:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__61f5e115a5968dc2e8a71e019c2ba42f71d76abb5f0a12a3b53216571319306b)
@@ -1551,14 +1419,14 @@ class Inspector2FilterFilterCriteriaCodeRepositoryProjectName:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -1575,138 +1443,6 @@ class Inspector2FilterFilterCriteriaCodeRepositoryProjectName:
         )
 
 
-class Inspector2FilterFilterCriteriaCodeRepositoryProjectNameList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeRepositoryProjectNameList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__26d451a3a5ca3cedd97f4b29a3b71e46321d61df151bb0cdf819c11c2b044cb5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaCodeRepositoryProjectNameOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6b603a925c243e56b4933b62af75da9bab44337b42a89714fc1776efc30b4279)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaCodeRepositoryProjectNameOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProjectName"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProjectName"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProjectName"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e7ab02f3f5bc4b8bbcae02a040d03090f6dd73b5e263002fc527ec640faeca3d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaCodeRepositoryProjectNameOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeRepositoryProjectNameOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a0cf396cb9c254745bd33ed8dd4fd2bf6192c42d249ab17e5aa3c2817af8e12)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2993c5077533bf1811eb5d72ab164bc5c703aafdeb692bdf1f0e49f955a6da84)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b43b05b5b5cb835b16491da42a03159d1c947167f7539cce58d5936f3732c0bf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeRepositoryProjectName"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeRepositoryProjectName"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeRepositoryProjectName"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__22b456e315ab884598d63bb8a08dbf182ee9ae9b0e9c9d2e896046728aafc4f5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeRepositoryProviderType",
     jsii_struct_bases=[],
@@ -1715,8 +1451,8 @@ class Inspector2FilterFilterCriteriaCodeRepositoryProjectNameOutputReference(
 class Inspector2FilterFilterCriteriaCodeRepositoryProviderType:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7c435dc42ee09165446ceeb35a10d5b8f8fadc2572eed7ec74f14db07dfef3b4)
@@ -1729,14 +1465,14 @@ class Inspector2FilterFilterCriteriaCodeRepositoryProviderType:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -1753,138 +1489,6 @@ class Inspector2FilterFilterCriteriaCodeRepositoryProviderType:
         )
 
 
-class Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b7cf93c1226affa2e321c961c48002ea8a6e5471d8af7239aa728642278953f1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6673f6be3f1f4052f2889dc508245e5183800e2958bbed56b783a6868263af2b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProviderType"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProviderType"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeRepositoryProviderType"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6c4648b5583473ec00d8a83237b1dc75a6c457f4be4d34fd0ffe4bca9364ce5f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d0c9a6f377d6ded606b6404617a6e1c1ef4d1936264764ace120881a85ca51a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0c56a89173fcdde76f2b5c899dc5feaf15feaebd82b2f15799d6a1512bc30b17)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0157c27c0f0dc28b252e6bb4447cea8928cfa623c31245f21e4321622b416c51)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeRepositoryProviderType"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeRepositoryProviderType"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeRepositoryProviderType"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__911344b3b5e12cbedf97e244d55c3158d48f2f4908b798cc646496f03c0da416)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName",
     jsii_struct_bases=[],
@@ -1893,8 +1497,8 @@ class Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeOutputReference(
 class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b3dcc4e79b4e3d24e64884e5917cb68e341243788da92e61e70c8298814e9708)
@@ -1907,14 +1511,14 @@ class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -1931,138 +1535,6 @@ class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName:
         )
 
 
-class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d81e634540ebab66b4c746005d4b30bb0f36fd06a5953cc546e8cde1a9bcaa5d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__973cfefe37f6bff9cf0ba0047aba5218cf9dc1ccf1dd9fc7f02167548ca43e28)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d6fef1547f402a375d0e3652d58449914ab9cf74ef5ac02d05766c5b23d45557)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__252d0c24c5a1dda4e50da4c6719e442d72947900537777a09b7866b0837802d9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be369f10b73c7b64aa519ccc6978fc431ba23084ad71da3adc7010f8f3946505)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__749bce5ae420cf7ef97b7740bea414c143c84edb74abd106636c4f991c89f809)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4a668f05151456700678d297c10b84421560c3b13f11d1b578cab65c1398712c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags",
     jsii_struct_bases=[],
@@ -2071,8 +1543,8 @@ class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameOutputReference
 class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2b4608cbcd92560df7a2e959bdc82136e96add8624ad7c5a11a90c571cc76a55)
@@ -2085,14 +1557,14 @@ class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2109,138 +1581,6 @@ class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags:
         )
 
 
-class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__92160b8a9ceafdc4893b31d679189220425985d9c65ce7a7eeac3508bbac089c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__df81f81d131be40636017c8b3f52505200c360c639ee9d9bffe755086ef893c0)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__05335b1870d59e57e207917e0bc32f27a0d58ea4f636469710cd2f2eeeb5fa4c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__873a6b8a8f992675a19c58279bf5ae2a00175925999b5bb364ac6efdcbd8d24e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8b6d2fb14a134b803f672713645badd471d39f8f499c74a1adb8cd30e5816ae5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f595428ebbfca616936f52c7eb5b83907018845f3c8dc0508b5f09a9a08a81b5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ad9e7f651554d7a2ed138afc5d01f32194401031fa06e4a3b13d914b28c6084d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath",
     jsii_struct_bases=[],
@@ -2249,8 +1589,8 @@ class Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsOutputReference
 class Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__323a41e5075f05788fc50544e10d1a857078933c78d14e6a0480a1d05a68e83c)
@@ -2263,14 +1603,14 @@ class Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2287,138 +1627,6 @@ class Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath:
         )
 
 
-class Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__04a437cf244057b3546f09b9d17eacce8d820f673e2e488ba7dd512442026690)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__907065018d99dfa1e56029305ec7895154be530a352c1941cab7d1748b80ca98)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d11c67f37f9377443de976efece46dace14342508727b02a1367ca9c9b7c0539)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d6f8cbea4625abcadfb3daad71c5ea1804392b583ff156eca6bda994bb3a59b0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c7121e64ad08400aa3520ba54ce78f0b19565c95c9bd839741a46ca6b2d7974b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__100c6126433d4c5e0b1e053529f6c90f9a8e0e48469645bf7b3396e0cc9b2edf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e2c364bc1e9e6c9600d5319d0d57fb141ad2492260a6c184c36d1f9bd4a19d21)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaComponentId",
     jsii_struct_bases=[],
@@ -2427,8 +1635,8 @@ class Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathOutputReference(
 class Inspector2FilterFilterCriteriaComponentId:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__165150dc68b63a0442ea66da5b5da3912b920389b236ab966e3de73d886e2fe9)
@@ -2441,14 +1649,14 @@ class Inspector2FilterFilterCriteriaComponentId:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2465,138 +1673,6 @@ class Inspector2FilterFilterCriteriaComponentId:
         )
 
 
-class Inspector2FilterFilterCriteriaComponentIdList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaComponentIdList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d20b948f9c6c5cf1db97f10f86ffa0d5b25b9632d27eac398a110d2e0b639ebd)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaComponentIdOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__445d4807e05b11d89d32731065b25a8c20a999fdcf26941ce429528b965009e3)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaComponentIdOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentId"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentId"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentId"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__395b1c550546d1c16aa06e23f2930dd0c96f91c3008a8782fd2663045c83a0e6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaComponentIdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaComponentIdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bba21aab87e5f4211b1c52cad27938387e06a467199e94562e5a19bf0f0639d7)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c1990c83a245940551cb3656cd28f80f6301ebe9581cd2960e3118a5667c4482)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8a2a54b93b5b2cecc9cf4d333e6ee5500089db8c4d6fab15bb2507415c5780bd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaComponentId"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaComponentId"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaComponentId"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4d8566c048891df03d714373401b93b9a7ae176ae1ecf9822e187a502e714be1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaComponentType",
     jsii_struct_bases=[],
@@ -2605,8 +1681,8 @@ class Inspector2FilterFilterCriteriaComponentIdOutputReference(
 class Inspector2FilterFilterCriteriaComponentType:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5cedef9a1a8d18e6650c97534ee16640020177b380ff14b7ec536f6b23e8e6b0)
@@ -2619,14 +1695,14 @@ class Inspector2FilterFilterCriteriaComponentType:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2643,138 +1719,6 @@ class Inspector2FilterFilterCriteriaComponentType:
         )
 
 
-class Inspector2FilterFilterCriteriaComponentTypeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaComponentTypeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__202864fc27fe63e64e5e2a122c49c7cbc020943c3ece68788197d80220b615be)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaComponentTypeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2faf0148a03653889c9eba2b0a915abd032e68fdd11e97f71952213498e86f23)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaComponentTypeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentType"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentType"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaComponentType"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2171e9d62c64802f6cffb8deb7b4e4e4843960d08b02ccfc512a0671c2b39188)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaComponentTypeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaComponentTypeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1628bd179af0ab0112fb2091cde1e1243458767d761aafd0c1ce3cf4c2286bec)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2ee3d5238a8c8c376f133a858be352667682c61a65168e521343f166f15bc7b7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__66977b8371a2724b00ca65d47d2d5fe697366357817094a962036c9d97db2a32)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaComponentType"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaComponentType"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaComponentType"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__daf7603f662ad1d0ac8e482cc94818f8179a7c8c93814128a217d9832c98456c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEc2InstanceImageId",
     jsii_struct_bases=[],
@@ -2783,8 +1727,8 @@ class Inspector2FilterFilterCriteriaComponentTypeOutputReference(
 class Inspector2FilterFilterCriteriaEc2InstanceImageId:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__54bc1dddea41d0e2ac5400c8aa049ab636dc8317059bcd5a0cb5d9448d98465e)
@@ -2797,14 +1741,14 @@ class Inspector2FilterFilterCriteriaEc2InstanceImageId:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2821,138 +1765,6 @@ class Inspector2FilterFilterCriteriaEc2InstanceImageId:
         )
 
 
-class Inspector2FilterFilterCriteriaEc2InstanceImageIdList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEc2InstanceImageIdList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9db755cbc4ad97554840bdef59e771709f0d6f087166ecc54fdf849802f115a0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEc2InstanceImageIdOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__015b7074c506569a539335bec9ff4168aae3f584467196fdb1a9704abf5df24a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEc2InstanceImageIdOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceImageId"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceImageId"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceImageId"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6367d7d3ee3209e4496ba87eff7ccf767256c39981a5aa57970f10b1704f1a4b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEc2InstanceImageIdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEc2InstanceImageIdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3160a1361f2ec9d9c906a4d87ad168cd210eb3cfc44986c6f8552c6260fc3354)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dbeb74b20d54e1a1621f800bbf07fb96d57c2b778a51027c1c657beb28c43b18)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab09f12414df4e07e2d6c74831b7f5759be5616db620514834dc75e7faebd8d2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEc2InstanceImageId"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEc2InstanceImageId"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEc2InstanceImageId"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8abcac02c8f11a56a9eceb2896f55047940674ebb70b898e8502b79e0b5c4410)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEc2InstanceSubnetId",
     jsii_struct_bases=[],
@@ -2961,8 +1773,8 @@ class Inspector2FilterFilterCriteriaEc2InstanceImageIdOutputReference(
 class Inspector2FilterFilterCriteriaEc2InstanceSubnetId:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__616c13f1c6a5331b6849e0a8e37e32e9183fae2f8073ca1bdfe526d1377b9ab7)
@@ -2975,14 +1787,14 @@ class Inspector2FilterFilterCriteriaEc2InstanceSubnetId:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -2999,138 +1811,6 @@ class Inspector2FilterFilterCriteriaEc2InstanceSubnetId:
         )
 
 
-class Inspector2FilterFilterCriteriaEc2InstanceSubnetIdList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEc2InstanceSubnetIdList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__158bf499ae6f6c7e27bba8acd84c074b5937fd6a24f292c97166ada36d72ae3c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEc2InstanceSubnetIdOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c90afd941da448f0a85fdefef77a8b69f4bdfa3934036ef2ec02a4d38de5de87)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEc2InstanceSubnetIdOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceSubnetId"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceSubnetId"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceSubnetId"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0b96abb4a12381578cd0d4f9573463ba7773c6511cd75f1edfa00af9a86a5408)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEc2InstanceSubnetIdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEc2InstanceSubnetIdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c666e38d167a7263c1c628b444062035d763a54121c07514d55d7e89a178abbf)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e447ad6fec3a54b21b74cb85d06effb36ae875166908276cd2aeb58cb0ada9b3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__67b33513aa9d7be0bea063a760b579913e3935d0235f31f9cefe1c816a3ca146)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEc2InstanceSubnetId"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEc2InstanceSubnetId"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEc2InstanceSubnetId"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4260cd5745efa9eeb365345367d513293e53a0a6b89faa2647f376b0b2fcd365)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEc2InstanceVpcId",
     jsii_struct_bases=[],
@@ -3139,8 +1819,8 @@ class Inspector2FilterFilterCriteriaEc2InstanceSubnetIdOutputReference(
 class Inspector2FilterFilterCriteriaEc2InstanceVpcId:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__bd80031d0d478bf95987bf5141c762575b1e98e8f3d8f562591b230a986b641f)
@@ -3153,14 +1833,14 @@ class Inspector2FilterFilterCriteriaEc2InstanceVpcId:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -3177,138 +1857,6 @@ class Inspector2FilterFilterCriteriaEc2InstanceVpcId:
         )
 
 
-class Inspector2FilterFilterCriteriaEc2InstanceVpcIdList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEc2InstanceVpcIdList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee7a0cf089092d5278b705fecaeeac5179151dab34d238eff5ddd30d2ddee5e6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEc2InstanceVpcIdOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__490dd293fe3713977c0b30d394c40ba7658c44b00b8c1735ae57e0a8acd3c88d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEc2InstanceVpcIdOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceVpcId"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceVpcId"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEc2InstanceVpcId"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__01bedb0384a5bf0718196b015532f5c33fd2e471acc7c7ecfd08313398ead952)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEc2InstanceVpcIdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEc2InstanceVpcIdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__014e1e92a47e7eccc451424de2d6eefcbaee210aec92080fae801c960d11116e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8d81d3c92d1f9c41416aa9d93ca093324ef039a392e1071621323243e7cafc00)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2e1991e09c978f6de780d55effda42508c1b891da979e1f64161f58d46c9b2a0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEc2InstanceVpcId"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEc2InstanceVpcId"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEc2InstanceVpcId"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__dfe80d6e06827d8b252589ee96d0c91b3d1edb863f0443884953a5a252c4d581)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageArchitecture",
     jsii_struct_bases=[],
@@ -3317,8 +1865,8 @@ class Inspector2FilterFilterCriteriaEc2InstanceVpcIdOutputReference(
 class Inspector2FilterFilterCriteriaEcrImageArchitecture:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__abdcb0839fe4a0298b0f426d0a3244a337f86838c35481f5c1519e08056784b3)
@@ -3331,14 +1879,14 @@ class Inspector2FilterFilterCriteriaEcrImageArchitecture:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -3355,138 +1903,6 @@ class Inspector2FilterFilterCriteriaEcrImageArchitecture:
         )
 
 
-class Inspector2FilterFilterCriteriaEcrImageArchitectureList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageArchitectureList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0adce59be3b74ecd75669d706b7871d3b20f58fec111dad4a1e83ee754bab789)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageArchitectureOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2a82bae6e90be3acdaf21dc66206a4c8670744c8118d716dbc455ed2abac5f75)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageArchitectureOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageArchitecture"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageArchitecture"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageArchitecture"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9be5b3f17109a4457616c796e264177e58bc2ba4db27f088c74669be77291b3a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEcrImageArchitectureOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageArchitectureOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__859e150848fa783a8f80524504b0fdce53c40bd0ae05913dc0ea7fb0e8686619)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__93895e930007079808f990fe15d996a73520ddba322e0402c000142e6ee413e5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d33787ee500d77e4e04985b717a0ffd1520829cf0faeea413eb0c4c41c599a12)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageArchitecture"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageArchitecture"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageArchitecture"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e93e13b91363898fd0a893db23341c3b8a429bb6ba9a043111babe6ce8cfc896)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageHash",
     jsii_struct_bases=[],
@@ -3495,8 +1911,8 @@ class Inspector2FilterFilterCriteriaEcrImageArchitectureOutputReference(
 class Inspector2FilterFilterCriteriaEcrImageHash:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1bc0558df783da7b5184bd1439ba8b70d37e87a147a86d46f42cd00c4dc6f507)
@@ -3509,14 +1925,14 @@ class Inspector2FilterFilterCriteriaEcrImageHash:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -3531,138 +1947,6 @@ class Inspector2FilterFilterCriteriaEcrImageHash:
         return "Inspector2FilterFilterCriteriaEcrImageHash(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaEcrImageHashList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageHashList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a4ef3b8df9713f6dec49d97e6c1cc95eddfd4d86db21acc4f1e066a7fdc8e88)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageHashOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8141d361c8979a05099e8849a9742dc62577189513217911d5b94334b1292751)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageHashOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageHash"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageHash"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageHash"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e37f8f6b35c7c14c7c4730ca35179f394631127220771adcf27525407b64958a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEcrImageHashOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageHashOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5f21ee8c10877088501c7425741e4f0da9644fb32a6eb1d5167eac9e2d8183b5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__da164f133cd242834b68b75fc6d6b60cd86b536a399c6c95e5e3bfc8491ee247)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__58d7eb40bbc68d1cbc468197a35b04cdcf7764ec7ca41ccf85f89b016501830c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageHash"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageHash"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageHash"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2d3169de2f1a5bffee4e137b7a1cfa0e87dbb75184f933e5efe0d2171dd3528e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3681,8 +1965,8 @@ class Inspector2FilterFilterCriteriaEcrImageInUseCount:
         upper_inclusive: jsii.Number,
     ) -> None:
         '''
-        :param lower_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.
-        :param upper_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.
+        :param lower_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.
+        :param upper_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__92257665a62fe46a8d43f9c95c517d4a30803a4be6087c740354cab5d4568425)
@@ -3695,14 +1979,14 @@ class Inspector2FilterFilterCriteriaEcrImageInUseCount:
 
     @builtins.property
     def lower_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.'''
         result = self._values.get("lower_inclusive")
         assert result is not None, "Required property 'lower_inclusive' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def upper_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.'''
         result = self._values.get("upper_inclusive")
         assert result is not None, "Required property 'upper_inclusive' is missing"
         return typing.cast(jsii.Number, result)
@@ -3717,138 +2001,6 @@ class Inspector2FilterFilterCriteriaEcrImageInUseCount:
         return "Inspector2FilterFilterCriteriaEcrImageInUseCount(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaEcrImageInUseCountList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageInUseCountList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90c8b63adf3d47ce8fba268cd43112e500020c14ccf30c2c6c5c28f0ad717c63)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageInUseCountOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3af25b930bf2c59788e036ededb032213d1e22c46dbb0b55d5cc18e7b9b3d761)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageInUseCountOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageInUseCount"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageInUseCount"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageInUseCount"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__51dcd68feed126d8688d6d989666bfe67d5124c500c35849a5e6b031ea7b10b6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEcrImageInUseCountOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageInUseCountOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6119dfb3984e1b4c1e56c05259b7bd5af09be86dddca85f2523b3bd0272da3ff)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="lowerInclusiveInput")
-    def lower_inclusive_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "lowerInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="upperInclusiveInput")
-    def upper_inclusive_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "upperInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lowerInclusive")
-    def lower_inclusive(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "lowerInclusive"))
-
-    @lower_inclusive.setter
-    def lower_inclusive(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bf8e040ba11d5d49894be6fd5c5062482c916c7becb66afb7aa5a28fbfdd8708)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "lowerInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="upperInclusive")
-    def upper_inclusive(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "upperInclusive"))
-
-    @upper_inclusive.setter
-    def upper_inclusive(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__786984ed6fade2685ee431857cb4af97227dc60a31d1c2d2c3bcd68a0a9e25d4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "upperInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageInUseCount"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageInUseCount"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageInUseCount"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bbd5eecafb611db33ecf70b534b0947c83f7e99ea186442a1ddc6c8a8758ea3d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -3867,8 +2019,8 @@ class Inspector2FilterFilterCriteriaEcrImageLastInUseAt:
         start_inclusive: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
-        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
+        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
+        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a37dc5423bac6c1092f2628bfbb49a36574e83eea349ea398f10fe55f85747e2)
@@ -3882,13 +2034,13 @@ class Inspector2FilterFilterCriteriaEcrImageLastInUseAt:
 
     @builtins.property
     def end_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
         result = self._values.get("end_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def start_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
         result = self._values.get("start_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -3902,146 +2054,6 @@ class Inspector2FilterFilterCriteriaEcrImageLastInUseAt:
         return "Inspector2FilterFilterCriteriaEcrImageLastInUseAt(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaEcrImageLastInUseAtList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageLastInUseAtList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__343252e25de88ee60c32bfc5830060afdc378a7371b34630d56226f0267679c8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageLastInUseAtOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9239b548e599d5a82227866f39cb4cf5e39efa1b5c471833350b55826d7d899d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageLastInUseAtOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageLastInUseAt"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageLastInUseAt"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageLastInUseAt"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a58bd97c549ac5c2322797f5a3a2ce4571ca798970ffee0e169397f08bd60590)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEcrImageLastInUseAtOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageLastInUseAtOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__718ee4fa6b461711a6721bc8b578cd53d87a13230577c9195cbef67fe1c28003)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetEndInclusive")
-    def reset_end_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEndInclusive", []))
-
-    @jsii.member(jsii_name="resetStartInclusive")
-    def reset_start_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStartInclusive", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusiveInput")
-    def end_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "endInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusiveInput")
-    def start_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "startInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusive")
-    def end_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "endInclusive"))
-
-    @end_inclusive.setter
-    def end_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__356aa479a20b1d5a9be3f57b233463939decd098334a0e18ddd033605a8895b0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "endInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusive")
-    def start_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "startInclusive"))
-
-    @start_inclusive.setter
-    def start_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd92413e612b382079aaff79af6f8bc0681230fa067511190caf81900d2bb71a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "startInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageLastInUseAt"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageLastInUseAt"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageLastInUseAt"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee8af08fcd0c6329e53d27432d341676aa585988a26812b8f7721486f99995c2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4060,8 +2072,8 @@ class Inspector2FilterFilterCriteriaEcrImagePushedAt:
         start_inclusive: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
-        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
+        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
+        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e824e29b87d1bf935561a5f1438e5c338e4f4223a44e8a8e24de77a0304bf032)
@@ -4075,13 +2087,13 @@ class Inspector2FilterFilterCriteriaEcrImagePushedAt:
 
     @builtins.property
     def end_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
         result = self._values.get("end_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def start_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
         result = self._values.get("start_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -4097,146 +2109,6 @@ class Inspector2FilterFilterCriteriaEcrImagePushedAt:
         )
 
 
-class Inspector2FilterFilterCriteriaEcrImagePushedAtList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImagePushedAtList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5c5cf39c03c0fb29562b396bd25ee0c0720207ba48800c7443ff2fde6bc6940d)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEcrImagePushedAtOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__24c810d5644ced14289af7de9dd2f038a308252f829054c5d0ecc5c6e9b61a33)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImagePushedAtOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImagePushedAt"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImagePushedAt"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImagePushedAt"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aa993da6a0de30ab05a86a9386b866d9f06da6c7653be1b105bf2c6fb5f61da1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEcrImagePushedAtOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImagePushedAtOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__01814699d127fc6febc7323889b5e2115aabba9f11a005adfea3d5b3c2bf6b36)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetEndInclusive")
-    def reset_end_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEndInclusive", []))
-
-    @jsii.member(jsii_name="resetStartInclusive")
-    def reset_start_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStartInclusive", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusiveInput")
-    def end_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "endInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusiveInput")
-    def start_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "startInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusive")
-    def end_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "endInclusive"))
-
-    @end_inclusive.setter
-    def end_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__166b843e2f90a6effe0661da14ef1c78def647e1b7201c71b683331e54de1fe6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "endInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusive")
-    def start_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "startInclusive"))
-
-    @start_inclusive.setter
-    def start_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3159b201098df314eed1e679759d7f974588f9e40c220ef227988fb1b9069895)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "startInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImagePushedAt"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImagePushedAt"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImagePushedAt"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7b0c9fde41538395faac70b0c7a9beca1a52bc70be7ec0f54325eca50bc492d2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageRegistry",
     jsii_struct_bases=[],
@@ -4245,8 +2117,8 @@ class Inspector2FilterFilterCriteriaEcrImagePushedAtOutputReference(
 class Inspector2FilterFilterCriteriaEcrImageRegistry:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__39d578859960855097d9403a4701e176e343148cf4130cedbcb8340100c7fd1a)
@@ -4259,14 +2131,14 @@ class Inspector2FilterFilterCriteriaEcrImageRegistry:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -4283,138 +2155,6 @@ class Inspector2FilterFilterCriteriaEcrImageRegistry:
         )
 
 
-class Inspector2FilterFilterCriteriaEcrImageRegistryList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageRegistryList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__984f7feb926ba58d3bab291f261be11950e9a81aa5f74dc08b03dbe0ad6e21e2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageRegistryOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e44b91d7db8799b42b5adcd902ba9d9fe0da094da9f1651d1d2c9bbf392ad79)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageRegistryOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRegistry"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRegistry"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRegistry"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d2f54f5d31aabbef5c8f05128759f49d683be3a76f798eb3b9e9e58717a9c4ae)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEcrImageRegistryOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageRegistryOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__47375aa47c2b194f25f77eced955579d2cd5d256f533fb3e7cc15a30ad0513c6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c0e0265fa7eedaed63ca37f3230d6fe04294b89d53c11762a2047f8a587eac8f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__acad0f98faffacb635214d668443f18fcff08b664e72cefbacaf278a197701de)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageRegistry"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageRegistry"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageRegistry"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e07ab41d9887641b7be682a5af6d261caa982bac84e50950de23b2700dc42bb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageRepositoryName",
     jsii_struct_bases=[],
@@ -4423,8 +2163,8 @@ class Inspector2FilterFilterCriteriaEcrImageRegistryOutputReference(
 class Inspector2FilterFilterCriteriaEcrImageRepositoryName:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__02213f4c05ff90637d9d6199cd8249e2aac0639306a1acaec7a98b7f4eaab032)
@@ -4437,14 +2177,14 @@ class Inspector2FilterFilterCriteriaEcrImageRepositoryName:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -4461,138 +2201,6 @@ class Inspector2FilterFilterCriteriaEcrImageRepositoryName:
         )
 
 
-class Inspector2FilterFilterCriteriaEcrImageRepositoryNameList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageRepositoryNameList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4bc6e115e3c05ca340088369cad228a706214fbfa882827015d2d8675d6bb3f5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageRepositoryNameOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__84e2bdacba3a2b27cbd1856953a5a8d70d70038df17128c0f841e99c89d0d6a9)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageRepositoryNameOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRepositoryName"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRepositoryName"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageRepositoryName"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__306445b56056010e0fa38521d169ba581e0c12c0d87661183663faa39da1eb6a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEcrImageRepositoryNameOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageRepositoryNameOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1a0eacaaf42fea660567a792132f3b8e397a691e55a8cc1c2c8f2d40b2af9f4e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e55edea046fb97dd59d202e06466a532f01059f4a0bd4da68afe9536ab66c086)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3dc2bbe7b7cb0cc48f2b1809b99d8b5f8d0f997399084e5418b35b89aa5df741)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageRepositoryName"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageRepositoryName"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageRepositoryName"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6073c256e4689fba0bf8412d37cd854e24e2b6cf8a7814e4fb6fe076c98b3cc6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageTags",
     jsii_struct_bases=[],
@@ -4601,8 +2209,8 @@ class Inspector2FilterFilterCriteriaEcrImageRepositoryNameOutputReference(
 class Inspector2FilterFilterCriteriaEcrImageTags:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9ffa07a7214b994a3b2b9dfd29091c1a42bbbbd8dfc01349a8bd7e4a1ad90420)
@@ -4615,14 +2223,14 @@ class Inspector2FilterFilterCriteriaEcrImageTags:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -4637,138 +2245,6 @@ class Inspector2FilterFilterCriteriaEcrImageTags:
         return "Inspector2FilterFilterCriteriaEcrImageTags(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaEcrImageTagsList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageTagsList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__82dbeab17f300d9e17f393e26721fe96d6f5c02c54f2546d08b2e8dccb2d8aed)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageTagsOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6cdbdf236605b70169c3c38606b95e65d9e0e4c6b226d9b482d1d2a7a58c3b9b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageTagsOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageTags"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageTags"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaEcrImageTags"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e992f42842dc7178a1de282d61f87fabb7a9e4f13aa892224bf91f7f0bc23f91)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaEcrImageTagsOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaEcrImageTagsOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__15ee9f468d5b125e0e767a3338df39666f85458f9a9e050995269893c3e2e2f9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6f6d0a0b45b60031d1a64577217406ab7d7c2f000b5d615c70ae8dc3fb538a97)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__998755430d6144ef30dc9a34d79fb0cfb1daf81412a0fb918a7d2efc06e177a0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageTags"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageTags"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaEcrImageTags"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__47423b510cd0c5eea1b92d88c93d22e9fe63c604501129996c036adcfbdb755f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -4787,8 +2263,8 @@ class Inspector2FilterFilterCriteriaEpssScore:
         upper_inclusive: jsii.Number,
     ) -> None:
         '''
-        :param lower_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.
-        :param upper_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.
+        :param lower_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.
+        :param upper_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e89e6c09594fbc6d5614e1fc76182a2d1db5953d3e2a0e0ce62fdd81a66db9ec)
@@ -4801,14 +2277,14 @@ class Inspector2FilterFilterCriteriaEpssScore:
 
     @builtins.property
     def lower_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.'''
         result = self._values.get("lower_inclusive")
         assert result is not None, "Required property 'lower_inclusive' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def upper_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.'''
         result = self._values.get("upper_inclusive")
         assert result is not None, "Required property 'upper_inclusive' is missing"
         return typing.cast(jsii.Number, result)
@@ -4965,8 +2441,8 @@ class Inspector2FilterFilterCriteriaEpssScoreOutputReference(
 class Inspector2FilterFilterCriteriaExploitAvailable:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__52818ac5c0eae7dc4fbb6b9429fc25533322fbce6257a9d1b52c76af3006cec3)
@@ -4979,14 +2455,14 @@ class Inspector2FilterFilterCriteriaExploitAvailable:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -5003,138 +2479,6 @@ class Inspector2FilterFilterCriteriaExploitAvailable:
         )
 
 
-class Inspector2FilterFilterCriteriaExploitAvailableList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaExploitAvailableList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2493ac41a1981e1264d631e9815e2b0c66ae807c7c65f4b01b08c239e2297aa8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaExploitAvailableOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__15a490598e92619d8e238741f4889b1b14f7299b5828d1ab16b0e80523bc348c)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaExploitAvailableOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaExploitAvailable"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaExploitAvailable"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaExploitAvailable"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ce4866bcefa0096505c6125dcafa1280f61a1be08cecaf06247cf30c2f32842)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaExploitAvailableOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaExploitAvailableOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c3b34e371d04ccdc2a1938f77387b3e5625752058c09de808e59bb45da0bd1a1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__464a7d73dc44ba2a8a2e6edc16629035b9e273ce96e5f0ab1893adc08da8306a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__83d7307376422f262c56684d63e3b9a4bd0a1141d9b94d3e50b095d9a352616a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaExploitAvailable"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaExploitAvailable"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaExploitAvailable"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__15fbbe285fc4512f5a97615f026322578caaffcf3678a971a73edbe7b72b2f21)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFindingArn",
     jsii_struct_bases=[],
@@ -5143,8 +2487,8 @@ class Inspector2FilterFilterCriteriaExploitAvailableOutputReference(
 class Inspector2FilterFilterCriteriaFindingArn:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7ef13f567cf4ff2b53da6c8c5d45c8c636bd8f89cdb0969a41b28aea342e492e)
@@ -5157,14 +2501,14 @@ class Inspector2FilterFilterCriteriaFindingArn:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -5181,138 +2525,6 @@ class Inspector2FilterFilterCriteriaFindingArn:
         )
 
 
-class Inspector2FilterFilterCriteriaFindingArnList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFindingArnList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5a32cc1e7d732344ec1c1a5283cc1b6d555cce02d71738dcac6355d4756ec127)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaFindingArnOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__736cfafb5afc3bb0c9d106d10c26c47327f389687acc0a1866c8ff896c915241)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaFindingArnOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingArn"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingArn"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingArn"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a0e164090c92b77cc072e87578d203d85ac3427ee945365d62f808c708d7bf0f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaFindingArnOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFindingArnOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__841fbe7b53a076cca19875843fc536d6029bbf03d94d68daf87d3302f2ba1c8a)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aa11aa38ab98a60784b505b08fa57d2f5674ceffba48878aa0655406e9b9d072)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__74370cc9691ea2be3e985b901ad5182517a6d936c5069e7f9ce79b602473179c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFindingArn"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFindingArn"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFindingArn"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8922e8a90a5d8ef9b5860eb730c0f0418635dc969554c84823695cf700fdb2b4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFindingStatus",
     jsii_struct_bases=[],
@@ -5321,8 +2533,8 @@ class Inspector2FilterFilterCriteriaFindingArnOutputReference(
 class Inspector2FilterFilterCriteriaFindingStatus:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__d4919eb372de016c8498dde9a0e77e4f0f403157679c6ffb5a8ac48d9b5055bd)
@@ -5335,14 +2547,14 @@ class Inspector2FilterFilterCriteriaFindingStatus:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -5359,138 +2571,6 @@ class Inspector2FilterFilterCriteriaFindingStatus:
         )
 
 
-class Inspector2FilterFilterCriteriaFindingStatusList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFindingStatusList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__afa7eb34985e2a0c1d7be1e42ad27aee9a28c233f3a4411b0c856a074faa2824)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaFindingStatusOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8ea1f623ba4b28cf11ec5d44cc4f9cbfb574938af921c7738560780828551c22)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaFindingStatusOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingStatus"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingStatus"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingStatus"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2325bebc4a16128c120e6177331bc34af866ba5d03c0abc2dbff88a8e849c303)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaFindingStatusOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFindingStatusOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__65dd1fc53b082d0093617ce6f0759cc7f09208f4af1f6c9686046a973a7a55ba)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b777344a0546de72d7f39187290d6a6627d630ca2832feb6e26ed3e4a666025e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7e213232f93b5625775bfb87207d114edbe6ee23d7b6719a96e62ce0974a61a6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFindingStatus"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFindingStatus"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFindingStatus"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b369fe26745064542f7790c49b0a564c2f06df695750f36a161ce01162c8e7fa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFindingType",
     jsii_struct_bases=[],
@@ -5499,8 +2579,8 @@ class Inspector2FilterFilterCriteriaFindingStatusOutputReference(
 class Inspector2FilterFilterCriteriaFindingType:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__56163322df1039e4ea8cd7fd0c833f31e1ef2c578868073f8029cb5faa277f94)
@@ -5513,14 +2593,14 @@ class Inspector2FilterFilterCriteriaFindingType:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -5535,138 +2615,6 @@ class Inspector2FilterFilterCriteriaFindingType:
         return "Inspector2FilterFilterCriteriaFindingType(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaFindingTypeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFindingTypeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4fe42cf8631a9c2d1e9264243b1078d3f809208512cf1c4ac044e70ec411ea67)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaFindingTypeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__16ef2da06400705bbb7952bc524c9aa7d2eb974e51caebac946614e76c0684ad)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaFindingTypeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingType"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingType"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFindingType"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__47d3ac20965ee8e2b17c6d114e74858df89391defe1e9fe3a047b82003fa87d7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaFindingTypeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFindingTypeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd1683b8f72c1426fee09bea5fcce5b061a4e6453f9a570db01dea29187168be)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a8ae82d549ee9f9617fc22475c8fa9fb9e291a3b2f82dfd3050047ff9ee3b1b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__140a9fae36488aebf67c3de39631932227b3a481e46c9c45abf3faa619615bfe)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFindingType"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFindingType"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFindingType"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__65a737994feb3db39d9fdf03208183a014cea3224b956b1a3f761b4b0ac0c719)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -5685,8 +2633,8 @@ class Inspector2FilterFilterCriteriaFirstObservedAt:
         start_inclusive: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
-        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
+        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
+        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__315b1afe31cb63e98705dd6cf06c774103381e8702642d6f07977665534bd8b0)
@@ -5700,13 +2648,13 @@ class Inspector2FilterFilterCriteriaFirstObservedAt:
 
     @builtins.property
     def end_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
         result = self._values.get("end_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def start_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
         result = self._values.get("start_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -5722,146 +2670,6 @@ class Inspector2FilterFilterCriteriaFirstObservedAt:
         )
 
 
-class Inspector2FilterFilterCriteriaFirstObservedAtList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFirstObservedAtList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__88fdeea12d75fb7ad64fea8f57e88faf9902e41405a2a461632e8cb1695acf31)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaFirstObservedAtOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0bddb070cdd2f114cc7322f58e36db995d3fc4aaffbccc6e8c86f3e02a975ec3)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaFirstObservedAtOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFirstObservedAt"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFirstObservedAt"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFirstObservedAt"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__50731e151cf8d3fc9c7b465c75acc6a84c6f108a842992623057b85c6017e6d3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaFirstObservedAtOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFirstObservedAtOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b7296208c58ad2c5b9ff8ca57b692e2dbc40bbd62e7e68ec019d6e779868e203)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetEndInclusive")
-    def reset_end_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEndInclusive", []))
-
-    @jsii.member(jsii_name="resetStartInclusive")
-    def reset_start_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStartInclusive", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusiveInput")
-    def end_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "endInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusiveInput")
-    def start_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "startInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusive")
-    def end_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "endInclusive"))
-
-    @end_inclusive.setter
-    def end_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bd14d4daa45bd1ccb33e7a1424dcd9d4a43c7bc5494fe0ba8eb33ee378b7af98)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "endInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusive")
-    def start_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "startInclusive"))
-
-    @start_inclusive.setter
-    def start_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ba7a81571f90b8a35bb463f246cbc8f0218200af2b922859f1a5c4f8da1ef4f2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "startInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFirstObservedAt"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFirstObservedAt"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFirstObservedAt"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__57fdc7fe9e338c1d39997a3da3cc651b86c725124d6e14461d05a4358c1d8d3b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFixAvailable",
     jsii_struct_bases=[],
@@ -5870,8 +2678,8 @@ class Inspector2FilterFilterCriteriaFirstObservedAtOutputReference(
 class Inspector2FilterFilterCriteriaFixAvailable:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f06b536c66eb67c3aa5dbc2317b5e0e00714e1a27575f99822aa7bd31f5e159a)
@@ -5884,14 +2692,14 @@ class Inspector2FilterFilterCriteriaFixAvailable:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -5906,138 +2714,6 @@ class Inspector2FilterFilterCriteriaFixAvailable:
         return "Inspector2FilterFilterCriteriaFixAvailable(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaFixAvailableList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFixAvailableList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8feff1d033831fd7d32151851d102e67555c426956aa1780b89bf15e8f7a12a2)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaFixAvailableOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__36ab512ee7df86e8900237ec42ea3d129f86188f33c86e622b27765236e62836)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaFixAvailableOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFixAvailable"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFixAvailable"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaFixAvailable"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__52b94e27aea01c0067a16d67976a5625bfbb9151582cfdef9900eef3680fb6d8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaFixAvailableOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaFixAvailableOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6fb2fc404c1a6a6f7c8004eec104c4df5dbac7f14de4b5cc9c5c178d7d00ca29)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2312d62f4ae5aeae67e684dc548eee90ddd8598efa5fc3b46a5b0d279597ec5f)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7ec73d90876f550c9e93517bc4f019cf88868330a323d1952b8df7a826bc5bfd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFixAvailable"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFixAvailable"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaFixAvailable"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__40e2012b6556a75c8a5e3af24600140d71886e88a8de4d8d13e1a49035a45cbc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6056,8 +2732,8 @@ class Inspector2FilterFilterCriteriaInspectorScore:
         upper_inclusive: jsii.Number,
     ) -> None:
         '''
-        :param lower_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.
-        :param upper_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.
+        :param lower_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.
+        :param upper_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__41abce6ab6b69538999f98f30fc928e88d143b0b133f5d2b2431ac6547e26522)
@@ -6070,14 +2746,14 @@ class Inspector2FilterFilterCriteriaInspectorScore:
 
     @builtins.property
     def lower_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.'''
         result = self._values.get("lower_inclusive")
         assert result is not None, "Required property 'lower_inclusive' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def upper_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.'''
         result = self._values.get("upper_inclusive")
         assert result is not None, "Required property 'upper_inclusive' is missing"
         return typing.cast(jsii.Number, result)
@@ -6094,138 +2770,6 @@ class Inspector2FilterFilterCriteriaInspectorScore:
         )
 
 
-class Inspector2FilterFilterCriteriaInspectorScoreList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaInspectorScoreList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__962c7a22d18f2b9d0dab9be963ed892d7d98848348c31e3a4dc6e6671b0aaf1b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaInspectorScoreOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9b6e9c71faaa9d2894d2129d55936ba31bf4ea4868c0d040dcffe75be37f8ad4)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaInspectorScoreOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaInspectorScore"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaInspectorScore"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaInspectorScore"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e437e9d63194dad7332c64b3e59c7acd0848b679109ff0db47b60bf286597949)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaInspectorScoreOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaInspectorScoreOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3a5eb03e0ef19e548944ed66b8d6073c350871d46d6fe0ed4569f4478bb510a0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="lowerInclusiveInput")
-    def lower_inclusive_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "lowerInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="upperInclusiveInput")
-    def upper_inclusive_input(self) -> typing.Optional[jsii.Number]:
-        return typing.cast(typing.Optional[jsii.Number], jsii.get(self, "upperInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="lowerInclusive")
-    def lower_inclusive(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "lowerInclusive"))
-
-    @lower_inclusive.setter
-    def lower_inclusive(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1abb30e987b2819b1d4c04cee04428f2b690f165efa1a8c6df1cd84ac219411d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "lowerInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="upperInclusive")
-    def upper_inclusive(self) -> jsii.Number:
-        return typing.cast(jsii.Number, jsii.get(self, "upperInclusive"))
-
-    @upper_inclusive.setter
-    def upper_inclusive(self, value: jsii.Number) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e3fc9a4002c628dbe73d7c588f0e32c7381ae46943aa35ec8cd7e63cfdd9ad6d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "upperInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaInspectorScore"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaInspectorScore"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaInspectorScore"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__36ce02bea7b06f63828b5a071d2719a1bc70a4af3e3c82d70bc5110232140bde)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn",
     jsii_struct_bases=[],
@@ -6234,8 +2778,8 @@ class Inspector2FilterFilterCriteriaInspectorScoreOutputReference(
 class Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cd1453e9868a52c68da17972469864f5367abd28830c9542c5016affd0dedc64)
@@ -6248,14 +2792,14 @@ class Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -6270,138 +2814,6 @@ class Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn:
         return "Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__50456cc8a0cf0dc7dea884a017121acb3064ec1e10fa53b6b1a69185bd4f1cb5)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3eed359d0266c6eba2278984c3d8c657f1ed30ec2dba5afbf1969585e5349072)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d99740c7e7ce23015c3a65d6d89af204b07fab0b338a4eb18030bab4814d152b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6b94b840e856c9b2ca725db27e1fb84b9bd2a018f887f9076b89804a48dcdcf)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__aaa7564d08bd95d5d9daadf4c847a457a5ae3819432237fc0858cd88a657b62c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__db46c7ff907ed66f76e4575e25e145c9fec1a366ee286e6feb55cc2027500b47)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bc86b78ec326879672ed1fc996e385d44b0149d165a96a22e63ca0128c24f035)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -6420,8 +2832,8 @@ class Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt:
         start_inclusive: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
-        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
+        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
+        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6122d6f1f4d501973a022a7df339b84642896b8e9b1e6987cfe5dd4ff18b5729)
@@ -6435,13 +2847,13 @@ class Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt:
 
     @builtins.property
     def end_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
         result = self._values.get("end_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def start_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
         result = self._values.get("start_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -6457,146 +2869,6 @@ class Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt:
         )
 
 
-class Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9354c1ebb536365e881da11c93a847b82341416d39f0acbba60f348ff656051f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a5c601581b651ecc728ba4e32e59156b79984e4c24099733cbfe3cf84c557661)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__044adc990ec968f0e668750ff85a00fc487e384e2a750bffa4e9c2a78c9ec950)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0512301d0731ccd69abf81d0a78dae4c3c64da0fef1cb29609ecbce48ec87ca6)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetEndInclusive")
-    def reset_end_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEndInclusive", []))
-
-    @jsii.member(jsii_name="resetStartInclusive")
-    def reset_start_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStartInclusive", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusiveInput")
-    def end_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "endInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusiveInput")
-    def start_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "startInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusive")
-    def end_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "endInclusive"))
-
-    @end_inclusive.setter
-    def end_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__af052d4e87b54c8718ed87c0c5a34cbb83d0da3e0640782fe762f7770f77adc5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "endInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusive")
-    def start_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "startInclusive"))
-
-    @start_inclusive.setter
-    def start_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__557565394308ce9dfe271261af150ce3b4d649acfef03cc38b4c1dc66873cd06)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "startInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1244322b579e39de3aba8f1c65cdf6dffe11c0dedfeb40d15a56dc96f89a7848)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionLayers",
     jsii_struct_bases=[],
@@ -6605,8 +2877,8 @@ class Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtOutputReference(
 class Inspector2FilterFilterCriteriaLambdaFunctionLayers:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__dd67f4c491b7d3184e6851fab6ccf7687fec76c94e66d2fbbf58b310ae88fac7)
@@ -6619,14 +2891,14 @@ class Inspector2FilterFilterCriteriaLambdaFunctionLayers:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -6643,138 +2915,6 @@ class Inspector2FilterFilterCriteriaLambdaFunctionLayers:
         )
 
 
-class Inspector2FilterFilterCriteriaLambdaFunctionLayersList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionLayersList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c84d4c6a5f1d2a04d4e23694d69789dac621e15778ec186bc3e4b8043b2dd408)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionLayersOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__78b89cf3661a45a1489ae9497b566123f533fbdd9d30de6a0a1f05cc54d8abfb)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionLayersOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLayers"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLayers"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionLayers"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__bbfb95d134f3254dd33106bf85c4586c322160a5535d0d46302e3b04c0155b8a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaLambdaFunctionLayersOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionLayersOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a1c11f947c686c8e86cdbb51e63a7c923774d4dcf720e1049a824a017f6bb251)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7d9a170f5b33b7a9bca46f56c4db551ae9b2bf68ed4174312ca08774969e8f83)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0d8fabae8665660b3f64831b5885a49f2fca48a812b5bbec95d4ba9a9255c248)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionLayers"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionLayers"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionLayers"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9bbcfd2450fb7914a19c9d744157a93619cd5c0f7ca49249b2f1df1ce516f2eb)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionName",
     jsii_struct_bases=[],
@@ -6783,8 +2923,8 @@ class Inspector2FilterFilterCriteriaLambdaFunctionLayersOutputReference(
 class Inspector2FilterFilterCriteriaLambdaFunctionName:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__8dff295186f24130dbd7a2748eaf64e0f4e9d0f2bab495c218c2bfc56738605d)
@@ -6797,14 +2937,14 @@ class Inspector2FilterFilterCriteriaLambdaFunctionName:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -6821,138 +2961,6 @@ class Inspector2FilterFilterCriteriaLambdaFunctionName:
         )
 
 
-class Inspector2FilterFilterCriteriaLambdaFunctionNameList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionNameList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90703e3bcff3ea3adee21f857b4e686085fe7262eaa14ecd28ac0f826932440c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionNameOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5f8af146eaef56f00a39ad624fe78b8ff6c0c5b5c5c247c286313b2783abf119)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionNameOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionName"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionName"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionName"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1a8b39b24d6da88837000c8a7440b07b7f0c77c15c5286a332f9f7d4015bd34e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaLambdaFunctionNameOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionNameOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a20c5fb4069c6b423af1134e2cc5a214fcfe33da7a628e9c0f9d7ec3ca642480)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__179416886702abab86fbd2162a8a2c0b4f69a27d9679a5010d9b5b653dc81fc6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c4d418b15f9486d794e82fa3f11c65765b486ea963b88b79e63e09e7202eef2b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionName"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionName"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionName"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cf5e4ffb8b5e65b3f37dc49704753a09463ab898a22b95b2f17bd3c429ca1417)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionRuntime",
     jsii_struct_bases=[],
@@ -6961,8 +2969,8 @@ class Inspector2FilterFilterCriteriaLambdaFunctionNameOutputReference(
 class Inspector2FilterFilterCriteriaLambdaFunctionRuntime:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__341848b8e9470595697f94b7820cc086019ea84a2cc347ccb0fa7839f9fd40ad)
@@ -6975,14 +2983,14 @@ class Inspector2FilterFilterCriteriaLambdaFunctionRuntime:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -6997,138 +3005,6 @@ class Inspector2FilterFilterCriteriaLambdaFunctionRuntime:
         return "Inspector2FilterFilterCriteriaLambdaFunctionRuntime(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaLambdaFunctionRuntimeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionRuntimeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__749d84041926373602817701200f9b65752a0c5ca7338ccc2c715ecc7449ac11)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionRuntimeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__537e4959d7bcb0659cd3964c39a2fbbb2d0a411cb8bf6fe1b6fbab04af806f2f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionRuntimeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionRuntime"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionRuntime"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLambdaFunctionRuntime"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4fb4517056c277809d117122d98822516ade27e698dcfc0d95895bd4894a0c92)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaLambdaFunctionRuntimeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLambdaFunctionRuntimeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__81f4e55a6b1996c9b25b2d89e4a5e2e8e20a806a86cfb2c1c6ffb53355cf4417)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__149538f22f741bba3bf6ff89c067bca399d5e05da2a9a6f660dfda154c3fd8ac)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7f12b3fd79f434b0b07d29245c7adfc722be5e8649bf7489c008cf2ea663ece8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionRuntime"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionRuntime"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLambdaFunctionRuntime"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__cb909b184e4a2675a1d8137d0146bf7ec78738b36398198471ae718ca0554cd1)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -7147,8 +3023,8 @@ class Inspector2FilterFilterCriteriaLastObservedAt:
         start_inclusive: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
-        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
+        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
+        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__531caa34e9ba06999c9b2f2bd1c7f5c609e18a52d223b78e62dc73145dea67a5)
@@ -7162,13 +3038,13 @@ class Inspector2FilterFilterCriteriaLastObservedAt:
 
     @builtins.property
     def end_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
         result = self._values.get("end_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def start_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
         result = self._values.get("start_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -7182,146 +3058,6 @@ class Inspector2FilterFilterCriteriaLastObservedAt:
         return "Inspector2FilterFilterCriteriaLastObservedAt(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaLastObservedAtList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLastObservedAtList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ee53b0d70e15af875eadfc84e4975155b5a037e20c938ab4d1de61eab86f4011)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaLastObservedAtOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fb2971554e21efeb512fcab0f5f3045d8b4c5443f1b5c2550edd361e76830a29)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaLastObservedAtOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLastObservedAt"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLastObservedAt"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaLastObservedAt"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5965f02865b15f0f502271b3b40f59db119e85d1457c2c8144d6de315bc52cb4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaLastObservedAtOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaLastObservedAtOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__732ceb6ebfcf979afb7f4467c158e0dc17591fd34619583482aaa5df1393f99e)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @jsii.member(jsii_name="resetEndInclusive")
-    def reset_end_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetEndInclusive", []))
-
-    @jsii.member(jsii_name="resetStartInclusive")
-    def reset_start_inclusive(self) -> None:
-        return typing.cast(None, jsii.invoke(self, "resetStartInclusive", []))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusiveInput")
-    def end_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "endInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusiveInput")
-    def start_inclusive_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "startInclusiveInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="endInclusive")
-    def end_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "endInclusive"))
-
-    @end_inclusive.setter
-    def end_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5b42e28721fc41bd74abb6173641be9b23c4bc12d5e3e6bbf125c90f13a79cfc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "endInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="startInclusive")
-    def start_inclusive(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "startInclusive"))
-
-    @start_inclusive.setter
-    def start_inclusive(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7026ff8e862e7426960fdf03e6403ac356062f962a708e119f6a7060e9ffe3b6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "startInclusive", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLastObservedAt"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLastObservedAt"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaLastObservedAt"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8e3e607b82df9a521b55aad1bd910190ddb14f7723c104035bf28206765aa91c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class Inspector2FilterFilterCriteriaList(
@@ -7386,8 +3122,8 @@ class Inspector2FilterFilterCriteriaList(
 class Inspector2FilterFilterCriteriaNetworkProtocol:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__ac64c8f5197a9210e32c6007cebd16e55a4c847aea39a04a624d102196c3c508)
@@ -7400,14 +3136,14 @@ class Inspector2FilterFilterCriteriaNetworkProtocol:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -7422,138 +3158,6 @@ class Inspector2FilterFilterCriteriaNetworkProtocol:
         return "Inspector2FilterFilterCriteriaNetworkProtocol(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaNetworkProtocolList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaNetworkProtocolList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__77b2adba576295d84e69b5186c710c352e5e4e6ecd7f46ab27ade3a5aa14fad8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaNetworkProtocolOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6b740b86e94ad498329ccffdaafeddf7567299cae23956aed350bdfac4e505a1)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaNetworkProtocolOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaNetworkProtocol"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaNetworkProtocol"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaNetworkProtocol"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__376f127f0bdeb16b8cb0bb1156396bd9e9405c07e8c5b204580f0aa2920320c2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaNetworkProtocolOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaNetworkProtocolOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__888cf8418f683ff506e22fe0091951b9ff3d5e9dbaf0fcacffd862df18e03462)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5639e75f0bcebabe1a0c65732bb8c22b8879d2ea714a781d8302cc36a1b7e374)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f8d0c4653b35f9f53f4eff8042777be32848ae5e0cc28e17747e2c761ff0a80d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaNetworkProtocol"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaNetworkProtocol"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaNetworkProtocol"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__627168f0dd2cc4e9249754c511129e6f3bd822fcfd1594d540753fa78d4bb5a6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class Inspector2FilterFilterCriteriaOutputReference(
@@ -8366,126 +3970,104 @@ class Inspector2FilterFilterCriteriaOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="awsAccountId")
-    def aws_account_id(self) -> "Inspector2FilterFilterCriteriaAwsAccountIdList":
-        return typing.cast("Inspector2FilterFilterCriteriaAwsAccountIdList", jsii.get(self, "awsAccountId"))
+    def aws_account_id(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "awsAccountId"))
 
     @builtins.property
     @jsii.member(jsii_name="codeRepositoryProjectName")
-    def code_repository_project_name(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaCodeRepositoryProjectNameList":
-        return typing.cast("Inspector2FilterFilterCriteriaCodeRepositoryProjectNameList", jsii.get(self, "codeRepositoryProjectName"))
+    def code_repository_project_name(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "codeRepositoryProjectName"))
 
     @builtins.property
     @jsii.member(jsii_name="codeRepositoryProviderType")
     def code_repository_provider_type(
         self,
-    ) -> "Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeList":
-        return typing.cast("Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeList", jsii.get(self, "codeRepositoryProviderType"))
+    ) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "codeRepositoryProviderType"))
 
     @builtins.property
     @jsii.member(jsii_name="codeVulnerabilityDetectorName")
     def code_vulnerability_detector_name(
         self,
-    ) -> "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameList":
-        return typing.cast("Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameList", jsii.get(self, "codeVulnerabilityDetectorName"))
+    ) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "codeVulnerabilityDetectorName"))
 
     @builtins.property
     @jsii.member(jsii_name="codeVulnerabilityDetectorTags")
     def code_vulnerability_detector_tags(
         self,
-    ) -> "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsList":
-        return typing.cast("Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsList", jsii.get(self, "codeVulnerabilityDetectorTags"))
+    ) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "codeVulnerabilityDetectorTags"))
 
     @builtins.property
     @jsii.member(jsii_name="codeVulnerabilityFilePath")
-    def code_vulnerability_file_path(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathList":
-        return typing.cast("Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathList", jsii.get(self, "codeVulnerabilityFilePath"))
+    def code_vulnerability_file_path(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "codeVulnerabilityFilePath"))
 
     @builtins.property
     @jsii.member(jsii_name="componentId")
-    def component_id(self) -> "Inspector2FilterFilterCriteriaComponentIdList":
-        return typing.cast("Inspector2FilterFilterCriteriaComponentIdList", jsii.get(self, "componentId"))
+    def component_id(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "componentId"))
 
     @builtins.property
     @jsii.member(jsii_name="componentType")
-    def component_type(self) -> "Inspector2FilterFilterCriteriaComponentTypeList":
-        return typing.cast("Inspector2FilterFilterCriteriaComponentTypeList", jsii.get(self, "componentType"))
+    def component_type(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "componentType"))
 
     @builtins.property
     @jsii.member(jsii_name="ec2InstanceImageId")
-    def ec2_instance_image_id(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaEc2InstanceImageIdList":
-        return typing.cast("Inspector2FilterFilterCriteriaEc2InstanceImageIdList", jsii.get(self, "ec2InstanceImageId"))
+    def ec2_instance_image_id(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "ec2InstanceImageId"))
 
     @builtins.property
     @jsii.member(jsii_name="ec2InstanceSubnetId")
-    def ec2_instance_subnet_id(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaEc2InstanceSubnetIdList":
-        return typing.cast("Inspector2FilterFilterCriteriaEc2InstanceSubnetIdList", jsii.get(self, "ec2InstanceSubnetId"))
+    def ec2_instance_subnet_id(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "ec2InstanceSubnetId"))
 
     @builtins.property
     @jsii.member(jsii_name="ec2InstanceVpcId")
-    def ec2_instance_vpc_id(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaEc2InstanceVpcIdList":
-        return typing.cast("Inspector2FilterFilterCriteriaEc2InstanceVpcIdList", jsii.get(self, "ec2InstanceVpcId"))
+    def ec2_instance_vpc_id(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "ec2InstanceVpcId"))
 
     @builtins.property
     @jsii.member(jsii_name="ecrImageArchitecture")
-    def ecr_image_architecture(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageArchitectureList":
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageArchitectureList", jsii.get(self, "ecrImageArchitecture"))
+    def ecr_image_architecture(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "ecrImageArchitecture"))
 
     @builtins.property
     @jsii.member(jsii_name="ecrImageHash")
-    def ecr_image_hash(self) -> "Inspector2FilterFilterCriteriaEcrImageHashList":
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageHashList", jsii.get(self, "ecrImageHash"))
+    def ecr_image_hash(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "ecrImageHash"))
 
     @builtins.property
     @jsii.member(jsii_name="ecrImageInUseCount")
-    def ecr_image_in_use_count(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageInUseCountList":
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageInUseCountList", jsii.get(self, "ecrImageInUseCount"))
+    def ecr_image_in_use_count(self) -> "Inspector2FilterFilterCriteriaEpssScoreList":
+        return typing.cast("Inspector2FilterFilterCriteriaEpssScoreList", jsii.get(self, "ecrImageInUseCount"))
 
     @builtins.property
     @jsii.member(jsii_name="ecrImageLastInUseAt")
-    def ecr_image_last_in_use_at(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageLastInUseAtList":
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageLastInUseAtList", jsii.get(self, "ecrImageLastInUseAt"))
+    def ecr_image_last_in_use_at(self) -> "Inspector2FilterFilterCriteriaUpdatedAtList":
+        return typing.cast("Inspector2FilterFilterCriteriaUpdatedAtList", jsii.get(self, "ecrImageLastInUseAt"))
 
     @builtins.property
     @jsii.member(jsii_name="ecrImagePushedAt")
-    def ecr_image_pushed_at(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaEcrImagePushedAtList":
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImagePushedAtList", jsii.get(self, "ecrImagePushedAt"))
+    def ecr_image_pushed_at(self) -> "Inspector2FilterFilterCriteriaUpdatedAtList":
+        return typing.cast("Inspector2FilterFilterCriteriaUpdatedAtList", jsii.get(self, "ecrImagePushedAt"))
 
     @builtins.property
     @jsii.member(jsii_name="ecrImageRegistry")
-    def ecr_image_registry(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageRegistryList":
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageRegistryList", jsii.get(self, "ecrImageRegistry"))
+    def ecr_image_registry(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "ecrImageRegistry"))
 
     @builtins.property
     @jsii.member(jsii_name="ecrImageRepositoryName")
-    def ecr_image_repository_name(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaEcrImageRepositoryNameList":
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageRepositoryNameList", jsii.get(self, "ecrImageRepositoryName"))
+    def ecr_image_repository_name(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "ecrImageRepositoryName"))
 
     @builtins.property
     @jsii.member(jsii_name="ecrImageTags")
-    def ecr_image_tags(self) -> "Inspector2FilterFilterCriteriaEcrImageTagsList":
-        return typing.cast("Inspector2FilterFilterCriteriaEcrImageTagsList", jsii.get(self, "ecrImageTags"))
+    def ecr_image_tags(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "ecrImageTags"))
 
     @builtins.property
     @jsii.member(jsii_name="epssScore")
@@ -8494,83 +4076,77 @@ class Inspector2FilterFilterCriteriaOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="exploitAvailable")
-    def exploit_available(self) -> "Inspector2FilterFilterCriteriaExploitAvailableList":
-        return typing.cast("Inspector2FilterFilterCriteriaExploitAvailableList", jsii.get(self, "exploitAvailable"))
+    def exploit_available(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "exploitAvailable"))
 
     @builtins.property
     @jsii.member(jsii_name="findingArn")
-    def finding_arn(self) -> "Inspector2FilterFilterCriteriaFindingArnList":
-        return typing.cast("Inspector2FilterFilterCriteriaFindingArnList", jsii.get(self, "findingArn"))
+    def finding_arn(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "findingArn"))
 
     @builtins.property
     @jsii.member(jsii_name="findingStatus")
-    def finding_status(self) -> "Inspector2FilterFilterCriteriaFindingStatusList":
-        return typing.cast("Inspector2FilterFilterCriteriaFindingStatusList", jsii.get(self, "findingStatus"))
+    def finding_status(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "findingStatus"))
 
     @builtins.property
     @jsii.member(jsii_name="findingType")
-    def finding_type(self) -> "Inspector2FilterFilterCriteriaFindingTypeList":
-        return typing.cast("Inspector2FilterFilterCriteriaFindingTypeList", jsii.get(self, "findingType"))
+    def finding_type(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "findingType"))
 
     @builtins.property
     @jsii.member(jsii_name="firstObservedAt")
-    def first_observed_at(self) -> "Inspector2FilterFilterCriteriaFirstObservedAtList":
-        return typing.cast("Inspector2FilterFilterCriteriaFirstObservedAtList", jsii.get(self, "firstObservedAt"))
+    def first_observed_at(self) -> "Inspector2FilterFilterCriteriaUpdatedAtList":
+        return typing.cast("Inspector2FilterFilterCriteriaUpdatedAtList", jsii.get(self, "firstObservedAt"))
 
     @builtins.property
     @jsii.member(jsii_name="fixAvailable")
-    def fix_available(self) -> "Inspector2FilterFilterCriteriaFixAvailableList":
-        return typing.cast("Inspector2FilterFilterCriteriaFixAvailableList", jsii.get(self, "fixAvailable"))
+    def fix_available(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "fixAvailable"))
 
     @builtins.property
     @jsii.member(jsii_name="inspectorScore")
-    def inspector_score(self) -> "Inspector2FilterFilterCriteriaInspectorScoreList":
-        return typing.cast("Inspector2FilterFilterCriteriaInspectorScoreList", jsii.get(self, "inspectorScore"))
+    def inspector_score(self) -> "Inspector2FilterFilterCriteriaEpssScoreList":
+        return typing.cast("Inspector2FilterFilterCriteriaEpssScoreList", jsii.get(self, "inspectorScore"))
 
     @builtins.property
     @jsii.member(jsii_name="lambdaFunctionExecutionRoleArn")
     def lambda_function_execution_role_arn(
         self,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnList":
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnList", jsii.get(self, "lambdaFunctionExecutionRoleArn"))
+    ) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "lambdaFunctionExecutionRoleArn"))
 
     @builtins.property
     @jsii.member(jsii_name="lambdaFunctionLastModifiedAt")
     def lambda_function_last_modified_at(
         self,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtList":
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtList", jsii.get(self, "lambdaFunctionLastModifiedAt"))
+    ) -> "Inspector2FilterFilterCriteriaUpdatedAtList":
+        return typing.cast("Inspector2FilterFilterCriteriaUpdatedAtList", jsii.get(self, "lambdaFunctionLastModifiedAt"))
 
     @builtins.property
     @jsii.member(jsii_name="lambdaFunctionLayers")
-    def lambda_function_layers(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionLayersList":
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionLayersList", jsii.get(self, "lambdaFunctionLayers"))
+    def lambda_function_layers(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "lambdaFunctionLayers"))
 
     @builtins.property
     @jsii.member(jsii_name="lambdaFunctionName")
-    def lambda_function_name(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionNameList":
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionNameList", jsii.get(self, "lambdaFunctionName"))
+    def lambda_function_name(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "lambdaFunctionName"))
 
     @builtins.property
     @jsii.member(jsii_name="lambdaFunctionRuntime")
-    def lambda_function_runtime(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaLambdaFunctionRuntimeList":
-        return typing.cast("Inspector2FilterFilterCriteriaLambdaFunctionRuntimeList", jsii.get(self, "lambdaFunctionRuntime"))
+    def lambda_function_runtime(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "lambdaFunctionRuntime"))
 
     @builtins.property
     @jsii.member(jsii_name="lastObservedAt")
-    def last_observed_at(self) -> "Inspector2FilterFilterCriteriaLastObservedAtList":
-        return typing.cast("Inspector2FilterFilterCriteriaLastObservedAtList", jsii.get(self, "lastObservedAt"))
+    def last_observed_at(self) -> "Inspector2FilterFilterCriteriaUpdatedAtList":
+        return typing.cast("Inspector2FilterFilterCriteriaUpdatedAtList", jsii.get(self, "lastObservedAt"))
 
     @builtins.property
     @jsii.member(jsii_name="networkProtocol")
-    def network_protocol(self) -> "Inspector2FilterFilterCriteriaNetworkProtocolList":
-        return typing.cast("Inspector2FilterFilterCriteriaNetworkProtocolList", jsii.get(self, "networkProtocol"))
+    def network_protocol(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "networkProtocol"))
 
     @builtins.property
     @jsii.member(jsii_name="portRange")
@@ -8579,15 +4155,13 @@ class Inspector2FilterFilterCriteriaOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="relatedVulnerabilities")
-    def related_vulnerabilities(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaRelatedVulnerabilitiesList":
-        return typing.cast("Inspector2FilterFilterCriteriaRelatedVulnerabilitiesList", jsii.get(self, "relatedVulnerabilities"))
+    def related_vulnerabilities(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "relatedVulnerabilities"))
 
     @builtins.property
     @jsii.member(jsii_name="resourceId")
-    def resource_id(self) -> "Inspector2FilterFilterCriteriaResourceIdList":
-        return typing.cast("Inspector2FilterFilterCriteriaResourceIdList", jsii.get(self, "resourceId"))
+    def resource_id(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "resourceId"))
 
     @builtins.property
     @jsii.member(jsii_name="resourceTags")
@@ -8596,13 +4170,13 @@ class Inspector2FilterFilterCriteriaOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="resourceType")
-    def resource_type(self) -> "Inspector2FilterFilterCriteriaResourceTypeList":
-        return typing.cast("Inspector2FilterFilterCriteriaResourceTypeList", jsii.get(self, "resourceType"))
+    def resource_type(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "resourceType"))
 
     @builtins.property
     @jsii.member(jsii_name="severity")
-    def severity(self) -> "Inspector2FilterFilterCriteriaSeverityList":
-        return typing.cast("Inspector2FilterFilterCriteriaSeverityList", jsii.get(self, "severity"))
+    def severity(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "severity"))
 
     @builtins.property
     @jsii.member(jsii_name="title")
@@ -8616,20 +4190,18 @@ class Inspector2FilterFilterCriteriaOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="vendorSeverity")
-    def vendor_severity(self) -> "Inspector2FilterFilterCriteriaVendorSeverityList":
-        return typing.cast("Inspector2FilterFilterCriteriaVendorSeverityList", jsii.get(self, "vendorSeverity"))
+    def vendor_severity(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "vendorSeverity"))
 
     @builtins.property
     @jsii.member(jsii_name="vulnerabilityId")
-    def vulnerability_id(self) -> "Inspector2FilterFilterCriteriaVulnerabilityIdList":
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerabilityIdList", jsii.get(self, "vulnerabilityId"))
+    def vulnerability_id(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "vulnerabilityId"))
 
     @builtins.property
     @jsii.member(jsii_name="vulnerabilitySource")
-    def vulnerability_source(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaVulnerabilitySourceList":
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerabilitySourceList", jsii.get(self, "vulnerabilitySource"))
+    def vulnerability_source(self) -> "Inspector2FilterFilterCriteriaTitleList":
+        return typing.cast("Inspector2FilterFilterCriteriaTitleList", jsii.get(self, "vulnerabilitySource"))
 
     @builtins.property
     @jsii.member(jsii_name="vulnerablePackages")
@@ -8994,8 +4566,8 @@ class Inspector2FilterFilterCriteriaPortRange:
         end_inclusive: jsii.Number,
     ) -> None:
         '''
-        :param begin_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#begin_inclusive Inspector2Filter#begin_inclusive}.
-        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
+        :param begin_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#begin_inclusive Inspector2Filter#begin_inclusive}.
+        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f81d8b8f364d6df8b9856e76446e731a85137f127477150d88ea0fe81e34be93)
@@ -9008,14 +4580,14 @@ class Inspector2FilterFilterCriteriaPortRange:
 
     @builtins.property
     def begin_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#begin_inclusive Inspector2Filter#begin_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#begin_inclusive Inspector2Filter#begin_inclusive}.'''
         result = self._values.get("begin_inclusive")
         assert result is not None, "Required property 'begin_inclusive' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def end_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
         result = self._values.get("end_inclusive")
         assert result is not None, "Required property 'end_inclusive' is missing"
         return typing.cast(jsii.Number, result)
@@ -9172,8 +4744,8 @@ class Inspector2FilterFilterCriteriaPortRangeOutputReference(
 class Inspector2FilterFilterCriteriaRelatedVulnerabilities:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__758b68ec0564417b2ee2ec71120e280c18cb1e6ae77f9d3299353972dd933cb2)
@@ -9186,14 +4758,14 @@ class Inspector2FilterFilterCriteriaRelatedVulnerabilities:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -9210,138 +4782,6 @@ class Inspector2FilterFilterCriteriaRelatedVulnerabilities:
         )
 
 
-class Inspector2FilterFilterCriteriaRelatedVulnerabilitiesList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaRelatedVulnerabilitiesList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a2c589368ad7da68e407c603946934325253b902973c7eab0e4a47557f3e9d24)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaRelatedVulnerabilitiesOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8a5c0d8b23e90805890c344a220bd06de087157ef9231e08191a6dd196f5f964)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaRelatedVulnerabilitiesOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaRelatedVulnerabilities"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaRelatedVulnerabilities"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaRelatedVulnerabilities"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ae0b456b2b83e3618078eec703d44a147bb27a579ec030967a527b44526161e6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaRelatedVulnerabilitiesOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaRelatedVulnerabilitiesOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ce1d252b877fa41840d409b5c6eb481b605a492c0a29ce024c5e3e6e8ce17e0c)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5ada7b7a16880f04ed26515e1618853b16e018d1f995e8e868adbe218538c90e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__68f255744bb5c572a778f6180023a2441612cbd5b118b600db7d8100d2094478)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaRelatedVulnerabilities"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaRelatedVulnerabilities"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaRelatedVulnerabilities"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a8351f2fb1ab608bb81c56a0c85eb0d290435ea912b24dce91fdd265a0c2bf97)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaResourceId",
     jsii_struct_bases=[],
@@ -9350,8 +4790,8 @@ class Inspector2FilterFilterCriteriaRelatedVulnerabilitiesOutputReference(
 class Inspector2FilterFilterCriteriaResourceId:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f738d4b686f2b398e9a080a3d272233e13055a388b065f64c869398d44416c31)
@@ -9364,14 +4804,14 @@ class Inspector2FilterFilterCriteriaResourceId:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -9388,138 +4828,6 @@ class Inspector2FilterFilterCriteriaResourceId:
         )
 
 
-class Inspector2FilterFilterCriteriaResourceIdList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaResourceIdList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__be4e4a7de14031a18afd55a9099b6d033921060dd329aeb3e1a03e3da7f24cad)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaResourceIdOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b79715214b99acc7c9f6dc4f44687e50f3695fa5f945bb428a9c0b144e8bf07f)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaResourceIdOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceId"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceId"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceId"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c1ffd69696c14a292e3872e0b4ff78875b09ed400bde0888b311d55ca1a532f6)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaResourceIdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaResourceIdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__69056df1120138029f5894d387b4df933e60bcde0b761648e23789ff37634032)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__0eb64575b7791ebcdea282c558eb19d9f85ca2365c52e19ffff2b032013d397e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1d28d60bbc253329317e9dc29fba9f30290993ea50468df0543f667100b58c8d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaResourceId"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaResourceId"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaResourceId"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ffd71d63eaded4d6653bdcb28f0f8490dfb41d639fe42338987489935ac8a41c)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaResourceTags",
     jsii_struct_bases=[],
@@ -9534,9 +4842,9 @@ class Inspector2FilterFilterCriteriaResourceTags:
         value: builtins.str,
     ) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#key Inspector2Filter#key}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param key: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#key Inspector2Filter#key}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__1124cb6aa72bc51aec21000e5007f7daab16b68c1dafeefbb91b8f21fb02e30e)
@@ -9551,21 +4859,21 @@ class Inspector2FilterFilterCriteriaResourceTags:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def key(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#key Inspector2Filter#key}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#key Inspector2Filter#key}.'''
         result = self._values.get("key")
         assert result is not None, "Required property 'key' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -9739,8 +5047,8 @@ class Inspector2FilterFilterCriteriaResourceTagsOutputReference(
 class Inspector2FilterFilterCriteriaResourceType:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__31d4940fc1572d4407c8f85fe91f7af263ac00bcdbce244031d59ac3d5b72223)
@@ -9753,14 +5061,14 @@ class Inspector2FilterFilterCriteriaResourceType:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -9777,138 +5085,6 @@ class Inspector2FilterFilterCriteriaResourceType:
         )
 
 
-class Inspector2FilterFilterCriteriaResourceTypeList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaResourceTypeList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab663db20c0c74f255e8b627294e6f7eb2b8424f34e077760d4adb3d28cc97f0)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaResourceTypeOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__09562b156deb9d266509a4789ebfcb8df9c66c0c8927209220fa8f5b0d06e1d4)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaResourceTypeOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceType"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceType"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaResourceType"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1f4aad83fc50b1eb1c7db95951f7829a439c6299e2ce96254d4355a8d9c33c99)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaResourceTypeOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaResourceTypeOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b7c2a26cf520cbcd794ee89d0ee5e2f71ee4c078dbfa3022c1de2dac9ecde469)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__90b5f17c64811141bb72f86eff92e46f25860e699981ceec0ab413c41a2dde67)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ed43dec568c6af90074878a9ed46a03d2c03694352bba0a52c9f0665eaecb38d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaResourceType"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaResourceType"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaResourceType"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c652d94a79781bb530d769d46d43bc4fb0411663494f44d6b2fa22925315ba78)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaSeverity",
     jsii_struct_bases=[],
@@ -9917,8 +5093,8 @@ class Inspector2FilterFilterCriteriaResourceTypeOutputReference(
 class Inspector2FilterFilterCriteriaSeverity:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__aa9ccc103fb9e25982fa5c562ced018ee06cc679fca6afa673d8200ae76865a7)
@@ -9931,14 +5107,14 @@ class Inspector2FilterFilterCriteriaSeverity:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -9955,138 +5131,6 @@ class Inspector2FilterFilterCriteriaSeverity:
         )
 
 
-class Inspector2FilterFilterCriteriaSeverityList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaSeverityList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__816a46277f188ee0e16eeefa1aa36b103c3a183bfd89758fd500501acade75a8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaSeverityOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8fdb33fb612de976faf7f5a4fec33c386de7c0eb74d3762816df3368d2a24d5d)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaSeverityOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaSeverity"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaSeverity"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaSeverity"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8bc5941d69ca273f39fe4ebeeef281054e09092eb4ac8721b30bfbe42dd7cbf0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaSeverityOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaSeverityOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2f7602b3464d01f38e87429bd771f60ea6b2759cba015116a025ef2cba0059d8)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__28242ec1bb0ab5c75e24a70548f0f756116fe2193fff42f528f2be68de2dd3d2)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9a2fd35370c672d9849f32fab807338a8f379bc9145a59f9d97243ab9cf971b3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaSeverity"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaSeverity"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaSeverity"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__2dcce9a645eed1840ab5ee45b49d0feaebd71214b0b1480f613a45c348612ff8)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaTitle",
     jsii_struct_bases=[],
@@ -10095,8 +5139,8 @@ class Inspector2FilterFilterCriteriaSeverityOutputReference(
 class Inspector2FilterFilterCriteriaTitle:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5f3a694da1e5c99643e53547ba0e8a5ec52dc70fb3fb358fed035f6ab4987482)
@@ -10109,14 +5153,14 @@ class Inspector2FilterFilterCriteriaTitle:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -10281,8 +5325,8 @@ class Inspector2FilterFilterCriteriaUpdatedAt:
         start_inclusive: typing.Optional[builtins.str] = None,
     ) -> None:
         '''
-        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
-        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
+        :param end_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.
+        :param start_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__589b14641570121b06a6e0158efc72a2b482f590b1a07967f9435b24bda1c7fd)
@@ -10296,13 +5340,13 @@ class Inspector2FilterFilterCriteriaUpdatedAt:
 
     @builtins.property
     def end_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#end_inclusive Inspector2Filter#end_inclusive}.'''
         result = self._values.get("end_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def start_inclusive(self) -> typing.Optional[builtins.str]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#start_inclusive Inspector2Filter#start_inclusive}.'''
         result = self._values.get("start_inclusive")
         return typing.cast(typing.Optional[builtins.str], result)
 
@@ -10466,8 +5510,8 @@ class Inspector2FilterFilterCriteriaUpdatedAtOutputReference(
 class Inspector2FilterFilterCriteriaVendorSeverity:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__53ce1f9451a3fd3e4ef6615cf4fe5e9ea57f764fd5020247722c79a97672e38d)
@@ -10480,14 +5524,14 @@ class Inspector2FilterFilterCriteriaVendorSeverity:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -10504,138 +5548,6 @@ class Inspector2FilterFilterCriteriaVendorSeverity:
         )
 
 
-class Inspector2FilterFilterCriteriaVendorSeverityList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVendorSeverityList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__7b2e2299a06361cd78b912f80c511ec46a3e47dca0de375a902c93731b90b4b1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaVendorSeverityOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__afcaed55b3b708e1696dd25a4e3533962c1b933a6d06e33483a474f9cdd36e17)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaVendorSeverityOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVendorSeverity"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVendorSeverity"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVendorSeverity"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ae1715d48d5c9c3391f45f15aa5da0461ab44b181df8d84df159e48defbaa0c5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaVendorSeverityOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVendorSeverityOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30d4fefccc141a06c60832a8de0810d128dafbbc43fed13557931ef936180d7b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b4b72b32ce9911bc43dcb477a6fbd78f8ef26601cace5d8017ab1b11ed6a7578)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__29422c69ec2125d3116dfd949863113535514d8ead0c508f6e2de2cada07deff)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVendorSeverity"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVendorSeverity"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVendorSeverity"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__588f2f9d33e8192b1055f133dca6aa65cc0f7354a2f510d094e4aef17c92ea89)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerabilityId",
     jsii_struct_bases=[],
@@ -10644,8 +5556,8 @@ class Inspector2FilterFilterCriteriaVendorSeverityOutputReference(
 class Inspector2FilterFilterCriteriaVulnerabilityId:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__811dcb4be419b905132db57b5904d428741567939ab814691251505b3b9e7930)
@@ -10658,14 +5570,14 @@ class Inspector2FilterFilterCriteriaVulnerabilityId:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -10682,138 +5594,6 @@ class Inspector2FilterFilterCriteriaVulnerabilityId:
         )
 
 
-class Inspector2FilterFilterCriteriaVulnerabilityIdList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerabilityIdList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__df7c295cdfc6de8c5ba522c6072c0666b1c761688315687f2d9e1da97f67a146)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaVulnerabilityIdOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__636d6d9c7ff15de2f698f5f4283cffb716791a0087cdb74bd2edd956a321488a)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerabilityIdOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilityId"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilityId"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilityId"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__1d28a49776168dc7771fea66cdfb797dde8775894d556113dcc6659140412e93)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaVulnerabilityIdOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerabilityIdOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3b7e434d781fa43e9abb3ae74cdae0fda6c911c9a187dd1115cbe72eed2d3f87)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b0daa010c5a0dc9656688c30a9d54149d367138d63079d2ef2ad941dd54308db)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__581a52b2de7e37e4f4ff12cbbf09005276246c64b6641c620b477a67af1e662a)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerabilityId"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerabilityId"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerabilityId"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5fa2b540e6032cb8aa35e7a490d55ac64e05c6eefb890e456f0b50c0135a48b0)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerabilitySource",
     jsii_struct_bases=[],
@@ -10822,8 +5602,8 @@ class Inspector2FilterFilterCriteriaVulnerabilityIdOutputReference(
 class Inspector2FilterFilterCriteriaVulnerabilitySource:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5dd5376d90f4c1efb1881d7de8410fd839819ecd375a50debdc633a540e1f91e)
@@ -10836,14 +5616,14 @@ class Inspector2FilterFilterCriteriaVulnerabilitySource:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -10858,138 +5638,6 @@ class Inspector2FilterFilterCriteriaVulnerabilitySource:
         return "Inspector2FilterFilterCriteriaVulnerabilitySource(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaVulnerabilitySourceList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerabilitySourceList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__67a68209e650ef5da332adc0d676fc61433074ec086acfe6de1a10b692214092)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaVulnerabilitySourceOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d394dcaa612c7833b082242e81a1f45d1a377aeca069d732f85b20dc808ed579)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerabilitySourceOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilitySource"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilitySource"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerabilitySource"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fd1cd689c213f15bac4ae5133010c8fad7140d75db0fa539fded3b1358515038)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaVulnerabilitySourceOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerabilitySourceOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ebbb0f06ecd1754d91a51dfc3e4fd774ba0c44dec3197f14ba0ebbf814b5bf69)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8c7d44219449170286ca4ddcd48dbbf5c3ba9e5bced9841da6ae949cbc5d5699)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__50e294b78e2da702da59b7df3faa17a0069ebddd87990fcf27231bb159dec624)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerabilitySource"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerabilitySource"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerabilitySource"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8370cfa50903ba347a6245b8d9c9ac509056eb254084e40fe5af98e39e52df72)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -11020,14 +5668,14 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
         version: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.Sequence[typing.Union["Inspector2FilterFilterCriteriaVulnerablePackagesVersion", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
         '''
-        :param architecture: architecture block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#architecture Inspector2Filter#architecture}
-        :param epoch: epoch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#epoch Inspector2Filter#epoch}
-        :param file_path: file_path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#file_path Inspector2Filter#file_path}
-        :param name: name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#name Inspector2Filter#name}
-        :param release: release block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#release Inspector2Filter#release}
-        :param source_lambda_layer_arn: source_lambda_layer_arn block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#source_lambda_layer_arn Inspector2Filter#source_lambda_layer_arn}
-        :param source_layer_hash: source_layer_hash block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#source_layer_hash Inspector2Filter#source_layer_hash}
-        :param version: version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#version Inspector2Filter#version}
+        :param architecture: architecture block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#architecture Inspector2Filter#architecture}
+        :param epoch: epoch block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#epoch Inspector2Filter#epoch}
+        :param file_path: file_path block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#file_path Inspector2Filter#file_path}
+        :param name: name block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#name Inspector2Filter#name}
+        :param release: release block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#release Inspector2Filter#release}
+        :param source_lambda_layer_arn: source_lambda_layer_arn block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#source_lambda_layer_arn Inspector2Filter#source_lambda_layer_arn}
+        :param source_layer_hash: source_layer_hash block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#source_layer_hash Inspector2Filter#source_layer_hash}
+        :param version: version block. Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#version Inspector2Filter#version}
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__472dfe5ebb241bab5257faaacbdb5b159e7c9d520be5a4bf00a9c3f2c6826f6c)
@@ -11063,7 +5711,7 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture"]]]:
         '''architecture block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#architecture Inspector2Filter#architecture}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#architecture Inspector2Filter#architecture}
         '''
         result = self._values.get("architecture")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture"]]], result)
@@ -11074,7 +5722,7 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesEpoch"]]]:
         '''epoch block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#epoch Inspector2Filter#epoch}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#epoch Inspector2Filter#epoch}
         '''
         result = self._values.get("epoch")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesEpoch"]]], result)
@@ -11085,7 +5733,7 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesFilePath"]]]:
         '''file_path block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#file_path Inspector2Filter#file_path}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#file_path Inspector2Filter#file_path}
         '''
         result = self._values.get("file_path")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesFilePath"]]], result)
@@ -11096,7 +5744,7 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesName"]]]:
         '''name block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#name Inspector2Filter#name}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#name Inspector2Filter#name}
         '''
         result = self._values.get("name")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesName"]]], result)
@@ -11107,7 +5755,7 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesRelease"]]]:
         '''release block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#release Inspector2Filter#release}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#release Inspector2Filter#release}
         '''
         result = self._values.get("release")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesRelease"]]], result)
@@ -11118,7 +5766,7 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn"]]]:
         '''source_lambda_layer_arn block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#source_lambda_layer_arn Inspector2Filter#source_lambda_layer_arn}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#source_lambda_layer_arn Inspector2Filter#source_lambda_layer_arn}
         '''
         result = self._values.get("source_lambda_layer_arn")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn"]]], result)
@@ -11129,7 +5777,7 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash"]]]:
         '''source_layer_hash block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#source_layer_hash Inspector2Filter#source_layer_hash}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#source_layer_hash Inspector2Filter#source_layer_hash}
         '''
         result = self._values.get("source_layer_hash")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash"]]], result)
@@ -11140,7 +5788,7 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
     ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesVersion"]]]:
         '''version block.
 
-        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#version Inspector2Filter#version}
+        Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#version Inspector2Filter#version}
         '''
         result = self._values.get("version")
         return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesVersion"]]], result)
@@ -11165,8 +5813,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackages:
 class Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__9011c075e6ed1325dab32e9eba6077f862019fbf0ccf0206901582c541fc6c48)
@@ -11179,14 +5827,14 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -11201,138 +5849,6 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture:
         return "Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6e1c9fa74af154d2575af6d8a0f9712c49c6d4398c868b336cdb3d65a1c7c155)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__c0be753ed65164d144940cd7f86c2438fe807c4fd72bb49613fd94066e1afb36)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b41fbb8f112145efaa1c71c14ead99b051bf804855264363e06b9ad497a0c382)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fb55a5d4be16db521ef970ac0c703f55a5cfe926f7769bf29fa55bd7e44bd581)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__44aefa2de13aca5597b85f82516361f259c2eeb6ce645978427de727bf58b2fa)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__77826504573bcf105bee9af58fd6cc26fbb18381deed4e2f28dc1717d30edcd3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__575139a7e541d3f0930a0b9f6b2e35337323626cf8503e380657c504372189cd)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 @jsii.data_type(
@@ -11351,8 +5867,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesEpoch:
         upper_inclusive: jsii.Number,
     ) -> None:
         '''
-        :param lower_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.
-        :param upper_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.
+        :param lower_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.
+        :param upper_inclusive: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__801d295ebc2209f801e3a4e6021c9522b151d0eb4480b404f5b04d75b0462cfd)
@@ -11365,14 +5881,14 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesEpoch:
 
     @builtins.property
     def lower_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#lower_inclusive Inspector2Filter#lower_inclusive}.'''
         result = self._values.get("lower_inclusive")
         assert result is not None, "Required property 'lower_inclusive' is missing"
         return typing.cast(jsii.Number, result)
 
     @builtins.property
     def upper_inclusive(self) -> jsii.Number:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#upper_inclusive Inspector2Filter#upper_inclusive}.'''
         result = self._values.get("upper_inclusive")
         assert result is not None, "Required property 'upper_inclusive' is missing"
         return typing.cast(jsii.Number, result)
@@ -11529,8 +6045,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesEpochOutputReference(
 class Inspector2FilterFilterCriteriaVulnerablePackagesFilePath:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4f28dc7d8d0a44b9071f9313168886136b965ba35f3d9d2ebd6662b10401f117)
@@ -11543,14 +6059,14 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesFilePath:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -11565,138 +6081,6 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesFilePath:
         return "Inspector2FilterFilterCriteriaVulnerablePackagesFilePath(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
-
-
-class Inspector2FilterFilterCriteriaVulnerablePackagesFilePathList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesFilePathList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__798e9e81b02b20ac58dfa2da1f77bb3529da8c5d8a83f5dbc33c447db10eb172)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesFilePathOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__439a53a0178d742d1daae47941933a6a74b5f6fc3b7dec85944d55ead5d7d353)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesFilePathOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesFilePath"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesFilePath"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesFilePath"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__de17474f0044db13f062dbda55ffefc691e39ffc4d6d36934f3773febbe9e5f3)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaVulnerablePackagesFilePathOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesFilePathOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a4fedbc0ff1cc65492d698ee86b554c29513cd3380ed55bdae8fb0ea2280f4e9)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__5f19865d190dfba605316273fd798de608e6d6f65a5e1a41c82b0cf4067cc829)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__889340acb6592f9dd6c13320b4b8e9716bbce5eae850c42a71b692ac14d0a170)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesFilePath"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesFilePath"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesFilePath"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ab93b406a42a8f724ba110ea569613b1b4b38dea604006b199014eafc3b62599)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
 
 
 class Inspector2FilterFilterCriteriaVulnerablePackagesList(
@@ -11761,8 +6145,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesList(
 class Inspector2FilterFilterCriteriaVulnerablePackagesName:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__6b8548b9cba4e45e83d20c9d833c8212a89d74d5377bee5efa23674d2d99a657)
@@ -11775,14 +6159,14 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesName:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -12097,8 +6481,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesOutputReference(
     @jsii.member(jsii_name="architecture")
     def architecture(
         self,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureList":
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureList", jsii.get(self, "architecture"))
+    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesNameList":
+        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesNameList", jsii.get(self, "architecture"))
 
     @builtins.property
     @jsii.member(jsii_name="epoch")
@@ -12107,10 +6491,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="filePath")
-    def file_path(
-        self,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesFilePathList":
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesFilePathList", jsii.get(self, "filePath"))
+    def file_path(self) -> "Inspector2FilterFilterCriteriaVulnerablePackagesNameList":
+        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesNameList", jsii.get(self, "filePath"))
 
     @builtins.property
     @jsii.member(jsii_name="name")
@@ -12119,27 +6501,27 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesOutputReference(
 
     @builtins.property
     @jsii.member(jsii_name="release")
-    def release(self) -> "Inspector2FilterFilterCriteriaVulnerablePackagesReleaseList":
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesReleaseList", jsii.get(self, "release"))
+    def release(self) -> "Inspector2FilterFilterCriteriaVulnerablePackagesNameList":
+        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesNameList", jsii.get(self, "release"))
 
     @builtins.property
     @jsii.member(jsii_name="sourceLambdaLayerArn")
     def source_lambda_layer_arn(
         self,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnList":
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnList", jsii.get(self, "sourceLambdaLayerArn"))
+    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesNameList":
+        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesNameList", jsii.get(self, "sourceLambdaLayerArn"))
 
     @builtins.property
     @jsii.member(jsii_name="sourceLayerHash")
     def source_layer_hash(
         self,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashList":
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashList", jsii.get(self, "sourceLayerHash"))
+    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesNameList":
+        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesNameList", jsii.get(self, "sourceLayerHash"))
 
     @builtins.property
     @jsii.member(jsii_name="version")
-    def version(self) -> "Inspector2FilterFilterCriteriaVulnerablePackagesVersionList":
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesVersionList", jsii.get(self, "version"))
+    def version(self) -> "Inspector2FilterFilterCriteriaVulnerablePackagesNameList":
+        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesNameList", jsii.get(self, "version"))
 
     @builtins.property
     @jsii.member(jsii_name="architectureInput")
@@ -12223,8 +6605,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesOutputReference(
 class Inspector2FilterFilterCriteriaVulnerablePackagesRelease:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5f4fe1a788761e8930b41ce43dadae83057ab15639ad7ee0544e17d5720b9e46)
@@ -12237,14 +6619,14 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesRelease:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -12261,138 +6643,6 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesRelease:
         )
 
 
-class Inspector2FilterFilterCriteriaVulnerablePackagesReleaseList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesReleaseList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a935bfc0f5483050aa2e02f3462b1aecc27be03fd824c099b5560ac80595f6c3)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesReleaseOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6480c401d6bec0d397225609037d402edfe4295c93b92ae439e6364576490c4b)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesReleaseOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesRelease"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesRelease"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesRelease"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__8d0f6337b28498e95d9743d84b011f6e77d0f0dd590f004fd1fece98016eb66d)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaVulnerablePackagesReleaseOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesReleaseOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__d57a4916d73262004e643b54bffa062ad023eacb2dd2066713381f4b73334aeb)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a24b9b6aa9ccba9a9758c1d7a7d730e5493096a0314014aab66ca5d4f08dcb49)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__f5f477b4b1a98cd4e44538af6f8cb5b8b43babd8a68f8934f71879929304d9dc)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesRelease"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesRelease"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesRelease"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__30653b7249c13c759d36ea563f32f240c6a716da7d34a62a9230c7f89dd98901)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn",
     jsii_struct_bases=[],
@@ -12401,8 +6651,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesReleaseOutputReference(
 class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__f439494bbae6ba8d6d07188ef4ea8ed9ea30f9338400b93264b281efa58bc385)
@@ -12415,14 +6665,14 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -12439,138 +6689,6 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn:
         )
 
 
-class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__725e93593fb17e6be317da75577753300b7fedee87e577a65a74d8ee9459d5d1)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__ae57e8ded52b88c70c2cd258e1dc4391a83960d30d8e6cf6ad6d6754e34c3bca)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__637557b907ab73b9395fcfb0972eab50aa3e51dd4ddb8812a1377333806d203b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b281739f7c866be0f69f9eb436e47781c4a9a442069b2b85c72ab71f5a4e82bc)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__3d1378e44960bd964a427ad38d0dbc0cd5007e4cd1439fe5deb690c07b2322bf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4cf39f8136d7e4b93a626e38072aebd9605c313dd0492e793ea27d5952529fa4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__a6a16fb08db29621eefb6aa71e60ce3b44c30edf95adb3713a28c901eb9a35f5)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash",
     jsii_struct_bases=[],
@@ -12579,8 +6697,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnOutput
 class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cb238937d23a780e522e6e231e50348af9f3fb5030b58343a691c60f8522c624)
@@ -12593,14 +6711,14 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -12617,138 +6735,6 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash:
         )
 
 
-class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__acca7deff7c74be42825510470f19855120097c1bcd4c5c7d34d81e18b0afaac)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6f96f3c1194ffd5167d9c5b7a3cf10022eac269e3f5aad909cb3fc7809f03f65)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__33aeabb00547ec920253c386d25ce134d5610825758152cb9ecbde1771b53b7e)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__6e24cf6dc788989214be4e9dcef28b73fbfe0522a0fe84796380bf0f80fefa20)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__9ec8076c08540e24ff15ac285868fb9c72551bb5132fc185eb8891a8d67ca9ba)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e31c352659ef49634f61476e0a02ca09285ccc7817b3bf1f8b6f4dbb2a19dedf)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__53523b5d0a6c11079676bd7c8425ca9bc490b1f201cb03782bad3c5adc982c26)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 @jsii.data_type(
     jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesVersion",
     jsii_struct_bases=[],
@@ -12757,8 +6743,8 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashOutputRefer
 class Inspector2FilterFilterCriteriaVulnerablePackagesVersion:
     def __init__(self, *, comparison: builtins.str, value: builtins.str) -> None:
         '''
-        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
-        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
+        :param comparison: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.
+        :param value: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__2aa216e272b7fc97522ca9ffdc4ef87572dc716a0560c1c168541ddf9062c4f8)
@@ -12771,14 +6757,14 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesVersion:
 
     @builtins.property
     def comparison(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#comparison Inspector2Filter#comparison}.'''
         result = self._values.get("comparison")
         assert result is not None, "Required property 'comparison' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def value(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/inspector2_filter#value Inspector2Filter#value}.'''
         result = self._values.get("value")
         assert result is not None, "Required property 'value' is missing"
         return typing.cast(builtins.str, result)
@@ -12795,264 +6781,58 @@ class Inspector2FilterFilterCriteriaVulnerablePackagesVersion:
         )
 
 
-class Inspector2FilterFilterCriteriaVulnerablePackagesVersionList(
-    _cdktn_78ede62e.ComplexList,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesVersionList",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        wraps_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param wraps_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__e3aaae16e6147e1df8d2ea7d4d30fc2a9ff5a02d51df24bc22b0a5ce319eeb0f)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument wraps_set", value=wraps_set, expected_type=type_hints["wraps_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, wraps_set])
-
-    @jsii.member(jsii_name="get")
-    def get(
-        self,
-        index: jsii.Number,
-    ) -> "Inspector2FilterFilterCriteriaVulnerablePackagesVersionOutputReference":
-        '''
-        :param index: the index of the item to return.
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__73c80a743292a6df1b8fcdf3f99793379b745617fcad6a145580469490086bb1)
-            check_type(argname="argument index", value=index, expected_type=type_hints["index"])
-        return typing.cast("Inspector2FilterFilterCriteriaVulnerablePackagesVersionOutputReference", jsii.invoke(self, "get", [index]))
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesVersion"]]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesVersion"]]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", typing.List["Inspector2FilterFilterCriteriaVulnerablePackagesVersion"]]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__fc3a5455061fbc816efc0783b1993d1e6630e69a42cae01130b4fb754b92210b)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
-class Inspector2FilterFilterCriteriaVulnerablePackagesVersionOutputReference(
-    _cdktn_78ede62e.ComplexObject,
-    metaclass=jsii.JSIIMeta,
-    jsii_type="@cdktn/provider-aws.inspector2Filter.Inspector2FilterFilterCriteriaVulnerablePackagesVersionOutputReference",
-):
-    def __init__(
-        self,
-        terraform_resource: "_cdktn_78ede62e.IInterpolatingParent",
-        terraform_attribute: builtins.str,
-        complex_object_index: jsii.Number,
-        complex_object_is_from_set: builtins.bool,
-    ) -> None:
-        '''
-        :param terraform_resource: The parent resource.
-        :param terraform_attribute: The attribute on the parent resource this class is referencing.
-        :param complex_object_index: the index of this item in the list.
-        :param complex_object_is_from_set: whether the list is wrapping a set (will add tolist() to be able to access an item via an index).
-        '''
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__976f66a4636c11a59d5a30360e436f53b5427089e5355326d239fecc8084638b)
-            check_type(argname="argument terraform_resource", value=terraform_resource, expected_type=type_hints["terraform_resource"])
-            check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
-            check_type(argname="argument complex_object_index", value=complex_object_index, expected_type=type_hints["complex_object_index"])
-            check_type(argname="argument complex_object_is_from_set", value=complex_object_is_from_set, expected_type=type_hints["complex_object_is_from_set"])
-        jsii.create(self.__class__, self, [terraform_resource, terraform_attribute, complex_object_index, complex_object_is_from_set])
-
-    @builtins.property
-    @jsii.member(jsii_name="comparisonInput")
-    def comparison_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "comparisonInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="valueInput")
-    def value_input(self) -> typing.Optional[builtins.str]:
-        return typing.cast(typing.Optional[builtins.str], jsii.get(self, "valueInput"))
-
-    @builtins.property
-    @jsii.member(jsii_name="comparison")
-    def comparison(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "comparison"))
-
-    @comparison.setter
-    def comparison(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__70ffa2e59e5ce432b32fe80f0fcf11f3f384ca674f2aa9fd1bc07826024d41b7)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "comparison", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="value")
-    def value(self) -> builtins.str:
-        return typing.cast(builtins.str, jsii.get(self, "value"))
-
-    @value.setter
-    def value(self, value: builtins.str) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__4aba935c01d45fdbe1d69d4f1ca8e70c5ca1948bc7f0729dfe7e6583075d3cd4)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "value", value)
-
-    @builtins.property
-    @jsii.member(jsii_name="internalValue")
-    def internal_value(
-        self,
-    ) -> typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesVersion"]]:
-        return typing.cast(typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesVersion"]], jsii.get(self, "internalValue"))
-
-    @internal_value.setter
-    def internal_value(
-        self,
-        value: typing.Optional[typing.Union["_cdktn_78ede62e.IResolvable", "Inspector2FilterFilterCriteriaVulnerablePackagesVersion"]],
-    ) -> None:
-        if __debug__:
-            type_hints = cached_type_hints(_typecheckingstub__b0665082f74f019b4ca5f5bc8cea7592971f7ab9ebe854f8624cde9647611824)
-            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
-        jsii.set(self, "internalValue", value)
-
-
 __all__ = [
     "Inspector2Filter",
     "Inspector2FilterConfig",
     "Inspector2FilterFilterCriteria",
     "Inspector2FilterFilterCriteriaAwsAccountId",
-    "Inspector2FilterFilterCriteriaAwsAccountIdList",
-    "Inspector2FilterFilterCriteriaAwsAccountIdOutputReference",
     "Inspector2FilterFilterCriteriaCodeRepositoryProjectName",
-    "Inspector2FilterFilterCriteriaCodeRepositoryProjectNameList",
-    "Inspector2FilterFilterCriteriaCodeRepositoryProjectNameOutputReference",
     "Inspector2FilterFilterCriteriaCodeRepositoryProviderType",
-    "Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeList",
-    "Inspector2FilterFilterCriteriaCodeRepositoryProviderTypeOutputReference",
     "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName",
-    "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameList",
-    "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorNameOutputReference",
     "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags",
-    "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsList",
-    "Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTagsOutputReference",
     "Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath",
-    "Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathList",
-    "Inspector2FilterFilterCriteriaCodeVulnerabilityFilePathOutputReference",
     "Inspector2FilterFilterCriteriaComponentId",
-    "Inspector2FilterFilterCriteriaComponentIdList",
-    "Inspector2FilterFilterCriteriaComponentIdOutputReference",
     "Inspector2FilterFilterCriteriaComponentType",
-    "Inspector2FilterFilterCriteriaComponentTypeList",
-    "Inspector2FilterFilterCriteriaComponentTypeOutputReference",
     "Inspector2FilterFilterCriteriaEc2InstanceImageId",
-    "Inspector2FilterFilterCriteriaEc2InstanceImageIdList",
-    "Inspector2FilterFilterCriteriaEc2InstanceImageIdOutputReference",
     "Inspector2FilterFilterCriteriaEc2InstanceSubnetId",
-    "Inspector2FilterFilterCriteriaEc2InstanceSubnetIdList",
-    "Inspector2FilterFilterCriteriaEc2InstanceSubnetIdOutputReference",
     "Inspector2FilterFilterCriteriaEc2InstanceVpcId",
-    "Inspector2FilterFilterCriteriaEc2InstanceVpcIdList",
-    "Inspector2FilterFilterCriteriaEc2InstanceVpcIdOutputReference",
     "Inspector2FilterFilterCriteriaEcrImageArchitecture",
-    "Inspector2FilterFilterCriteriaEcrImageArchitectureList",
-    "Inspector2FilterFilterCriteriaEcrImageArchitectureOutputReference",
     "Inspector2FilterFilterCriteriaEcrImageHash",
-    "Inspector2FilterFilterCriteriaEcrImageHashList",
-    "Inspector2FilterFilterCriteriaEcrImageHashOutputReference",
     "Inspector2FilterFilterCriteriaEcrImageInUseCount",
-    "Inspector2FilterFilterCriteriaEcrImageInUseCountList",
-    "Inspector2FilterFilterCriteriaEcrImageInUseCountOutputReference",
     "Inspector2FilterFilterCriteriaEcrImageLastInUseAt",
-    "Inspector2FilterFilterCriteriaEcrImageLastInUseAtList",
-    "Inspector2FilterFilterCriteriaEcrImageLastInUseAtOutputReference",
     "Inspector2FilterFilterCriteriaEcrImagePushedAt",
-    "Inspector2FilterFilterCriteriaEcrImagePushedAtList",
-    "Inspector2FilterFilterCriteriaEcrImagePushedAtOutputReference",
     "Inspector2FilterFilterCriteriaEcrImageRegistry",
-    "Inspector2FilterFilterCriteriaEcrImageRegistryList",
-    "Inspector2FilterFilterCriteriaEcrImageRegistryOutputReference",
     "Inspector2FilterFilterCriteriaEcrImageRepositoryName",
-    "Inspector2FilterFilterCriteriaEcrImageRepositoryNameList",
-    "Inspector2FilterFilterCriteriaEcrImageRepositoryNameOutputReference",
     "Inspector2FilterFilterCriteriaEcrImageTags",
-    "Inspector2FilterFilterCriteriaEcrImageTagsList",
-    "Inspector2FilterFilterCriteriaEcrImageTagsOutputReference",
     "Inspector2FilterFilterCriteriaEpssScore",
     "Inspector2FilterFilterCriteriaEpssScoreList",
     "Inspector2FilterFilterCriteriaEpssScoreOutputReference",
     "Inspector2FilterFilterCriteriaExploitAvailable",
-    "Inspector2FilterFilterCriteriaExploitAvailableList",
-    "Inspector2FilterFilterCriteriaExploitAvailableOutputReference",
     "Inspector2FilterFilterCriteriaFindingArn",
-    "Inspector2FilterFilterCriteriaFindingArnList",
-    "Inspector2FilterFilterCriteriaFindingArnOutputReference",
     "Inspector2FilterFilterCriteriaFindingStatus",
-    "Inspector2FilterFilterCriteriaFindingStatusList",
-    "Inspector2FilterFilterCriteriaFindingStatusOutputReference",
     "Inspector2FilterFilterCriteriaFindingType",
-    "Inspector2FilterFilterCriteriaFindingTypeList",
-    "Inspector2FilterFilterCriteriaFindingTypeOutputReference",
     "Inspector2FilterFilterCriteriaFirstObservedAt",
-    "Inspector2FilterFilterCriteriaFirstObservedAtList",
-    "Inspector2FilterFilterCriteriaFirstObservedAtOutputReference",
     "Inspector2FilterFilterCriteriaFixAvailable",
-    "Inspector2FilterFilterCriteriaFixAvailableList",
-    "Inspector2FilterFilterCriteriaFixAvailableOutputReference",
     "Inspector2FilterFilterCriteriaInspectorScore",
-    "Inspector2FilterFilterCriteriaInspectorScoreList",
-    "Inspector2FilterFilterCriteriaInspectorScoreOutputReference",
     "Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn",
-    "Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnList",
-    "Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArnOutputReference",
     "Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt",
-    "Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtList",
-    "Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAtOutputReference",
     "Inspector2FilterFilterCriteriaLambdaFunctionLayers",
-    "Inspector2FilterFilterCriteriaLambdaFunctionLayersList",
-    "Inspector2FilterFilterCriteriaLambdaFunctionLayersOutputReference",
     "Inspector2FilterFilterCriteriaLambdaFunctionName",
-    "Inspector2FilterFilterCriteriaLambdaFunctionNameList",
-    "Inspector2FilterFilterCriteriaLambdaFunctionNameOutputReference",
     "Inspector2FilterFilterCriteriaLambdaFunctionRuntime",
-    "Inspector2FilterFilterCriteriaLambdaFunctionRuntimeList",
-    "Inspector2FilterFilterCriteriaLambdaFunctionRuntimeOutputReference",
     "Inspector2FilterFilterCriteriaLastObservedAt",
-    "Inspector2FilterFilterCriteriaLastObservedAtList",
-    "Inspector2FilterFilterCriteriaLastObservedAtOutputReference",
     "Inspector2FilterFilterCriteriaList",
     "Inspector2FilterFilterCriteriaNetworkProtocol",
-    "Inspector2FilterFilterCriteriaNetworkProtocolList",
-    "Inspector2FilterFilterCriteriaNetworkProtocolOutputReference",
     "Inspector2FilterFilterCriteriaOutputReference",
     "Inspector2FilterFilterCriteriaPortRange",
     "Inspector2FilterFilterCriteriaPortRangeList",
     "Inspector2FilterFilterCriteriaPortRangeOutputReference",
     "Inspector2FilterFilterCriteriaRelatedVulnerabilities",
-    "Inspector2FilterFilterCriteriaRelatedVulnerabilitiesList",
-    "Inspector2FilterFilterCriteriaRelatedVulnerabilitiesOutputReference",
     "Inspector2FilterFilterCriteriaResourceId",
-    "Inspector2FilterFilterCriteriaResourceIdList",
-    "Inspector2FilterFilterCriteriaResourceIdOutputReference",
     "Inspector2FilterFilterCriteriaResourceTags",
     "Inspector2FilterFilterCriteriaResourceTagsList",
     "Inspector2FilterFilterCriteriaResourceTagsOutputReference",
     "Inspector2FilterFilterCriteriaResourceType",
-    "Inspector2FilterFilterCriteriaResourceTypeList",
-    "Inspector2FilterFilterCriteriaResourceTypeOutputReference",
     "Inspector2FilterFilterCriteriaSeverity",
-    "Inspector2FilterFilterCriteriaSeverityList",
-    "Inspector2FilterFilterCriteriaSeverityOutputReference",
     "Inspector2FilterFilterCriteriaTitle",
     "Inspector2FilterFilterCriteriaTitleList",
     "Inspector2FilterFilterCriteriaTitleOutputReference",
@@ -13060,41 +6840,23 @@ __all__ = [
     "Inspector2FilterFilterCriteriaUpdatedAtList",
     "Inspector2FilterFilterCriteriaUpdatedAtOutputReference",
     "Inspector2FilterFilterCriteriaVendorSeverity",
-    "Inspector2FilterFilterCriteriaVendorSeverityList",
-    "Inspector2FilterFilterCriteriaVendorSeverityOutputReference",
     "Inspector2FilterFilterCriteriaVulnerabilityId",
-    "Inspector2FilterFilterCriteriaVulnerabilityIdList",
-    "Inspector2FilterFilterCriteriaVulnerabilityIdOutputReference",
     "Inspector2FilterFilterCriteriaVulnerabilitySource",
-    "Inspector2FilterFilterCriteriaVulnerabilitySourceList",
-    "Inspector2FilterFilterCriteriaVulnerabilitySourceOutputReference",
     "Inspector2FilterFilterCriteriaVulnerablePackages",
     "Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureList",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesArchitectureOutputReference",
     "Inspector2FilterFilterCriteriaVulnerablePackagesEpoch",
     "Inspector2FilterFilterCriteriaVulnerablePackagesEpochList",
     "Inspector2FilterFilterCriteriaVulnerablePackagesEpochOutputReference",
     "Inspector2FilterFilterCriteriaVulnerablePackagesFilePath",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesFilePathList",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesFilePathOutputReference",
     "Inspector2FilterFilterCriteriaVulnerablePackagesList",
     "Inspector2FilterFilterCriteriaVulnerablePackagesName",
     "Inspector2FilterFilterCriteriaVulnerablePackagesNameList",
     "Inspector2FilterFilterCriteriaVulnerablePackagesNameOutputReference",
     "Inspector2FilterFilterCriteriaVulnerablePackagesOutputReference",
     "Inspector2FilterFilterCriteriaVulnerablePackagesRelease",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesReleaseList",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesReleaseOutputReference",
     "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnList",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArnOutputReference",
     "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashList",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHashOutputReference",
     "Inspector2FilterFilterCriteriaVulnerablePackagesVersion",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesVersionList",
-    "Inspector2FilterFilterCriteriaVulnerablePackagesVersionOutputReference",
 ]
 
 publication.publish()
@@ -13252,104 +7014,10 @@ def _typecheckingstub__f1a58d0f11cba7788dd4b70bb3cf1920ae33ab36c2d4235a05939b288
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__2236044aa4cd186895f2c4f200efbd5746ce851685923cc880548e6e66392842(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c9894b753a672bd784f1526e5c46c281b2be6c9ef08534cb8d8ff8741ee69c50(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7b394a22cb1aefff4b0b273016deec5beca069d49e2bdb3c15a7a8a5dd0b6fbd(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaAwsAccountId]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2a45a2afff9391cb523e33ff5afdeeb659114681c58990e4fc3a56e02715c1ef(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__774b5430c069e30ee9ad3884cd430ec6e3bf6e4685364efd72e31b5596ffa412(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cb565655abb737c78d5b8bca17c66a88ef201f194b618aca728c66bff918fd95(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6d4d9de1e31a2033301ef2d0c2454db75fcde883fa1e73c4021e41cfd636734e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaAwsAccountId]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__61f5e115a5968dc2e8a71e019c2ba42f71d76abb5f0a12a3b53216571319306b(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__26d451a3a5ca3cedd97f4b29a3b71e46321d61df151bb0cdf819c11c2b044cb5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6b603a925c243e56b4933b62af75da9bab44337b42a89714fc1776efc30b4279(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e7ab02f3f5bc4b8bbcae02a040d03090f6dd73b5e263002fc527ec640faeca3d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaCodeRepositoryProjectName]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9a0cf396cb9c254745bd33ed8dd4fd2bf6192c42d249ab17e5aa3c2817af8e12(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2993c5077533bf1811eb5d72ab164bc5c703aafdeb692bdf1f0e49f955a6da84(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b43b05b5b5cb835b16491da42a03159d1c947167f7539cce58d5936f3732c0bf(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__22b456e315ab884598d63bb8a08dbf182ee9ae9b0e9c9d2e896046728aafc4f5(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaCodeRepositoryProjectName]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13362,104 +7030,10 @@ def _typecheckingstub__7c435dc42ee09165446ceeb35a10d5b8f8fadc2572eed7ec74f14db07
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__b7cf93c1226affa2e321c961c48002ea8a6e5471d8af7239aa728642278953f1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6673f6be3f1f4052f2889dc508245e5183800e2958bbed56b783a6868263af2b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6c4648b5583473ec00d8a83237b1dc75a6c457f4be4d34fd0ffe4bca9364ce5f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaCodeRepositoryProviderType]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d0c9a6f377d6ded606b6404617a6e1c1ef4d1936264764ace120881a85ca51a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0c56a89173fcdde76f2b5c899dc5feaf15feaebd82b2f15799d6a1512bc30b17(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0157c27c0f0dc28b252e6bb4447cea8928cfa623c31245f21e4321622b416c51(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__911344b3b5e12cbedf97e244d55c3158d48f2f4908b798cc646496f03c0da416(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaCodeRepositoryProviderType]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__b3dcc4e79b4e3d24e64884e5917cb68e341243788da92e61e70c8298814e9708(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d81e634540ebab66b4c746005d4b30bb0f36fd06a5953cc546e8cde1a9bcaa5d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__973cfefe37f6bff9cf0ba0047aba5218cf9dc1ccf1dd9fc7f02167548ca43e28(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d6fef1547f402a375d0e3652d58449914ab9cf74ef5ac02d05766c5b23d45557(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__252d0c24c5a1dda4e50da4c6719e442d72947900537777a09b7866b0837802d9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be369f10b73c7b64aa519ccc6978fc431ba23084ad71da3adc7010f8f3946505(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__749bce5ae420cf7ef97b7740bea414c143c84edb74abd106636c4f991c89f809(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4a668f05151456700678d297c10b84421560c3b13f11d1b578cab65c1398712c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorName]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13472,104 +7046,10 @@ def _typecheckingstub__2b4608cbcd92560df7a2e959bdc82136e96add8624ad7c5a11a90c571
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__92160b8a9ceafdc4893b31d679189220425985d9c65ce7a7eeac3508bbac089c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__df81f81d131be40636017c8b3f52505200c360c639ee9d9bffe755086ef893c0(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__05335b1870d59e57e207917e0bc32f27a0d58ea4f636469710cd2f2eeeb5fa4c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__873a6b8a8f992675a19c58279bf5ae2a00175925999b5bb364ac6efdcbd8d24e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8b6d2fb14a134b803f672713645badd471d39f8f499c74a1adb8cd30e5816ae5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f595428ebbfca616936f52c7eb5b83907018845f3c8dc0508b5f09a9a08a81b5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ad9e7f651554d7a2ed138afc5d01f32194401031fa06e4a3b13d914b28c6084d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaCodeVulnerabilityDetectorTags]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__323a41e5075f05788fc50544e10d1a857078933c78d14e6a0480a1d05a68e83c(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__04a437cf244057b3546f09b9d17eacce8d820f673e2e488ba7dd512442026690(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__907065018d99dfa1e56029305ec7895154be530a352c1941cab7d1748b80ca98(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d11c67f37f9377443de976efece46dace14342508727b02a1367ca9c9b7c0539(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d6f8cbea4625abcadfb3daad71c5ea1804392b583ff156eca6bda994bb3a59b0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c7121e64ad08400aa3520ba54ce78f0b19565c95c9bd839741a46ca6b2d7974b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__100c6126433d4c5e0b1e053529f6c90f9a8e0e48469645bf7b3396e0cc9b2edf(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e2c364bc1e9e6c9600d5319d0d57fb141ad2492260a6c184c36d1f9bd4a19d21(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaCodeVulnerabilityFilePath]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13582,104 +7062,10 @@ def _typecheckingstub__165150dc68b63a0442ea66da5b5da3912b920389b236ab966e3de73d8
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__d20b948f9c6c5cf1db97f10f86ffa0d5b25b9632d27eac398a110d2e0b639ebd(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__445d4807e05b11d89d32731065b25a8c20a999fdcf26941ce429528b965009e3(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__395b1c550546d1c16aa06e23f2930dd0c96f91c3008a8782fd2663045c83a0e6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaComponentId]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bba21aab87e5f4211b1c52cad27938387e06a467199e94562e5a19bf0f0639d7(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c1990c83a245940551cb3656cd28f80f6301ebe9581cd2960e3118a5667c4482(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8a2a54b93b5b2cecc9cf4d333e6ee5500089db8c4d6fab15bb2507415c5780bd(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4d8566c048891df03d714373401b93b9a7ae176ae1ecf9822e187a502e714be1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaComponentId]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__5cedef9a1a8d18e6650c97534ee16640020177b380ff14b7ec536f6b23e8e6b0(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__202864fc27fe63e64e5e2a122c49c7cbc020943c3ece68788197d80220b615be(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2faf0148a03653889c9eba2b0a915abd032e68fdd11e97f71952213498e86f23(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2171e9d62c64802f6cffb8deb7b4e4e4843960d08b02ccfc512a0671c2b39188(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaComponentType]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1628bd179af0ab0112fb2091cde1e1243458767d761aafd0c1ce3cf4c2286bec(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2ee3d5238a8c8c376f133a858be352667682c61a65168e521343f166f15bc7b7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__66977b8371a2724b00ca65d47d2d5fe697366357817094a962036c9d97db2a32(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__daf7603f662ad1d0ac8e482cc94818f8179a7c8c93814128a217d9832c98456c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaComponentType]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13692,104 +7078,10 @@ def _typecheckingstub__54bc1dddea41d0e2ac5400c8aa049ab636dc8317059bcd5a0cb5d9448
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__9db755cbc4ad97554840bdef59e771709f0d6f087166ecc54fdf849802f115a0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__015b7074c506569a539335bec9ff4168aae3f584467196fdb1a9704abf5df24a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6367d7d3ee3209e4496ba87eff7ccf767256c39981a5aa57970f10b1704f1a4b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEc2InstanceImageId]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3160a1361f2ec9d9c906a4d87ad168cd210eb3cfc44986c6f8552c6260fc3354(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dbeb74b20d54e1a1621f800bbf07fb96d57c2b778a51027c1c657beb28c43b18(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ab09f12414df4e07e2d6c74831b7f5759be5616db620514834dc75e7faebd8d2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8abcac02c8f11a56a9eceb2896f55047940674ebb70b898e8502b79e0b5c4410(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEc2InstanceImageId]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__616c13f1c6a5331b6849e0a8e37e32e9183fae2f8073ca1bdfe526d1377b9ab7(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__158bf499ae6f6c7e27bba8acd84c074b5937fd6a24f292c97166ada36d72ae3c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c90afd941da448f0a85fdefef77a8b69f4bdfa3934036ef2ec02a4d38de5de87(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0b96abb4a12381578cd0d4f9573463ba7773c6511cd75f1edfa00af9a86a5408(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEc2InstanceSubnetId]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c666e38d167a7263c1c628b444062035d763a54121c07514d55d7e89a178abbf(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e447ad6fec3a54b21b74cb85d06effb36ae875166908276cd2aeb58cb0ada9b3(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__67b33513aa9d7be0bea063a760b579913e3935d0235f31f9cefe1c816a3ca146(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4260cd5745efa9eeb365345367d513293e53a0a6b89faa2647f376b0b2fcd365(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEc2InstanceSubnetId]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13802,104 +7094,10 @@ def _typecheckingstub__bd80031d0d478bf95987bf5141c762575b1e98e8f3d8f562591b230a9
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__ee7a0cf089092d5278b705fecaeeac5179151dab34d238eff5ddd30d2ddee5e6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__490dd293fe3713977c0b30d394c40ba7658c44b00b8c1735ae57e0a8acd3c88d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__01bedb0384a5bf0718196b015532f5c33fd2e471acc7c7ecfd08313398ead952(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEc2InstanceVpcId]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__014e1e92a47e7eccc451424de2d6eefcbaee210aec92080fae801c960d11116e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8d81d3c92d1f9c41416aa9d93ca093324ef039a392e1071621323243e7cafc00(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2e1991e09c978f6de780d55effda42508c1b891da979e1f64161f58d46c9b2a0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__dfe80d6e06827d8b252589ee96d0c91b3d1edb863f0443884953a5a252c4d581(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEc2InstanceVpcId]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__abdcb0839fe4a0298b0f426d0a3244a337f86838c35481f5c1519e08056784b3(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0adce59be3b74ecd75669d706b7871d3b20f58fec111dad4a1e83ee754bab789(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2a82bae6e90be3acdaf21dc66206a4c8670744c8118d716dbc455ed2abac5f75(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9be5b3f17109a4457616c796e264177e58bc2ba4db27f088c74669be77291b3a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEcrImageArchitecture]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__859e150848fa783a8f80524504b0fdce53c40bd0ae05913dc0ea7fb0e8686619(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__93895e930007079808f990fe15d996a73520ddba322e0402c000142e6ee413e5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d33787ee500d77e4e04985b717a0ffd1520829cf0faeea413eb0c4c41c599a12(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e93e13b91363898fd0a893db23341c3b8a429bb6ba9a043111babe6ce8cfc896(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEcrImageArchitecture]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13912,104 +7110,10 @@ def _typecheckingstub__1bc0558df783da7b5184bd1439ba8b70d37e87a147a86d46f42cd00c4
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__9a4ef3b8df9713f6dec49d97e6c1cc95eddfd4d86db21acc4f1e066a7fdc8e88(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8141d361c8979a05099e8849a9742dc62577189513217911d5b94334b1292751(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e37f8f6b35c7c14c7c4730ca35179f394631127220771adcf27525407b64958a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEcrImageHash]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5f21ee8c10877088501c7425741e4f0da9644fb32a6eb1d5167eac9e2d8183b5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__da164f133cd242834b68b75fc6d6b60cd86b536a399c6c95e5e3bfc8491ee247(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__58d7eb40bbc68d1cbc468197a35b04cdcf7764ec7ca41ccf85f89b016501830c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2d3169de2f1a5bffee4e137b7a1cfa0e87dbb75184f933e5efe0d2171dd3528e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEcrImageHash]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__92257665a62fe46a8d43f9c95c517d4a30803a4be6087c740354cab5d4568425(
     *,
     lower_inclusive: jsii.Number,
     upper_inclusive: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90c8b63adf3d47ce8fba268cd43112e500020c14ccf30c2c6c5c28f0ad717c63(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3af25b930bf2c59788e036ededb032213d1e22c46dbb0b55d5cc18e7b9b3d761(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__51dcd68feed126d8688d6d989666bfe67d5124c500c35849a5e6b031ea7b10b6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEcrImageInUseCount]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6119dfb3984e1b4c1e56c05259b7bd5af09be86dddca85f2523b3bd0272da3ff(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bf8e040ba11d5d49894be6fd5c5062482c916c7becb66afb7aa5a28fbfdd8708(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__786984ed6fade2685ee431857cb4af97227dc60a31d1c2d2c3bcd68a0a9e25d4(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bbd5eecafb611db33ecf70b534b0947c83f7e99ea186442a1ddc6c8a8758ea3d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEcrImageInUseCount]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14022,104 +7126,10 @@ def _typecheckingstub__a37dc5423bac6c1092f2628bfbb49a36574e83eea349ea398f10fe55f
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__343252e25de88ee60c32bfc5830060afdc378a7371b34630d56226f0267679c8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9239b548e599d5a82227866f39cb4cf5e39efa1b5c471833350b55826d7d899d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a58bd97c549ac5c2322797f5a3a2ce4571ca798970ffee0e169397f08bd60590(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEcrImageLastInUseAt]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__718ee4fa6b461711a6721bc8b578cd53d87a13230577c9195cbef67fe1c28003(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__356aa479a20b1d5a9be3f57b233463939decd098334a0e18ddd033605a8895b0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd92413e612b382079aaff79af6f8bc0681230fa067511190caf81900d2bb71a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ee8af08fcd0c6329e53d27432d341676aa585988a26812b8f7721486f99995c2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEcrImageLastInUseAt]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__e824e29b87d1bf935561a5f1438e5c338e4f4223a44e8a8e24de77a0304bf032(
     *,
     end_inclusive: typing.Optional[builtins.str] = None,
     start_inclusive: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5c5cf39c03c0fb29562b396bd25ee0c0720207ba48800c7443ff2fde6bc6940d(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__24c810d5644ced14289af7de9dd2f038a308252f829054c5d0ecc5c6e9b61a33(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aa993da6a0de30ab05a86a9386b866d9f06da6c7653be1b105bf2c6fb5f61da1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEcrImagePushedAt]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__01814699d127fc6febc7323889b5e2115aabba9f11a005adfea3d5b3c2bf6b36(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__166b843e2f90a6effe0661da14ef1c78def647e1b7201c71b683331e54de1fe6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3159b201098df314eed1e679759d7f974588f9e40c220ef227988fb1b9069895(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7b0c9fde41538395faac70b0c7a9beca1a52bc70be7ec0f54325eca50bc492d2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEcrImagePushedAt]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14132,53 +7142,6 @@ def _typecheckingstub__39d578859960855097d9403a4701e176e343148cf4130cedbcb834010
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__984f7feb926ba58d3bab291f261be11950e9a81aa5f74dc08b03dbe0ad6e21e2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e44b91d7db8799b42b5adcd902ba9d9fe0da094da9f1651d1d2c9bbf392ad79(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d2f54f5d31aabbef5c8f05128759f49d683be3a76f798eb3b9e9e58717a9c4ae(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEcrImageRegistry]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__47375aa47c2b194f25f77eced955579d2cd5d256f533fb3e7cc15a30ad0513c6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c0e0265fa7eedaed63ca37f3230d6fe04294b89d53c11762a2047f8a587eac8f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__acad0f98faffacb635214d668443f18fcff08b664e72cefbacaf278a197701de(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e07ab41d9887641b7be682a5af6d261caa982bac84e50950de23b2700dc42bb(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEcrImageRegistry]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__02213f4c05ff90637d9d6199cd8249e2aac0639306a1acaec7a98b7f4eaab032(
     *,
     comparison: builtins.str,
@@ -14187,104 +7150,10 @@ def _typecheckingstub__02213f4c05ff90637d9d6199cd8249e2aac0639306a1acaec7a98b7f4
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__4bc6e115e3c05ca340088369cad228a706214fbfa882827015d2d8675d6bb3f5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__84e2bdacba3a2b27cbd1856953a5a8d70d70038df17128c0f841e99c89d0d6a9(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__306445b56056010e0fa38521d169ba581e0c12c0d87661183663faa39da1eb6a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEcrImageRepositoryName]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1a0eacaaf42fea660567a792132f3b8e397a691e55a8cc1c2c8f2d40b2af9f4e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e55edea046fb97dd59d202e06466a532f01059f4a0bd4da68afe9536ab66c086(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3dc2bbe7b7cb0cc48f2b1809b99d8b5f8d0f997399084e5418b35b89aa5df741(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6073c256e4689fba0bf8412d37cd854e24e2b6cf8a7814e4fb6fe076c98b3cc6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEcrImageRepositoryName]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__9ffa07a7214b994a3b2b9dfd29091c1a42bbbbd8dfc01349a8bd7e4a1ad90420(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__82dbeab17f300d9e17f393e26721fe96d6f5c02c54f2546d08b2e8dccb2d8aed(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6cdbdf236605b70169c3c38606b95e65d9e0e4c6b226d9b482d1d2a7a58c3b9b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e992f42842dc7178a1de282d61f87fabb7a9e4f13aa892224bf91f7f0bc23f91(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaEcrImageTags]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__15ee9f468d5b125e0e767a3338df39666f85458f9a9e050995269893c3e2e2f9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6f6d0a0b45b60031d1a64577217406ab7d7c2f000b5d615c70ae8dc3fb538a97(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__998755430d6144ef30dc9a34d79fb0cfb1daf81412a0fb918a7d2efc06e177a0(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__47423b510cd0c5eea1b92d88c93d22e9fe63c604501129996c036adcfbdb755f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaEcrImageTags]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14352,104 +7221,10 @@ def _typecheckingstub__52818ac5c0eae7dc4fbb6b9429fc25533322fbce6257a9d1b52c76af3
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__2493ac41a1981e1264d631e9815e2b0c66ae807c7c65f4b01b08c239e2297aa8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__15a490598e92619d8e238741f4889b1b14f7299b5828d1ab16b0e80523bc348c(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ce4866bcefa0096505c6125dcafa1280f61a1be08cecaf06247cf30c2f32842(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaExploitAvailable]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c3b34e371d04ccdc2a1938f77387b3e5625752058c09de808e59bb45da0bd1a1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__464a7d73dc44ba2a8a2e6edc16629035b9e273ce96e5f0ab1893adc08da8306a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__83d7307376422f262c56684d63e3b9a4bd0a1141d9b94d3e50b095d9a352616a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__15fbbe285fc4512f5a97615f026322578caaffcf3678a971a73edbe7b72b2f21(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaExploitAvailable]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__7ef13f567cf4ff2b53da6c8c5d45c8c636bd8f89cdb0969a41b28aea342e492e(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5a32cc1e7d732344ec1c1a5283cc1b6d555cce02d71738dcac6355d4756ec127(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__736cfafb5afc3bb0c9d106d10c26c47327f389687acc0a1866c8ff896c915241(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a0e164090c92b77cc072e87578d203d85ac3427ee945365d62f808c708d7bf0f(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaFindingArn]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__841fbe7b53a076cca19875843fc536d6029bbf03d94d68daf87d3302f2ba1c8a(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aa11aa38ab98a60784b505b08fa57d2f5674ceffba48878aa0655406e9b9d072(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__74370cc9691ea2be3e985b901ad5182517a6d936c5069e7f9ce79b602473179c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8922e8a90a5d8ef9b5860eb730c0f0418635dc969554c84823695cf700fdb2b4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaFindingArn]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14462,104 +7237,10 @@ def _typecheckingstub__d4919eb372de016c8498dde9a0e77e4f0f403157679c6ffb5a8ac48d9
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__afa7eb34985e2a0c1d7be1e42ad27aee9a28c233f3a4411b0c856a074faa2824(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8ea1f623ba4b28cf11ec5d44cc4f9cbfb574938af921c7738560780828551c22(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2325bebc4a16128c120e6177331bc34af866ba5d03c0abc2dbff88a8e849c303(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaFindingStatus]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__65dd1fc53b082d0093617ce6f0759cc7f09208f4af1f6c9686046a973a7a55ba(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b777344a0546de72d7f39187290d6a6627d630ca2832feb6e26ed3e4a666025e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7e213232f93b5625775bfb87207d114edbe6ee23d7b6719a96e62ce0974a61a6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b369fe26745064542f7790c49b0a564c2f06df695750f36a161ce01162c8e7fa(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaFindingStatus]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__56163322df1039e4ea8cd7fd0c833f31e1ef2c578868073f8029cb5faa277f94(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4fe42cf8631a9c2d1e9264243b1078d3f809208512cf1c4ac044e70ec411ea67(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__16ef2da06400705bbb7952bc524c9aa7d2eb974e51caebac946614e76c0684ad(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__47d3ac20965ee8e2b17c6d114e74858df89391defe1e9fe3a047b82003fa87d7(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaFindingType]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd1683b8f72c1426fee09bea5fcce5b061a4e6453f9a570db01dea29187168be(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9a8ae82d549ee9f9617fc22475c8fa9fb9e291a3b2f82dfd3050047ff9ee3b1b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__140a9fae36488aebf67c3de39631932227b3a481e46c9c45abf3faa619615bfe(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__65a737994feb3db39d9fdf03208183a014cea3224b956b1a3f761b4b0ac0c719(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaFindingType]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14572,104 +7253,10 @@ def _typecheckingstub__315b1afe31cb63e98705dd6cf06c774103381e8702642d6f079776655
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__88fdeea12d75fb7ad64fea8f57e88faf9902e41405a2a461632e8cb1695acf31(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0bddb070cdd2f114cc7322f58e36db995d3fc4aaffbccc6e8c86f3e02a975ec3(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__50731e151cf8d3fc9c7b465c75acc6a84c6f108a842992623057b85c6017e6d3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaFirstObservedAt]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b7296208c58ad2c5b9ff8ca57b692e2dbc40bbd62e7e68ec019d6e779868e203(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bd14d4daa45bd1ccb33e7a1424dcd9d4a43c7bc5494fe0ba8eb33ee378b7af98(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ba7a81571f90b8a35bb463f246cbc8f0218200af2b922859f1a5c4f8da1ef4f2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__57fdc7fe9e338c1d39997a3da3cc651b86c725124d6e14461d05a4358c1d8d3b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaFirstObservedAt]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f06b536c66eb67c3aa5dbc2317b5e0e00714e1a27575f99822aa7bd31f5e159a(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8feff1d033831fd7d32151851d102e67555c426956aa1780b89bf15e8f7a12a2(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__36ab512ee7df86e8900237ec42ea3d129f86188f33c86e622b27765236e62836(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__52b94e27aea01c0067a16d67976a5625bfbb9151582cfdef9900eef3680fb6d8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaFixAvailable]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6fb2fc404c1a6a6f7c8004eec104c4df5dbac7f14de4b5cc9c5c178d7d00ca29(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2312d62f4ae5aeae67e684dc548eee90ddd8598efa5fc3b46a5b0d279597ec5f(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7ec73d90876f550c9e93517bc4f019cf88868330a323d1952b8df7a826bc5bfd(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__40e2012b6556a75c8a5e3af24600140d71886e88a8de4d8d13e1a49035a45cbc(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaFixAvailable]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14682,104 +7269,10 @@ def _typecheckingstub__41abce6ab6b69538999f98f30fc928e88d143b0b133f5d2b2431ac654
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__962c7a22d18f2b9d0dab9be963ed892d7d98848348c31e3a4dc6e6671b0aaf1b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9b6e9c71faaa9d2894d2129d55936ba31bf4ea4868c0d040dcffe75be37f8ad4(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e437e9d63194dad7332c64b3e59c7acd0848b679109ff0db47b60bf286597949(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaInspectorScore]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3a5eb03e0ef19e548944ed66b8d6073c350871d46d6fe0ed4569f4478bb510a0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1abb30e987b2819b1d4c04cee04428f2b690f165efa1a8c6df1cd84ac219411d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e3fc9a4002c628dbe73d7c588f0e32c7381ae46943aa35ec8cd7e63cfdd9ad6d(
-    value: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__36ce02bea7b06f63828b5a071d2719a1bc70a4af3e3c82d70bc5110232140bde(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaInspectorScore]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__cd1453e9868a52c68da17972469864f5367abd28830c9542c5016affd0dedc64(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__50456cc8a0cf0dc7dea884a017121acb3064ec1e10fa53b6b1a69185bd4f1cb5(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3eed359d0266c6eba2278984c3d8c657f1ed30ec2dba5afbf1969585e5349072(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d99740c7e7ce23015c3a65d6d89af204b07fab0b338a4eb18030bab4814d152b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6b94b840e856c9b2ca725db27e1fb84b9bd2a018f887f9076b89804a48dcdcf(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__aaa7564d08bd95d5d9daadf4c847a457a5ae3819432237fc0858cd88a657b62c(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__db46c7ff907ed66f76e4575e25e145c9fec1a366ee286e6feb55cc2027500b47(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bc86b78ec326879672ed1fc996e385d44b0149d165a96a22e63ca0128c24f035(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaLambdaFunctionExecutionRoleArn]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14792,104 +7285,10 @@ def _typecheckingstub__6122d6f1f4d501973a022a7df339b84642896b8e9b1e6987cfe5dd4ff
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__9354c1ebb536365e881da11c93a847b82341416d39f0acbba60f348ff656051f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a5c601581b651ecc728ba4e32e59156b79984e4c24099733cbfe3cf84c557661(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__044adc990ec968f0e668750ff85a00fc487e384e2a750bffa4e9c2a78c9ec950(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0512301d0731ccd69abf81d0a78dae4c3c64da0fef1cb29609ecbce48ec87ca6(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__af052d4e87b54c8718ed87c0c5a34cbb83d0da3e0640782fe762f7770f77adc5(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__557565394308ce9dfe271261af150ce3b4d649acfef03cc38b4c1dc66873cd06(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1244322b579e39de3aba8f1c65cdf6dffe11c0dedfeb40d15a56dc96f89a7848(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaLambdaFunctionLastModifiedAt]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__dd67f4c491b7d3184e6851fab6ccf7687fec76c94e66d2fbbf58b310ae88fac7(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c84d4c6a5f1d2a04d4e23694d69789dac621e15778ec186bc3e4b8043b2dd408(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__78b89cf3661a45a1489ae9497b566123f533fbdd9d30de6a0a1f05cc54d8abfb(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__bbfb95d134f3254dd33106bf85c4586c322160a5535d0d46302e3b04c0155b8a(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaLambdaFunctionLayers]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a1c11f947c686c8e86cdbb51e63a7c923774d4dcf720e1049a824a017f6bb251(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7d9a170f5b33b7a9bca46f56c4db551ae9b2bf68ed4174312ca08774969e8f83(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0d8fabae8665660b3f64831b5885a49f2fca48a812b5bbec95d4ba9a9255c248(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9bbcfd2450fb7914a19c9d744157a93619cd5c0f7ca49249b2f1df1ce516f2eb(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaLambdaFunctionLayers]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -14902,53 +7301,6 @@ def _typecheckingstub__8dff295186f24130dbd7a2748eaf64e0f4e9d0f2bab495c218c2bfc56
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__90703e3bcff3ea3adee21f857b4e686085fe7262eaa14ecd28ac0f826932440c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5f8af146eaef56f00a39ad624fe78b8ff6c0c5b5c5c247c286313b2783abf119(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1a8b39b24d6da88837000c8a7440b07b7f0c77c15c5286a332f9f7d4015bd34e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaLambdaFunctionName]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a20c5fb4069c6b423af1134e2cc5a214fcfe33da7a628e9c0f9d7ec3ca642480(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__179416886702abab86fbd2162a8a2c0b4f69a27d9679a5010d9b5b653dc81fc6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c4d418b15f9486d794e82fa3f11c65765b486ea963b88b79e63e09e7202eef2b(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cf5e4ffb8b5e65b3f37dc49704753a09463ab898a22b95b2f17bd3c429ca1417(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaLambdaFunctionName]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__341848b8e9470595697f94b7820cc086019ea84a2cc347ccb0fa7839f9fd40ad(
     *,
     comparison: builtins.str,
@@ -14957,104 +7309,10 @@ def _typecheckingstub__341848b8e9470595697f94b7820cc086019ea84a2cc347ccb0fa7839f
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__749d84041926373602817701200f9b65752a0c5ca7338ccc2c715ecc7449ac11(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__537e4959d7bcb0659cd3964c39a2fbbb2d0a411cb8bf6fe1b6fbab04af806f2f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4fb4517056c277809d117122d98822516ade27e698dcfc0d95895bd4894a0c92(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaLambdaFunctionRuntime]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__81f4e55a6b1996c9b25b2d89e4a5e2e8e20a806a86cfb2c1c6ffb53355cf4417(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__149538f22f741bba3bf6ff89c067bca399d5e05da2a9a6f660dfda154c3fd8ac(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7f12b3fd79f434b0b07d29245c7adfc722be5e8649bf7489c008cf2ea663ece8(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__cb909b184e4a2675a1d8137d0146bf7ec78738b36398198471ae718ca0554cd1(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaLambdaFunctionRuntime]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__531caa34e9ba06999c9b2f2bd1c7f5c609e18a52d223b78e62dc73145dea67a5(
     *,
     end_inclusive: typing.Optional[builtins.str] = None,
     start_inclusive: typing.Optional[builtins.str] = None,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ee53b0d70e15af875eadfc84e4975155b5a037e20c938ab4d1de61eab86f4011(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fb2971554e21efeb512fcab0f5f3045d8b4c5443f1b5c2550edd361e76830a29(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5965f02865b15f0f502271b3b40f59db119e85d1457c2c8144d6de315bc52cb4(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaLastObservedAt]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__732ceb6ebfcf979afb7f4467c158e0dc17591fd34619583482aaa5df1393f99e(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5b42e28721fc41bd74abb6173641be9b23c4bc12d5e3e6bbf125c90f13a79cfc(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__7026ff8e862e7426960fdf03e6403ac356062f962a708e119f6a7060e9ffe3b6(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8e3e607b82df9a521b55aad1bd910190ddb14f7723c104035bf28206765aa91c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaLastObservedAt]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -15083,53 +7341,6 @@ def _typecheckingstub__ac64c8f5197a9210e32c6007cebd16e55a4c847aea39a04a624d10219
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__77b2adba576295d84e69b5186c710c352e5e4e6ecd7f46ab27ade3a5aa14fad8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6b740b86e94ad498329ccffdaafeddf7567299cae23956aed350bdfac4e505a1(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__376f127f0bdeb16b8cb0bb1156396bd9e9405c07e8c5b204580f0aa2920320c2(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaNetworkProtocol]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__888cf8418f683ff506e22fe0091951b9ff3d5e9dbaf0fcacffd862df18e03462(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5639e75f0bcebabe1a0c65732bb8c22b8879d2ea714a781d8302cc36a1b7e374(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f8d0c4653b35f9f53f4eff8042777be32848ae5e0cc28e17747e2c761ff0a80d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__627168f0dd2cc4e9249754c511129e6f3bd822fcfd1594d540753fa78d4bb5a6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaNetworkProtocol]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -15488,104 +7699,10 @@ def _typecheckingstub__758b68ec0564417b2ee2ec71120e280c18cb1e6ae77f9d3299353972d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a2c589368ad7da68e407c603946934325253b902973c7eab0e4a47557f3e9d24(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8a5c0d8b23e90805890c344a220bd06de087157ef9231e08191a6dd196f5f964(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ae0b456b2b83e3618078eec703d44a147bb27a579ec030967a527b44526161e6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaRelatedVulnerabilities]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ce1d252b877fa41840d409b5c6eb481b605a492c0a29ce024c5e3e6e8ce17e0c(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5ada7b7a16880f04ed26515e1618853b16e018d1f995e8e868adbe218538c90e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__68f255744bb5c572a778f6180023a2441612cbd5b118b600db7d8100d2094478(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a8351f2fb1ab608bb81c56a0c85eb0d290435ea912b24dce91fdd265a0c2bf97(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaRelatedVulnerabilities]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f738d4b686f2b398e9a080a3d272233e13055a388b065f64c869398d44416c31(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__be4e4a7de14031a18afd55a9099b6d033921060dd329aeb3e1a03e3da7f24cad(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b79715214b99acc7c9f6dc4f44687e50f3695fa5f945bb428a9c0b144e8bf07f(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c1ffd69696c14a292e3872e0b4ff78875b09ed400bde0888b311d55ca1a532f6(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaResourceId]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__69056df1120138029f5894d387b4df933e60bcde0b761648e23789ff37634032(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__0eb64575b7791ebcdea282c558eb19d9f85ca2365c52e19ffff2b032013d397e(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1d28d60bbc253329317e9dc29fba9f30290993ea50468df0543f667100b58c8d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ffd71d63eaded4d6653bdcb28f0f8490dfb41d639fe42338987489935ac8a41c(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaResourceId]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -15660,104 +7777,10 @@ def _typecheckingstub__31d4940fc1572d4407c8f85fe91f7af263ac00bcdbce244031d59ac3d
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__ab663db20c0c74f255e8b627294e6f7eb2b8424f34e077760d4adb3d28cc97f0(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__09562b156deb9d266509a4789ebfcb8df9c66c0c8927209220fa8f5b0d06e1d4(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1f4aad83fc50b1eb1c7db95951f7829a439c6299e2ce96254d4355a8d9c33c99(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaResourceType]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b7c2a26cf520cbcd794ee89d0ee5e2f71ee4c078dbfa3022c1de2dac9ecde469(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__90b5f17c64811141bb72f86eff92e46f25860e699981ceec0ab413c41a2dde67(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ed43dec568c6af90074878a9ed46a03d2c03694352bba0a52c9f0665eaecb38d(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c652d94a79781bb530d769d46d43bc4fb0411663494f44d6b2fa22925315ba78(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaResourceType]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__aa9ccc103fb9e25982fa5c562ced018ee06cc679fca6afa673d8200ae76865a7(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__816a46277f188ee0e16eeefa1aa36b103c3a183bfd89758fd500501acade75a8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8fdb33fb612de976faf7f5a4fec33c386de7c0eb74d3762816df3368d2a24d5d(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8bc5941d69ca273f39fe4ebeeef281054e09092eb4ac8721b30bfbe42dd7cbf0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaSeverity]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2f7602b3464d01f38e87429bd771f60ea6b2759cba015116a025ef2cba0059d8(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__28242ec1bb0ab5c75e24a70548f0f756116fe2193fff42f528f2be68de2dd3d2(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9a2fd35370c672d9849f32fab807338a8f379bc9145a59f9d97243ab9cf971b3(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__2dcce9a645eed1840ab5ee45b49d0feaebd71214b0b1480f613a45c348612ff8(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaSeverity]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -15880,53 +7903,6 @@ def _typecheckingstub__53ce1f9451a3fd3e4ef6615cf4fe5e9ea57f764fd5020247722c79a97
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__7b2e2299a06361cd78b912f80c511ec46a3e47dca0de375a902c93731b90b4b1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__afcaed55b3b708e1696dd25a4e3533962c1b933a6d06e33483a474f9cdd36e17(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ae1715d48d5c9c3391f45f15aa5da0461ab44b181df8d84df159e48defbaa0c5(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaVendorSeverity]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30d4fefccc141a06c60832a8de0810d128dafbbc43fed13557931ef936180d7b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b4b72b32ce9911bc43dcb477a6fbd78f8ef26601cace5d8017ab1b11ed6a7578(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__29422c69ec2125d3116dfd949863113535514d8ead0c508f6e2de2cada07deff(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__588f2f9d33e8192b1055f133dca6aa65cc0f7354a2f510d094e4aef17c92ea89(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaVendorSeverity]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__811dcb4be419b905132db57b5904d428741567939ab814691251505b3b9e7930(
     *,
     comparison: builtins.str,
@@ -15935,104 +7911,10 @@ def _typecheckingstub__811dcb4be419b905132db57b5904d428741567939ab814691251505b3
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__df7c295cdfc6de8c5ba522c6072c0666b1c761688315687f2d9e1da97f67a146(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__636d6d9c7ff15de2f698f5f4283cffb716791a0087cdb74bd2edd956a321488a(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__1d28a49776168dc7771fea66cdfb797dde8775894d556113dcc6659140412e93(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaVulnerabilityId]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3b7e434d781fa43e9abb3ae74cdae0fda6c911c9a187dd1115cbe72eed2d3f87(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b0daa010c5a0dc9656688c30a9d54149d367138d63079d2ef2ad941dd54308db(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__581a52b2de7e37e4f4ff12cbbf09005276246c64b6641c620b477a67af1e662a(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5fa2b540e6032cb8aa35e7a490d55ac64e05c6eefb890e456f0b50c0135a48b0(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaVulnerabilityId]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__5dd5376d90f4c1efb1881d7de8410fd839819ecd375a50debdc633a540e1f91e(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__67a68209e650ef5da332adc0d676fc61433074ec086acfe6de1a10b692214092(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d394dcaa612c7833b082242e81a1f45d1a377aeca069d732f85b20dc808ed579(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fd1cd689c213f15bac4ae5133010c8fad7140d75db0fa539fded3b1358515038(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaVulnerabilitySource]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ebbb0f06ecd1754d91a51dfc3e4fd774ba0c44dec3197f14ba0ebbf814b5bf69(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8c7d44219449170286ca4ddcd48dbbf5c3ba9e5bced9841da6ae949cbc5d5699(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__50e294b78e2da702da59b7df3faa17a0069ebddd87990fcf27231bb159dec624(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8370cfa50903ba347a6245b8d9c9ac509056eb254084e40fe5af98e39e52df72(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaVulnerabilitySource]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -16055,53 +7937,6 @@ def _typecheckingstub__9011c075e6ed1325dab32e9eba6077f862019fbf0ccf0206901582c54
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6e1c9fa74af154d2575af6d8a0f9712c49c6d4398c868b336cdb3d65a1c7c155(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__c0be753ed65164d144940cd7f86c2438fe807c4fd72bb49613fd94066e1afb36(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b41fbb8f112145efaa1c71c14ead99b051bf804855264363e06b9ad497a0c382(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fb55a5d4be16db521ef970ac0c703f55a5cfe926f7769bf29fa55bd7e44bd581(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__44aefa2de13aca5597b85f82516361f259c2eeb6ce645978427de727bf58b2fa(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__77826504573bcf105bee9af58fd6cc26fbb18381deed4e2f28dc1717d30edcd3(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__575139a7e541d3f0930a0b9f6b2e35337323626cf8503e380657c504372189cd(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaVulnerablePackagesArchitecture]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -16165,53 +8000,6 @@ def _typecheckingstub__4f28dc7d8d0a44b9071f9313168886136b965ba35f3d9d2ebd6662b10
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__798e9e81b02b20ac58dfa2da1f77bb3529da8c5d8a83f5dbc33c447db10eb172(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__439a53a0178d742d1daae47941933a6a74b5f6fc3b7dec85944d55ead5d7d353(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__de17474f0044db13f062dbda55ffefc691e39ffc4d6d36934f3773febbe9e5f3(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaVulnerablePackagesFilePath]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a4fedbc0ff1cc65492d698ee86b554c29513cd3380ed55bdae8fb0ea2280f4e9(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__5f19865d190dfba605316273fd798de608e6d6f65a5e1a41c82b0cf4067cc829(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__889340acb6592f9dd6c13320b4b8e9716bbce5eae850c42a71b692ac14d0a170(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ab93b406a42a8f724ba110ea569613b1b4b38dea604006b199014eafc3b62599(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaVulnerablePackagesFilePath]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -16362,104 +8150,10 @@ def _typecheckingstub__5f4fe1a788761e8930b41ce43dadae83057ab15639ad7ee0544e17d57
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__a935bfc0f5483050aa2e02f3462b1aecc27be03fd824c099b5560ac80595f6c3(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6480c401d6bec0d397225609037d402edfe4295c93b92ae439e6364576490c4b(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__8d0f6337b28498e95d9743d84b011f6e77d0f0dd590f004fd1fece98016eb66d(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaVulnerablePackagesRelease]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__d57a4916d73262004e643b54bffa062ad023eacb2dd2066713381f4b73334aeb(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a24b9b6aa9ccba9a9758c1d7a7d730e5493096a0314014aab66ca5d4f08dcb49(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__f5f477b4b1a98cd4e44538af6f8cb5b8b43babd8a68f8934f71879929304d9dc(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__30653b7249c13c759d36ea563f32f240c6a716da7d34a62a9230c7f89dd98901(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaVulnerablePackagesRelease]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__f439494bbae6ba8d6d07188ef4ea8ed9ea30f9338400b93264b281efa58bc385(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__725e93593fb17e6be317da75577753300b7fedee87e577a65a74d8ee9459d5d1(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__ae57e8ded52b88c70c2cd258e1dc4391a83960d30d8e6cf6ad6d6754e34c3bca(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__637557b907ab73b9395fcfb0972eab50aa3e51dd4ddb8812a1377333806d203b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b281739f7c866be0f69f9eb436e47781c4a9a442069b2b85c72ab71f5a4e82bc(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__3d1378e44960bd964a427ad38d0dbc0cd5007e4cd1439fe5deb690c07b2322bf(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4cf39f8136d7e4b93a626e38072aebd9605c313dd0492e793ea27d5952529fa4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__a6a16fb08db29621eefb6aa71e60ce3b44c30edf95adb3713a28c901eb9a35f5(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaVulnerablePackagesSourceLambdaLayerArn]],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -16472,104 +8166,10 @@ def _typecheckingstub__cb238937d23a780e522e6e231e50348af9f3fb5030b58343a691c60f8
     """Type checking stubs"""
     pass
 
-def _typecheckingstub__acca7deff7c74be42825510470f19855120097c1bcd4c5c7d34d81e18b0afaac(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6f96f3c1194ffd5167d9c5b7a3cf10022eac269e3f5aad909cb3fc7809f03f65(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__33aeabb00547ec920253c386d25ce134d5610825758152cb9ecbde1771b53b7e(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__6e24cf6dc788989214be4e9dcef28b73fbfe0522a0fe84796380bf0f80fefa20(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__9ec8076c08540e24ff15ac285868fb9c72551bb5132fc185eb8891a8d67ca9ba(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e31c352659ef49634f61476e0a02ca09285ccc7817b3bf1f8b6f4dbb2a19dedf(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__53523b5d0a6c11079676bd7c8425ca9bc490b1f201cb03782bad3c5adc982c26(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaVulnerablePackagesSourceLayerHash]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
 def _typecheckingstub__2aa216e272b7fc97522ca9ffdc4ef87572dc716a0560c1c168541ddf9062c4f8(
     *,
     comparison: builtins.str,
     value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__e3aaae16e6147e1df8d2ea7d4d30fc2a9ff5a02d51df24bc22b0a5ce319eeb0f(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    wraps_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__73c80a743292a6df1b8fcdf3f99793379b745617fcad6a145580469490086bb1(
-    index: jsii.Number,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__fc3a5455061fbc816efc0783b1993d1e6630e69a42cae01130b4fb754b92210b(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, typing.List[Inspector2FilterFilterCriteriaVulnerablePackagesVersion]]],
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__976f66a4636c11a59d5a30360e436f53b5427089e5355326d239fecc8084638b(
-    terraform_resource: _cdktn_78ede62e.IInterpolatingParent,
-    terraform_attribute: builtins.str,
-    complex_object_index: jsii.Number,
-    complex_object_is_from_set: builtins.bool,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__70ffa2e59e5ce432b32fe80f0fcf11f3f384ca674f2aa9fd1bc07826024d41b7(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__4aba935c01d45fdbe1d69d4f1ca8e70c5ca1948bc7f0729dfe7e6583075d3cd4(
-    value: builtins.str,
-) -> None:
-    """Type checking stubs"""
-    pass
-
-def _typecheckingstub__b0665082f74f019b4ca5f5bc8cea7592971f7ab9ebe854f8624cde9647611824(
-    value: typing.Optional[typing.Union[_cdktn_78ede62e.IResolvable, Inspector2FilterFilterCriteriaVulnerablePackagesVersion]],
 ) -> None:
     """Type checking stubs"""
     pass

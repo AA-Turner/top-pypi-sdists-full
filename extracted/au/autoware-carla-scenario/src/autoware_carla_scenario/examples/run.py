@@ -39,7 +39,6 @@ import dataclasses
 import json
 import logging
 import math
-import importlib.util
 import itertools
 import os
 import signal
@@ -162,6 +161,7 @@ from autoware_carla_scenario.scenario_config import (
     EgoVehicleConfig,
     EntityConfig,
     MapConfig,
+    vehicle_type_setting,
 )
 from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SECTIONS,
@@ -171,9 +171,9 @@ from autoware_carla_scenario.scenario_hash import (
 from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
 from autoware_carla_scenario.carla_release import (
-    CARLA_LIB_ENV,
     CARLA_REF_ENV,
     client_ref_for_backend,
+    select_client,
 )
 from autoware_carla_scenario.server import (
     BACKEND_CARLA,
@@ -438,20 +438,20 @@ _EGO_VEHICLE_TYPE_KEY = "ego.vehicle_type"
 def _ego_vehicle_type(ego_cfg: Any) -> str:
     """``ego.vehicle_type`` of the ``ego`` group *ego_cfg*: the CARLA
     blueprint the ego is spawned as, ``EgoVehicleConfig``'s when absent or
-    null.
+    null, checked as an NPC's is
+    (:func:`~autoware_carla_scenario.scenario_config.vehicle_type_setting`).
 
     Raises:
         ValueError: naming the key, for a value that is not text or is blank
             (``''``, ``false``), which would otherwise reach CARLA as is
-            (#2294).
+            (#2294), or that names no vehicle (a ``walker.*`` id), which the
+            spawn refuses only once CARLA is up (#3880).
     """
-    value = _given(ego_cfg, "vehicle_type", EgoVehicleConfig.vehicle_type)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(
-            f"{_EGO_VEHICLE_TYPE_KEY} must be a CARLA blueprint id "
-            f"(non-empty text), got {value!r}"
-        )
-    return value
+    return vehicle_type_setting(
+        _EGO_VEHICLE_TYPE_KEY,
+        ego_cfg.get("vehicle_type"),
+        EgoVehicleConfig.vehicle_type,
+    )
 
 
 def _check_ego_vehicle_type(cfg: DictConfig) -> None:
@@ -2665,12 +2665,19 @@ def _has_sweep(cfg: DictConfig) -> bool:
     check_sweep_shape(sweep)
     if sweep is None:
         return False
+    # An odd_sample of {} draws, its settings at their defaults, as
+    # expand_config reads it (#3827).
     if isinstance(sweep, DictConfig):
-        return any(
-            OmegaConf.select(sweep, key)
-            for key in ("constraints", "route", "odd_sample")
+        return bool(
+            OmegaConf.select(sweep, "constraints")
+            or OmegaConf.select(sweep, "route")
+            or OmegaConf.select(sweep, "odd_sample") is not None
         )
-    return any(sweep.get(key) for key in ("constraints", "route", "odd_sample"))
+    return bool(
+        sweep.get("constraints")
+        or sweep.get("route")
+        or sweep.get("odd_sample") is not None
+    )
 
 
 def _batch_sweep_setting(cfg: DictConfig, key: str) -> Any:
@@ -3169,9 +3176,11 @@ class RunConfigError(ValueError):
 #: :func:`resolve_map_paths` reads (and :func:`_map_source`, the queue's
 #: record of where the map came from).  A batch shares one CARLA world, built
 #: from its first case's map, so its cases must agree on all of them.
-#: ``no_3d_model_lanelet_ids`` is not among them: only a sweep's constraints
-#: read it (``${map.no_3d_model_lanelet_ids}``), each case's own, when the
-#: sweep is expanded.
+#: ``no_3d_model_lanelet_ids`` is not among them: only what names it
+#: (``${map.no_3d_model_lanelet_ids}``) reads it, each case's own -- a sweep's
+#: constraints and ``sweep.exclude`` when the sweep is expanded, and a
+#: declarative scenario's ``scenario.route_exclude`` when a run that was not
+#: expanded searches its route (#3835).
 _BATCH_MAP_KEYS = (
     "name",
     "directory",
@@ -3719,7 +3728,9 @@ def check_batch_configs(
     settings of an ``ego.entity=ros2`` case (:func:`_check_ros2_settings`), the
     ``backends`` settings of the backends this package ships
     (:func:`_check_backend_settings`), the ``scenario`` settings its config
-    class refuses (:func:`_check_scenario_config`), the ego's and entities'
+    class refuses (:func:`_check_scenario_config`), the fields of a
+    declarative scenario's ``scenario.spawn_overrides``
+    (:func:`_check_spawn_overrides`), the ego's and entities'
     numbers (``ego.initial_speed_kmh``, the spawn and goal poses,
     ``entity.spawn_retry_*_step`` and ``entity.spawn_retry_max_count``:
     :func:`_check_ego_numbers`), ``ego.vehicle_type``
@@ -3758,6 +3769,8 @@ def check_batch_configs(
         RunConfigError: naming the key of the first value refused.
     """
     check_batch_map(configs, labels)
+    # Shared with the checks of each case below (_check_spawn_overrides).
+    documents = {} if documents is None else documents
     check_scenario_maps(configs, labels, documents=documents)
     try:
         # The batch's: read off the first case enabling each writer.
@@ -3791,6 +3804,7 @@ def check_batch_configs(
             _check_hils_settings(cfg)
             _check_backend_settings(cfg)
             _check_scenario_config(cfg)
+            _check_spawn_overrides(cfg, documents)
             _odd_case(cfg)
             build_ground_projection(cfg)
             _check_ego_numbers(cfg)
@@ -4230,6 +4244,18 @@ def run_batch(
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
             sys.exit(1)
+    elif launcher == "slurm":
+        # Likewise SLURM's, which submit_batch reads again (docs/slurm.md):
+        # a bad one is a config error, not a crash, and refused before a
+        # scenario is built or the batch's directory made (#3893).
+        from ..slurm.settings import SlurmSettings  # noqa: PLC0415
+        from ..slurm.submit import batch_launcher  # noqa: PLC0415
+
+        try:
+            SlurmSettings.from_mapping(batch_launcher(configs))
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+            sys.exit(1)
 
     # Before anything is built: a batch asking for Rerun recordings without
     # the extra installed is refused at once (RerunUnavailableError).  Under
@@ -4338,11 +4364,11 @@ def run_batch(
         # The cases run as SLURM array tasks, each on a CARLA of its own, and
         # write their outputs here under the names this batch would give them
         # (docs/slurm.md).
-        from ..slurm.submit import submit_batch  # noqa: PLC0415
+        from ..slurm.submit import SubmitRefusedError, submit_batch  # noqa: PLC0415
 
         del scenarios
-        sys.exit(
-            submit_batch(
+        try:
+            status = submit_batch(
                 scenario_names=scenario_names,
                 cases=cases,
                 labels=labels,
@@ -4358,7 +4384,11 @@ def run_batch(
                     configs, heavy_metrics=heavy_metrics
                 ),
             )
-        )
+        except SubmitRefusedError as exc:
+            # Refused before anything is written or submitted (#3893).
+            print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+            sys.exit(1)
+        sys.exit(status)
 
     # A case that raises becomes a failed result and the batch goes on: its
     # crash report goes to the batch's directory, and runs that case again
@@ -4895,7 +4925,8 @@ def _check_backend_settings(cfg: DictConfig) -> None:
     """Refuse the ``backends`` settings of a backend this package ships
     (``backends.ardy``) as the queue's preparer would once a scenario needed
     it (``startup_timeout_s: -1``, ``pull: sometimes``, ``docker_args`` as a
-    string, ...): its ``from_settings`` only reads them -- it pulls no image
+    string, a key it does not take such as ``startup_timeout``, #3882, ...):
+    its ``from_settings`` only reads them -- it pulls no image
     and starts no container.  A backend of another package is built, and its
     settings checked, by the preparer; only a block of its that is neither
     null nor a mapping (``backends.<name>: false``) is refused here, as the
@@ -4963,6 +4994,10 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
     "t4scene": frozenset({"enabled", "step_s", "max_distance_m"}),
     "metrics": frozenset({"heavy"}),
     "canvas": frozenset({"config"}),
+    # Only its port, read by _legacy_traffic_manager_options and
+    # _traffic_manager_port; the rest of the TrafficManager's settings are
+    # traffic.options' (#3882).
+    "traffic_manager": frozenset({"port"}),
 }
 
 
@@ -4986,8 +5021,11 @@ def _unresolved_block(cfg: DictConfig, name: str) -> Mapping[Any, Any] | None:
 def check_config_keys(cfg: DictConfig) -> None:
     """Refuse a key of a block in :data:`CONFIG_BLOCK_KEYS` that the block
     does not take (``server.cooldown_second``, ``rerun.enable``,
-    ``background_traffic.source.vehicles_per_minut``), as ``environment``
-    (:func:`environment_settings`) and ``sweep`` refuse theirs (#3579): each
+    ``background_traffic.source.vehicles_per_minut``,
+    ``traffic_manager.prot``), as ``environment``
+    (:func:`environment_settings`) and ``sweep`` refuse theirs (#3579,
+    #3882; ``backends.ardy``'s are refused by
+    :func:`_check_backend_settings`): each
     is read key by key, so a misspelled key set nothing, and the run went on
     with the default.  Hydra's struct mode refuses a plain override of such a
     key, but neither a ``++`` one nor one a scenario's YAML merges in.
@@ -5060,6 +5098,47 @@ def _check_scenario_config(cfg: DictConfig) -> None:
         raise ValueError(
             f"scenario: {config_cls.__name__} refused the settings: {exc}"
         ) from exc
+
+
+def _check_spawn_overrides(cfg: DictConfig, documents: dict[str, Any]) -> None:
+    """Refuse a field of a declarative scenario's
+    ``scenario.spawn_overrides.<entity>`` other than ``lanelet_id`` and ``s``
+    (:func:`~autoware_carla_scenario.declarative.check_spawn_override_fields`),
+    before anything starts: the scenario's config refuses it only once it is
+    built (#3879).
+
+    Only a scenario with a registered document, a declarative one, is
+    checked (an exported package registers its builder, so
+    :func:`_check_scenario_config` builds nothing of its config); another
+    scenario's ``spawn_overrides``, if it has one, is its own.  Its document
+    is loaded as :func:`check_scenario_maps` loads it, sharing *documents*;
+    one that cannot be loaded is left to the scenario's builder.  The field
+    names alone are read, the values unresolved.
+
+    Raises:
+        ValueError: naming the field's key,
+            ``scenario.spawn_overrides.<entity>.<field>``.
+    """
+    from autoware_carla_scenario.declarative import (  # noqa: PLC0415
+        check_spawn_override_fields,
+    )
+    from autoware_carla_scenario.registry import (  # noqa: PLC0415
+        get_scenario_document,
+    )
+
+    scenario = _unresolved_block(cfg, "scenario")
+    if scenario is None or scenario.get("name") is None:
+        return
+    name = str(scenario["name"])
+    if name not in documents:
+        try:
+            documents[name] = get_scenario_document(name)
+        except Exception:  # noqa: BLE001 - the builder refuses it, by name
+            logger.debug("scenario %s: its document did not load", name, exc_info=True)
+            documents[name] = None
+    if documents[name] is None:
+        return
+    check_spawn_override_fields(scenario.get("spawn_overrides"))
 
 
 def build_scenario(
@@ -6126,17 +6205,6 @@ _process_argv: list[str] = []
 _BACKEND_CLIENT_ENV = "AUTOWARE_CARLA_SCENARIO_BACKEND_CLIENT"
 
 
-def _installed_library(path: str) -> bool:
-    """Whether *path* is one of the LibCarla libraries the installed
-    typesafe_carla ships (``typesafe_carla/_native``), rather than a build of
-    the user's own."""
-    spec = importlib.util.find_spec("typesafe_carla")
-    if spec is None or spec.origin is None:
-        return False
-    native = (Path(spec.origin).parent / "_native").resolve()
-    return Path(path).resolve().is_relative_to(native)
-
-
 def client_environment(ref: str) -> dict[str, str]:
     """This process's environment, with the client *ref* selected
     (``TYPESAFE_CARLA_CARLA_REF``) for a process started from it.
@@ -6147,10 +6215,7 @@ def client_environment(ref: str) -> dict[str, str]:
     builds is kept.
     """
     env = dict(os.environ)
-    env[CARLA_REF_ENV] = ref
-    library = env.get(CARLA_LIB_ENV)
-    if library is not None and _installed_library(library):
-        del env[CARLA_LIB_ENV]
+    select_client(ref, env)
     return env
 
 

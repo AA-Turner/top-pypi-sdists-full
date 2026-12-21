@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -1209,6 +1210,13 @@ def validate_command_shape(
         raise ValueError(f"Sandbox command argv must hold 1 to {MAX_COMMAND_ARGV_ITEMS} strings.")
     if any(type(item) is not str or "\0" in item for item in argv):
         raise ValueError("Sandbox command argv must be strings without NUL bytes.")
+    # The broker refuses an empty argument, and fails a command with a blank one in a way
+    # that reads as a lost sandbox.
+    if not all(item.strip() for item in argv):
+        raise ValueError(
+            "Brokered sandboxes don't take empty or blank argv arguments; "
+            "use a shell script for a command that needs one."
+        )
     sizes = [len(item.encode("utf-8")) for item in argv]
     if any(size > MAX_COMMAND_ARGUMENT_BYTES for size in sizes):
         raise ValueError(
@@ -1277,6 +1285,9 @@ class SandboxBrokerClient:
         self.settings = settings
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
+        # Whether connections are kept open between requests, and how many are in flight.
+        self._keep_connections = True
+        self._in_flight = 0
         # Set once the broker refuses ``provenance`` as an unknown field (a Cloud that
         # predates it): later creates leave it out.
         self._provenance_unsupported = False
@@ -1299,6 +1310,30 @@ class SandboxBrokerClient:
         client, self._client = self._client, None
         if client is not None:
             await client.aclose()
+
+    async def _close_when_idle(self) -> None:
+        """Keep no connection between requests from now on.
+
+        Requests in flight finish, and the last one closes the connections. Later
+        ones still work, each on connections it leaves closed. So a client whose
+        owner is done with it serves the sessions still using it and leaks nothing.
+        """
+
+        self._keep_connections = False
+        if not self._in_flight:
+            await self.aclose()
+
+    @contextlib.asynccontextmanager
+    async def _connection(self) -> AsyncIterator[httpx.AsyncClient]:
+        """The HTTP client for one request."""
+
+        self._in_flight += 1
+        try:
+            yield self._http()
+        finally:
+            self._in_flight -= 1
+            if not self._keep_connections and not self._in_flight:
+                await self.aclose()
 
     async def __aenter__(self) -> SandboxBrokerClient:
         return self
@@ -1946,13 +1981,14 @@ class SandboxBrokerClient:
             if start is not None:
                 source.seek(start)
             try:
-                response = await self._http().request(
-                    "PUT",
-                    url,
-                    content=_read_chunks(source, size),
-                    headers={**transfer.headers, "Content-Length": str(size)},
-                    timeout=self.settings.request_timeout_s,
-                )
+                async with self._connection() as http:
+                    response = await http.request(
+                        "PUT",
+                        url,
+                        content=_read_chunks(source, size),
+                        headers={**transfer.headers, "Content-Length": str(size)},
+                        timeout=self.settings.request_timeout_s,
+                    )
             except httpx.TransportError as exc:
                 if attempt + 1 < attempts:
                     await asyncio.sleep(_RETRY_DELAYS_SECONDS[attempt])
@@ -1977,12 +2013,15 @@ class SandboxBrokerClient:
         digest = hashlib.sha256()
         received = 0
         try:
-            async with self._http().stream(
-                "GET",
-                _staged_url(transfer.url),
-                headers=transfer.headers,
-                timeout=self.settings.request_timeout_s,
-            ) as response:
+            async with (
+                self._connection() as http,
+                http.stream(
+                    "GET",
+                    _staged_url(transfer.url),
+                    headers=transfer.headers,
+                    timeout=self.settings.request_timeout_s,
+                ) as response,
+            ):
                 if response.status_code >= 300:
                     raise SandboxBrokerError(
                         f"Staged download answered HTTP {response.status_code}.",
@@ -2232,15 +2271,18 @@ class SandboxBrokerClient:
         attempt = 0
         while True:
             try:
-                async with self._http().stream(
-                    method,
-                    url,
-                    json=payload,
-                    params=params,
-                    content=content,
-                    headers=request_headers,
-                    timeout=timeout,
-                ) as response:
+                async with (
+                    self._connection() as http,
+                    http.stream(
+                        method,
+                        url,
+                        json=payload,
+                        params=params,
+                        content=content,
+                        headers=request_headers,
+                        timeout=timeout,
+                    ) as response,
+                ):
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
                         if len(body) + len(chunk) > max_bytes:

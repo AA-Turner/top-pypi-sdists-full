@@ -115,6 +115,8 @@ from .route_counts import without_case_count as _without_case_count
 
 if TYPE_CHECKING:
     from ..odd.sampler import OddDraws
+    from ..route.frame import RouteFrame
+    from ..route.model import RouteMatch, RouteSearchSpec
 
 logger = logging.getLogger(__name__)
 
@@ -293,7 +295,8 @@ def expand_sweep(
             route search and bindings, or constraints for more than one
             target key, or a ``case_index``
             that is not a non-negative whole number or is past the cases it
-            expands to, or an argument sets a key a drawn case sets, or one
+            expands to, or a ``sweep.distinct`` key no lanelet case sets
+            (#3871), or an argument sets a key a drawn case sets, or one
             of *arguments* or *composed* is a Hydra sweep (``seed=1,2``,
             :func:`hydra_sweep_overrides`), which every case would be given
             and none composes with (#3740).
@@ -311,8 +314,10 @@ def expand_sweep(
     index = _case_index(sweep.get("case_index"))
     # A run without a seed draws as one with DEFAULT_SEED does.
     run_seed = DEFAULT_SEED if seed is None else seed
-    odd_sample = sweep.get("odd_sample") or {}
-    if odd_sample and odd_sample.get("seed") is None:
+    # Only a missing odd_sample or null draws nothing: {} draws with every
+    # setting at its default, as {count: null} does (#3827).
+    odd_sample: Mapping[Any, Any] | None = sweep.get("odd_sample")
+    if odd_sample is not None and odd_sample.get("seed") is None:
         odd_sample = {**odd_sample, "seed": run_seed}
     relations = parse_relations(sweep.get("relations"))
     solver = RelationSolver(relations, distributions) if relations else None
@@ -358,22 +363,25 @@ def expand_sweep(
         base_cases = [[*case, *combo] for combo in combos for case in base_cases]
         picks = [pick for _ in combos for pick in picks]
         lanelet_cases = base_cases
+        # Before any case is dropped: a key no case sets would read the same
+        # for every case and keep only the first (#3871).
+        _refuse_distinct_keys_unset(base_cases, _distinct_keys(sweep.get("distinct")))
         # sweep.distinct keeps the first case of a start that the relations
         # hold for (#2691): after them, unless the ODD draws come between,
         # which put cases of one start apart (a lanelet case may run under
         # several ODD cases) and draw for each lanelet case.
-        if solver is None or odd_sample:
+        if solver is None or odd_sample is not None:
             base_cases, picks = _distinct_cases(base_cases, picks, distinct)
             distinct = []
         # A lanelet case is on its pick, wherever a walk-back moved its
         # spawn (docs/odd.md, "The road a case is on").
         lanelets = list(picks)
-    elif odd_sample or distributions or grid.enumerated:
+    elif odd_sample is not None or distributions or grid.enumerated:
         base_cases = [list(combo) for combo in combos]
         lanelets = [None] * len(base_cases)
     else:
         raise ValueError("sweep.constraints is empty; nothing to expand.")
-    if odd_sample and base_cases:
+    if odd_sample is not None and base_cases:
         base_cases = _with_odd_samples(
             base_cases,
             odd_sample,
@@ -1547,8 +1555,12 @@ def check_constraint_keys(
     _draw_seed(sweep.get("seed"))
     # The grid's sections (derived, defaults, tags, case_tags_filter).
     parse_grid(sweep, distributions)
+    # An odd_sample of {} draws (its settings at their defaults, #3827).
     expands = bool(
-        expands or constraints_cfg or sweep.get("route") or sweep.get("odd_sample")
+        expands
+        or constraints_cfg
+        or sweep.get("route")
+        or sweep.get("odd_sample") is not None
     )
     _check_relations(sweep, _drawn(distributions), expands=expands)
     bindings_cfg = _section(sweep, "bindings")
@@ -1899,6 +1911,32 @@ def _bind_case(
     return values, raw, None
 
 
+def _refuse_distinct_keys_unset(
+    cases: Sequence[Sequence[str]], distinct: Sequence[str]
+) -> None:
+    """Refuse a ``sweep.distinct`` key that none of the lanelet *cases* sets
+    (#3871): it reads as unset, the same for every case, so it distinguishes
+    nothing -- and alone it keeps only the first case.  Such a key is a
+    misspelling, or one only the config, an argument, the distributions or
+    the ODD draws set, none of which ``sweep.distinct`` reads.  No cases,
+    nothing to refuse.
+
+    Raises:
+        ValueError: If a key of *distinct* is set by none of *cases*.
+    """
+    if not cases or not distinct:
+        return
+    set_keys = {_override_key(o) for case in cases for o in case}
+    unset = [key for key in distinct if key not in set_keys]
+    if unset:
+        raise ValueError(
+            f"sweep.distinct names {', '.join(unset)}, which no lanelet case "
+            "sets (its target key, sweep.bindings or the grid), so it would read "
+            "the same for every case and keep only the first; the cases set "
+            f"{', '.join(sorted(set_keys))}. Drop or correct the key."
+        )
+
+
 def _distinct_cases(
     cases: list[list[str]], picks: list[int], distinct: Sequence[str]
 ) -> tuple[list[list[str]], list[int]]:
@@ -2000,6 +2038,107 @@ def _excluded_key(
     return None
 
 
+class PlacedRoute(NamedTuple):
+    """A route match a case can be made of (:func:`placed_route_matches`).
+
+    Attributes:
+        match: The match.
+        frame: The match laid on the map.
+        spawn: ``(lanelet, s)`` of the ego's spawn on it.
+        goal: ``(lanelet, s)`` of its goal, or ``None`` without ``ego_goal``.
+        values: The case's overrides, ``{key: value}`` as written: the ego's
+            spawn and goal and the ``scenario.route.*`` keys.
+    """
+
+    match: "RouteMatch"
+    frame: "RouteFrame"
+    spawn: tuple[int, float]
+    goal: Optional[tuple[int, float]]
+    values: dict[str, Any]
+
+
+def placed_route_matches(
+    spec: "RouteSearchSpec",
+    matches: Sequence["RouteMatch"],
+    lanelet_map: Any,
+    routing_graph: Any,
+    *,
+    exclude: Mapping[Any, Any] | None = None,
+    features: Any = None,
+    exclude_label: str = "sweep.exclude",
+    quiet: bool = False,
+) -> list[PlacedRoute]:
+    """The *matches* a case is made of, in their order: each one the ego can
+    be placed on that holds no value *exclude* (``sweep.exclude``) names.
+
+    A match the ego cannot be placed on is skipped (and logged); so is one
+    that holds an excluded value on one of the keys a case writes -- a spawn
+    or goal lanelet, or a lanelet of ``scenario.route.lanelet_ids`` (any
+    element of a list) -- #2454.  What :func:`expand_route` makes its cases
+    of, and what a run that was not expanded takes ``match_index`` of (#3835),
+    so that the two count the same list.
+
+    *exclude_label* names where *exclude* came from in the log
+    (``scenario.route_exclude`` for a run).  *quiet* logs each skip at debug
+    level, without the placement error's traceback: a run that searches its
+    route on every start says once how many it skipped instead.
+    """
+    from ..route.frame import RouteFrame, ego_placement  # noqa: PLC0415
+
+    excluded = _excluded_overrides({"exclude": exclude})
+    placed: list[PlacedRoute] = []
+    for match in matches:
+        frame = RouteFrame(match, lanelet_map, routing_graph, features=features)
+        try:
+            spawn, goal = ego_placement(
+                frame,
+                spec.ego_spawn_s,
+                spec.ego_goal,
+                spec.ego_goal_margin,
+                d_lane=spec.ego_spawn_d_lane,
+                side=spec.ego_spawn_side,
+            )
+        except ValueError as exc:
+            if quiet:
+                logger.debug(
+                    "Route match %d (%s) cannot place the ego (%s); skipping it.",
+                    match.index,
+                    list(match.lanelet_ids),
+                    exc,
+                )
+            else:
+                logger.warning(
+                    "Route match %d (%s) cannot place the ego; skipping it.",
+                    match.index,
+                    list(match.lanelet_ids),
+                    exc_info=True,
+                )
+            continue
+        values: dict[str, Any] = {
+            "ego.spawn_lanelet_id": spawn[0],
+            "ego.spawn_s": round(spawn[1], 4),
+        }
+        if goal is not None:
+            values["ego.goal_lanelet_id"] = goal[0]
+            values["ego.goal_s"] = round(goal[1], 4)
+        for key, value in match.to_config().items():
+            values[f"scenario.route.{key}"] = value
+        hit = _excluded_key(values, excluded)
+        if hit is not None:
+            logger.log(
+                logging.DEBUG if quiet else logging.INFO,
+                "Route match %d (%s) holds %s=%s, which %s names; skipping it.",
+                match.index,
+                list(match.lanelet_ids),
+                hit,
+                _override_value(values[hit]),
+                exclude_label,
+            )
+            continue
+        placed.append(PlacedRoute(match, frame, spawn, goal, values))
+    return placed
+
+
 def expand_route(
     route: Mapping[str, Any],
     lanelet_map: Any,
@@ -2019,12 +2158,12 @@ def expand_route(
     match the ego cannot be placed on is skipped (and logged), and not
     counted; so is one that holds a value *exclude* (``sweep.exclude``)
     names on one of those keys -- a spawn or goal lanelet, or a lanelet of
-    ``scenario.route.lanelet_ids`` (any element of a list) -- #2454.
+    ``scenario.route.lanelet_ids`` (any element of a list) -- #2454
+    (:func:`placed_route_matches`).
 
     Raises:
         ValueError: If ``route`` is not a well-formed route search.
     """
-    from ..route.frame import RouteFrame, ego_placement  # noqa: PLC0415
     from ..route.model import parse_route_search  # noqa: PLC0415
     from ..route.search import find_route_matches, search_features  # noqa: PLC0415
 
@@ -2037,48 +2176,17 @@ def expand_route(
     if not matches:
         logger.warning("No route of the map matches the route search.")
         return []
-    excluded = _excluded_overrides({"exclude": exclude})
-    cases: list[list[str]] = []
-    for match in matches:
-        frame = RouteFrame(match, lanelet_map, routing_graph, features=features)
-        try:
-            (spawn_id, spawn_s), goal = ego_placement(
-                frame,
-                spec.ego_spawn_s,
-                spec.ego_goal,
-                spec.ego_goal_margin,
-                d_lane=spec.ego_spawn_d_lane,
-                side=spec.ego_spawn_side,
-            )
-        except ValueError:
-            logger.warning(
-                "Route match %d (%s) cannot place the ego; skipping it.",
-                match.index,
-                list(match.lanelet_ids),
-                exc_info=True,
-            )
-            continue
-        values: dict[str, Any] = {
-            "ego.spawn_lanelet_id": spawn_id,
-            "ego.spawn_s": round(spawn_s, 4),
-        }
-        if goal is not None:
-            values["ego.goal_lanelet_id"] = goal[0]
-            values["ego.goal_s"] = round(goal[1], 4)
-        for key, value in match.to_config().items():
-            values[f"scenario.route.{key}"] = value
-        hit = _excluded_key(values, excluded)
-        if hit is not None:
-            logger.info(
-                "Route match %d (%s) holds %s=%s, which sweep.exclude names; "
-                "skipping it.",
-                match.index,
-                list(match.lanelet_ids),
-                hit,
-                _override_value(values[hit]),
-            )
-            continue
-        cases.append([f"{key}={_override_value(v)}" for key, v in values.items()])
+    cases = [
+        [f"{key}={_override_value(v)}" for key, v in placed.values.items()]
+        for placed in placed_route_matches(
+            spec,
+            matches,
+            lanelet_map,
+            routing_graph,
+            exclude=exclude,
+            features=features,
+        )
+    ]
     # Every case says how many there are on this map: what a logical
     # scenario's gate counts its case coverage against (docs/gate.md).
     count = f"scenario.route.case_count={len(cases)}"
@@ -2147,7 +2255,12 @@ def expand_config(
     # Before the sweep is judged empty: a ``constraints: []`` is the wrong
     # shape, not an empty sweep (#2134).
     lanelet_constraints = check_constraint_keys(sweep)[0]
-    if not (sweep.get("constraints") or sweep.get("route") or sweep.get("odd_sample")):
+    if not (
+        sweep.get("constraints")
+        or sweep.get("route")
+        # {} draws, its settings at their defaults (#3827).
+        or sweep.get("odd_sample") is not None
+    ):
         # Already concrete: its one case.  A ``case_index`` is still checked
         # and applied, as a logical sweep's is, rather than ignored (#3438):
         # 0 keeps that case, 1 or more is past it.
@@ -2376,6 +2489,8 @@ __all__ = [
     "expand_route",
     "expand_sweep",
     "hydra_sweep_overrides",
+    "PlacedRoute",
+    "placed_route_matches",
     "scenario_controls",
     "scenario_name",
     "check_sweep_shape",

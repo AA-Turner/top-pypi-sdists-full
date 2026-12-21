@@ -16,25 +16,24 @@ from pathlib import Path
 from typing import Any, Literal
 
 from bitfab.replay import (
+    AdaptContext,
     ProcessLauncher,
     ReplayItem,
     ReplayItemFinishProgress,
     ReplayItemStartProgress,
     ReplayWorkItem,
+    _adapt_context,
     _deserialize_inputs,
     _extract_span_data,
     _original_span_id,
-    _original_trace_id,
     _with_inline_input,
     failed_replay_item,
 )
 from bitfab.replay_branch import DbBranchOptions
 from bitfab.replay_processes import ReplayItemReporter
 from bitfab.sandbox import Sandbox
-from bitfab.warn_once import warn_once
 
 REPLAY_USERDATA_KEY = "bitfab"
-DEFAULT_SCENARIOS_DIR = "livekit-scenarios"
 SIMULATE_STALL_TIMEOUT_SECONDS = 1800.0
 MAX_SCENARIOS_PER_RUN = 250
 MAX_CONCURRENT_SCENARIOS = 20
@@ -44,8 +43,13 @@ _EXPORT_TIMEOUT_SECONDS = 60.0
 _RUN_ID = re.compile(r"^Run:\s+(SR_\w+)", re.MULTILINE)
 _OUTPUT_TAIL_LINES = 20
 
+LIVEKIT_PROJECT_FILE = "livekit.toml"
+
 SimulationMode = Literal["text", "audio"]
 AdaptScenario = Callable[[dict[str, Any], "dict[str, Any] | None"], dict[str, Any]]
+AdaptInputs = Callable[
+    [list[Any], dict[str, Any], AdaptContext], tuple[list[Any], dict[str, Any]]
+]
 
 
 class SimulateStepFailed(Exception):
@@ -68,12 +72,6 @@ def recorded_job(
 ) -> dict[str, Any] | None:
     job = kwargs.get("job", args[1] if len(args) > 1 else None)
     return dict(job) if isinstance(job, Mapping) else None
-
-
-def recorded_room_sid(job: Mapping[str, Any] | None) -> str | None:
-    room = job.get("room") if job is not None else None
-    sid = room.get("sid") if isinstance(room, Mapping) else None
-    return sid if isinstance(sid, str) and sid else None
 
 
 def _decoded_userdata(value: Any) -> dict[str, Any]:
@@ -164,77 +162,136 @@ def _run(
         ) from error
 
 
-def generate_scenario(lk_command: Sequence[str], room_sid: str) -> dict[str, Any]:
-    argv = [
-        *lk_command,
-        "agent",
-        "simulate",
-        "scenario",
-        "generate",
-        "--from-session",
-        room_sid,
-        "--json",
+def _is_repository_root(folder: Path) -> bool:
+    return (folder / ".git").exists()
+
+
+def livekit_project_dir(entrypoint: str | Path) -> Path:
+    first = Path(entrypoint).resolve().parent
+    for folder in (first, *first.parents):
+        if (folder / LIVEKIT_PROJECT_FILE).is_file():
+            return folder
+        if _is_repository_root(folder):
+            break
+    return first
+
+
+def _scenario_adapter(
+    adapt_inputs: AdaptInputs, context: AdaptContext
+) -> AdaptScenario:
+    def adapt(scenario: dict[str, Any], job: dict[str, Any] | None) -> dict[str, Any]:
+        args, kwargs = adapt_inputs([scenario, job], {}, context)
+        adapted = recorded_scenario(args, kwargs)
+        if adapted is None:
+            raise SimulateStepFailed(
+                "adapt_inputs must return the scenario to run, with instructions, "
+                "as its first argument or as scenario=."
+            )
+        returned_job = recorded_job(args, kwargs)
+        if returned_job is not None and returned_job != job:
+            raise SimulateStepFailed(
+                "adapt_inputs changed the recorded job, which a replayed call does "
+                "not run with: LiveKit starts its own job. Return the job "
+                "unchanged, and put what your agent needs in the scenario's "
+                "userdata."
+            )
+        return adapted
+
+    return adapt
+
+
+CALLER_FRAMING = (
+    "You called the agent. You are the person on the other end of this call: "
+    "say what you called about and answer the agent's questions the way that "
+    "person would."
+)
+CALLER_EXPECTATIONS = (
+    "The agent helps the caller with what they called about in the recorded "
+    "call, adapts to what the caller says, and ends the call once that is done "
+    "or cannot be."
+)
+CALLEE_FRAMING = (
+    "The agent phoned you, and you answered. You are not calling the agent: "
+    "you are the person or business it called. Answer its questions and "
+    "requests the way that party would, and let the agent say why it called."
+)
+CALLEE_EXPECTATIONS = (
+    "The agent placed this call. It pursues the same goal it pursued in the "
+    "recorded call with the party it called, adapts to what that party says, "
+    "and ends the call once the goal is reached or cannot be."
+)
+TRANSCRIPT_MAX_CHARS = 8000
+LABEL_MAX_CHARS = 60
+
+
+def is_outbound_call(output: Any) -> bool:
+    return isinstance(output, Mapping) and output.get("callDirection") == "outbound"
+
+
+def _transcript_lines(output: Any) -> list[tuple[str, str]]:
+    transcript = output.get("transcript") if isinstance(output, Mapping) else None
+    if not isinstance(transcript, list):
+        return []
+    return [
+        (str(line["role"]), str(line["text"]))
+        for line in transcript
+        if isinstance(line, Mapping)
+        and line.get("role") in ("agent", "user")
+        and isinstance(line.get("text"), str)
+        and line["text"].strip()
     ]
-    completed = _run(argv, timeout=300.0)
-    if completed.returncode != 0:
-        detail = _output_tail(completed.stderr or completed.stdout)
-        raise SimulateStepFailed(
-            f"LiveKit could not build a scenario from session {room_sid}. "
-            "LiveKit builds it from the session's recorded chat history, so the "
-            "call needs agent observability on in LiveKit Cloud, in the project "
-            f"lk is signed in to. {detail}".strip()
-        )
-    try:
-        generated = json.loads(completed.stdout)
-    except ValueError as error:
-        raise SimulateStepFailed(
-            f"lk printed a scenario for session {room_sid} that is not JSON: "
-            f"{_output_tail(completed.stdout)}"
-        ) from error
-    if not isinstance(generated, dict) or not generated.get("instructions"):
-        raise SimulateStepFailed(
-            f"LiveKit's scenario for session {room_sid} has no instructions for "
-            "the simulated caller."
-        )
-    return generated
 
 
-def _saved_scenario(path: Path) -> dict[str, Any] | None:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (FileNotFoundError, NotADirectoryError):
+def _recorded_conversation(lines: Sequence[tuple[str, str]]) -> str:
+    kept: list[str] = []
+    length = 0
+    for role, text in lines:
+        line = f"{'Agent' if role == 'agent' else 'You'}: {text}"
+        if length + len(line) > TRANSCRIPT_MAX_CHARS:
+            kept.append("(The rest of the call is left out.)")
+            break
+        kept.append(line)
+        length += len(line) + 1
+    return "\n".join(kept)
+
+
+def _label(prefix: str, lines: Sequence[tuple[str, str]], role: str) -> str:
+    opening = next((text for speaker, text in lines if speaker == role), "")
+    if len(opening) > LABEL_MAX_CHARS:
+        opening = opening[: LABEL_MAX_CHARS - 3].rstrip() + "..."
+    return f"{prefix}: {opening}" if opening else prefix
+
+
+def recorded_call_scenario(output: Any) -> dict[str, Any] | None:
+    lines = _transcript_lines(output)
+    if not any(role == "user" for role, _ in lines):
         return None
-    try:
-        saved = json.loads(text)
-    except ValueError as error:
-        raise SimulateStepFailed(
-            f"The scenario saved for this call in {path} is not JSON: {error}. Fix "
-            "it, or delete it to have LiveKit write a new one."
-        ) from error
-    if not isinstance(saved, dict) or not saved.get("instructions"):
-        raise SimulateStepFailed(
-            f"The scenario saved for this call in {path} has no instructions. Fix "
-            "it, or delete it to have LiveKit write a new one."
+    if is_outbound_call(output):
+        label = _label("Outbound call", lines, "agent")
+        framing, expectations, start = (
+            CALLEE_FRAMING,
+            CALLEE_EXPECTATIONS,
+            "When the call connects, answer the way you did there.",
         )
-    return saved
-
-
-def _save_scenario(path: Path, scenario: Mapping[str, Any]) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial_path = path.with_name(f"{path.name}.{uuid.uuid4()}.partial")
-        partial_path.write_text(
-            json.dumps(scenario, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
+    else:
+        label = _label("Recorded call", lines, "user")
+        framing, expectations, start = (
+            CALLER_FRAMING,
+            CALLER_EXPECTATIONS,
+            "When the call connects, start the way you did there.",
         )
-        partial_path.replace(path)
-    except OSError as error:
-        warn_once(
-            f"livekit-scenario-unsaved:{path.parent}",
-            f"Bitfab could not save the scenario LiveKit wrote for a real call in "
-            f"{path.parent}, so the next replay of that call may run a different "
-            f"one: {error}",
-        )
+    return {
+        "label": label,
+        "instructions": (
+            f"{framing}\n\n"
+            'This is the recorded call, where "You" is the party you play:\n'
+            f"{_recorded_conversation(lines)}\n\n"
+            "Play the same party, with the same facts, answers, and goals as in "
+            f"the recorded call. {start} Respond to what the agent actually says "
+            "rather than repeating your lines word for word."
+        ),
+        "agent_expectations": expectations,
+    }
 
 
 @dataclass
@@ -242,6 +299,8 @@ class _RecordedCall:
     args: list[Any] = field(default_factory=list)
     kwargs: dict[str, Any] = field(default_factory=dict)
     started_at: str | None = None
+    output: Any = None
+    fetched: bool = False
 
 
 def _recorded_call(client: Any, server_item: dict[str, Any]) -> _RecordedCall:
@@ -252,57 +311,55 @@ def _recorded_call(client: Any, server_item: dict[str, Any]) -> _RecordedCall:
         return _RecordedCall(args, kwargs)
     span_id = _original_span_id(server_item)
     if span_id is None:
-        return _RecordedCall()
+        return _RecordedCall(fetched=True)
     span = client.http_client.get_span_raw(span_id, replay_view=True)
-    args, kwargs = _deserialize_inputs(
-        _extract_span_data(span), dict_input_as_positional=True
-    )
-    return _RecordedCall(args, kwargs, span.get("startedAt"))
+    data = _extract_span_data(span)
+    args, kwargs = _deserialize_inputs(data, dict_input_as_positional=True)
+    return _RecordedCall(args, kwargs, span.get("startedAt"), data["output"], True)
 
 
-def _real_call_scenario(
-    lk_command: Sequence[str], job: dict[str, Any] | None, saved_path: Path | None
-) -> tuple[dict[str, Any], str]:
-    if saved_path is not None:
-        saved = _saved_scenario(saved_path)
-        if saved is not None:
-            return saved, str(saved.get("label") or saved_path.stem)
-    room_sid = recorded_room_sid(job)
-    if room_sid is None:
+def _recorded_output(
+    client: Any, server_item: dict[str, Any], call: _RecordedCall
+) -> Callable[[], Any]:
+    def output() -> Any:
+        if call.fetched:
+            return call.output
+        span_id = _original_span_id(server_item)
+        call.fetched = True
+        if span_id is not None:
+            span = client.http_client.get_span_raw(span_id, replay_view=True)
+            call.output = _extract_span_data(span)["output"]
+        return call.output
+
+    return output
+
+
+def _real_call_scenario(recorded_output: Callable[[], Any]) -> dict[str, Any]:
+    scenario = recorded_call_scenario(recorded_output())
+    if scenario is None:
         raise SimulateStepFailed(
-            "This call ran outside a LiveKit simulation and was recorded without "
-            "its LiveKit room ID, so there is no scenario to run and LiveKit "
-            "cannot build one. Calls recorded inside a LiveKit job by this SDK "
-            "version or later carry the room."
-            + (
-                f" To replay this one, write its scenario in {saved_path}."
-                if saved_path is not None
-                else ""
-            )
+            "This call ran outside a LiveKit simulation, and its recorded "
+            "transcript has no line from the other party, so there is nothing to "
+            "build a scenario from. Seed a scenario for the call key to test this "
+            "situation instead."
         )
-    generated = generate_scenario(lk_command, room_sid)
-    if saved_path is not None:
-        _save_scenario(saved_path, generated)
-    return generated, f"LiveKit session {room_sid}"
+    return scenario
 
 
 def _scenario_to_run(
-    lk_command: Sequence[str],
     scenario: dict[str, Any] | None,
     job: dict[str, Any] | None,
     details: dict[str, str],
-    saved_path: Path | None,
     adapt_scenario: AdaptScenario | None,
+    recorded_output: Callable[[], Any],
 ) -> tuple[dict[str, Any], str]:
     if scenario is not None:
         source = str(scenario.get("label") or scenario.get("id") or "scenario")
         userdata = _decoded_userdata(scenario.get("userdata"))
     else:
-        scenario, source = _real_call_scenario(lk_command, job, saved_path)
-        userdata = {
-            **_decoded_userdata(scenario.get("userdata")),
-            **recorded_userdata(job),
-        }
+        scenario = _real_call_scenario(recorded_output)
+        source = "the recorded call"
+        userdata = recorded_userdata(job)
     userdata.pop(REPLAY_USERDATA_KEY, None)
     if details:
         userdata[REPLAY_USERDATA_KEY] = dict(details)
@@ -323,7 +380,7 @@ def sandbox_settings_for_job(sandboxes: Any) -> dict[str, Any] | None:
         isinstance(setting, Sandbox) for setting in sandboxes.values()
     ):
         raise ValueError(
-            "replay_calls() runs each call in a LiveKit job, a separate process "
+            "A whole-call replay runs each call in a LiveKit job, a separate process "
             "that a built sandbox cannot be sent to. Name each service's mode "
             'instead, such as sandboxes={"github": "read-real-write-fake"}, or set '
             "the sandbox on the Bitfab client in your agent."
@@ -386,7 +443,9 @@ def _stop_simulation(process: subprocess.Popen[bytes]) -> None:
             process.wait()
 
 
-def _job_errors(lk_command: Sequence[str], lk_output: str) -> dict[str, str]:
+def _job_errors(
+    lk_command: Sequence[str], project_dir: str, lk_output: str
+) -> dict[str, str]:
     run_id = _RUN_ID.search(lk_output)
     if run_id is None:
         return {}
@@ -394,6 +453,7 @@ def _job_errors(lk_command: Sequence[str], lk_output: str) -> dict[str, str]:
         exported = _run(
             [*lk_command, "agent", "simulate", "export", run_id.group(1)],
             timeout=_EXPORT_TIMEOUT_SECONDS,
+            cwd=project_dir,
         )
         jobs = json.loads(exported.stdout)["run"]["jobs"]
         return {job["scenario_id"]: job["error"] for job in jobs if job.get("error")}
@@ -448,7 +508,7 @@ def build_livekit_simulate_launcher(
     mock: str = "marked",
     max_concurrency: int | None = None,
     adapt_scenario: AdaptScenario | None = None,
-    scenarios_dir: str | Path | None = None,
+    adapt_inputs: AdaptInputs | None = None,
     sandboxes: Mapping[str, Any] | None = None,
     sandbox_modes: Mapping[str, Any] | None = None,
     on_item_start: Callable[[ReplayItemStartProgress], None] | None = None,
@@ -456,7 +516,7 @@ def build_livekit_simulate_launcher(
     stall_timeout_seconds: float = SIMULATE_STALL_TIMEOUT_SECONDS,
 ) -> ProcessLauncher:
     entrypoint_path = Path(entrypoint).resolve()
-    saved_scenarios = Path(scenarios_dir or DEFAULT_SCENARIOS_DIR).resolve()
+    project_dir = str(livekit_project_dir(entrypoint_path))
 
     def prepare(
         workdir: Path,
@@ -470,14 +530,14 @@ def build_livekit_simulate_launcher(
         call = _recorded_call(client, server_item)
         job = recorded_job(call.args, call.kwargs)
         details = recorded_details(job, call.started_at)
-        trace_id = _original_trace_id(server_item)
         scenario, source = _scenario_to_run(
-            lk_command,
             recorded_scenario(call.args, call.kwargs),
             job,
             details,
-            saved_scenarios / f"{trace_id}.json" if trace_id else None,
-            adapt_scenario,
+            adapt_scenario
+            if adapt_inputs is None
+            else _scenario_adapter(adapt_inputs, _adapt_context(server_item)),
+            _recorded_output(client, server_item, call),
         )
         started_path = workdir / f"started-{index}"
         result_path = workdir / f"result-{index}.json"
@@ -584,7 +644,7 @@ def build_livekit_simulate_launcher(
                         stdin=subprocess.DEVNULL,
                         stdout=log,
                         stderr=subprocess.STDOUT,
-                        cwd=str(entrypoint_path.parent),
+                        cwd=project_dir,
                     )
                 except FileNotFoundError as error:
                     raise _missing_command(argv[0]) from error
@@ -616,7 +676,7 @@ def build_livekit_simulate_launcher(
             ended, output = run_lk()
             if not unfinished():
                 return
-            job_errors = _job_errors(lk_command, output)
+            job_errors = _job_errors(lk_command, project_dir, output)
             tail = _output_tail(output)
             for call in unfinished():
                 job_error = job_errors.get(call.scenario["id"])

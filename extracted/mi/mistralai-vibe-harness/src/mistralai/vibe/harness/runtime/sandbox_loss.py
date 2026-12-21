@@ -88,6 +88,15 @@ def is_sandbox_lost_error(error: BaseException) -> bool:
     return False
 
 
+def sandbox_loss_details(error: BaseException) -> tuple[str, ...]:
+    """The details of the failure ``error`` leaves an activity as: Temporal keeps a failure's
+    type and details, not its attributes, so a loss that cannot start commands says so here."""
+
+    if getattr(error, "cannot_start_commands", False) is True:
+        return (SANDBOX_CANNOT_START_COMMANDS_DETAIL,)
+    return ()
+
+
 def is_sandbox_cannot_start_commands_error(error: BaseException) -> bool:
     """Whether a Sandbox loss says the Sandbox still exists but can start no command.
 
@@ -118,5 +127,6 @@ __all__ = [
     "SandboxLostError",
     "is_sandbox_cannot_start_commands_error",
     "is_sandbox_lost_error",
+    "sandbox_loss_details",
     "sandbox_lost_message",
 ]

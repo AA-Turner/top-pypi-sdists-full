@@ -2,6 +2,7 @@
 
 import builtins
 import re
+import warnings
 from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Final, Literal, Self, TypeAliasType, get_args
@@ -156,6 +157,29 @@ A minor release can change or remove a model, field or value that carries the ma
 compatibility path. The Session API schema shows the mark as ``x-experimental``, and the public
 contract snapshot (``scripts/public_contract.py``) does not record what carries it.
 """
+
+# Plain set (no threading.Lock) so this module stays importable in Temporal workflow sandboxes.
+_experimental_warned: set[str] = set()
+
+
+def warn_experimental(keyword: str, *, stacklevel: int = 1) -> None:
+    """Warn once per process that ``keyword`` is experimental.
+
+    ``stacklevel`` counts from the caller of this function, as ``warnings.warn`` does from its own.
+    """
+    if keyword in _experimental_warned:
+        return
+    _experimental_warned.add(keyword)
+    warnings.warn(
+        f"{keyword} is experimental: a minor release may change or remove it.",
+        UserWarning,
+        stacklevel=stacklevel + 1,
+    )
+
+
+def _reset_experimental_warnings() -> None:
+    """Clear recorded experimental warning keys (for tests)."""
+    _experimental_warned.clear()
 
 
 class EncryptedValue(ForwardCompatibleModel):

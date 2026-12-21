@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: onlyworlds
-Version: 0.179.0
+Version: 0.180.1
 Summary: OnlyWorlds for Python: the world folder format (read, write, push) and a client for the v2 API.
 Project-URL: Homepage, https://docs.onlyworlds.com/docs/development/python
 Project-URL: Source, https://github.com/OnlyWorlds/python-sdk
@@ -43,6 +43,15 @@ for c in client.list_page("character", filter={"name__icontains": "fluffington"}
 ```
 Moppetopia
   Admiral Fluffington
+```
+
+A world its owner has opened to anyone reads with no key at all: name it with `world=` (since 0.180.0). Such a client reads elements, search, backlinks, the world and a Character's draught, and refuses every other call before sending it:
+
+```python
+from onlyworlds import Client
+
+moppetopia = Client(world="0695db52-5433-7332-8000-db7fe10da375")  # no key: what the public reads
+print(moppetopia.get_world()["name"])
 ```
 
 ## Your own world

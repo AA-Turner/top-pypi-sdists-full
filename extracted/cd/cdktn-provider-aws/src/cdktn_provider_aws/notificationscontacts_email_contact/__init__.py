@@ -1,7 +1,7 @@
 r'''
 # `aws_notificationscontacts_email_contact`
 
-Refer to the Terraform Registry for docs: [`aws_notificationscontacts_email_contact`](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact).
+Refer to the Terraform Registry for docs: [`aws_notificationscontacts_email_contact`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact).
 '''
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class NotificationscontactsEmailContact(
     metaclass=jsii.JSIIMeta,
     jsii_type="@cdktn/provider-aws.notificationscontactsEmailContact.NotificationscontactsEmailContact",
 ):
-    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact aws_notificationscontacts_email_contact}.'''
+    '''Represents a {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact aws_notificationscontacts_email_contact}.'''
 
     def __init__(
         self,
@@ -66,13 +66,13 @@ class NotificationscontactsEmailContact(
         provider: typing.Optional["_cdktn_78ede62e.TerraformProvider"] = None,
         provisioners: typing.Optional[typing.Sequence[typing.Union[typing.Union["_cdktn_78ede62e.FileProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.LocalExecProvisioner", typing.Dict[builtins.str, typing.Any]], typing.Union["_cdktn_78ede62e.RemoteExecProvisioner", typing.Dict[builtins.str, typing.Any]]]]] = None,
     ) -> None:
-        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact aws_notificationscontacts_email_contact} Resource.
+        '''Create a new {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact aws_notificationscontacts_email_contact} Resource.
 
         :param scope: The scope in which to define this construct.
         :param id: The scoped construct ID. Must be unique amongst siblings in the same scope
-        :param email_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#email_address NotificationscontactsEmailContact#email_address}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#name NotificationscontactsEmailContact#name}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#tags NotificationscontactsEmailContact#tags}.
+        :param email_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#email_address NotificationscontactsEmailContact#email_address}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#name NotificationscontactsEmailContact#name}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#tags NotificationscontactsEmailContact#tags}.
         :param connection: 
         :param count: 
         :param depends_on: 
@@ -113,7 +113,7 @@ class NotificationscontactsEmailContact(
 
         :param scope: The scope in which to define this construct.
         :param import_to_id: The construct id used in the generated config for the NotificationscontactsEmailContact to import.
-        :param import_from_id: The id of the existing NotificationscontactsEmailContact that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#import import section} in the documentation of this resource for the id to use
+        :param import_from_id: The id of the existing NotificationscontactsEmailContact that should be imported. Refer to the {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#import import section} in the documentation of this resource for the id to use
         :param provider: ? Optional instance of the provider where the NotificationscontactsEmailContact to import is found.
         '''
         if __debug__:
@@ -243,9 +243,9 @@ class NotificationscontactsEmailContactConfig(_cdktn_78ede62e.TerraformMetaArgum
         :param lifecycle: 
         :param provider: 
         :param provisioners: 
-        :param email_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#email_address NotificationscontactsEmailContact#email_address}.
-        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#name NotificationscontactsEmailContact#name}.
-        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#tags NotificationscontactsEmailContact#tags}.
+        :param email_address: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#email_address NotificationscontactsEmailContact#email_address}.
+        :param name: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#name NotificationscontactsEmailContact#name}.
+        :param tags: Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#tags NotificationscontactsEmailContact#tags}.
         '''
         if isinstance(lifecycle, dict):
             lifecycle = _cdktn_78ede62e.TerraformResourceLifecycle(**lifecycle)
@@ -350,21 +350,21 @@ class NotificationscontactsEmailContactConfig(_cdktn_78ede62e.TerraformMetaArgum
 
     @builtins.property
     def email_address(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#email_address NotificationscontactsEmailContact#email_address}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#email_address NotificationscontactsEmailContact#email_address}.'''
         result = self._values.get("email_address")
         assert result is not None, "Required property 'email_address' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def name(self) -> builtins.str:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#name NotificationscontactsEmailContact#name}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#name NotificationscontactsEmailContact#name}.'''
         result = self._values.get("name")
         assert result is not None, "Required property 'name' is missing"
         return typing.cast(builtins.str, result)
 
     @builtins.property
     def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/notificationscontacts_email_contact#tags NotificationscontactsEmailContact#tags}.'''
+        '''Docs at Terraform Registry: {@link https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/notificationscontacts_email_contact#tags NotificationscontactsEmailContact#tags}.'''
         result = self._values.get("tags")
         return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
 

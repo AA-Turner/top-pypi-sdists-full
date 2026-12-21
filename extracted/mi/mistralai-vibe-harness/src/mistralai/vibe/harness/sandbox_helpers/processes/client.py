@@ -30,10 +30,8 @@ from .protocol import (
     PROCESS_CLIENT_CONNECT_TIMEOUT_SECONDS,
     PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS,
     PROCESS_CLIENT_STARTUP_TIMEOUT_SECONDS,
-    PROCESS_FINALIZE_SECONDS,
     PROCESS_SERVER_MARKER,
     PROCESS_SERVER_TOKEN_ENV,
-    PROCESS_STOP_GRACE_SECONDS,
     PROTOCOL_VERSION,
     BackgroundProcessOperation,
     Endpoint,
@@ -46,6 +44,7 @@ from .protocol import (
     operation_for_server,
     process_lifecycle_lock_timeout_seconds,
     process_shutdown_response_timeout_seconds,
+    process_stop_response_timeout_seconds,
     require_object,
     require_str,
     speaks_protocol_version,
@@ -589,10 +588,7 @@ class ProcessClient:
             if isinstance(wait_ms, int) and not isinstance(wait_ms, bool):
                 return max(self.response_timeout_seconds, wait_ms / 1000 + 1)
         if operation == "process_stop":
-            return max(
-                self.response_timeout_seconds,
-                2 * PROCESS_STOP_GRACE_SECONDS + PROCESS_FINALIZE_SECONDS + 1,
-            )
+            return process_stop_response_timeout_seconds(self.response_timeout_seconds)
         return self.response_timeout_seconds
 
     def _terminate_startup_candidate(self, process: _ServerProcess) -> None:

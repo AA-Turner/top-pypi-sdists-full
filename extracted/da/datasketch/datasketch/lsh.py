@@ -9,6 +9,10 @@ from scipy.integrate import quad as integrate
 
 from datasketch.minhash import MinHash, _check_scheme_consistency
 from datasketch.storage import (
+    _BUCKET_NAME_SUFFIX,
+    _DEFAULT_BUFFER_SIZE,
+    _KEYS_NAME_SUFFIX,
+    _RANDOM_NAME_LENGTH,
     OrderedStorage,
     UnorderedStorage,
     _random_name,
@@ -57,7 +61,7 @@ class MinHashLSH:
     Args:
         threshold (float): The Jaccard similarity threshold between 0.0 and
             1.0. The initialized MinHash LSH will be optimized for the threshold by
-            minizing the false positive and false negative.
+            minimizing the false positive and false negative.
         num_perm (int): The number of permutation functions used
             by the MinHash to be indexed. For weighted MinHash, this
             is the sample size (`sample_size`).
@@ -66,7 +70,7 @@ class MinHashLSH:
             for the Jaccard similarity threshold.
             `weights` is a tuple in the format of
             :code:`(false_positive_weight, false_negative_weight)`.
-        params (Optiona[Tuple[int, int]]): The LSH parameters (i.e., number of bands and size
+        params (Optional[Tuple[int, int]]): The LSH parameters (i.e., number of bands and size
             of each bands). This is used to bypass the parameter optimization
             step in the constructor. `threshold` and `weights` will be ignored
             if this is given.
@@ -155,7 +159,7 @@ class MinHashLSH:
         hashfunc: Optional[Callable[[bytes], bytes]] = None,
     ) -> None:
         storage_config = storage_config if storage_config else {"type": "dict"}
-        self._buffer_size = 50000
+        self._buffer_size = _DEFAULT_BUFFER_SIZE
         if threshold > 1.0 or threshold < 0.0:
             raise ValueError("threshold must be in [0.0, 1.0]")
         if num_perm < 2:
@@ -167,6 +171,8 @@ class MinHashLSH:
         self.h = num_perm
         if params is not None:
             self.b, self.r = params
+            if self.r < 1:
+                raise ValueError("The number of rows in params must be positive")
             if self.b * self.r > num_perm:
                 raise ValueError(
                     "The product of b and r in params is "
@@ -188,16 +194,16 @@ class MinHashLSH:
         else:
             self._H = self._byteswap
 
-        basename = storage_config.get("basename", _random_name(11))
+        basename = storage_config.get("basename", _random_name(_RANDOM_NAME_LENGTH))
         self.hashtables: List[UnorderedStorage] = [
             unordered_storage(
                 storage_config,
-                name=b"".join([basename, b"_bucket_", struct.pack(">H", i)]),
+                name=b"".join([basename, _BUCKET_NAME_SUFFIX, struct.pack(">H", i)]),
             )
             for i in range(self.b)
         ]
         self.hashranges = [(i * self.r, (i + 1) * self.r) for i in range(self.b)]
-        self.keys: OrderedStorage = ordered_storage(storage_config, name=b"".join([basename, b"_keys"]))
+        self.keys: OrderedStorage = ordered_storage(storage_config, name=b"".join([basename, _KEYS_NAME_SUFFIX]))
         # The permutation scheme of the indexed MinHash, learned from the
         # first insert. Note that an index attached to pre-existing external
         # storage (e.g. Redis) re-learns the scheme on its first insert.
@@ -239,8 +245,10 @@ class MinHashLSH:
         of both.
 
         Note:
-            Only num_perm, number of bands and sizes of each band is checked for equivalency of two MinHashLSH indexes.
-            Other initialization parameters threshold, weights, storage_config, prepickle and hash_func are not checked.
+            The indexes must use the same number and size of bands, key
+            serialization mode, band hash function, and byte-key requirements.
+            Threshold, weights, and storage backend may differ when those
+            effective index parameters are equivalent.
 
         Args:
             other (MinHashLSH): The other MinHashLSH.
@@ -254,7 +262,7 @@ class MinHashLSH:
         """
         self._merge(other, check_overlap=check_overlap, buffer=False)
 
-    def insertion_session(self, buffer_size: int = 50000) -> MinHashLSHInsertionSession:
+    def insertion_session(self, buffer_size: int = _DEFAULT_BUFFER_SIZE) -> MinHashLSHInsertionSession:
         """Create a context manager for fast insertion into this index.
 
         Args:
@@ -292,7 +300,7 @@ class MinHashLSH:
         """
         return MinHashLSHInsertionSession(self, buffer_size=buffer_size)
 
-    def deletion_session(self, buffer_size: int = 50000) -> MinHashLSHDeletionSession:
+    def deletion_session(self, buffer_size: int = _DEFAULT_BUFFER_SIZE) -> MinHashLSHDeletionSession:
         """Create a context manager for fast deletion from this index.
 
         Args:
@@ -353,10 +361,18 @@ class MinHashLSH:
 
     def __equivalent(self, other: MinHashLSH) -> bool:
         """Returns:
-        bool: If the two MinHashLSH have equal num_perm, number of bands, size of each band then two are equivalent.
+        bool: Whether stored keys and band hashes can be copied safely.
 
         """
-        return type(self) is type(other) and self.h == other.h and self.b == other.b and self.r == other.r
+        return (
+            type(self) is type(other)
+            and self.h == other.h
+            and self.b == other.b
+            and self.r == other.r
+            and self.prepickle == other.prepickle
+            and self.hashfunc is other.hashfunc
+            and self._require_bytes_keys == other._require_bytes_keys
+        )
 
     def _merge(self, other: MinHashLSH, check_overlap: bool = False, buffer: bool = False) -> None:
         if self.__equivalent(other):
@@ -541,6 +557,18 @@ class MinHashLSH:
             if not hashtable.get(H):
                 hashtable.remove(H, buffer=buffer)
         self.keys.remove(key, buffer=buffer)
+
+    def clear(self) -> None:
+        """Remove every indexed key and bucket, leaving the index ready for reuse.
+
+        External storage is shared by indexes with the same basename. Finish
+        buffered queries and write sessions, and ensure other clients are not
+        using the index while it is being cleared.
+        """
+        for hashtable in self.hashtables:
+            hashtable._clear()
+        self.keys._clear()
+        self._minhash_scheme = None
 
     def is_empty(self) -> bool:
         """Returns:

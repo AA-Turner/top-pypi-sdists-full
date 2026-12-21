@@ -211,6 +211,22 @@ class ManagedInboxes(FileInboxes):
                 raise StalePolicy
             action = body.get("action")
             home = self.path.parent
+            if action in ("review_undo", "approve_undo"):
+                fields = {"version", "action", "token"}
+                if action == "approve_undo":
+                    fields.add("review")
+                if set(body) != fields:
+                    raise ValueError("Unexpected review fields")
+                try:
+                    safety.require(current["mode"] == "preview" and reviewed)
+                    guard = safety.Safety(self)
+                    if action == "review_undo":
+                        return {**current, "undo_review": guard.review_undo(body["token"])}
+                    guard.approve_undo(body["token"], body["review"])
+                except safety.ERRORS as exc:
+                    raise safety.GuardUnavailable from exc
+                self._record(action)
+                return self.setup()
             if isinstance(action, str) and action in safety.ACTIONS:
                 if set(body) != {"version", "action", "token"}:
                     raise ValueError("Unexpected action fields")

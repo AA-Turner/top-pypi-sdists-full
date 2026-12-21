@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: snapper-fmt
-Version: 0.13.3
+Version: 0.13.4
 Classifier: Development Status :: 4 - Beta
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Science/Research
@@ -295,7 +295,7 @@ That guide covers desktop and editor MCP client configs.
 ## Pre-commit hook
 
     - repo: https://github.com/TurtleTech-ehf/snapper
-      rev: v0.13.3
+      rev: v0.13.4
       hooks:
         - id: snapper
 

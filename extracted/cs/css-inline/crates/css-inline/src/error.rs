@@ -27,19 +27,12 @@ pub enum InlineError {
         /// Location of the stylesheet.
         location: String,
     },
-    /// `keep_at_rules` is enabled in fragment inlining.
-    #[deprecated(
-        since = "0.29.0",
-        note = "Fragment inlining keeps at-rules with `keep_uninlined_css` set to `KeepUninlinedCss::AtRules`"
-    )]
-    UnsupportedFragmentOption,
-    /// An option that `style_tags`, `link_tags` or `keep_uninlined_css` replace, such as
-    /// `keep_at_rules`, contradicts them, or `keep_link_tags` needs `link_tags` to choose between
-    /// loading the stylesheet and keeping the `<link>`.
+    /// `base_url`, a custom `resolver` or `cache` is set while `link_tags` is not
+    /// [`TagHandling::Inline`](crate::TagHandling::Inline), the only value that loads stylesheets.
     #[non_exhaustive]
-    ConflictingOptions {
-        /// The conflicting options and how to fix them.
-        message: String,
+    UnusedLoadingOptions {
+        /// The options that are set, such as `base_url`.
+        options: Vec<&'static str>,
     },
 }
 
@@ -75,20 +68,18 @@ impl From<io::Error> for InlineError {
 
 impl Error for InlineError {
     // `Display` already prints the wrapped error, so the chain continues from its source
-    #[allow(deprecated)]
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             InlineError::Io(error) => error.source(),
             InlineError::Network { error, .. } => error.source(),
-            InlineError::MissingStylesheet { .. }
-            | InlineError::UnsupportedFragmentOption
-            | InlineError::ConflictingOptions { .. } => None,
+            InlineError::MissingStylesheet { .. } | InlineError::UnusedLoadingOptions { .. } => {
+                None
+            }
         }
     }
 }
 
 impl Display for InlineError {
-    #[allow(deprecated)]
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) => error.fmt(f),
@@ -96,10 +87,19 @@ impl Display for InlineError {
             Self::MissingStylesheet { path } => {
                 f.write_fmt(format_args!("Missing stylesheet file: {path}"))
             }
-            Self::UnsupportedFragmentOption => {
-                f.write_str("`keep_at_rules` is not supported for fragment inlining")
+            Self::UnusedLoadingOptions { options } => {
+                let names: Vec<String> = options.iter().map(|name| format!("`{name}`")).collect();
+                let (subject, verb, object) = match names.split_last() {
+                    Some((last, rest)) if !rest.is_empty() => {
+                        (format!("{} and {last}", rest.join(", ")), "are", "them")
+                    }
+                    _ => (names.concat(), "is", "it"),
+                };
+                write!(
+                    f,
+                    "{subject} {verb} used only with `link_tags=\"inline\"`: set `link_tags=\"inline\"` or remove {object}"
+                )
             }
-            Self::ConflictingOptions { message } => f.write_str(message),
         }
     }
 }

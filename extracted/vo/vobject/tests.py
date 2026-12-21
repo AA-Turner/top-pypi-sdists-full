@@ -713,6 +713,30 @@ class TestVobject(unittest.TestCase):
             event.attendee.params['CN'] = [value]
             self.assertRaises(VObjectError, cal.serialize)
 
+    def test_line_break_in_name_raises(self):
+        """
+        A line break in a name, group or parameter name set from code can't
+        be written: it would break the line, and let the name add
+        properties of its own.
+        """
+        token = u"X-A\r\nX-INJECTED:1\r\nX-B"
+        for field in ("name", "group", "parameter name", "parameter"):
+            card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+            line = card.fn
+            if field == "name":
+                line.name = token
+            elif field == "group":
+                line.group = token
+            elif field == "parameter name":
+                line.params[token] = [u"v"]
+            else:
+                line.singletonparams.append(token)
+            self.assertRaises(VObjectError, card.serialize)
+
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+        card.group = token
+        self.assertRaises(VObjectError, card.serialize)
+
     def test_fold_one_line_counts_bytes(self):
         """
         A line under 75 characters but over 75 octets must still be folded
@@ -1183,6 +1207,31 @@ class TestIcalendar(unittest.TestCase):
             ['abcd', 'efgh']
         )
 
+    def test_stringToTextValues_trailing_backslash(self):
+        """
+        A lone backslash at the end of a value is kept as it is (#250).
+        """
+        self.assertEqual(stringToTextValues('abc\\'), ['abc\\'])
+        self.assertEqual(stringToTextValues('a,b\\'), ['a', 'b\\'])
+        self.assertEqual(stringToTextValues('\\'), ['\\'])
+        self.assertEqual(stringToTextValues('a\\\\'), ['a\\'])
+        self.assertEqual(stringToTextValues('a\\\\\\'), ['a\\\\'])
+        self.assertEqual(stringToTextValues('a;b\\', listSeparator=';'), ['a', 'b\\'])
+
+    def test_trailing_backslash_in_text_property(self):
+        """
+        A text value ending in a lone backslash doesn't gain "eof" (#250).
+        """
+        cal = base.readOne(
+            'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:C:\\\r\n'
+            'CATEGORIES:a,b\\\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
+        )
+        self.assertEqual(cal.vevent.summary.value, 'C:\\')
+        self.assertEqual(cal.vevent.categories.value, ['a', 'b\\'])
+        self.assertTrue('SUMMARY:C:\\\\\r\n' in cal.serialize())
+        card = base.readOne('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\\\r\nEND:VCARD\r\n')
+        self.assertEqual(card.fn.value, 'x\\')
+
     def test_stringToPeriod(self):
         """
         Test datetime strings
@@ -1454,6 +1503,112 @@ class TestIcalendar(unittest.TestCase):
             dates[-1],
             datetime.datetime(2006, 12, 28, 23, 0, tzinfo=tzutc())
         )
+
+    def test_set_rruleset_with_ordinal_byday(self):
+        """
+        An ordinal BYDAY, such as the first Monday of the month, is written
+        as "1MO".  Setting the rruleset used to raise TypeError (#253).
+        """
+        cases = [
+            ("FREQ=MONTHLY;COUNT=3;BYDAY=1MO", "FREQ=MONTHLY;COUNT=3;BYDAY=1MO"),
+            ("FREQ=MONTHLY;COUNT=3;BYDAY=-1FR", "FREQ=MONTHLY;COUNT=3;BYDAY=-1FR"),
+            ("FREQ=YEARLY;COUNT=3;BYMONTH=11;BYDAY=4TH", "FREQ=YEARLY;COUNT=3;BYDAY=4TH;BYMONTH=11"),
+            ("FREQ=MONTHLY;COUNT=4;BYDAY=MO,2TU", "FREQ=MONTHLY;COUNT=4;BYDAY=MO,2TU"),
+        ]
+        for rule, expected in cases:
+            vevent = icalendar.RecurringComponent(name='VEVENT')
+            vevent.add('dtstart').value = datetime.datetime(2024, 1, 1, 9)
+            vevent.add('rrule').value = rule
+            before = vevent.rruleset
+            vevent.rruleset = before
+            # the parts' order isn't significant, and differs on Python 2.7
+            parts = vevent.rrule.value.split(';')
+            self.assertEqual(parts[0], expected.split(';')[0])
+            self.assertEqual(sorted(parts), sorted(expected.split(';')))
+            self.assertEqual(list(vevent.rruleset), list(before))
+
+    def test_set_rruleset_built_in_code_with_ordinal_byday(self):
+        """
+        The last Friday of the month, built with dateutil, is written as
+        "-1FR" (#253).
+        """
+        dtstart = datetime.datetime(2024, 1, 1, 9)
+        rules = rruleset()
+        rules.rrule(rrule(MONTHLY, byweekday=rrule_module.FR(-1), count=3, dtstart=dtstart))
+        vevent = icalendar.RecurringComponent(name='VEVENT')
+        vevent.add('dtstart').value = dtstart
+        vevent.rruleset = rules
+        self.assertEqual(vevent.rrule.value, "FREQ=MONTHLY;COUNT=3;BYDAY=-1FR")
+        self.assertEqual(list(vevent.rruleset), [
+            datetime.datetime(2024, 1, 26, 9),
+            datetime.datetime(2024, 2, 23, 9),
+            datetime.datetime(2024, 3, 29, 9),
+        ])
+
+    def test_set_rruleset_keeps_time_parts(self):
+        """
+        BYHOUR, BYMINUTE and BYSECOND are written when setting the rruleset
+        (#268); those dateutil fills in from DTSTART are left out.
+        """
+        cases = [
+            ("FREQ=DAILY;COUNT=4;BYHOUR=9,17", "FREQ=DAILY;COUNT=4;BYHOUR=9,17"),
+            ("FREQ=HOURLY;INTERVAL=3;COUNT=3;BYMINUTE=15",
+             "FREQ=HOURLY;INTERVAL=3;COUNT=3;BYMINUTE=15"),
+            ("FREQ=MINUTELY;COUNT=3;BYSECOND=0,30", "FREQ=MINUTELY;COUNT=3;BYSECOND=0,30"),
+            ("FREQ=WEEKLY;COUNT=4;BYDAY=MO;BYHOUR=8,12;BYMINUTE=30",
+             "FREQ=WEEKLY;COUNT=4;BYHOUR=8,12;BYMINUTE=30"),
+            ("FREQ=DAILY;COUNT=3", "FREQ=DAILY;COUNT=3"),
+            ("FREQ=DAILY;COUNT=3;BYHOUR=10;BYMINUTE=0", "FREQ=DAILY;COUNT=3"),
+            ("FREQ=HOURLY;COUNT=3", "FREQ=HOURLY;COUNT=3"),
+        ]
+        for rule, expected in cases:
+            vevent = icalendar.RecurringComponent(name='VEVENT')
+            vevent.add('dtstart').value = datetime.datetime(2024, 1, 1, 10)
+            vevent.add('rrule').value = rule
+            before = vevent.rruleset
+            vevent.rruleset = before
+            # the parts' order isn't significant, and differs on Python 2.7
+            parts = vevent.rrule.value.split(';')
+            self.assertEqual(parts[0], expected.split(';')[0])
+            self.assertEqual(sorted(parts), sorted(expected.split(';')))
+            self.assertEqual(list(vevent.rruleset), list(before))
+
+        vevent = icalendar.RecurringComponent(name='VEVENT')
+        vevent.add('dtstart').value = datetime.date(2024, 1, 1)
+        vevent.add('rrule').value = "FREQ=DAILY;COUNT=3"
+        vevent.rruleset = vevent.rruleset
+        self.assertEqual(vevent.rrule.value, "FREQ=DAILY;COUNT=3")
+
+    def test_get_rruleset_whatever_the_time_of_day(self):
+        """
+        getrruleset() used to check BYHOUR and BYMINUTE against the current
+        time when reading UNTIL, so these failed at some times of day (#269).
+        The two-hourly rules are reachable from opposite hours, so without
+        the fix one of them always fails.
+        """
+        utc = tzutc()
+        cases = [
+            ("20260105T080000", "FREQ=HOURLY;INTERVAL=2;BYHOUR=8,10,12;COUNT=3",
+             [datetime.datetime(2026, 1, 5, h) for h in (8, 10, 12)]),
+            ("20260105T090000", "FREQ=HOURLY;INTERVAL=2;BYHOUR=9,11,13;COUNT=3",
+             [datetime.datetime(2026, 1, 5, h) for h in (9, 11, 13)]),
+            ("20260105T080000Z",
+             "FREQ=HOURLY;INTERVAL=2;BYHOUR=8,10,12;UNTIL=20260105T120000Z",
+             [datetime.datetime(2026, 1, 5, h, tzinfo=utc) for h in (8, 10, 12)]),
+            ("20260105T090000Z",
+             "FREQ=HOURLY;INTERVAL=2;BYHOUR=9,11,13;UNTIL=20260105T130000Z",
+             [datetime.datetime(2026, 1, 5, h, tzinfo=utc) for h in (9, 11, 13)]),
+            ("20260105T090000",
+             "FREQ=MINUTELY;INTERVAL=15;BYMINUTE=0,15,30,45;COUNT=4",
+             [datetime.datetime(2026, 1, 5, 9, m) for m in (0, 15, 30, 45)]),
+        ]
+        for dtstart, rule, expected in cases:
+            text = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\n"
+                    "BEGIN:VEVENT\r\nUID:1\r\nDTSTAMP:20260101T000000Z\r\n"
+                    "DTSTART:" + dtstart + "\r\nRRULE:" + rule + "\r\n"
+                    "END:VEVENT\r\nEND:VCALENDAR\r\n")
+            vevent = base.readOne(text).vevent
+            self.assertEqual(list(vevent.getrruleset()), expected)
 
     def test_recurring_component(self):
         """
@@ -1731,6 +1886,25 @@ class TestIcalendar(unittest.TestCase):
         )
         occurrences = list(base.readOne(raw).vevent.getrruleset())
         self.assertEqual(occurrences, [datetime.datetime(2026, 1, d) for d in (5, 6, 10)])
+
+    def test_recurrence_empty_rdate_and_exdate(self):
+        """
+        An empty RDATE or EXDATE line adds nothing.  It used to make
+        getrruleset() raise IndexError.
+        """
+        for name in (u"RDATE", u"EXDATE"):
+            raw = (
+                u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\n"
+                u"BEGIN:VEVENT\r\nUID:test\r\nDTSTAMP:20260101T000000Z\r\n"
+                u"DTSTART:20260101T090000\r\nRRULE:FREQ=DAILY;COUNT=2\r\n"
+                + name + u":\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            )
+            event = base.readOne(raw).vevent
+            self.assertEqual(
+                list(event.getrruleset()),
+                [datetime.datetime(2026, 1, 1, 9), datetime.datetime(2026, 1, 2, 9)],
+                name,
+            )
 
     def test_recurrence_datetime_exdate_with_other_time_zone(self):
         """
@@ -2745,6 +2919,35 @@ class TestTzidScoping(unittest.TestCase):
             self.skipTest("zoneinfo not available")
         tz = icalendar.getTzid("america/chicago")
         self.assertIsInstance(tz, icalendar.zoneinfo.ZoneInfo)
+        self.assertEqual(tz.key, "America/Chicago")
+
+    def test_tzid_fallback_case_insensitive_file_system(self):
+        """
+        On a case-insensitive file system (macOS) ZoneInfo() opens
+        "america/chicago" and keeps that key; getTzid() must still give the
+        canonical name, so TZIDs are written the same on every system.
+        """
+        zoneinfo = icalendar.zoneinfo
+        if zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        names = set(name.lower() for name in zoneinfo.available_timezones())
+
+        class FakeZone(object):
+            def __init__(self, key):
+                self.key = key
+
+        def case_insensitive(key):
+            # like ZoneInfo on macOS: any spelling opens the file, the key is kept
+            if key.lower() not in names:
+                raise zoneinfo.ZoneInfoNotFoundError(key)
+            return FakeZone(key)
+
+        real = zoneinfo.ZoneInfo
+        zoneinfo.ZoneInfo = case_insensitive
+        try:
+            tz = icalendar.getTzid("america/chicago")
+        finally:
+            zoneinfo.ZoneInfo = real
         self.assertEqual(tz.key, "America/Chicago")
 
     def test_tzinfo_eq_zoneinfo_and_pytz(self):

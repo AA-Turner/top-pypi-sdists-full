@@ -3,7 +3,10 @@ docs/plans/completed/agent-tiers-and-sentinels.md (guardianhub repo) says who ow
 from guardianhub.sentinels.spec import (PIPELINES, SPEC_VERSION, TIERS, SpecError, build_pipeline, load_specs, render,
                                         to_mission_request, validate)
 from guardianhub.sentinels.scheduler import OWNER_MEMO, SentinelScheduler
-from guardianhub.sentinels.dna import for_record, validate_dna
+from guardianhub.sentinels.dna import RECURRENCE_MODES, for_record, recurrence_of, validate_dna, validate_recurrence
+from guardianhub.sentinels.envelope import CHANNELS, envelope, envelope_of, signal_view, validate_envelope
 
 __all__ = ["PIPELINES", "SPEC_VERSION", "TIERS", "SpecError", "build_pipeline", "load_specs", "render",
-           "to_mission_request", "validate", "OWNER_MEMO", "SentinelScheduler", "for_record", "validate_dna"]
+           "to_mission_request", "validate", "OWNER_MEMO", "SentinelScheduler", "for_record", "validate_dna",
+           "RECURRENCE_MODES", "recurrence_of", "validate_recurrence", "CHANNELS", "envelope", "envelope_of",
+           "signal_view", "validate_envelope"]

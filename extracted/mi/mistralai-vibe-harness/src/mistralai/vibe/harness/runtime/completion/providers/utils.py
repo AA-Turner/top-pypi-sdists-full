@@ -55,7 +55,9 @@ from ..models import (
 from ..profile import MissingUsageError, WireFormat, is_context_overflow, read_usage
 from ..profile.stream_guard import StreamStalledError, read_timeout_seconds
 from ..retry import (
+    RETRY_STOPPED_BY,
     RetryConfig,
+    RetryStopReason,
     StreamOpenRetryExhaustedError,
     provider_error_detail,
     provider_failure_message,
@@ -104,10 +106,6 @@ _RETRYABLE_TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (
 # The HTTP read timeouts that end an open stream as a stall.
 READ_TIMEOUT_ERRORS = (httpx.ReadTimeout, httpx2.ReadTimeout)
 
-_BACKOFF_WAIT = wait_exponential(multiplier=0.5, max=4)
-
-
-_JITTER_WAIT = wait_random(0, 1)
 _RETRY_AFTER_MIN_SECONDS = 0.5
 # Reasoning metadata key that marks an Anthropic `redacted_thinking` block: opaque data
 # that only Anthropic can read. Anthropic sends it back unchanged; other providers leave
@@ -784,6 +782,11 @@ def build_stream_open_retrying(
     sleeps = active_sleep_epoch() or SleepEpoch()
     seen_sleeps = sleeps.observe()
     first_attempt = 1
+    stop_reason: RetryStopReason | None = None
+    backoff_wait = wait_exponential(
+        multiplier=config.base_backoff_seconds, max=config.max_backoff_seconds
+    )
+    jitter_wait = wait_random(0, config.max_jitter_seconds)
 
     def wait(retry_state: RetryCallState) -> float:
         # Tenacity runs `wait` before `stop`: a sleep this failure shows must open the window now.
@@ -796,8 +799,8 @@ def build_stream_open_retrying(
             # trouble from being asked every few seconds by every laptop that just woke.
             delay = retry_backoff_seconds(sleeps.count_retry_in_window())
         else:
-            delay = _BACKOFF_WAIT(retry_state)
-        return delay + _JITTER_WAIT(retry_state)
+            delay = backoff_wait(retry_state)
+        return delay + jitter_wait(retry_state)
 
     def start_attempt(retry_state: RetryCallState) -> None:
         guard = active_stream_guard.get()
@@ -828,6 +831,8 @@ def build_stream_open_retrying(
             # The planned backoff; the sleep left after the notice is `remaining_sleep_seconds`.
             sleep_seconds=backoff_seconds,
             remaining_sleep_seconds=retry_state.upcoming_sleep,
+            # Tenacity has already added this sleep to `idle_for`.
+            total_wait_seconds=retry_state.idle_for,
             retry_after_seconds=_retry_after_seconds(retry_state, config, now=now),
             error_type=type(exc).__name__,
             status_code=status_of(exc),
@@ -838,6 +843,21 @@ def build_stream_open_retrying(
         exc = retry_state.outcome.exception() if retry_state.outcome else None
         if exc is None:
             raise RuntimeError("retry loop exhausted without an exception")
+        logger.warning(
+            "stream_open_retry_exhausted",
+            provider_event=log_event,
+            attempt=retry_state.attempt_number,
+            waited_seconds=retry_state.idle_for,
+            stop_reason=stop_reason,
+            error_type=type(exc).__name__,
+            status_code=status_of(exc),
+        )
+        details = details_of(exc)
+        retry_after = _retry_after_seconds(retry_state, config, now=now)
+        if retry_after is not None:
+            details = _with_detail(details, "retry_after_seconds", retry_after)
+        if stop_reason is RetryStopReason.MAX_TOTAL_WAIT:
+            details = _with_detail(details, RETRY_STOPPED_BY, stop_reason)
         raise StreamOpenRetryExhaustedError(
             model=model,
             # Since the last sleep: the attempts that ran before it were given back.
@@ -845,12 +865,10 @@ def build_stream_open_retrying(
             last_status_code=status_of(exc),
             last_wait_seconds=retry_state.upcoming_sleep,
             detail=detail_of(exc) or transport_error_detail(exc),
-            details=_with_retry_after(
-                details_of(exc), _retry_after_seconds(retry_state, config, now=now)
-            ),
+            details=details,
         ) from exc
 
-    def stop(retry_state: RetryCallState) -> bool:
+    def find_stop_reason(retry_state: RetryCallState) -> RetryStopReason | None:
         # A sleep of the machine gives the attempts back: they count from the one it cut. A
         # wake that finds no network keeps retrying through the window that follows it, as the
         # local runtime does within its budget: a retry whose wait, jitter included, would end
@@ -861,15 +879,32 @@ def build_stream_open_retrying(
         if config.max_attempts <= 1:
             # A provider allowed one attempt keeps it: a sleep gives retries back to a call that
             # has some.
-            return True
-        if sleeps.wake_window_spent():
-            return True
+            return RetryStopReason.MAX_ATTEMPTS
+        attempts_spent = retry_state.attempt_number - first_attempt + 1 >= config.max_attempts
         window_seconds = sleeps.wake_window_seconds_left()
+        # `upcoming_sleep` is the wait this retry would make, jitter included. A sleep gives the
+        # attempts back, not the total wait. With the attempts spent and no wake window, that
+        # wait is never taken, so it can't be what stopped the retries.
+        if (
+            config.max_total_wait_seconds is not None
+            and (not attempts_spent or window_seconds > 0)
+            and retry_state.idle_for + retry_state.upcoming_sleep > config.max_total_wait_seconds
+        ):
+            return RetryStopReason.MAX_TOTAL_WAIT
+        if sleeps.wake_window_spent():
+            return RetryStopReason.WAKE_WINDOW
         if window_seconds > 0:
-            # Tenacity 9 runs `wait` before `stop`: `upcoming_sleep` is the wait the retry would
-            # make, jitter included. Tenacity 8 ran them the other way round.
-            return retry_state.upcoming_sleep > window_seconds
-        return retry_state.attempt_number - first_attempt + 1 >= config.max_attempts
+            return (
+                RetryStopReason.WAKE_WINDOW if retry_state.upcoming_sleep > window_seconds else None
+            )
+        if attempts_spent:
+            return RetryStopReason.MAX_ATTEMPTS
+        return None
+
+    def stop(retry_state: RetryCallState) -> bool:
+        nonlocal stop_reason
+        stop_reason = find_stop_reason(retry_state)
+        return stop_reason is not None
 
     return AsyncRetrying(
         stop=stop,
@@ -881,14 +916,11 @@ def build_stream_open_retrying(
     )
 
 
-def _with_retry_after(details: JsonValue, retry_after: float | None) -> JsonValue:
-    """Add the Retry-After wait, as the policy applies it, so the caller knows when to retry."""
-    if retry_after is None:
-        return details
+def _with_detail(details: JsonValue, key: str, value: JsonValue) -> JsonValue:
     if details is None:
-        return {"retry_after_seconds": retry_after}
+        return {key: value}
     if isinstance(details, dict):
-        return {**details, "retry_after_seconds": retry_after}
+        return {**details, key: value}
     return details
 
 

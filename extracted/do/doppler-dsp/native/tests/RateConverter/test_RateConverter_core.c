@@ -23,6 +23,7 @@
 #include "dp_rc_phase_test.h"
 #include "dp_rng_test.h"
 #include "dp_test.h"
+#include "dp_thread_test.h"
 
 #include "doppler/resamp/resamp_core.h"
 #include "doppler/wfm/wfm_dsp.h"
@@ -41,49 +42,9 @@
  * commits it only once all of it exists (doppler#2640). Every rate it can
  * plan builds, so the rollback runs only when an allocation fails, and the
  * review of #2659 showed the old destroy-first body passing the suite.
- * glibc exports its allocator as __libc_malloc and friends, so this test
- * binary can define malloc/calloc/realloc over them and fail exactly the
- * Nth call after arming. A sanitizer brings its own allocator, and another
- * libc has no such export, so elsewhere the test reports itself skipped. */
-#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)                      \
-    && !defined(__SANITIZE_THREAD__)
-#if defined(__has_feature)
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)       \
-    || __has_feature(memory_sanitizer)
-#define RC_NO_ALLOC_INJECT 1
-#endif
-#endif
-#ifndef RC_NO_ALLOC_INJECT
-#define RC_ALLOC_INJECT 1
-extern void *__libc_malloc (size_t);
-extern void *__libc_calloc (size_t, size_t);
-extern void *__libc_realloc (void *, size_t);
-/* Allocations to let through before the one that fails; -1 is off. */
-static long rc_fail_at = -1;
-static int
-rc_fail_now (void)
-{
-  if (rc_fail_at < 0)
-    return 0;
-  return rc_fail_at-- == 0;
-}
-void *
-malloc (size_t n)
-{
-  return rc_fail_now () ? NULL : __libc_malloc (n);
-}
-void *
-calloc (size_t m, size_t n)
-{
-  return rc_fail_now () ? NULL : __libc_calloc (m, n);
-}
-void *
-realloc (void *p, size_t n)
-{
-  return rc_fail_now () ? NULL : __libc_realloc (p, n);
-}
-#endif
-#endif
+ * The refusal is dp_alloc_inject_test.h's: where a sanitizer or another
+ * libc rules it out, the test reports itself skipped. */
+#include "dp_alloc_inject_test.h"
 
 static inline int
 _near (double a, double b, double tol)
@@ -205,7 +166,7 @@ test_set_rate_refusal_changes_nothing (void)
 static void
 test_set_rate_rollback_on_a_failed_build (int pulse, int arms)
 {
-#ifndef RC_ALLOC_INJECT
+#ifndef DP_ALLOC_INJECT
   printf ("  SKIP set_rate rollback: no allocation injection on this "
           "toolchain\n");
 #else
@@ -233,15 +194,15 @@ test_set_rate_rollback_on_a_failed_build (int pulse, int arms)
         {
           (void)dp_RateConverter_execute (a, in, N, ya, 2 * N);
           (void)dp_RateConverter_execute (b, in, N, yb, 2 * N);
-          int   ns    = a->n_stages;
-          void *first = a->stage_ptrs[0];
-          void *agc   = a->agc;
-          rc_fail_at  = (long)k;
+          int   ns         = a->n_stages;
+          void *first      = a->stage_ptrs[0];
+          void *agc        = a->agc;
+          dp_alloc_fail_at = (long)k;
           dp_RateConverter_set_rate (a, 0.125);
           /* The counter reaches -1 only by failing the k-th allocation;
              fewer than k + 1 allocations leave it armed. */
-          int fired  = rc_fail_at == -1;
-          rc_fail_at = -1;
+          int fired        = dp_alloc_fail_at == -1;
+          dp_alloc_fail_at = -1;
           if (!fired)
             {
               /* Every allocation succeeded: the change took. */
@@ -2534,15 +2495,15 @@ test_the_model_reader (void)
   DP_CHECK (rd_is_the_call (rc, &rd));
   dp_rc_reader_close (&rd);
 
-#ifdef RC_ALLOC_INJECT
+#ifdef DP_ALLOC_INJECT
   /* every allocation of open refused in turn: DP_ERR_MEMORY, nothing held */
   size_t failed = 0, clean = 0;
   for (long n = 0; n < 1000; n++)
     {
-      rc_fail_at    = n;
-      const int x   = dp_rc_reader_open (rc, 1, &rd);
-      const int hit = rc_fail_at == -1;
-      rc_fail_at    = -1;
+      dp_alloc_fail_at = n;
+      const int x      = dp_rc_reader_open (rc, 1, &rd);
+      const int hit    = dp_alloc_fail_at == -1;
+      dp_alloc_fail_at = -1;
       if (!hit)
         {
           DP_CHECK (x == DP_OK);
@@ -2564,10 +2525,10 @@ test_the_model_reader (void)
   size_t rfail = 0, held = 0;
   for (long n = 0; n < 100000; n++)
     {
-      rc_fail_at = n;
+      dp_alloc_fail_at = n;
       dp_RateConverter_set_rate (rc, 2.0 / 16.0);
-      const int hit = rc_fail_at == -1;
-      rc_fail_at    = -1;
+      const int hit    = dp_alloc_fail_at == -1;
+      dp_alloc_fail_at = -1;
       if (!hit)
         break;
       rfail++;
@@ -4507,6 +4468,56 @@ test_paired_output (void)
   return 0;
 }
 
+/* ── separate instances on separate threads (#3746 item 2) ────────────
+ * The binding releases the GIL around execute, execute_ctrl and
+ * execute_ctrl_push, which is safe only if the cascade shares nothing
+ * between instances. Each slot owns one compensated converter at a rate
+ * that plans CIC + droop FIR + a fractional Resampler, and drives all three
+ * entry points over a seeded stream; the threaded run must give the serial
+ * run's bytes. Output regions are fixed-size and zero-filled past n_out. */
+#define TT_BLK 4096
+#define TT_NBLK 4
+#define TT_PUSH 512
+#define TT_RATE 0.0731
+#define TT_CAP (TT_BLK / 8)
+#define TT_SLOT                                                               \
+  ((2 * TT_NBLK * TT_CAP + TT_PUSH * 4) * sizeof (float _Complex)             \
+   + (2 * TT_NBLK + TT_PUSH) * sizeof (size_t))
+
+static void
+tt_rc_body (size_t i, void *vctx)
+{
+  dp_thread_test_ctx_t *ctx  = (dp_thread_test_ctx_t *)vctx;
+  unsigned char        *o    = ctx->out + i * ctx->slot_bytes;
+  size_t               *cnt  = (size_t *)o;
+  float _Complex       *yblk = (float _Complex *)(cnt + 2 * TT_NBLK + TT_PUSH);
+  float _Complex       *yctl = yblk + TT_NBLK * TT_CAP;
+  float _Complex       *ypsh = yctl + TT_NBLK * TT_CAP;
+  float _Complex       *x
+      = (float _Complex *)malloc (TT_BLK * sizeof (float _Complex));
+  uint32_t                  st = 0x9E3779B9u ^ (uint32_t)(i + 1);
+  dp_RateConverter_state_t *rc = dp_RateConverter_create (TT_RATE, 1);
+  for (int b = 0; b < TT_NBLK; b++)
+    {
+      for (size_t k = 0; k < TT_BLK; k++)
+        x[k] = dp_cgauss (&st);
+      cnt[b] = dp_RateConverter_execute (rc, x, TT_BLK, yblk + b * TT_CAP,
+                                         TT_CAP);
+    }
+  for (int b = 0; b < TT_NBLK; b++)
+    {
+      for (size_t k = 0; k < TT_BLK; k++)
+        x[k] = dp_cgauss (&st);
+      cnt[TT_NBLK + b] = dp_RateConverter_execute_ctrl (
+          rc, x, TT_BLK, 1e-4 * (b - 1.5), yctl + b * TT_CAP, TT_CAP);
+    }
+  for (size_t k = 0; k < TT_PUSH; k++)
+    cnt[2 * TT_NBLK + k] = dp_RateConverter_execute_ctrl_push (
+        rc, dp_cgauss (&st), 2e-5, ypsh + 4 * k, 4);
+  dp_RateConverter_destroy (rc);
+  free (x);
+}
+
 int
 main (void)
 {
@@ -4568,6 +4579,11 @@ main (void)
   DP_CHECK (test_derivative_arms () == 0);
   test_response ();
   test_cic_word ();
+
+  /* ── separate instances on separate threads ─────────────────────── */
+  DP_CHECK_MSG (dp_thread_test_mismatches (8, tt_rc_body, NULL, TT_SLOT, 4)
+                    == 0,
+                "8 RateConverters on 4 threads give the serial bytes");
 
   DP_TEST_END ("test_RateConverter_core");
 }

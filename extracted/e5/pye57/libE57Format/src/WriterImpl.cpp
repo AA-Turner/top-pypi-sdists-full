@@ -36,86 +36,46 @@
 namespace
 {
    /*!
-   @brief Convert e57::NumericalNodeType into human-readable string.
-
-   @param inNodeType node type to convert
-
-   @return human-readable representation of node type or "Unknown: <node type int>".
-   */
-   std::string _numericalNodeTypeStr( e57::NumericalNodeType inNodeType )
-   {
-      switch ( inNodeType )
-      {
-         case e57::NumericalNodeType::Integer:
-         {
-            return "Integer";
-         }
-
-         case e57::NumericalNodeType::ScaledInteger:
-         {
-            return "ScaledInteger";
-         }
-
-         case e57::NumericalNodeType::Float:
-         {
-            return "Float";
-         }
-
-         case e57::NumericalNodeType::Double:
-         {
-            return "Double";
-         }
-
-         default:
-            return std::string( "Unknown: " )
-               .append( std::to_string( static_cast<int>( inNodeType ) ) );
-      }
-   }
-}
-
-namespace e57
-{
-   /*!
    @brief This function writes the projection image
 
-   @param image 1 of 3 projects or the visual
-   @param imageType identifies the image format desired.
-   @param pBuffer pointer the buffer
-   @param start position in the block to start reading
-   @param count size of desired chunk or buffer size
-   */
-   static size_t _writeImage2DNode( const StructureNode &image, Image2DType imageType,
-                                    uint8_t *pBuffer, int64_t start, size_t count )
+    @param image 1 of 3 projects or the visual
+    @param imageType identifies the image format desired.
+    @param pBuffer pointer the buffer
+    @param start position in the block to start reading
+    @param count size of desired chunk or buffer size
+    */
+   size_t _writeImage2DNode( const e57::StructureNode &image, e57::Image2DType imageType,
+                             uint8_t *pBuffer, int64_t start, size_t count )
    {
       size_t transferred = 0;
 
       switch ( imageType )
       {
-         case ImageNone:
+         case e57::ImageNone:
             return 0;
 
-         case ImageJPEG:
+         case e57::ImageJPEG:
             if ( image.isDefined( "jpegImage" ) )
             {
-               BlobNode jpegImage( image.get( "jpegImage" ) );
+               e57::BlobNode jpegImage( image.get( "jpegImage" ) );
                jpegImage.write( pBuffer, start, count );
                transferred = count;
             }
             break;
 
-         case ImagePNG:
+         case e57::ImagePNG:
             if ( image.isDefined( "pngImage" ) )
             {
-               BlobNode pngImage( image.get( "pngImage" ) );
+               e57::BlobNode pngImage( image.get( "pngImage" ) );
                pngImage.write( pBuffer, start, count );
                transferred = count;
             }
             break;
 
-         case ImageMaskPNG:
+         case e57::ImageMaskPNG:
             if ( image.isDefined( "imageMask" ) )
             {
-               BlobNode imageMask( image.get( "imageMask" ) );
+               e57::BlobNode imageMask( image.get( "imageMask" ) );
                imageMask.write( pBuffer, start, count );
                transferred = count;
             }
@@ -124,12 +84,15 @@ namespace e57
 
       return transferred;
    }
+}
 
+namespace e57
+{
    WriterImpl::WriterImpl( const ustring &filePath, const WriterOptions &options ) :
       imf_( filePath, "w" ), root_( imf_.root() ), data3D_( imf_, true ), images2D_( imf_, true )
    {
-      // We are using the E57 v1.0 data format standard fieldnames.
-      // The standard fieldnames are used without an extension prefix (in the default namespace).
+      // We are using the E57 v1.0 data format standard field names.
+      // The standard field names are used without an extension prefix (in the default namespace).
       // We explicitly register it for completeness (the reference implementation would do it for
       // us, if we didn't).
       imf_.extensionsAdd( "", e57::VERSION_1_0_URI );
@@ -254,7 +217,9 @@ namespace e57
       }
 
       // Create pose structure for image.
-      if ( image2DHeader.pose != RigidBodyTransform{} )
+      // It is required for pinhole, spherical, and cylindrical (standard 8.4.11.2).
+      if ( ( image2DHeader.pose != RigidBodyTransform{} ) || image2DHeader.isPinhole() ||
+           image2DHeader.isSpherical() || image2DHeader.isCylindrical() )
       {
          StructureNode pose( imf_ );
          image.set( "pose", pose );
@@ -273,8 +238,7 @@ namespace e57
          translation.set( "z", FloatNode( imf_, image2DHeader.pose.translation.z ) );
       }
 
-      if ( image2DHeader.visualReferenceRepresentation.jpegImageSize > 0 ||
-           image2DHeader.visualReferenceRepresentation.pngImageSize > 0 )
+      if ( image2DHeader.isVisual() )
       {
          StructureNode visualReferenceRepresentation( imf_ );
          image.set( "visualReferenceRepresentation", visualReferenceRepresentation );
@@ -305,8 +269,8 @@ namespace e57
             "imageWidth",
             IntegerNode( imf_, image2DHeader.visualReferenceRepresentation.imageWidth ) );
       }
-      else if ( image2DHeader.pinholeRepresentation.jpegImageSize > 0 ||
-                image2DHeader.pinholeRepresentation.pngImageSize > 0 )
+
+      if ( image2DHeader.isPinhole() )
       {
          StructureNode pinholeRepresentation( imf_ );
          image.set( "pinholeRepresentation", pinholeRepresentation );
@@ -344,8 +308,8 @@ namespace e57
             "principalPointY",
             FloatNode( imf_, image2DHeader.pinholeRepresentation.principalPointY ) );
       }
-      else if ( image2DHeader.sphericalRepresentation.jpegImageSize > 0 ||
-                image2DHeader.sphericalRepresentation.pngImageSize > 0 )
+
+      if ( image2DHeader.isSpherical() )
       {
          StructureNode sphericalRepresentation( imf_ );
          image.set( "sphericalRepresentation", sphericalRepresentation );
@@ -375,8 +339,8 @@ namespace e57
          sphericalRepresentation.set(
             "pixelWidth", FloatNode( imf_, image2DHeader.sphericalRepresentation.pixelWidth ) );
       }
-      else if ( image2DHeader.cylindricalRepresentation.jpegImageSize > 0 ||
-                image2DHeader.cylindricalRepresentation.pngImageSize > 0 )
+
+      if ( image2DHeader.isCylindrical() )
       {
          StructureNode cylindricalRepresentation( imf_ );
          image.set( "cylindricalRepresentation", cylindricalRepresentation );
@@ -414,6 +378,52 @@ namespace e57
          cylindricalRepresentation.set(
             "radius", FloatNode( imf_, image2DHeader.cylindricalRepresentation.radius ) );
       }
+
+      // E57_LEICA_Camera_Distortion
+      // See: http://www.libe57.org/E57_LEICA_Camera_Distortion.txt
+      if ( image2DHeader.pinholeCameraDistortionExt )
+      {
+         // make sure we declare the extension before using the fields with prefix
+         if ( !imf_.extensionsLookupPrefix( "dist" ) )
+         {
+            imf_.extensionsAdd( "dist", "http://www.libe57.org/E57_LEICA_Camera_Distortion.txt" );
+         }
+
+         StructureNode distortion( imf_ );
+         image.set( "dist:distortion", distortion );
+
+         const Extension::PinholeCameraDistortion *pcd =
+            image2DHeader.pinholeCameraDistortionExt.get();
+         if ( pcd->cameraNumber > 0 )
+         {
+            distortion.set( "dist:CameraNumber", IntegerNode( imf_, pcd->cameraNumber ) );
+         }
+
+         distortion.set( "dist:Type", StringNode( imf_, pcd->type ) );
+
+         distortion.set( "dist:CV_K1", FloatNode( imf_, pcd->CV_K1 ) );
+         distortion.set( "dist:CV_K2", FloatNode( imf_, pcd->CV_K2 ) );
+         distortion.set( "dist:CV_K3", FloatNode( imf_, pcd->CV_K3 ) );
+         distortion.set( "dist:CV_K4", FloatNode( imf_, pcd->CV_K4 ) );
+         distortion.set( "dist:CV_K5", FloatNode( imf_, pcd->CV_K5 ) );
+         distortion.set( "dist:CV_K6", FloatNode( imf_, pcd->CV_K6 ) );
+
+         distortion.set( "dist:CV_P1", FloatNode( imf_, pcd->CV_P1 ) );
+         distortion.set( "dist:CV_P2", FloatNode( imf_, pcd->CV_P2 ) );
+
+         distortion.set( "dist:CV_CX", FloatNode( imf_, pcd->CV_CX ) );
+         distortion.set( "dist:CV_CY", FloatNode( imf_, pcd->CV_CY ) );
+
+         distortion.set( "dist:CV_FX", FloatNode( imf_, pcd->CV_FX ) );
+         distortion.set( "dist:CV_FY", FloatNode( imf_, pcd->CV_FY ) );
+
+         distortion.set( "dist:CV_HEIGHT",
+                         IntegerNode( imf_, static_cast<int64_t>( pcd->CV_HEIGHT ) ) );
+
+         distortion.set( "dist:CV_WIDTH",
+                         IntegerNode( imf_, static_cast<int64_t>( pcd->CV_WIDTH ) ) );
+      }
+
       return pos;
    }
 
@@ -615,20 +625,20 @@ namespace e57
 
             case NumericalNodeType::ScaledInteger:
             {
-               const double scale = data3DHeader.pointFields.intensityScale;
-               const double offset = 0.0;
+               const double intensityScale = data3DHeader.pointFields.intensityScale;
+               constexpr double offset = 0.0;
 
                const auto rawIntegerMinimum =
-                  static_cast<int64_t>( std::floor( ( intensityMin - offset ) / scale + .5 ) );
+                  static_cast<int64_t>( std::floor( intensityMin / intensityScale + .5 ) );
                const auto rawIntegerMaximum =
-                  static_cast<int64_t>( std::floor( ( intensityMax - offset ) / scale + .5 ) );
+                  static_cast<int64_t>( std::floor( intensityMax / intensityScale + .5 ) );
 
                intbox.set( "intensityMinimum",
-                           ScaledIntegerNode( imf_, rawIntegerMinimum, rawIntegerMinimum,
-                                              rawIntegerMaximum, scale, offset ) );
+                           ScaledIntegerNode( imf_, rawIntegerMinimum, rawIntegerMaximum,
+                                              intensityScale, offset ) );
                intbox.set( "intensityMaximum",
-                           ScaledIntegerNode( imf_, rawIntegerMaximum, rawIntegerMinimum,
-                                              rawIntegerMaximum, scale, offset ) );
+                           ScaledIntegerNode( imf_, rawIntegerMinimum, rawIntegerMaximum,
+                                              intensityScale, offset ) );
 
                break;
             }
@@ -826,320 +836,7 @@ namespace e57
       // This prototype will be used in creating the points CompressedVector.
       // Using this proto in a CompressedVector will define path names like:
       //      "/data3D/0/points/0/cartesianX"
-      StructureNode proto( imf_ );
-
-      const double pointRangeMin = data3DHeader.pointFields.pointRangeMinimum;
-      const double pointRangeMax = data3DHeader.pointFields.pointRangeMaximum;
-
-      const auto getPointProto = [=]() -> Node {
-         switch ( data3DHeader.pointFields.pointRangeNodeType )
-         {
-            case NumericalNodeType::Integer:
-            {
-               throw E57_EXCEPTION2( ErrorInvalidNodeType, "pointRangeNodeType cannot be Integer" );
-            }
-
-            case NumericalNodeType::ScaledInteger:
-            {
-               // Because ScaledInteger min/max are the raw integer min/max, we must calculate them
-               // from the data min/max
-               const double pointRangeOffset = 0.0;
-               const double pointRangeScale = data3DHeader.pointFields.pointRangeScale;
-
-               if ( pointRangeScale == 0.0 )
-               {
-                  throw E57_EXCEPTION2( ErrorInvalidData3DValue, "pointRangeScale cannot be 0" );
-               }
-
-               const auto pointRangeMinimum = static_cast<int64_t>(
-                  std::floor( ( pointRangeMin - pointRangeOffset ) / pointRangeScale + .5 ) );
-               const auto pointRangeMaximum = static_cast<int64_t>(
-                  std::floor( ( pointRangeMax - pointRangeOffset ) / pointRangeScale + .5 ) );
-
-               return ScaledIntegerNode( imf_, 0, pointRangeMinimum, pointRangeMaximum,
-                                         pointRangeScale, pointRangeOffset );
-            }
-
-            case NumericalNodeType::Float:
-            {
-               return FloatNode( imf_, 0.0, PrecisionSingle, pointRangeMin, pointRangeMax );
-            }
-
-            case NumericalNodeType::Double:
-            {
-               return FloatNode( imf_, 0.0, PrecisionDouble, pointRangeMin, pointRangeMax );
-            }
-         }
-
-         throw E57_EXCEPTION2(
-            ErrorInvalidNodeType,
-            std::string( "Invalid pointRangeNodeType type: " )
-               .append( _numericalNodeTypeStr( data3DHeader.pointFields.pointRangeNodeType ) ) );
-      };
-
-      if ( data3DHeader.pointFields.cartesianXField )
-      {
-         proto.set( "cartesianX", getPointProto() );
-      }
-
-      if ( data3DHeader.pointFields.cartesianYField )
-      {
-         proto.set( "cartesianY", getPointProto() );
-      }
-
-      if ( data3DHeader.pointFields.cartesianZField )
-      {
-         proto.set( "cartesianZ", getPointProto() );
-      }
-
-      if ( data3DHeader.pointFields.sphericalRangeField )
-      {
-         proto.set( "sphericalRange", getPointProto() );
-      }
-
-      const double angleMin = data3DHeader.pointFields.angleMinimum;
-      const double angleMax = data3DHeader.pointFields.angleMaximum;
-
-      const auto getAngleProto = [=]() -> Node {
-         switch ( data3DHeader.pointFields.angleNodeType )
-         {
-            case NumericalNodeType::Integer:
-            {
-               throw E57_EXCEPTION2( ErrorInvalidNodeType, "angleNodeType cannot be Integer" );
-            }
-
-            case NumericalNodeType::ScaledInteger:
-            {
-               const double angleOffset = 0.0;
-               const double angleScale = data3DHeader.pointFields.angleScale;
-
-               if ( angleScale == 0.0 )
-               {
-                  throw E57_EXCEPTION2( ErrorInvalidData3DValue, "angleScale cannot be 0" );
-               }
-
-               const auto angleMinimum = static_cast<int64_t>(
-                  std::floor( ( angleMin - angleOffset ) / angleScale + .5 ) );
-               const auto angleMaximum = static_cast<int64_t>(
-                  std::floor( ( angleMax - angleOffset ) / angleScale + .5 ) );
-
-               return ScaledIntegerNode( imf_, 0, angleMinimum, angleMaximum, angleScale,
-                                         angleOffset );
-            }
-
-            case NumericalNodeType::Float:
-            {
-               return FloatNode( imf_, 0.0, PrecisionSingle, angleMin, angleMax );
-            }
-
-            case NumericalNodeType::Double:
-            {
-               return FloatNode( imf_, 0.0, PrecisionDouble, angleMin, angleMax );
-            }
-         }
-
-         throw E57_EXCEPTION2(
-            ErrorInvalidNodeType,
-            std::string( "Invalid angleNodeType type: " )
-               .append( _numericalNodeTypeStr( data3DHeader.pointFields.angleNodeType ) ) );
-      };
-
-      if ( data3DHeader.pointFields.sphericalAzimuthField )
-      {
-         proto.set( "sphericalAzimuth", getAngleProto() );
-      }
-
-      if ( data3DHeader.pointFields.sphericalElevationField )
-      {
-         proto.set( "sphericalElevation", getAngleProto() );
-      }
-
-      if ( data3DHeader.pointFields.intensityField )
-      {
-         const double intensityMin = data3DHeader.intensityLimits.intensityMinimum;
-         const double intensityMax = data3DHeader.intensityLimits.intensityMaximum;
-
-         switch ( data3DHeader.pointFields.intensityNodeType )
-         {
-            case NumericalNodeType::Integer:
-            {
-               proto.set( "intensity", IntegerNode( imf_, 0, static_cast<int64_t>( intensityMin ),
-                                                    static_cast<int64_t>( intensityMax ) ) );
-
-               break;
-            }
-
-            case NumericalNodeType::ScaledInteger:
-            {
-               const double scale = data3DHeader.pointFields.intensityScale;
-               const double offset = 0.0; // could be data3DHeader.intensityLimits.intensityMinimum;
-
-               const auto rawIntegerMaximum =
-                  static_cast<int64_t>( std::floor( ( intensityMax - offset ) / scale + .5 ) );
-               const auto rawIntegerMinimum =
-                  static_cast<int64_t>( std::floor( ( intensityMin - offset ) / scale + .5 ) );
-
-               proto.set( "intensity", ScaledIntegerNode( imf_, 0, rawIntegerMinimum,
-                                                          rawIntegerMaximum, scale, offset ) );
-
-               break;
-            }
-
-            case NumericalNodeType::Float:
-            {
-               proto.set( "intensity", FloatNode( imf_, 0.0, PrecisionSingle,
-                                                  data3DHeader.intensityLimits.intensityMinimum,
-                                                  data3DHeader.intensityLimits.intensityMaximum ) );
-
-               break;
-            }
-
-            case NumericalNodeType::Double:
-            {
-               proto.set( "intensity", FloatNode( imf_, 0.0, PrecisionDouble,
-                                                  data3DHeader.intensityLimits.intensityMinimum,
-                                                  data3DHeader.intensityLimits.intensityMaximum ) );
-
-               break;
-            }
-         }
-      }
-
-      if ( data3DHeader.pointFields.colorRedField )
-      {
-         proto.set(
-            "colorRed",
-            IntegerNode( imf_, 0, static_cast<int64_t>( data3DHeader.colorLimits.colorRedMinimum ),
-                         static_cast<int64_t>( data3DHeader.colorLimits.colorRedMaximum ) ) );
-      }
-      if ( data3DHeader.pointFields.colorGreenField )
-      {
-         proto.set( "colorGreen",
-                    IntegerNode(
-                       imf_, 0, static_cast<int64_t>( data3DHeader.colorLimits.colorGreenMinimum ),
-                       static_cast<int64_t>( data3DHeader.colorLimits.colorGreenMaximum ) ) );
-      }
-      if ( data3DHeader.pointFields.colorBlueField )
-      {
-         proto.set(
-            "colorBlue",
-            IntegerNode( imf_, 0, static_cast<int64_t>( data3DHeader.colorLimits.colorBlueMinimum ),
-                         static_cast<int64_t>( data3DHeader.colorLimits.colorBlueMaximum ) ) );
-      }
-
-      if ( data3DHeader.pointFields.returnIndexField )
-      {
-         proto.set( "returnIndex",
-                    IntegerNode( imf_, 0, UINT8_MIN, data3DHeader.pointFields.returnMaximum ) );
-      }
-      if ( data3DHeader.pointFields.returnCountField )
-      {
-         proto.set( "returnCount",
-                    IntegerNode( imf_, 0, UINT8_MIN, data3DHeader.pointFields.returnMaximum ) );
-      }
-
-      if ( data3DHeader.pointFields.rowIndexField )
-      {
-         proto.set( "rowIndex",
-                    IntegerNode( imf_, 0, UINT32_MIN, data3DHeader.pointFields.rowIndexMaximum ) );
-      }
-      if ( data3DHeader.pointFields.columnIndexField )
-      {
-         proto.set( "columnIndex", IntegerNode( imf_, 0, UINT32_MIN,
-                                                data3DHeader.pointFields.columnIndexMaximum ) );
-      }
-
-      if ( data3DHeader.pointFields.timeStampField )
-      {
-         const double timeMinimum = data3DHeader.pointFields.timeMinimum;
-         const double timeMaximum = data3DHeader.pointFields.timeMaximum;
-
-         switch ( data3DHeader.pointFields.timeNodeType )
-         {
-            case NumericalNodeType::Integer:
-            {
-               proto.set( "timeStamp", IntegerNode( imf_, 0, static_cast<int64_t>( timeMinimum ),
-                                                    static_cast<int64_t>( timeMaximum ) ) );
-               break;
-            }
-
-            case NumericalNodeType::ScaledInteger:
-            {
-               const double scale = data3DHeader.pointFields.timeScale;
-               const double offset = 0.0;
-
-               const auto rawIntegerMinimum =
-                  static_cast<int64_t>( std::floor( ( timeMinimum - offset ) / scale + .5 ) );
-               const auto rawIntegerMaximum =
-                  static_cast<int64_t>( std::floor( ( timeMaximum - offset ) / scale + .5 ) );
-
-               proto.set( "timeStamp", ScaledIntegerNode( imf_, 0, rawIntegerMinimum,
-                                                          rawIntegerMaximum, scale, offset ) );
-               break;
-            }
-
-            case NumericalNodeType::Float:
-            {
-               proto.set( "timeStamp",
-                          FloatNode( imf_, 0.0, PrecisionSingle, FLOAT_MIN, FLOAT_MAX ) );
-               break;
-            }
-
-            case NumericalNodeType::Double:
-            {
-               proto.set( "timeStamp",
-                          FloatNode( imf_, 0.0, PrecisionDouble, DOUBLE_MIN, DOUBLE_MAX ) );
-               break;
-            }
-         }
-      }
-
-      if ( data3DHeader.pointFields.cartesianInvalidStateField )
-      {
-         proto.set( "cartesianInvalidState", IntegerNode( imf_, 0, 0, 2 ) );
-      }
-      if ( data3DHeader.pointFields.sphericalInvalidStateField )
-      {
-         proto.set( "sphericalInvalidState", IntegerNode( imf_, 0, 0, 2 ) );
-      }
-      if ( data3DHeader.pointFields.isIntensityInvalidField )
-      {
-         proto.set( "isIntensityInvalid", IntegerNode( imf_, 0, 0, 1 ) );
-      }
-      if ( data3DHeader.pointFields.isColorInvalidField )
-      {
-         proto.set( "isColorInvalid", IntegerNode( imf_, 0, 0, 1 ) );
-      }
-      if ( data3DHeader.pointFields.isTimeStampInvalidField )
-      {
-         proto.set( "isTimeStampInvalid", IntegerNode( imf_, 0, 0, 1 ) );
-      }
-
-      // E57_EXT_surface_normals
-      // See: http://www.libe57.org/E57_EXT_surface_normals.txt
-      if ( data3DHeader.pointFields.normalXField || data3DHeader.pointFields.normalYField ||
-           data3DHeader.pointFields.normalZField )
-      {
-         // make sure we declare the extension before using the fields with prefix
-         if ( !imf_.extensionsLookupPrefix( "nor" ) )
-         {
-            imf_.extensionsAdd( "nor", "http://www.libe57.org/E57_EXT_surface_normals.txt" );
-         }
-      }
-
-      // currently we support writing normals only as float32
-      if ( data3DHeader.pointFields.normalXField )
-      {
-         proto.set( "nor:normalX", FloatNode( imf_, 0.0, PrecisionSingle, -1.0, 1.0 ) );
-      }
-      if ( data3DHeader.pointFields.normalYField )
-      {
-         proto.set( "nor:normalY", FloatNode( imf_, 0.0, PrecisionSingle, -1.0, 1.0 ) );
-      }
-      if ( data3DHeader.pointFields.normalZField )
-      {
-         proto.set( "nor:normalZ", FloatNode( imf_, 0.0, PrecisionSingle, -1.0, 1.0 ) );
-      }
+      const StructureNode proto = CreatePointsPrototypeNode( data3DHeader );
 
       // Make empty codecs vector for use in creating points CompressedVector.
       // If this vector is empty, it is assumed that all fields will use the BitPack codec.
@@ -1370,5 +1067,304 @@ namespace e57
    ImageFile WriterImpl::GetRawIMF()
    {
       return imf_;
+   }
+
+   StructureNode WriterImpl::CreatePointsPrototypeNode( const Data3D &data3DHeader )
+   {
+      StructureNode proto( imf_ );
+
+      const auto getPointProto = [this, &data3DHeader]( double pointRangeMin,
+                                                        double pointRangeMax ) -> Node {
+         switch ( data3DHeader.pointFields.pointRangeNodeType )
+         {
+            case NumericalNodeType::ScaledInteger:
+            {
+               const double pointRangeOffset = 0.0;
+               const double pointRangeScale = data3DHeader.pointFields.pointRangeScale;
+
+               const auto pointRangeMinimum =
+                  static_cast<int64_t>( std::floor( pointRangeMin / pointRangeScale + .5 ) );
+               const auto pointRangeMaximum =
+                  static_cast<int64_t>( std::floor( pointRangeMax / pointRangeScale + .5 ) );
+
+               return ScaledIntegerNode( imf_, pointRangeMinimum, pointRangeMaximum,
+                                         pointRangeScale, pointRangeOffset );
+            }
+
+            case NumericalNodeType::Float:
+            {
+               return FloatNode( imf_, PrecisionSingle, pointRangeMin, pointRangeMax );
+            }
+
+            case NumericalNodeType::Double:
+            {
+               return FloatNode( imf_, PrecisionDouble, pointRangeMin, pointRangeMax );
+            }
+
+            default:
+               break;
+         }
+
+         throw E57_EXCEPTION2(
+            ErrorInternal,
+            "invalid pointRangeNodeType; should have been checked before getting here" );
+      };
+
+      // If any are defined, they must all be defined
+      const bool hasCartesian = data3DHeader.pointFields.cartesianXField ||
+                                data3DHeader.pointFields.cartesianYField ||
+                                data3DHeader.pointFields.cartesianZField;
+
+      if ( hasCartesian )
+      {
+         proto.set( "cartesianX", getPointProto( data3DHeader.cartesianBounds.xMinimum,
+                                                 data3DHeader.cartesianBounds.xMaximum ) );
+
+         proto.set( "cartesianY", getPointProto( data3DHeader.cartesianBounds.yMinimum,
+                                                 data3DHeader.cartesianBounds.yMaximum ) );
+
+         proto.set( "cartesianZ", getPointProto( data3DHeader.cartesianBounds.zMinimum,
+                                                 data3DHeader.cartesianBounds.zMaximum ) );
+      }
+
+      // If any are defined, they must all be defined
+      const bool hasSpherical = data3DHeader.pointFields.sphericalRangeField ||
+                                data3DHeader.pointFields.sphericalAzimuthField ||
+                                data3DHeader.pointFields.sphericalElevationField;
+
+      if ( hasSpherical )
+      {
+         const auto getAngleProto = [this, &data3DHeader]( double angleMin,
+                                                           double angleMax ) -> Node {
+            switch ( data3DHeader.pointFields.angleNodeType )
+            {
+               case NumericalNodeType::ScaledInteger:
+               {
+                  const double angleOffset = 0.0;
+                  const double angleScale = data3DHeader.pointFields.angleScale;
+
+                  const auto angleMinimum =
+                     static_cast<int64_t>( std::floor( angleMin / angleScale + .5 ) );
+                  const auto angleMaximum =
+                     static_cast<int64_t>( std::floor( angleMax / angleScale + .5 ) );
+
+                  return ScaledIntegerNode( imf_, angleMinimum, angleMaximum, angleScale,
+                                            angleOffset );
+               }
+
+               case NumericalNodeType::Float:
+               {
+                  return FloatNode( imf_, PrecisionSingle, angleMin, angleMax );
+               }
+
+               case NumericalNodeType::Double:
+               {
+                  return FloatNode( imf_, PrecisionDouble, angleMin, angleMax );
+               }
+
+               default:
+                  break;
+            }
+
+            throw E57_EXCEPTION2(
+               ErrorInternal,
+               "invalid angleNodeType; should have been checked before getting here" );
+         };
+
+         proto.set( "sphericalRange", getPointProto( data3DHeader.sphericalBounds.rangeMinimum,
+                                                     data3DHeader.sphericalBounds.rangeMaximum ) );
+
+         proto.set( "sphericalAzimuth", getAngleProto( data3DHeader.sphericalBounds.azimuthStart,
+                                                       data3DHeader.sphericalBounds.azimuthEnd ) );
+
+         proto.set( "sphericalElevation",
+                    getAngleProto( data3DHeader.sphericalBounds.elevationMinimum,
+                                   data3DHeader.sphericalBounds.elevationMaximum ) );
+      }
+
+      if ( data3DHeader.pointFields.intensityField )
+      {
+         const double intensityMin = data3DHeader.intensityLimits.intensityMinimum;
+         const double intensityMax = data3DHeader.intensityLimits.intensityMaximum;
+
+         switch ( data3DHeader.pointFields.intensityNodeType )
+         {
+            case NumericalNodeType::Integer:
+            {
+               proto.set( "intensity", IntegerNode( true, imf_, INT64_MIN, INT64_MAX ) );
+
+               break;
+            }
+
+            case NumericalNodeType::ScaledInteger:
+            {
+               const double intensityOffset = 0.0;
+               const double intensityScale = data3DHeader.pointFields.intensityScale;
+
+               const auto rawIntegerMaximum =
+                  static_cast<int64_t>( std::floor( intensityMax / intensityScale + .5 ) );
+               const auto rawIntegerMinimum =
+                  static_cast<int64_t>( std::floor( intensityMin / intensityScale + .5 ) );
+
+               proto.set( "intensity",
+                          ScaledIntegerNode( imf_, rawIntegerMinimum, rawIntegerMaximum,
+                                             intensityScale, intensityOffset ) );
+
+               break;
+            }
+
+            case NumericalNodeType::Float:
+            {
+               proto.set( "intensity",
+                          FloatNode( imf_, PrecisionSingle, intensityMin, intensityMax ) );
+
+               break;
+            }
+
+            case NumericalNodeType::Double:
+            {
+               proto.set( "intensity",
+                          FloatNode( imf_, PrecisionDouble, intensityMin, intensityMax ) );
+
+               break;
+            }
+         }
+      }
+
+      // If any are defined, they must all be defined
+      const bool hasColour = data3DHeader.pointFields.colorRedField ||
+                             data3DHeader.pointFields.colorGreenField ||
+                             data3DHeader.pointFields.colorBlueField;
+
+      if ( hasColour )
+      {
+         proto.set( "colorRed",
+                    IntegerNode(
+                       true, imf_, static_cast<int64_t>( data3DHeader.colorLimits.colorRedMinimum ),
+                       static_cast<int64_t>( data3DHeader.colorLimits.colorRedMaximum ) ) );
+
+         proto.set(
+            "colorGreen",
+            IntegerNode( true, imf_,
+                         static_cast<int64_t>( data3DHeader.colorLimits.colorGreenMinimum ),
+                         static_cast<int64_t>( data3DHeader.colorLimits.colorGreenMaximum ) ) );
+
+         proto.set(
+            "colorBlue",
+            IntegerNode( true, imf_,
+                         static_cast<int64_t>( data3DHeader.colorLimits.colorBlueMinimum ),
+                         static_cast<int64_t>( data3DHeader.colorLimits.colorBlueMaximum ) ) );
+      }
+
+      if ( data3DHeader.pointFields.returnIndexField )
+      {
+         proto.set( "returnIndex",
+                    IntegerNode( true, imf_, UINT8_MIN, data3DHeader.pointFields.returnMaximum ) );
+      }
+      if ( data3DHeader.pointFields.returnCountField )
+      {
+         proto.set( "returnCount",
+                    IntegerNode( true, imf_, UINT8_MIN, data3DHeader.pointFields.returnMaximum ) );
+      }
+
+      if ( data3DHeader.pointFields.rowIndexField )
+      {
+         proto.set( "rowIndex", IntegerNode( true, imf_, UINT32_MIN,
+                                             data3DHeader.pointFields.rowIndexMaximum ) );
+      }
+      if ( data3DHeader.pointFields.columnIndexField )
+      {
+         proto.set( "columnIndex", IntegerNode( true, imf_, UINT32_MIN,
+                                                data3DHeader.pointFields.columnIndexMaximum ) );
+      }
+
+      if ( data3DHeader.pointFields.timeStampField )
+      {
+         const double timeMinimum = data3DHeader.pointFields.timeMinimum;
+         const double timeMaximum = data3DHeader.pointFields.timeMaximum;
+
+         switch ( data3DHeader.pointFields.timeNodeType )
+         {
+            case NumericalNodeType::Integer:
+            {
+               proto.set( "timeStamp", IntegerNode( true, imf_, INT64_MIN, INT64_MAX ) );
+               break;
+            }
+
+            case NumericalNodeType::ScaledInteger:
+            {
+               const double timeOffset = 0.0;
+               const double timeScale = data3DHeader.pointFields.timeScale;
+
+               const auto rawIntegerMinimum =
+                  static_cast<int64_t>( std::floor( timeMinimum / timeScale + .5 ) );
+               const auto rawIntegerMaximum =
+                  static_cast<int64_t>( std::floor( timeMaximum / timeScale + .5 ) );
+
+               proto.set( "timeStamp",
+                          ScaledIntegerNode( imf_, rawIntegerMinimum, rawIntegerMaximum, timeScale,
+                                             timeOffset ) );
+               break;
+            }
+
+            case NumericalNodeType::Float:
+            {
+               proto.set( "timeStamp",
+                          FloatNode( imf_, PrecisionSingle, timeMinimum, timeMaximum ) );
+               break;
+            }
+
+            case NumericalNodeType::Double:
+            {
+               proto.set( "timeStamp",
+                          FloatNode( imf_, PrecisionDouble, timeMinimum, timeMaximum ) );
+               break;
+            }
+         }
+      }
+
+      if ( data3DHeader.pointFields.cartesianInvalidStateField )
+      {
+         proto.set( "cartesianInvalidState", IntegerNode( true, imf_, 0, 2 ) );
+      }
+      if ( data3DHeader.pointFields.sphericalInvalidStateField )
+      {
+         proto.set( "sphericalInvalidState", IntegerNode( true, imf_, 0, 2 ) );
+      }
+      if ( data3DHeader.pointFields.isIntensityInvalidField )
+      {
+         proto.set( "isIntensityInvalid", IntegerNode( true, imf_, 0, 1 ) );
+      }
+      if ( data3DHeader.pointFields.isColorInvalidField )
+      {
+         proto.set( "isColorInvalid", IntegerNode( true, imf_, 0, 1 ) );
+      }
+      if ( data3DHeader.pointFields.isTimeStampInvalidField )
+      {
+         proto.set( "isTimeStampInvalid", IntegerNode( true, imf_, 0, 1 ) );
+      }
+
+      // E57_EXT_surface_normals
+      // See: http://www.libe57.org/E57_EXT_surface_normals.txt
+      // If any are defined, they must all be defined
+      const bool hasEXTNormals = data3DHeader.pointFields.normalXField ||
+                                 data3DHeader.pointFields.normalYField ||
+                                 data3DHeader.pointFields.normalZField;
+
+      if ( hasEXTNormals )
+      {
+         // make sure we declare the extension before using the fields with prefix
+         if ( !imf_.extensionsLookupPrefix( "nor" ) )
+         {
+            imf_.extensionsAdd( "nor", "http://www.libe57.org/E57_EXT_surface_normals.txt" );
+         }
+
+         // currently we only support writing normals as float32
+         proto.set( "nor:normalX", FloatNode( imf_, PrecisionSingle, -1.0, 1.0 ) );
+         proto.set( "nor:normalY", FloatNode( imf_, PrecisionSingle, -1.0, 1.0 ) );
+         proto.set( "nor:normalZ", FloatNode( imf_, PrecisionSingle, -1.0, 1.0 ) );
+      }
+
+      return proto;
    }
 } // end namespace e57

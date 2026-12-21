@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rust-just
-Version: 1.59.0
+Version: 1.60.0
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Developers
@@ -15,7 +15,7 @@ Classifier: Topic :: Software Development :: Build Tools
 Classifier: Topic :: Utilities
 Classifier: Typing :: Typed
 License-File: LICENSE
-Home-Page: https://github.com/casey/just
+Home-Page: https://just.systems
 Requires-Python: >=3.7
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
 Project-URL: Changelog, https://github.com/casey/just/blob/master/CHANGELOG.md
@@ -91,8 +91,8 @@ Yay, all your tests passed!
 - Wherever possible, errors are resolved statically. Unknown recipes and
   circular dependencies are reported before anything runs.
 
-- `just` [loads `.env` files](#dotenv-settings), making it easy to populate
-  environment variables.
+- `just` [loads `.env` files](#dotenv), making it easy to populate environment
+  variables.
 
 - Recipes can be [listed from the command line](#listing-available-recipes).
 
@@ -1200,6 +1200,9 @@ $ just foo
 bar=goodbye
 ```
 
+If `--help` or `-h` is passed to a recipe that does not define that option, the
+recipe's help string is printed and execution stops<sup>1.60.0</sup>.
+
 ### Avoiding Argument Splitting
 
 Given this `justfile`:
@@ -1732,6 +1735,15 @@ Available recipes:
 This is useful for helper recipes which are only meant to be used as
 dependencies of other recipes.
 
+Use `--include-private` to include private recipes in listings:
+
+```console
+$ just --list --include-private
+Available recipes:
+    bar # [alias: b]
+    foo
+```
+
 ### Enabling and Disabling Items
 
 The `[android]`, `[dragonfly]`, `[freebsd]`, `[linux]`, `[macos]`, `[netbsd]`,
@@ -1893,6 +1905,20 @@ bar:
 Because `just` cannot determine when exported variables are used, assignments
 with `export` and assignments in a module with `set export` will always be
 evaluated.
+
+Assignments with the `eager`<sup>1.47.1</sup> keyword are always evaluated.
+
+In the following `justfile`, `setup` is evaluated regardless of whether it is
+used:
+
+```just
+set lazy
+
+eager setup := `echo 'setup: yes' > config.yaml`
+
+test:
+  cargo test
+```
 
 ### Expressions and Substitutions
 
@@ -2243,7 +2269,7 @@ may not have a default.
 The `[arg(multiple)]` attribute allows an option or flag to be passed more than
 once, assigning the list of passed values to the parameter. When combined with
 `flag` or `value=VALUE`, `"true"` or `VALUE`, respectively, are repeated for
-each occurance of the flag.
+each occurrence of the flag.
 
 The `[arg(min=MIN)]` and `[arg(max=MAX)]` attributes<sup>1.56.0</sup> can be
 used to limit the number of values an option or flag may receive.
@@ -3291,11 +3317,13 @@ Environment variables can be propagated to `just` variables using the `env()` fu
 See
 [environment-variables](#environment-variables).
 
-### Dotenv Settings
+### Dotenv
 
-If any of `dotenv-load`, `dotenv-filename`, `dotenv-override`, `dotenv-path`,
-or `dotenv-required` are set, `just` will try to load environment variables
-from a file.
+#### Settings
+
+If any of the `dotenv-load`, `dotenv-filename`, `dotenv-override`,
+`dotenv-path`, or `dotenv-required` settings are set, `just` will try to load
+environment variables for the current module from a file.
 
 If `dotenv-path` is set, `just` will look for a file at the given path, which
 may be absolute, or relative to the working directory.
@@ -3342,7 +3370,7 @@ variables from earlier commands.
 
 For example, if your `.env` file contains:
 
-```console
+```dotenv
 # a comment, will be ignored
 DATABASE_ADDRESS=localhost:6379
 SERVER_PORT=1337
@@ -3371,6 +3399,69 @@ submodules.
 
 Environment files are loaded in submodules<sup>1.49.0</sup> and may override
 variables defined in parent module environment files.
+
+#### Attribute
+
+The `[dotenv]`<sup>1.60.0</sup> recipe attribute can be used to load environment
+variables for a single recipe.
+
+The `path`<sup>1.60.0</sup> key accepts an expression that evaluates to a path
+to a dotenv file:
+
+```just
+[dotenv(path=".env")]
+foo:
+  echo $VAR
+```
+
+The path may be absolute or relative, in which case it is evaluated relative to
+the module's working directory. It is an error if the dotenv file does not
+exist.
+
+#### Syntax
+
+Environment files are parsed and evaluated using a custom recursive descent
+parser and evaluator. Prior to `just` 1.60.0, environment files were parsed and
+evaluated by [dotenvy](https://github.com/allan2/dotenvy). The recursive descent
+parser is in some cases stricter, so environment files which were accepted may
+now be rejected.
+
+```dotenv
+# assign `value` to `FOO`
+FOO=value
+
+# values may be empty
+EMPTY=
+
+# `export` is accepted and ignored for shell compatibility
+export EXPORT=value
+
+# values may be followed by a comment
+INLINE=value # comment
+
+# `$NAME` evaluates to the value of `NAME`, which may be defined in the
+# environment or earlier in the file
+SUB=$FOO
+
+# `${NAME}` may be used instead of `$NAME`
+BRACE=${FOO}_suffix
+
+# special characters are ignored in single-quoted values
+SINGLE='two words # $FOOBAR \n'
+
+# special characters may be used in double-quoted values
+DOUBLE="${FOO} and \$"
+
+# escape sequences may be used in unquoted and double-quoted values
+ESCAPE=\'\"\$\ \\
+
+# quoted values may span multiple lines
+MULTILINE='hello
+my friend'
+
+# `${NAME:-FOO}` evaluates to `FOO` if `$NAME` is empty or undefined
+DEFAULT=${UNDEFINED:-default}
+```
 
 ### Export
 
@@ -3653,6 +3744,36 @@ bar: baz
 baz:
 ```
 
+#### Glob Imports
+
+The `glob` keyword<sup>1.60.0</sup>, which is currently unstable, may be used to
+import one or more files:
+
+```just
+set unstable
+
+import glob 'foo/*.just'
+```
+
+Or with `?` to import zero or more files:
+
+```just
+set unstable
+
+import? glob 'plugins/*.just'
+```
+
+Glob patterns are relative to the directory of the importing file.
+
+`*` matches zero or more characters, aside from `/`. A component that begins
+with `*` does not match path components starting with `.`. To match files
+starting with `.`, use `.*`. A leading `~/` is expanded.
+
+Within glob patterns, the only allowed component separator is `/`, and the
+characters `?`, `[`, `]`, `{`, `}`, and `\`, as well as `**`, are reserved.
+
+Glob patterns do not match non-Unicode paths.
+
 ### Modules
 
 A `justfile` can declare modules using `mod` statements<sup>1.19.0</sup>.
@@ -3823,6 +3944,20 @@ Trying ../justfile
 echo bar
 bar
 ```
+
+### Global Fallback Justfile
+
+A global fallback justfile may be set with `--global-fallback-justfile <PATH>`,
+or by setting the `JUST_GLOBAL_FALLBACK_JUSTFILE` environment variable.
+
+If no justfile is found, or if the search for a fallback does not succeed, the
+global fallback justfile is used instead. The working directory is set to the
+root of the current project, as determined by the presence of a directory like
+`.git`, or the invocation directory if no such directory is found. The global
+fallback justfile may itself use `set fallback`.
+
+The global fallback justfile is ignored when `--justfile`, `--global-justfile`,
+or `--working-directory` is passed.
 
 ### Remote Justfiles
 
@@ -4045,10 +4180,8 @@ set default-list := true
 The setting is per-module, so invoking a module path with `default-list`
 enabled lists that module's recipes.
 
-You can also default to listing recipes this behavior by settting the
-environment variable `JUST_DEFAULT_LIST=true` or passing
-`--default-list`<sup>1.52.0</sup>.
-
+You can also default to listing recipes by setting the environment variable
+`JUST_DEFAULT_LIST=true` or passing `--default-list`<sup>1.52.0</sup>.
 
 The heading text can be customized with `--list-heading`:
 
@@ -4295,11 +4428,11 @@ By default, timestamps are formatted as `HH:MM:SS`. The format can be changed
 with `--timestamp-format`:
 
 ```
-$ just --timestamp recipe --timestamp-format '%H:%M:%S%.3f %Z'
-[07:32:11:.349 UTC] echo one
+$ just --timestamp recipe --timestamp-format '%H:%M:%S%.3f %z'
+[07:32:11.349 +0000] echo one
 one
-[07:32:11:.350 UTC] sleep 2
-[07:32:13:.352 UTC] echo two
+[07:32:11.350 +0000] sleep 2
+[07:32:13.352 +0000] echo two
 two
 ```
 
@@ -4426,7 +4559,7 @@ $ just --completions bash > just
 
 #### Bash
 
-The recommended approach is to use the `bash-completions` package to lazy-load
+The recommended approach is to use the `bash-completion` package to lazy-load
 the completion script:
 
 ```bash
@@ -4434,7 +4567,7 @@ mkdir -p ~/.local/share/bash-completion/completions
 just --completions bash > ~/.local/share/bash-completion/completions/just
 ```
 
-If `bash-completions` is not installed, you can source the completion script in
+If `bash-completion` is not installed, you can source the completion script in
 your `.bashrc`:
 
 ```bash
@@ -4578,6 +4711,20 @@ $ just --dump > formatted-justfile
 The `--dump` command can be used with `--dump-format json` to print a JSON
 representation of a `justfile`.
 
+Comments inside delimiters, such as `[]` and `()` are ignored.<sup>1.60.0</sup>
+However, they are not preserved by the formatter. To prevent comments from being
+silently dropped, the formatter will return an error if the justfile has
+comments which it cannot preserve.
+
+Files other than the current justfile can be formatted by passing them as
+arguments to `--fmt-files`<sup>1.60.0</sup>:
+
+```console
+$ just --fmt-files foo bar
+wrote justfile to `foo`
+wrote justfile to `bar`
+```
+
 Cached Recipes
 --------------
 
@@ -4586,9 +4733,9 @@ attribute<sup>1.54.0</sup> if it finds an entry matching the invocation in the
 cache. The `[cache]` attribute may only be used with script recipes and is
 currently unstable.
 
-For example, this recipe will be skipped if `image.jpg` exists and the contents
-of `image.png` and the output of `convert -version` haven't changed since the
-last run:
+For example, this recipe will be skipped if the contents of `image.png` and
+`image.jpg` and the output of `convert -version` haven't changed since the last
+run:
 
 ```just
 set unstable
@@ -4614,9 +4761,10 @@ place.
 In particular, there are many details about the context in which a recipe runs
 that are not captured by cache keys.
 
-These include the time, input files, output files, system binaries, operating
-system version, databases, systems over the network, the DNS, and any of the
-myriad other things which may change the execution of a computer program.
+These include the time, unlisted input and output files, system binaries,
+operating system version, databases, systems over the network, the DNS, and any
+of the myriad other things which may change the execution of a computer
+program.
 
 Attempting to skip execution based on the type of crude heuristics that `just`
 employs has a long and sordid history. However, it is an undeniably convenient
@@ -4636,7 +4784,7 @@ The keys of the cache key object are:
 - `executor`: script interpreter or shebang
 - `extension`: script file extension
 - `extra`: user-supplied value
-- `inputs`: map of file paths to content hashs
+- `inputs`: map of file paths to content hashes
 - `positional`: positional arguments
 - `recipe`: `::`-separated module path to invoked recipe
 - `working_directory`: current working directory
@@ -4647,7 +4795,7 @@ Cache key objects for invoked recipes can be printed to standard error with
 `just -vv`.
 
 The environment variables included in `environment` may be controlled with
-`[cache(environment = EXPRESSION])`<sup>1.59.0<sup>.
+`[cache(environment = EXPRESSION)]`<sup>1.59.0</sup>.
 
 The value of `extra` may be supplied with `[cache(extra = EXPRESSION)]`, where
 `EXPRESSION` is an arbitrary expression evaluated with recipe arguments in
@@ -4656,17 +4804,20 @@ scope. Changes to the value of `extra` will cause a cache miss.
 Before `just` runs a cached recipe, it creates a cache key, hashes it, and
 looks for the corresponding cache entry.
 
-If the cache entry is non-empty, it skips the invocation.
+If the cache entry is non-empty and outputs in the cache entry match their
+current state, it skips the invocation. Otherwise it runs the invocation and
+writes a JSON object with the following keys:
 
-If the cache entry does not exist or is empty, it runs the invocation and
-writes `{}` to the cache entry.
+- `outputs`: map of output path to state
+- `recipe`: recipe path
 
 File locks are taken on cache entries, so concurrent execution of cached
 recipes by multiple `just` processes is safe. If two processes run a recipe
 invocation with the same cache key, the first will take the lock, run the
 recipe, write to the cache entry, and relinquish the lock. The second will
-block until the first relinquishes the lock, see that the entry is non-empty,
-and skip the invocation.
+block until the first relinquishes the lock, see that the entry is non-empty
+and that outputs in the entry match their current state, and skip the
+invocation.
 
 The cache can be bypassed entirely with the `--no-cache` flag.
 
@@ -4756,13 +4907,16 @@ an expression that is evaluated with recipe arguments in scope and whose
 evaluated elements are paths. Paths may be absolute or relative to the recipe's
 working directory.
 
-Outputs are not part of the cache key.
+After an invocation, the current state of outputs is recorded in the
+invocation's cache entry. This includes whether they are files or directories,
+and for files, the BLAKE3 hash of their contents.
 
-All output files must exist for an invocation to be skipped, and after an
-invocation runs successfully, it is an error if any output file does not exist.
+All outputs must exist and match their recorded state in the cache entry for an
+invocation to be skipped, and after an invocation runs successfully, it is an
+error if any outputs do not exist.
 
-In this example, `build` re-runs whenever `main` is missing, and errors if it
-runs without producing `main`:
+In this example, `build` re-runs whenever `main` is missing or modified, and
+errors if it runs without producing `main`:
 
 ```just
 set unstable
@@ -4802,6 +4956,7 @@ change their behavior.
 | `[continue(SIGNALS)]`<sup>1.54.0</sup> | recipe | Continue execution normally if a command is interrupted by any of `SIGNALS` and exits successfully. Defaults to `SIGINT`. |
 | `[default]`<sup>1.43.0</sup> | recipe | Use recipe as module's default recipe. |
 | `[doc(DOC)]`<sup>1.27.0</sup> | module, recipe | Set recipe or module's [documentation comment](#documentation-comments) to `DOC`. May be a const expression<sup>1.56.0</sup>. |
+| `[dotenv(path=PATH)]`<sup>1.60.0</sup> | recipe | Load environment variables from the dotenv file at `PATH`. |
 | `[dragonfly]`<sup>1.47.0</sup> | any<sup>1.56.0</sup> | Enable item on DragonFly BSD. |
 | `[env(NAME, VALUE)]` <sup>1.47.0</sup> | recipe | Set environment variable `NAME` to `VALUE` for recipe. `NAME` and `VALUE` may be expressions<sup>1.51.0</sup>. |
 | `[extension(EXT)]`<sup>1.32.0</sup> | recipe | Set shebang recipe script's file extension to `EXT`. `EXT` should include a period if one is desired. |
@@ -4882,6 +5037,7 @@ foo:
 | `dotenv-override` | boolean | `false` | Override existing environment variables with values from the `.env` file. |
 | `dotenv-path` | string | - | Load a `.env` file from a custom path and error if not present. Overrides `dotenv-filename`. |
 | `dotenv-required` | boolean | `false` | Error if a `.env` file isn't found. |
+| `dry-run`<sup>1.60.0</sup> | string | `"all"` | What to skip when invoked with `--dry-run`. `"all"` skips recipe bodies, backticks, `shell()`, and `dotenv-command`. `"recipes"` only skips recipe bodies. |
 | `export` | boolean | `false` | Export all variables as environment variables. |
 | `fallback` | boolean | `false` | Search for `justfile` in parent directory if the first recipe on the command line is not found. |
 | `guards`<sup>1.47.0</sup> | boolean | `false` | Enable the `?` guard sigil on recipe lines. See [sigils](#sigils). |
@@ -5669,6 +5825,81 @@ hello:
   print("Hello from Python!")
 ```
 
+### Integrating with `mise`
+
+[`mise`](https://mise.jdx.dev/) is a tool for installing development tools,
+managing the environment, and running tasks.
+
+`just` and `mise` work well together, with `just` defining and running tasks
+and `mise` installing and managing development tools.
+
+To load the `mise` environment within `just`:
+
+```just
+set dotenv-command := 'mise env'
+set dotenv-override
+
+test:
+  node --version
+  echo $FOO
+```
+
+The environment is loaded once, when `just` starts, and is available in all
+recipes. `set dotenv-override` is required, since `mise env` returns a value
+for the `PATH` variable, which is always already set.
+
+`mise` will interactively prompt and ask if `mise.toml` should be trusted. In
+non-interactive environments, `mise trust` should be run first.
+
+`mise env` does not install missing tools, so run `mise install` first, or
+install missing tools automatically with:
+
+```just
+set dotenv-command := 'mise install -q && mise env'
+```
+
+Tool versions can be overridden for the entire justfile:
+
+```just
+set dotenv-command := 'mise env node@22'
+```
+
+Or for individual recipes:
+
+```just
+[script('mise', 'exec', 'node@22', '--', 'node')]
+version:
+  console.log(process.version);
+
+[script('mise', 'exec', 'python@3.13', '--', 'sh', '-eu')]
+test:
+  python -m pytest
+```
+
+Alternatively, `set shell` can be used to run every line of every shell recipe
+with `mise exec`:
+
+```just
+set shell := ['mise', 'exec', '--', 'sh', '-cu']
+
+test:
+  node --version
+```
+
+And the `[env]` attribute can be used to override tool versions on a per-recipe
+basis:
+
+```just
+set shell := ['mise', 'exec', '--', 'sh', '-cu']
+
+[env('MISE_NODE_VERSION', '22')]
+test:
+  node --version
+```
+
+Note that `mise exec` takes longer to run than `sh`, so `set shell` may make
+shell recipes with many commands noticeably slower.
+
 ### Activating Environments
 
 Some tools require an activation step, such as Python virtual environments:
@@ -5767,11 +5998,12 @@ and checking the program's stdout, stderr, and exit code.
    implementations or syntaxes, make sure to nail down the details in the
    issue.
 
-3. Clone `just` and start hacking. The best workflow is to have the code you're
-   working on in an editor alongside a job that re-runs tests whenever a file
-   changes. You can run such a job by installing
-   [cargo-watch](https://github.com/watchexec/cargo-watch) with `cargo install
-   cargo-watch` and running `just watch test`.
+3. Clone `just` and start hacking. Note that the recipes in `just`'s own
+   justfile require [cargo-limit](https://github.com/cargo-limit/cargo-limit).
+   The best workflow is to have the code you're working on in an editor
+   alongside a job that re-runs tests whenever a file changes. You can run such
+   a job by installing [cargo-watch](https://github.com/watchexec/cargo-watch)
+   with `cargo install cargo-watch` and running `just watch test`.
 
 4. Add a failing test for your feature. Most of the time this will be an
    integration test which exercises the feature end-to-end. Look for an
@@ -5785,7 +6017,7 @@ and checking the program's stdout, stderr, and exit code.
 
 6. Run `just ci` to make sure that all tests, lints, and checks pass. Requires
    [mdBook](https://github.com/rust-lang/mdBook) and
-   [mdbook-linkcheck](https://github.com/Michael-F-Bryan/mdbook-linkcheck).
+   [mdbook-linkcheck2](https://github.com/marxin/mdbook-linkcheck2).
 
 7. Open a PR with the new code that is editable by maintainers. PRs often
    require rebasing and minor tweaks. If the PR is not editable by maintainers,

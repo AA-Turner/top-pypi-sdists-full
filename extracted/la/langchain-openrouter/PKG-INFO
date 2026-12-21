@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: langchain-openrouter
-Version: 0.3.0
+Version: 0.3.1
 Summary: An integration package connecting OpenRouter and LangChain
 Project-URL: Homepage, https://docs.langchain.com/oss/python/integrations/providers/openrouter
 Project-URL: Documentation, https://reference.langchain.com/python/integrations/langchain_openrouter/
@@ -20,6 +20,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Requires-Python: <4.0.0,>=3.11.0
 Requires-Dist: langchain-core<2.0.0,>=1.8.3

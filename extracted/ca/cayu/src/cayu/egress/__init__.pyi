@@ -61,6 +61,7 @@ from cayu.egress.errors import EgressAuthorityCutoverError as EgressAuthorityCut
 from cayu.egress.errors import (
     EgressAuthorityCutoverNeedsAttention as EgressAuthorityCutoverNeedsAttention,
 )
+from cayu.egress.errors import EgressBindingLimitError as EgressBindingLimitError
 from cayu.egress.errors import EgressDestinationDeniedError as EgressDestinationDeniedError
 from cayu.egress.errors import EgressError as EgressError
 from cayu.egress.errors import EgressReconnectConflictError as EgressReconnectConflictError
@@ -90,6 +91,7 @@ from cayu.egress.policy import OpenInternetEgressPolicy as OpenInternetEgressPol
 from cayu.egress.policy import PublicWebEgressPolicy as PublicWebEgressPolicy
 from cayu.egress.proxy_exposure import PodNetworkProxyExposure as PodNetworkProxyExposure
 from cayu.egress.proxy_exposure import VpcTaskProxyExposure as VpcTaskProxyExposure
+from cayu.egress.public_http import PublicHttpTransport as PublicHttpTransport
 from cayu.egress.runtime import VIRTUAL_EGRESS_EVENT_TYPES as VIRTUAL_EGRESS_EVENT_TYPES
 from cayu.egress.runtime import VIRTUAL_EGRESS_RECONNECT_VERSION as VIRTUAL_EGRESS_RECONNECT_VERSION
 from cayu.egress.runtime import VirtualCredentialSpec as VirtualCredentialSpec

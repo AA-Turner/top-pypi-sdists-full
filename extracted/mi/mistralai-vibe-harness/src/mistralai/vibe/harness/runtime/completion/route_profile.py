@@ -43,6 +43,7 @@ def compile_completion_profile(
             compaction_threshold=compaction_threshold,
             reasoning=config.configured_reasoning(),
             max_tokens=config.pinned_max_tokens(),
+            max_images=config.max_images,
             sampling=isinstance(config, MistralCompletionConfig)
             and (config.temperature is not None or config.top_p is not None),
         ),

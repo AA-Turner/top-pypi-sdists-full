@@ -26,10 +26,15 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#define _USE_MATH_DEFINES
+#include <cmath>
+
 #include <algorithm>
 #include <limits>
 
+#include "Common.h"
 #include "E57SimpleWriter.h"
+#include "StringFunctions.h"
 #include "WriterImpl.h"
 
 namespace
@@ -37,11 +42,13 @@ namespace
    /// Fill in missing min/max data in the Data3D header for the following:
    ///   - cartesian points
    ///   - spherical points
-   ///   - intensity
    ///   - time stamps
+   /// Also fills in:
+   ///   - cartesian bounds
+   ///   - spherical bounds
    template <typename COORDTYPE>
-   void _fillMinMaxData( e57::Data3D &ioData3DHeader,
-                         const e57::Data3DPointsData_t<COORDTYPE> &inBuffers )
+   void _fillMissingData( e57::Data3D &ioData3DHeader,
+                          const e57::Data3DPointsData_t<COORDTYPE> &inBuffers )
    {
       static_assert( std::is_floating_point<COORDTYPE>::value, "Floating point type required." );
 
@@ -50,123 +57,365 @@ namespace
       constexpr COORDTYPE cMin = std::numeric_limits<COORDTYPE>::lowest();
       constexpr COORDTYPE cMax = std::numeric_limits<COORDTYPE>::max();
 
-      // IF we are using scaled ints for cartesian points
-      // AND we haven't set either min or max
+      // For readability
+      const bool cUsingCartesian = pointFields.cartesianXField;
+      const bool cUsingSpherical = pointFields.sphericalRangeField;
+
+      // IF we are using cartesian coordinates
+      // AND we haven't set our bounds
       // THEN calculate them from the points
-      auto pointRangeMinimum = cMax;
-      auto pointRangeMaximum = cMin;
+      e57::CartesianBounds cartesianBounds;
+      cartesianBounds.xMinimum = cMax;
+      cartesianBounds.xMaximum = cMin;
+      cartesianBounds.yMinimum = cMax;
+      cartesianBounds.yMaximum = cMin;
+      cartesianBounds.zMinimum = cMax;
+      cartesianBounds.zMaximum = cMin;
 
-      const bool writePointRange =
-         ( pointFields.pointRangeNodeType == e57::NumericalNodeType::ScaledInteger ) &&
-         ( pointFields.pointRangeMinimum == cMin ) && ( pointFields.pointRangeMaximum == cMax );
+      const bool cCartesianBoundsSetByUser =
+         ( ioData3DHeader.cartesianBounds != e57::CartesianBounds{} );
+      const bool cWriteCartesianBounds = cUsingCartesian && !cCartesianBoundsSetByUser;
 
-      // IF we are using scaled ints for spherical angles
-      // AND we haven't set either min or max
+      // IF we are using spherical coordinates
+      // AND we haven't set our bounds
       // THEN calculate them from the points
-      auto angleMinimum = cMax;
-      auto angleMaximum = cMin;
+      e57::SphericalBounds sphericalBounds;
+      sphericalBounds.rangeMinimum = cMax;
+      sphericalBounds.rangeMaximum = cMin;
+      sphericalBounds.elevationMinimum = cMax;
+      sphericalBounds.elevationMaximum = cMin;
+      sphericalBounds.azimuthStart = cMax;
+      sphericalBounds.azimuthEnd = cMin;
 
-      const bool writeAngle =
-         ( pointFields.angleNodeType == e57::NumericalNodeType::ScaledInteger ) &&
-         ( pointFields.angleMinimum == cMin ) && ( pointFields.angleMaximum == cMax );
+      const bool cWriteSphericalBounds =
+         cUsingSpherical && ( ioData3DHeader.sphericalBounds == e57::SphericalBounds{} );
 
-      // IF we are using intensity
-      // AND we haven't set either min or max
+      // IF we haven't set either min or max timestamp
       // THEN calculate them from the points
-      double intensityMinimum = std::numeric_limits<double>::max();
-      double intensityMaximum = std::numeric_limits<double>::lowest();
-
-      const bool writeIntensity =
-         pointFields.intensityField && ( ioData3DHeader.intensityLimits == e57::IntensityLimits{} );
-
-      // IF we are using scaled ints for timestamps
-      // AND we haven't set either min or max
-      // THEN calculate them from the points
+      // NOTE: timestamp is always a double in Data3DPointsData_t and not affected by the COORDTYPE
       double timeMinimum = std::numeric_limits<double>::max();
       double timeMaximum = std::numeric_limits<double>::lowest();
 
-      const bool writeTimeStamp =
-         pointFields.timeStampField &&
-         ( pointFields.timeNodeType == e57::NumericalNodeType::ScaledInteger ) &&
-         ( pointFields.timeMinimum == cMin ) && ( pointFields.timeMaximum == cMax );
+      const bool cTimeStampSetByUser = ( pointFields.timeMinimum != e57::DOUBLE_MIN ) ||
+                                       ( pointFields.timeMaximum != e57::DOUBLE_MAX );
+      const bool cWriteTimeStamp = pointFields.timeStampField && !cTimeStampSetByUser;
 
       // Now run through the points and set the things we need to
       for ( size_t i = 0; i < ioData3DHeader.pointCount; ++i )
       {
-         if ( writePointRange && pointFields.cartesianXField )
+         if ( cWriteCartesianBounds )
          {
-            pointRangeMinimum = std::min( inBuffers.cartesianX[i], pointRangeMinimum );
-            pointRangeMinimum = std::min( inBuffers.cartesianY[i], pointRangeMinimum );
-            pointRangeMinimum = std::min( inBuffers.cartesianZ[i], pointRangeMinimum );
+            const auto cDoubleX = static_cast<double>( inBuffers.cartesianX[i] );
+            cartesianBounds.xMinimum = std::min( cartesianBounds.xMinimum, cDoubleX );
+            cartesianBounds.xMaximum = std::max( cartesianBounds.xMaximum, cDoubleX );
 
-            pointRangeMaximum = std::max( inBuffers.cartesianX[i], pointRangeMaximum );
-            pointRangeMaximum = std::max( inBuffers.cartesianY[i], pointRangeMaximum );
-            pointRangeMaximum = std::max( inBuffers.cartesianZ[i], pointRangeMaximum );
+            const auto cDoubleY = static_cast<double>( inBuffers.cartesianY[i] );
+            cartesianBounds.yMinimum = std::min( cartesianBounds.yMinimum, cDoubleY );
+            cartesianBounds.yMaximum = std::max( cartesianBounds.yMaximum, cDoubleY );
+
+            const auto cDoubleZ = static_cast<double>( inBuffers.cartesianZ[i] );
+            cartesianBounds.zMinimum = std::min( cartesianBounds.zMinimum, cDoubleZ );
+            cartesianBounds.zMaximum = std::max( cartesianBounds.zMaximum, cDoubleZ );
          }
 
-         if ( writePointRange && pointFields.sphericalRangeField )
+         if ( cWriteSphericalBounds )
          {
-            // Note that the writer code uses pointRangeMinimum/pointRangeMaximum
-            // (see WriterImpl::NewData3D()) instead of using the sphericalBounds which has
-            // rangeMinimum and rangeMaximum.
-            pointRangeMinimum = std::min( inBuffers.sphericalRange[i], pointRangeMinimum );
-            pointRangeMaximum = std::max( inBuffers.sphericalRange[i], pointRangeMaximum );
+            const auto cDoubleRange = static_cast<double>( inBuffers.sphericalRange[i] );
+            sphericalBounds.rangeMinimum = std::min( sphericalBounds.rangeMinimum, cDoubleRange );
+            sphericalBounds.rangeMaximum = std::max( sphericalBounds.rangeMaximum, cDoubleRange );
+
+            const auto cDoubleElevation = static_cast<double>( inBuffers.sphericalElevation[i] );
+            sphericalBounds.elevationMinimum =
+               std::min( sphericalBounds.elevationMinimum, cDoubleElevation );
+            sphericalBounds.elevationMaximum =
+               std::max( sphericalBounds.elevationMaximum, cDoubleElevation );
+
+            const auto cDoubleAzimuth = static_cast<double>( inBuffers.sphericalAzimuth[i] );
+            sphericalBounds.azimuthStart = std::min( sphericalBounds.azimuthStart, cDoubleAzimuth );
+            sphericalBounds.azimuthEnd = std::max( sphericalBounds.azimuthEnd, cDoubleAzimuth );
          }
 
-         if ( writeAngle )
-         {
-            angleMinimum = std::min( inBuffers.sphericalAzimuth[i], angleMinimum );
-            angleMinimum = std::min( inBuffers.sphericalElevation[i], angleMinimum );
-
-            angleMaximum = std::max( inBuffers.sphericalAzimuth[i], angleMaximum );
-            angleMaximum = std::max( inBuffers.sphericalElevation[i], angleMaximum );
-         }
-
-         if ( writeIntensity )
-         {
-            intensityMinimum = std::min( inBuffers.intensity[i], intensityMinimum );
-            intensityMaximum = std::max( inBuffers.intensity[i], intensityMaximum );
-         }
-
-         if ( writeTimeStamp )
+         if ( cWriteTimeStamp )
          {
             timeMinimum = std::min( inBuffers.timeStamp[i], timeMinimum );
             timeMaximum = std::max( inBuffers.timeStamp[i], timeMaximum );
          }
       }
 
-      if ( writePointRange )
+      // Handle case where we don't have any points
+      // The bounds are still required:
+      //    E57 Standard: 8.4.3.4 & 8.4.3.5
+      if ( ioData3DHeader.pointCount == 0 )
       {
-         pointFields.pointRangeMinimum = pointRangeMinimum;
-         pointFields.pointRangeMaximum = pointRangeMaximum;
+         cartesianBounds.xMinimum = 0.0;
+         cartesianBounds.xMaximum = 0.0;
+         cartesianBounds.yMinimum = 0.0;
+         cartesianBounds.yMaximum = 0.0;
+         cartesianBounds.zMinimum = 0.0;
+         cartesianBounds.zMaximum = 0.0;
+
+         sphericalBounds.rangeMinimum = 0.0;
+         sphericalBounds.rangeMaximum = 0.0;
+         sphericalBounds.elevationMinimum = 0.0;
+         sphericalBounds.elevationMaximum = 0.0;
+         sphericalBounds.azimuthStart = 0.0;
+         sphericalBounds.azimuthEnd = 0.0;
       }
 
-      if ( writeAngle )
+      if ( cWriteCartesianBounds )
       {
-         pointFields.angleMinimum = angleMinimum;
-         pointFields.angleMaximum = angleMaximum;
+         ioData3DHeader.cartesianBounds = cartesianBounds;
       }
 
-      if ( writeIntensity )
+      if ( cWriteSphericalBounds )
       {
-         ioData3DHeader.intensityLimits.intensityMinimum = intensityMinimum;
-         ioData3DHeader.intensityLimits.intensityMaximum = intensityMaximum;
+         ioData3DHeader.sphericalBounds = sphericalBounds;
       }
 
-      if ( writeTimeStamp )
+      if ( cWriteTimeStamp )
       {
          pointFields.timeMinimum = timeMinimum;
          pointFields.timeMaximum = timeMaximum;
       }
    }
-   template void _fillMinMaxData( e57::Data3D &ioData3DHeader,
-                                  const e57::Data3DPointsFloat &inBuffers );
-   template void _fillMinMaxData( e57::Data3D &ioData3DHeader,
-                                  const e57::Data3DPointsDouble &inBuffers );
+   template void _fillMissingData( e57::Data3D &ioData3DHeader,
+                                   const e57::Data3DPointsFloat &inBuffers );
+   template void _fillMissingData( e57::Data3D &ioData3DHeader,
+                                   const e57::Data3DPointsDouble &inBuffers );
 }
 
 namespace e57
 {
+   /// @private
+   /// Validates a Data3D and throws on error.
+   constexpr void _validateData3D( const Data3D &inData3D )
+   {
+      if ( inData3D.pointFields.intensityField )
+      {
+         if ( ( inData3D.pointFields.intensityNodeType == NumericalNodeType::ScaledInteger ) &&
+              isZero( inData3D.pointFields.intensityScale ) )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidData3DValue, "intensityScale cannot be 0" );
+         }
+      }
+
+      if ( inData3D.pointFields.cartesianXField || inData3D.pointFields.sphericalRangeField )
+      {
+         if ( inData3D.pointFields.pointRangeNodeType == NumericalNodeType::Integer )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidNodeType, "pointRangeNodeType cannot be Integer" );
+         }
+
+         if ( ( inData3D.pointFields.pointRangeNodeType == NumericalNodeType::ScaledInteger ) &&
+              isZero( inData3D.pointFields.pointRangeScale ) )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidData3DValue, "pointRangeScale cannot be 0" );
+         }
+      }
+
+      if ( inData3D.pointFields.sphericalRangeField || inData3D.pointFields.sphericalAzimuthField ||
+           inData3D.pointFields.sphericalElevationField )
+      {
+         if ( inData3D.pointFields.angleNodeType == NumericalNodeType::Integer )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidNodeType, "angleNodeType cannot be Integer" );
+         }
+
+         if ( ( inData3D.pointFields.angleNodeType == NumericalNodeType::ScaledInteger ) &&
+              isZero( inData3D.pointFields.angleScale ) )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidData3DValue, "angleScale cannot be 0" );
+         }
+
+         // Check the sphericalBounds for ranges
+         if ( inData3D.sphericalBounds == SphericalBounds{} )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidData3DValue,
+                                  "spherical points used, but sphericalBounds not defined" );
+         }
+
+         // check the range (E57 Standard table 27)
+         if ( inData3D.sphericalBounds.rangeMinimum < 0 )
+         {
+            throw E57_EXCEPTION2( ErrorValueOutOfBounds,
+                                  "spherical bounds rangeMinimum must be non-negative; value=" +
+                                     toString( inData3D.sphericalBounds.rangeMinimum ) );
+         }
+         if ( inData3D.sphericalBounds.rangeMaximum < inData3D.sphericalBounds.rangeMinimum )
+         {
+            throw E57_EXCEPTION2(
+               ErrorValueOutOfBounds,
+               "spherical bounds rangeMaximum must be >= rangeMinimum; rangeMinimum=" +
+                  toString( inData3D.sphericalBounds.rangeMinimum ) +
+                  " rangeMaximum=" + toString( ( inData3D.sphericalBounds.rangeMaximum ) ) );
+         }
+
+         // check elevation range (E57 Standard table 27)
+         if ( inData3D.sphericalBounds.elevationMinimum < -M_PI / 2.0 )
+         {
+            throw E57_EXCEPTION2( ErrorValueOutOfBounds,
+                                  "spherical bounds elevationMinimum must >= -π/2; value=" +
+                                     toString( inData3D.sphericalBounds.elevationMinimum ) );
+         }
+         if ( inData3D.sphericalBounds.elevationMaximum > M_PI / 2.0 )
+         {
+            throw E57_EXCEPTION2( ErrorValueOutOfBounds,
+                                  "spherical bounds elevationMaximum must <= π/2; value=" +
+                                     toString( inData3D.sphericalBounds.elevationMaximum ) );
+         }
+
+         // check azimuth start/end (E57 Standard table 27)
+         if ( inData3D.sphericalBounds.azimuthStart <= -M_PI )
+         {
+            throw E57_EXCEPTION2( ErrorValueOutOfBounds,
+                                  "spherical bounds azimuthStart must > -π; value=" +
+                                     toString( inData3D.sphericalBounds.azimuthStart ) );
+         }
+         if ( inData3D.sphericalBounds.azimuthEnd > M_PI )
+         {
+            throw E57_EXCEPTION2( ErrorValueOutOfBounds,
+                                  "spherical bounds azimuthEnd must <= π; value=" +
+                                     toString( inData3D.sphericalBounds.azimuthEnd ) );
+         }
+      }
+   }
+
+   /// @private
+   /// Validates a Image2D and throws ErrorInvalidImage2DValue on error.
+   void _validateImage2D( e57::Image2D &inImage2D )
+   {
+      int numDefined = 0;
+
+      // According to the standard, only one of (pinhole, spherical, cylindrical) can be defined
+      numDefined += inImage2D.isPinhole();
+      numDefined += inImage2D.isSpherical();
+      numDefined += inImage2D.isCylindrical();
+
+      if ( numDefined > 1 )
+      {
+         throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                               "multiple image representations are defined" );
+      }
+
+      // In addition, we can optionally have a visual defined
+      numDefined += inImage2D.isVisual();
+
+      if ( numDefined == 0 )
+      {
+         throw E57_EXCEPTION2( ErrorInvalidImage2DValue, "image representation not defined" );
+      }
+
+      // Now check the fields on the ones we have defined
+
+      if ( inImage2D.isVisual() )
+      {
+         if ( inImage2D.visualReferenceRepresentation.imageWidth <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(visual) imageWidth must be positive" );
+         }
+
+         if ( inImage2D.visualReferenceRepresentation.imageHeight <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(visual) imageHeight must be positive" );
+         }
+      }
+
+      if ( inImage2D.isPinhole() )
+      {
+         if ( inImage2D.pinholeRepresentation.imageWidth <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(pinhole) imageWidth must be positive" );
+         }
+
+         if ( inImage2D.pinholeRepresentation.imageHeight <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(pinhole) imageHeight must be positive" );
+         }
+
+         if ( inImage2D.pinholeRepresentation.focalLength <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(pinhole) focalLength must be positive" );
+         }
+
+         if ( inImage2D.pinholeRepresentation.pixelWidth <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(pinhole) pixelWidth must be positive" );
+         }
+
+         if ( inImage2D.pinholeRepresentation.pixelHeight <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(pinhole) pixelHeight must be positive" );
+         }
+      }
+
+      if ( inImage2D.isSpherical() )
+      {
+         if ( inImage2D.sphericalRepresentation.imageWidth <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(spherical) imageWidth must be positive" );
+         }
+
+         if ( inImage2D.sphericalRepresentation.imageHeight <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(spherical) imageHeight must be positive" );
+         }
+
+         if ( inImage2D.sphericalRepresentation.pixelWidth <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(spherical) pixelWidth must be positive" );
+         }
+
+         if ( inImage2D.sphericalRepresentation.pixelHeight <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(spherical) pixelHeight must be positive" );
+         }
+      }
+
+      if ( inImage2D.isCylindrical() )
+      {
+         if ( inImage2D.cylindricalRepresentation.imageWidth <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(cylindrical) imageWidth must be positive" );
+         }
+
+         if ( inImage2D.cylindricalRepresentation.imageHeight <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(cylindrical) imageHeight must be positive" );
+         }
+
+         if ( inImage2D.cylindricalRepresentation.radius >= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(cylindrical) radius must be non-negative" );
+         }
+
+         if ( inImage2D.cylindricalRepresentation.pixelWidth <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(cylindrical) pixelWidth must be positive" );
+         }
+
+         if ( inImage2D.cylindricalRepresentation.pixelHeight <= 0 )
+         {
+            throw E57_EXCEPTION2( ErrorInvalidImage2DValue,
+                                  "(cylindrical) pixelHeight must be positive" );
+         }
+      }
+   }
+
    Writer::Writer( const ustring &filePath, const WriterOptions &options ) :
       impl_( new WriterImpl( filePath, options ) )
    {
@@ -195,7 +444,7 @@ namespace e57
       auto *buffer = static_cast<uint8_t *>( pBuffer );
       const auto sizeInBytes = static_cast<size_t>( byteCount );
 
-      const int64_t imageIndex = impl_->NewImage2D( image2DHeader );
+      const int64_t imageIndex = NewImage2D( image2DHeader );
 
       const size_t written = impl_->WriteImage2DData( imageIndex, imageType, imageProjection,
                                                       buffer, startPos, sizeInBytes );
@@ -205,6 +454,8 @@ namespace e57
 
    int64_t Writer::NewImage2D( Image2D &image2DHeader )
    {
+      _validateImage2D( image2DHeader );
+
       return impl_->NewImage2D( image2DHeader );
    }
 
@@ -223,7 +474,8 @@ namespace e57
 
    int64_t Writer::WriteData3DData( Data3D &data3DHeader, const Data3DPointsFloat &buffers )
    {
-      _fillMinMaxData( data3DHeader, buffers );
+      _fillMissingData( data3DHeader, buffers );
+      _validateData3D( data3DHeader );
 
       const int64_t scanIndex = impl_->NewData3D( data3DHeader );
 
@@ -238,7 +490,8 @@ namespace e57
 
    int64_t Writer::WriteData3DData( Data3D &data3DHeader, const Data3DPointsDouble &buffers )
    {
-      _fillMinMaxData( data3DHeader, buffers );
+      _fillMissingData( data3DHeader, buffers );
+      _validateData3D( data3DHeader );
 
       const int64_t scanIndex = impl_->NewData3D( data3DHeader );
 

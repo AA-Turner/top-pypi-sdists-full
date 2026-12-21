@@ -22,6 +22,13 @@ from .binding import RuntimeCapabilityBinder
 from .callbacks import namespace_kind
 from .handlers import LiveCapabilityBindings
 from .identifiers import normalize_core_tool_identifier
+from .listing_reuse import (
+    PLUGIN_SOURCES_NOTICE_ID,
+    ListingReuse,
+    keeps_plugin_listing,
+    warn_of_listings_on_adoption,
+    warn_of_plugin_listing_on_adoption,
+)
 from .models import (
     AlwaysHookMatcher,
     CapabilityConfiguration,
@@ -35,7 +42,6 @@ from .models import (
     McpSourceSnapshotResult,
     MistralConnectorConfiguration,
     MistralConnectorSourceSnapshot,
-    MistralConnectorSourceSnapshotResult,
     ModelAccess,
     PluginCapabilityConfiguration,
     PluginMountTarget,
@@ -54,6 +60,7 @@ from .plugins.mcp import (
     mcp_failures_changed,
     prepare_mcp_sources,
     restore_mcp_callable_adapters,
+    unchanged_mcp_listings,
 )
 from .plugins.mistral_connectors import (
     ConnectorSignInHandler,
@@ -61,6 +68,8 @@ from .plugins.mistral_connectors import (
     MistralConnectorHostListing,
     MistralConnectorListing,
     build_sign_in_handler,
+    connector_listing_configuration,
+    connector_snapshot,
     given_tool_source_ids,
     keep_mounted_connectors,
     list_connector_catalog,
@@ -68,6 +77,7 @@ from .plugins.mistral_connectors import (
     log_connector_probe_failure,
     prepare_mistral_connectors,
     unavailable_connector_ids,
+    unchanged_connector_listings,
 )
 from .skills import (
     SkillCatalogState,
@@ -208,15 +218,32 @@ class CapabilityManager:
         previous: SessionMaterialization | None = None,
         known_mcp_listings: Mapping[str, McpSourceListing] | None = None,
         known_connector_listing: MistralConnectorListing | None = None,
+        reuse_listings: ListingReuse | None = None,
     ) -> PreparedCapabilities:
+        """Prepare `configuration`'s capabilities as `revision`, listing their sources.
+
+        A listing given in `known_mcp_listings` or `known_connector_listing` is never listed
+        again. With `reuse_listings`, the sources `previous` listed keep their saved listings
+        instead of listing again (`ListingReuse` says which).
+        """
+
         if base_config.plugins:
             # Skill reads and hooks see only the plugins prepared here: they would miss these.
             raise ValueError("plugins come from the capability configuration, not the base config")
         if self._plugin_mount is None and (configuration.plugins or configuration.plugin_sources):
             # Plugins are experimental: only a Host that mounts them (the Agents SDK's) takes them.
             raise ValueError("this Host runs no plugins")
+        # The revision whose every unchanged listing is kept, failed or not.
+        reused = previous if reuse_listings == "unchanged" else None
+        if known_mcp_listings is None and reuse_listings is not None and previous is not None:
+            known_mcp_listings = unchanged_mcp_listings(
+                previous, configuration.mcps, keep_failed=reused is not None
+            )
+        if reused is not None and not keeps_plugin_listing(configuration, reused, keep_failed=True):
+            # Before the listing: a replay fails there, and would never reach a later warning.
+            warn_of_plugin_listing_on_adoption(list(configuration.plugin_sources))
         configuration, plugin_notices = await _with_listed_plugins(
-            configuration, self._plugin_catalog, previous
+            configuration, self._plugin_catalog, previous, keep_failed=reused is not None
         )
         configuration = _with_named_plugins_only(configuration)
         mount = self._plugin_mount
@@ -227,10 +254,29 @@ class CapabilityManager:
                     "plugins": [located_plugin(plugin, mount) for plugin in configuration.plugins]
                 }
             )
+        # Only the listing gets the plugins' ids: the plugins keep their own, and the
+        # connector snapshot the listing's, for a recovered listing.
+        connector_configuration = _with_plugin_connectors(
+            configuration, has_host=self._connector_host is not None
+        )
+        listed_connectors = connector_listing_configuration(
+            connector_configuration, self._connector_host
+        )
+        if reused is not None and known_connector_listing is None:
+            # Decided once the plugins are listed: a plugin the edit adds may declare connectors.
+            saved = unchanged_connector_listings(reused, listed_connectors)
+            if saved is not None:
+                known_connector_listing, saved_tools = saved
+                known_mcp_listings = {**saved_tools, **(known_mcp_listings or {})}
+        if reused is not None:
+            warn_of_listings_on_adoption(
+                configuration,
+                listed_connectors,
+                known_mcp_listings,
+                known_connector_listing,
+            )
         prepared_connectors = await prepare_mistral_connectors(
-            # Only the listing gets the plugins' ids: the plugins keep their own, and the
-            # connector snapshot the listing's, for a recovered listing.
-            _with_plugin_connectors(configuration, has_host=self._connector_host is not None),
+            connector_configuration,
             self._connector_host,
             known_listing=known_connector_listing,
         )
@@ -414,11 +460,11 @@ class CapabilityManager:
         change prepares a new revision.
         """
 
-        connector_snapshot = _connector_snapshot(materialization)
+        saved_connectors = connector_snapshot(materialization)
         mcp_snapshots = _mcp_snapshots(materialization)
 
         async def list_connectors() -> MistralConnectorHostListing | None:
-            if connector_snapshot is None:
+            if saved_connectors is None:
                 return None
             # A mounted source keeps its saved tools over any catalog the probe carries, so the
             # host need not carry them again. A failed source is not mounted: its catalog lets
@@ -431,7 +477,7 @@ class CapabilityManager:
             try:
                 return await asyncio.wait_for(
                     list_recovered_connectors(
-                        connector_snapshot,
+                        saved_connectors,
                         self._connector_host,
                         mounted_source_ids=mounted_source_ids,
                     ),
@@ -480,12 +526,12 @@ class CapabilityManager:
             snapshot.source for snapshot in mcp_snapshots if snapshot.source.id in source_ids
         ]
         unknown = source_ids - {source.id for source in sources}
-        connector_snapshot = _connector_snapshot(materialization)
+        saved_connectors = connector_snapshot(materialization)
         connector_host = self._connector_host
-        no_connectors = connectors and (connector_snapshot is None or connector_host is None)
+        no_connectors = connectors and (saved_connectors is None or connector_host is None)
         if unknown or no_connectors:
             raise CapabilitySourceNotFoundError(unknown, connectors=no_connectors)
-        if not connectors or connector_snapshot is None or connector_host is None:
+        if not connectors or saved_connectors is None or connector_host is None:
             mcp = await list_mcp_sources(sources, self._mcp_host, timeout=None)
             return ListedSources(mcp=mcp), CapabilityListingFailures(
                 source_ids=_failed_source_ids(mcp)
@@ -501,18 +547,18 @@ class CapabilityManager:
         mcp, catalog = await asyncio.gather(
             list_mcp_sources(sources, self._mcp_host, timeout=None),
             list_connector_catalog(
-                connector_snapshot, connector_host, mounted_source_ids=mounted_source_ids
+                saved_connectors, connector_host, mounted_source_ids=mounted_source_ids
             ),
         )
         if catalog is None:
             return ListedSources(mcp=mcp), CapabilityListingFailures(
                 source_ids=_failed_source_ids(mcp), connectors=True
             )
-        listing = keep_mounted_connectors(connector_snapshot, catalog)
+        listing = keep_mounted_connectors(saved_connectors, catalog)
         return ListedSources(mcp=mcp, connectors=listing), CapabilityListingFailures(
-            source_ids=_failed_source_ids(mcp) - given_tool_source_ids(connector_snapshot, listing),
+            source_ids=_failed_source_ids(mcp) - given_tool_source_ids(saved_connectors, listing),
             connectors=catalog.mcp_catalog_status == "unavailable",
-            connector_ids=unavailable_connector_ids(connector_snapshot, catalog),
+            connector_ids=unavailable_connector_ids(saved_connectors, catalog),
         )
 
     async def restore(
@@ -614,21 +660,6 @@ def _describe_owner(owner: ProvidedToolNamespaceOwner) -> str:
     return f"{owner.type} source {owner.key!r}"
 
 
-def _connector_snapshot(
-    materialization: SessionMaterialization,
-) -> MistralConnectorSourceSnapshotResult | None:
-    return next(
-        (
-            snapshot
-            for snapshot in materialization.source_snapshots
-            if isinstance(
-                snapshot, MistralConnectorSourceSnapshot | FailedMistralConnectorSourceSnapshot
-            )
-        ),
-        None,
-    )
-
-
 def _mcp_snapshots(materialization: SessionMaterialization) -> list[McpSourceSnapshotResult]:
     return [
         snapshot
@@ -637,8 +668,6 @@ def _mcp_snapshots(materialization: SessionMaterialization) -> list[McpSourceSna
     ]
 
 
-PLUGIN_SOURCES_NOTICE_ID = "plugin_sources"
-"""The source ID of the notice a failed plugin listing leaves."""
 PLUGIN_CLASH_NOTICE_ID = "plugin_namespace_clash"
 """The source ID of the notice of listed plugins left out for their tool namespace: unlike a
 failed listing, it keeps the listing, so the next revision does not list again."""
@@ -648,6 +677,8 @@ async def _with_listed_plugins(
     configuration: CapabilityConfiguration,
     catalog: PluginCatalog | None,
     previous: SessionMaterialization | None,
+    *,
+    keep_failed: bool = False,
 ) -> tuple[CapabilityConfiguration, list[CapabilitySourceNotice]]:
     """`configuration` with the plugins its `plugin_sources` list, and the notice of a failed
     listing.
@@ -662,14 +693,8 @@ async def _with_listed_plugins(
 
     if not configuration.plugin_sources:
         return configuration, []
-    if (
-        previous is not None
-        and previous.configuration.plugin_sources == configuration.plugin_sources
-        and previous.configuration.plugin_listing_key == configuration.plugin_listing_key
-        # A failed listing is not kept: the next revision lists again.
-        and not any(
-            notice.source_id == PLUGIN_SOURCES_NOTICE_ID for notice in previous.source_notices
-        )
+    if previous is not None and keeps_plugin_listing(
+        configuration, previous, keep_failed=keep_failed
     ):
         kept_names = set(previous.configuration.listed_plugins)
         listed = [plugin for plugin in previous.configuration.plugins if plugin.name in kept_names]
@@ -677,7 +702,7 @@ async def _with_listed_plugins(
         notices = [
             notice
             for notice in previous.source_notices
-            if notice.source_id == PLUGIN_CLASH_NOTICE_ID
+            if notice.source_id in (PLUGIN_CLASH_NOTICE_ID, PLUGIN_SOURCES_NOTICE_ID)
         ]
     elif catalog is None:
         listed = []
@@ -852,23 +877,35 @@ def _build_core_plugins(
     return contexts
 
 
+def check_direct_tool_names(tools: Sequence[ProvidedToolDefinition]) -> None:
+    """Refuse two tools that the model calls directly under the same name.
+
+    A Session runs this check on all the tools its model sees, once their sources listed
+    them. Run it on the tools of an agent configuration to refuse the configuration before
+    any Session: it then sees no tool that an MCP server or a connector lists.
+    """
+    direct_names: dict[str, str] = {}
+    for tool in tools:
+        if tool.model_access not in {"direct", "both"}:
+            continue
+        direct_name = tool.direct_function_name
+        previous = direct_names.get(direct_name)
+        if previous is not None:
+            raise ToolNameCollisionError(
+                f"direct tools {previous!r} and {tool.key.qualified_name!r} both take the "
+                f"name {direct_name!r}; rename one of them or make it programmatic"
+            )
+        direct_names[direct_name] = tool.key.qualified_name
+
+
 def _build_core_tool_groups(
     tools: list[ProvidedToolDefinition],
     *,
     descriptions: Mapping[str, str],
 ) -> list[core_protocol.ToolGroupDefinition]:
-    direct_names: dict[str, str] = {}
+    check_direct_tool_names(tools)
     grouped: dict[str, list[ProvidedToolDefinition]] = defaultdict(list)
     for tool in tools:
-        if tool.model_access in {"direct", "both"}:
-            direct_name = tool.direct_function_name
-            previous = direct_names.get(direct_name)
-            if previous is not None:
-                raise ToolNameCollisionError(
-                    f"direct tools {previous!r} and {tool.key.qualified_name!r} both take the "
-                    f"name {direct_name!r}; rename one of them or make it programmatic"
-                )
-            direct_names[direct_name] = tool.key.qualified_name
         grouped[tool.key.namespace].append(tool)
 
     return [
@@ -952,7 +989,11 @@ def _failed_source_ids(listings: Mapping[str, object]) -> frozenset[str]:
 
 
 __all__ = [
+    "CapabilityListingFailures",
     "CapabilityManager",
+    "CapabilityRefreshOutcome",
+    "CapabilityRelistResult",
+    "CapabilitySourceNotFoundError",
     "PreparedCapabilities",
     "requests_same_capabilities",
 ]

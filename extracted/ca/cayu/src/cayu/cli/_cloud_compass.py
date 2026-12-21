@@ -45,6 +45,7 @@ from cayu.cli import _cloud_compass_passes as passes_cli
 from cayu.cli import _cloud_compass_probes as probes_cli
 from cayu.cli._cloud_api import CloudApiClient, CloudApiError
 from cayu.cli._cloud_features import _reworded, resume_command
+from cayu.cli._cloud_mission_cost import MISSION_COST_NOTE
 from cayu.cli._cloud_settings import _cell
 from cayu.cli._output import terminal_safe
 
@@ -191,14 +192,18 @@ def add_compass_parser(
     enroll.add_argument(
         "--mission-budget-usd",
         help=(
-            "What one mission Compass makes ready may spend; left out, Cayu Cloud decides, "
-            "within the Organization's ceiling. Above the ceiling an admin sets (`cayu cloud "
+            "Highest stop limit Compass can request for one mission, in US dollars. "
+            f"{MISSION_COST_NOTE} "
+            "If omitted, Cloud uses the default when available. Above the ceiling an admin sets (`cayu cloud "
             "organizations limits show`), Cloud refuses the enrollment."
         ),
     )
     enroll.add_argument(
         "--monthly-budget-usd",
-        help="What a month's missions may spend together; left out, Cayu Cloud decides.",
+        help=(
+            "Compass checks this calendar month's budget for room for another mission. "
+            "Set this to at least one mission's budget."
+        ),
     )
     enroll.add_argument(
         "--release", help="The Release whose objectives judge findings (default: the selected one)."
@@ -311,13 +316,6 @@ def add_compass_parser(
         if name == "accept":
             for option in _ACCEPT_TEXT:
                 finding.add_argument(f"--{option.replace('_', '-')}")
-            finding.add_argument(
-                "--anatomy",
-                action="append",
-                dest="affected_anatomy",
-                metavar="PATH",
-                help="A part of the Agent the finding affects; repeat for each.",
-            )
             finding.add_argument(
                 "--case",
                 action="append",
@@ -553,7 +551,7 @@ def _run(
     if finding_action == "accept":
         review: dict[str, object] = {
             option: getattr(arguments, option)
-            for option in (*_ACCEPT_TEXT, "affected_anatomy", "development_cases")
+            for option in (*_ACCEPT_TEXT, "development_cases")
             if getattr(arguments, option) is not None
         }
     else:
